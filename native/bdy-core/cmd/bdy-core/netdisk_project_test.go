@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +30,47 @@ func (m *listingXfer) ListFiles(_ context.Context, _ string) ([]string, error) {
 		out = append(out, path)
 	}
 	return out, nil
+}
+
+// dirEnforcingXfer mimics Baidu upload precreate: a file can only be written
+// into a directory that was created first.
+type dirEnforcingXfer struct {
+	files map[string][]byte
+	dirs  map[string]bool
+}
+
+func (m *dirEnforcingXfer) UploadFile(_ context.Context, localPath, remotePath string) error {
+	if !m.dirs[path.Dir(remotePath)] {
+		return fmt.Errorf("upload %s: parent directory does not exist", remotePath)
+	}
+	data, err := os.ReadFile(localPath)
+	if err != nil {
+		return err
+	}
+	m.files[remotePath] = data
+	return nil
+}
+
+func (m *dirEnforcingXfer) DownloadFile(_ context.Context, remotePath, localPath string) error {
+	data, ok := m.files[remotePath]
+	if !ok {
+		return os.ErrNotExist
+	}
+	return os.WriteFile(localPath, data, 0o644)
+}
+
+func (m *dirEnforcingXfer) Exists(_ context.Context, remotePath string) (bool, error) {
+	_, ok := m.files[remotePath]
+	return ok, nil
+}
+
+func (m *dirEnforcingXfer) ListFiles(_ context.Context, _ string) ([]string, error) { return nil, nil }
+
+func (m *dirEnforcingXfer) DeleteFiles(_ context.Context, _ []string) error { return nil }
+
+func (m *dirEnforcingXfer) Mkdir(_ context.Context, remotePath string) error {
+	m.dirs[remotePath] = true
+	return nil
 }
 
 func remoteProjectJSON(t *testing.T, id, name string) []byte {
@@ -248,6 +292,33 @@ func TestNetdiskProjectsMissingReposDirIsEmpty(t *testing.T) {
 	}
 	if repos, ok := out["repos"].([]remoteProjectInfo); !ok || len(repos) != 0 {
 		t.Fatalf("repos = %#v", out["repos"])
+	}
+}
+
+func TestEnsureRemoteProjectCreatesRemoteLayoutBeforeIdentity(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	c := newCore()
+	r, err := c.ensureRepo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xfer := &dirEnforcingXfer{files: map[string][]byte{}, dirs: map[string]bool{}}
+
+	project, err := c.ensureRemoteProject(context.Background(), xfer, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := c.remoteRootOf(*r)
+	if !xfer.dirs[remote] {
+		t.Fatalf("remote root %s was not created before the identity upload", remote)
+	}
+	if _, ok := xfer.files[remote+"/project.json"]; !ok {
+		t.Fatal("project.json not published")
+	}
+	if project.ProjectID == "" || r.Config.ProjectID != project.ProjectID {
+		t.Fatalf("project = %+v, binding = %q", project, r.Config.ProjectID)
 	}
 }
 

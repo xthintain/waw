@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -59,11 +58,7 @@ func (r netdiskBindResult) toMap() map[string]interface{} {
 // isRemoteNotFound distinguishes "the directory does not exist yet" from a real
 // provider error; only the former may be treated as an empty repository.
 func isRemoteNotFound(err error) bool {
-	var apiErr *baidu.APIError
-	if !errors.As(err, &apiErr) {
-		return false
-	}
-	return apiErr.Code == -9 || apiErr.HTTPStatus == 404
+	return baidu.IsNotFound(err)
 }
 
 func (c *core) remoteTransferForList() (timeline.RemoteTransfer, error) {
@@ -327,6 +322,11 @@ func (c *core) ensureRemoteProject(ctx context.Context, xfer timeline.RemoteTran
 		if err != nil {
 			return bdynd.RemoteProject{}, err
 		}
+	}
+	// A brand-new default root (derived from the local folder name) does not
+	// exist yet, and upload precreate does not create parent directories.
+	if err := ensureRemoteLayout(ctx, xfer, timeline.NewRemoteLayout(remoteRoot), nil); err != nil {
+		return bdynd.RemoteProject{}, fmt.Errorf("创建远端项目目录失败：%w", err)
 	}
 	if err := bdynd.WriteRemoteProject(ctx, xfer, remoteRoot, project); err != nil {
 		return bdynd.RemoteProject{}, fmt.Errorf("写入远端项目身份失败：%w", err)

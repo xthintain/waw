@@ -70,6 +70,17 @@ func (e *APIError) Error() string {
 	return strings.Join(parts, ": ")
 }
 
+// IsNotFound reports whether the provider rejected a path because it does not
+// exist. Baidu answers a missing path with errno -9 in an HTTP 200 body, so the
+// status code alone cannot distinguish it from a real failure.
+func IsNotFound(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.Code == -9 || apiErr.HTTPStatus == 404
+}
+
 var (
 	sensitiveDiagnosticPattern = regexp.MustCompile(`(?i)\b(access[_-]?token|refresh[_-]?token|authorization|password|secret|app[_-]?key|secret[_-]?key)\s*[:=]\s*[^\s,;]+`)
 	urlDiagnosticPattern       = regexp.MustCompile(`https?://[^\s]+`)

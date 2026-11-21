@@ -98,6 +98,9 @@ func (t BaiduTransfer) DownloadFile(ctx context.Context, remotePath, localPath s
 	name := filepath.Base(remotePath)
 	items, err := t.Client.List(ctx, parent)
 	if err != nil {
+		if baidu.IsNotFound(err) {
+			return os.ErrNotExist
+		}
 		return err
 	}
 	for _, item := range items {
@@ -123,6 +126,10 @@ func (t BaiduTransfer) Exists(ctx context.Context, remotePath string) (bool, err
 	t.logOperation(ctx, "exists.list.start", parent, nil)
 	items, err := t.Client.List(ctx, parent)
 	if err != nil {
+		if baidu.IsNotFound(err) {
+			t.logOperation(ctx, "exists.list.missing", parent, nil)
+			return false, nil
+		}
 		t.logOperation(ctx, "exists.list.failed", parent, err)
 		return false, err
 	}
@@ -139,6 +146,9 @@ func (t BaiduTransfer) Exists(ctx context.Context, remotePath string) (bool, err
 func (t BaiduTransfer) ListFiles(ctx context.Context, remoteRoot string) ([]string, error) {
 	items, err := t.Client.ListAll(ctx, remoteRoot)
 	if err != nil {
+		if baidu.IsNotFound(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	var paths []string
