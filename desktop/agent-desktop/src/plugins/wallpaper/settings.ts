@@ -19,6 +19,10 @@ export function settingsCss(theme: WallpaperTheme): string {
   backdrop-filter: ${s.blur};
   font-family: ${s.sans};
   --ink: ${s.ink};
+  --ink-strong: ${s.ink};
+  --ink-soft: ${s.muted};
+  --hover: ${s.navHoverBg};
+  --active: ${s.navActiveBg};
   --muted: ${s.muted};
   --faint: ${s.faint};
   --accent: ${s.accent};

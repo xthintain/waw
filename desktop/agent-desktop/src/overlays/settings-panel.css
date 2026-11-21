@@ -371,14 +371,14 @@
 }
 
 .settings-row-control .btn.ghost:hover:not(:disabled) {
-  background: #f0f2f5;
-  color: #1c212b;
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .settings-row-control .btn:disabled,
 .settings-row-control button:disabled {
   cursor: default;
-  color: #b4bac4;
+  color: var(--faint);
 }
 
 .zoom-control {
@@ -391,14 +391,14 @@
   padding: 0;
   border: 0;
   border-radius: 8px;
-  background: #f5f6f8;
-  color: #1c212b;
+  background: var(--surface-muted);
+  color: var(--ink);
   font-size: 16px;
   line-height: 1;
 }
 
 .zoom-btn:hover {
-  background: #edf2f9;
+  background: var(--active);
 }
 
 .zoom-value {
@@ -406,7 +406,7 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
-  color: #1c212b;
+  color: var(--ink);
 }
 
 .zoom-reset {

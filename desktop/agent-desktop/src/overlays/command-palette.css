@@ -8,7 +8,8 @@
 .palette {
   width: min(640px, calc(100% - 32px));
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 16px 50px rgb(0 0 0 / 0.18);
   overflow: hidden;
 }
@@ -18,7 +19,7 @@
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid #eceff3;
+  border-bottom: 1px solid var(--border);
   color: var(--faint);
 }
 
@@ -27,7 +28,7 @@
   border: 0;
   outline: none;
   background: transparent;
-  color: #1c212b;
+  color: var(--ink);
   font-size: 15px;
 }
 
@@ -65,7 +66,7 @@
 }
 
 .palette-row.on {
-  background: #edf2f9;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 
 .palette-row.on::before {
@@ -80,7 +81,7 @@
 }
 
 .palette-row.off {
-  color: #b4bac4;
+  color: var(--faint);
 }
 
 .palette-row-label {
@@ -88,7 +89,7 @@
 }
 
 .palette-conflict {
-  color: #b42318;
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -106,7 +107,7 @@
 .palette-foot {
   margin: 0;
   padding: 10px 16px;
-  border-top: 1px solid #eceff3;
+  border-top: 1px solid var(--border);
   color: var(--faint);
   font-size: 12px;
 }
@@ -119,7 +120,7 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 6px;
-  background: #f0f2f5;
+  background: var(--surface-muted);
   color: var(--muted);
   font-family: 'Cascadia Mono', monospace;
   font-size: 11px;

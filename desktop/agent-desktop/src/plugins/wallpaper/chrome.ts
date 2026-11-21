@@ -11,24 +11,32 @@ export function chromeCss(theme: WallpaperTheme): string {
   background-position: center;
   background-repeat: var(--waw-wallpaper-repeat, no-repeat);
   background-color: ${w.frameColor};
-}
-
-/* The wallpaper gallery is a plugin overlay, outside .chat-page/.settings-card.
-   Scope the active theme's tokens to it explicitly so the theme strip, cards
-   and selects do not stay a light island over a dark theme. */
-.desk .modal.plugin-overlay:has(.wp-gallery) {
-  background: ${ui.panelBg};
   color: ${ui.ink};
   color-scheme: ${theme.mode};
-  border: 1px solid ${ui.borderSoft};
+  /* Host tokens live on .desk, not on each pane: dialogs, the command palette,
+     HITL, the node tree and the task/parallel panels are direct children of
+     .desk, and the app styles them with these tokens. A new overlay that uses
+     tokens is therefore themed without a selector of its own. */
   --ink: ${ui.ink};
-  --surface: ${ui.surface};
-  --surface-muted: ${ui.surfaceMuted};
-  --border: ${ui.border};
+  --ink-strong: ${ui.inkStrong};
+  /* Between ink and muted: the app's default #3a4250 in a light theme. */
+  --ink-soft: color-mix(in srgb, ${ui.ink} 82%, ${ui.muted});
   --muted: ${ui.muted};
   --faint: ${ui.faint};
   --accent: ${ui.accent};
-  --stop: ${ui.stop};
+  --ok: ${ui.ok};
+  --danger: ${ui.stop};
+  --hover: ${ui.hover};
+  --active: ${ui.active};
+  --border: ${ui.border};
+  --surface: ${ui.surface};
+  --surface-muted: ${ui.surfaceMuted};
+  --think-bg: ${ui.thinkBg};
+  --think-bg-open: ${ui.thinkBgOpen};
+  --think-border: ${ui.thinkBorder};
+  --think-fg: ${ui.thinkFg};
+  --think-fg-soft: ${ui.thinkFgSoft};
+  --think-fg-faint: ${ui.thinkFgFaint};
 }
 
 .desk .titlebar {
@@ -50,25 +58,32 @@ export function chromeCss(theme: WallpaperTheme): string {
   border-radius: ${ui.radiusChat};
 }
 
-/* Host tokens: scoped to the themed panes only, never \`.desk\`, or the HITL and
-   command dialogs (which inherit --surface) would turn dark-on-dark. */
-.desk .nav,
-.desk .chat-page,
-.desk .focus-chat,
-.desk .stage {
-  --ink: ${ui.ink};
-  --muted: ${ui.muted};
-  --faint: ${ui.faint};
-  --accent: ${ui.accent};
-  --border: ${ui.border};
-  --surface: ${ui.surface};
-  --surface-muted: ${ui.surfaceMuted};
-  --think-bg: ${ui.thinkBg};
-  --think-bg-open: ${ui.thinkBgOpen};
-  --think-border: ${ui.thinkBorder};
-  --think-fg: ${ui.thinkFg};
-  --think-fg-soft: ${ui.thinkFgSoft};
-  --think-fg-faint: ${ui.thinkFgFaint};
+/* ── overlays ────────────────────────────────────────────────────────────
+   Everything that covers the shell rather than living in it. They already get
+   the theme's tokens from .desk; these rules settle the material (a translucent
+   panel over the wallpaper, the same hairline and shadow as the panes). */
+.desk .modal,
+.desk .palette,
+.desk .bgt-panel,
+.desk .parallel-panel {
+  background-color: ${ui.panelBg};
+  color: ${ui.ink};
+  border: 1px solid ${ui.borderSoft};
+  border-radius: ${ui.radiusChat};
+  box-shadow: ${ui.shadowChat};
+  backdrop-filter: ${w.blur};
+}
+
+/* The node tree is a full-height column (panel) or a full-screen layer; a
+   border ring would draw a box around the viewport, so only its fill and text
+   are themed here. Its own rules keep the lane/hairline colours. */
+.desk .nodetree {
+  background-color: ${ui.panelBg};
+  color: ${ui.ink};
+}
+
+.desk .btn.solid {
+  color: ${ui.accentInk};
 }
 
 /* ── focus mode ───────────────────────────────────────────────────────────

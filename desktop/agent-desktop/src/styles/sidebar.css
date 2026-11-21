@@ -2,7 +2,7 @@
 .focus-chat {
   display: flex;
   flex-direction: column;
-  box-shadow: inset -1px 0 0 #eceff3;
+  box-shadow: inset -1px 0 0 var(--border);
 }
 
 .nav {
@@ -15,7 +15,7 @@
   width: 84px;
   height: 59px;
   margin: 8px auto 0;
-  color: #1c212b;
+  color: var(--ink);
 }
 
 /* 收起侧栏：压在 logo 行右上角，静止时很淡，悬停/键盘聚焦才实心化。 */
@@ -142,7 +142,7 @@
 .arrange-trigger:hover,
 .arrange-trigger.on {
   color: var(--muted);
-  background: #f0f2f5;
+  background: var(--hover);
 }
 
 .arrange-trigger span {
@@ -160,10 +160,11 @@
   gap: 2px;
   padding: 6px;
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
+  color: var(--ink);
   box-shadow:
     0 10px 28px rgb(28 33 43 / 0.12),
-    0 0 0 1px #eceff3;
+    0 0 0 1px var(--border);
 }
 
 .arrange-menu button {
@@ -173,7 +174,7 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #3a4250;
+  color: var(--ink-soft);
   font: inherit;
   font-size: 12px;
   text-align: left;
@@ -182,14 +183,14 @@
 
 .arrange-menu button:hover,
 .arrange-menu button.on {
-  background: #f0f2f5;
-  color: #1c212b;
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .arrange-sep {
   height: 1px;
   margin: 4px 2px;
-  background: #eceff3;
+  background: var(--border);
 }
 
 .group {
@@ -361,13 +362,8 @@
   line-height: 1.25;
 }
 
-[data-theme='light'] .group-name,
-:root .group-name {
-  color: #1c212b;
-}
-
-[data-theme='dark'] .group-name {
-  color: #e6eaf0;
+.group-name {
+  color: var(--ink);
 }
 
 .group-name-text {
@@ -402,11 +398,7 @@
 /* Only the last segment names this project; two checkouts of one repo differ
    exactly there. */
 .group-where-leaf {
-  color: #3a4250;
-}
-
-[data-theme='dark'] .group-where-leaf {
-  color: #c3cdda;
+  color: var(--ink-soft);
 }
 
 .row-title {
@@ -494,8 +486,8 @@ html.kbd-nav .row:focus-within .item-acts {
 }
 
 .item-acts button:hover {
-  background: #e8ebf0;
-  color: #1c212b;
+  background: var(--active);
+  color: var(--ink);
 }
 
 .item-acts button.on {
@@ -503,8 +495,8 @@ html.kbd-nav .row:focus-within .item-acts {
 }
 
 .item-acts button.danger:hover {
-  background: #f4e8e8;
-  color: #9b3b3b;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 
 .empty-hint {
@@ -568,7 +560,7 @@ html.kbd-nav .row:focus-within .item-acts {
   width: 100%;
   padding: 4px 4px 4px 6px;
   border-radius: 8px;
-  color: #3a4250;
+  color: var(--ink-soft);
   font-size: 13px;
   /* 操作区浮层芯片的定位锚点 */
   position: relative;
@@ -638,17 +630,7 @@ html.kbd-nav .row:focus-within .item-acts {
 }
 
 .row.on {
-  color: #1c212b;
-}
-
-/* Sessions hang off the project rail, so they have to hold up in dark too —
-   the light ink above would otherwise sit nearly invisible on #12161c. */
-[data-theme='dark'] .row {
-  color: #c3cdda;
-}
-
-[data-theme='dark'] .row.on {
-  color: #e6eaf0;
+  color: var(--ink);
 }
 
 .row .sub {
@@ -665,15 +647,15 @@ html.kbd-nav .row:focus-within .item-acts {
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  color: #3b82f6;
+  color: var(--accent);
 }
 
 .row-run .run-status-spin {
   width: 11px;
   height: 11px;
   border-width: 1.5px;
-  border-color: #cadef8;
-  border-top-color: #3b82f6;
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-top-color: var(--accent);
 }
 
 .row-run-label {
@@ -700,7 +682,7 @@ html.kbd-nav .row:focus-within .item-acts {
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
-  background: #f0f2f5;
+  background: var(--surface-muted);
   width: fit-content;
 }
 
@@ -712,6 +694,6 @@ html.kbd-nav .row:focus-within .item-acts {
 }
 
 .modes button.on {
-  background: #fff;
-  color: #1c212b;
+  background: var(--surface);
+  color: var(--ink);
 }

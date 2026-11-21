@@ -250,13 +250,13 @@
 
 .tools-panel .tool-card {
   border-radius: 12px;
-  background: #fff;
-  box-shadow: inset 0 0 0 1px #e7ebf0;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .tools-panel .tool-card.on {
-  box-shadow: inset 0 0 0 1px #c9d7eb;
-  background: #f7faff;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
 }
 
 .tools-panel .tool-card-main {
@@ -267,7 +267,7 @@
   border: 0;
   background: transparent;
   text-align: left;
-  color: #1c212b;
+  color: var(--ink);
 }
 
 .tools-panel .tool-card-title {
@@ -299,12 +299,12 @@
 
 .tools-panel .tool-card-detail {
   padding: 0 12px 12px;
-  border-top: 1px solid #f0f2f5;
+  border-top: 1px solid var(--border);
 }
 
 .tools-panel .tool-card-detail > p {
   margin: 10px 0 0;
-  color: #1c212b;
+  color: var(--ink);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -326,7 +326,7 @@
 }
 
 .tools-panel .tool-card-meta li span:last-child {
-  color: #1c212b;
+  color: var(--ink);
 }
 
 /* 内置指导 Skill：每个工具 definition 的 usage，缺指导的排在前面 */
@@ -360,8 +360,8 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   font-weight: 600;
-  /* Inherit the theme's foreground: the row sits on --surface-muted, which is
-     dark in the dark theme (the tool cards' fixed #fff is their own island). */
+  /* Inherit the theme's foreground: the row sits on --surface-muted, which
+     follows the theme with the rest of the panel. */
   color: inherit;
 }
 
@@ -480,12 +480,12 @@
 }
 
 .key-row:hover {
-  background: #f7f8fa;
+  background: var(--hover);
 }
 
 .key-row.conflict {
-  background: #fdecea;
-  color: #b42318;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
 }
 
 .key-name {
@@ -505,8 +505,8 @@
 }
 
 .key-row.conflict .cap {
-  background: #f9d7d2;
-  color: #b42318;
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+  color: var(--danger);
 }
 
 .key-none {
@@ -534,25 +534,25 @@
   gap: 6px;
   padding: 10px 14px;
   border-right: 0;
-  border-bottom: 1px solid #eceff3;
-  background: #fff;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .settings-card.compact .settings-nav button {
   padding: 5px 12px;
   border-radius: 999px;
-  background: #f0f2f5;
+  background: var(--surface-muted);
   color: var(--muted);
   font-size: 11px;
 }
 
 .settings-card.compact .settings-nav button:hover {
-  background: #e7ebf0;
-  color: #1c212b;
+  background: var(--active);
+  color: var(--ink);
 }
 
 .settings-card.compact .settings-nav button.on {
-  background: #edf2f9;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   color: var(--accent);
   font-weight: 600;
 }

@@ -27,8 +27,8 @@
 }
 
 .dock-tasks:hover {
-  background: #f0f2f5;
-  color: #1c212b;
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .dock-tasks[aria-pressed='true'] {
@@ -62,7 +62,7 @@
 }
 
 .dock-gear:hover {
-  background: #f0f2f5;
-  color: #1c212b;
+  background: var(--hover);
+  color: var(--ink);
 }
 

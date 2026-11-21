@@ -34,7 +34,7 @@
 .hitl-prompt .markdown-body {
   font-size: 14px;
   line-height: 1.55;
-  color: #1c212b;
+  color: var(--ink);
 }
 
 .hitl-prompt .markdown-body > :first-child {
@@ -66,7 +66,7 @@
   flex: none;
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #eef0f3;
+  border-top: 1px solid var(--border);
 }
 
 .hitl-option {
@@ -76,21 +76,21 @@
   gap: 10px;
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid #e4e8ee;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fafbfc;
-  color: #1c212b;
+  background: var(--surface-muted);
+  color: var(--ink);
   text-align: left;
 }
 
 .hitl-option:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, #e4e8ee);
-  background: color-mix(in srgb, var(--accent) 5%, #fafbfc);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
 }
 
 .hitl-option[data-selected='1'] {
-  border-color: color-mix(in srgb, var(--accent) 65%, #e4e8ee);
-  background: color-mix(in srgb, var(--accent) 9%, #fff);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
 }
 
 .hitl-option:disabled {
@@ -139,7 +139,7 @@
 }
 
 .settings-error {
-  color: color-mix(in srgb, #e5484d 75%, var(--muted));
+  color: color-mix(in srgb, var(--danger) 75%, var(--muted));
   font-size: 13px;
 }
 
