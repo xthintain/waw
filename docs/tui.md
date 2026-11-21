@@ -460,20 +460,42 @@ specs/<NNN>-<slug>/
 ## 设计树（`cmd::design::*`）
 
 把一次设计——新项目，或对现有项目的整体性修改/更新——表达成
-`module → feature → capability/description` 的节点树。桌面壳把它展示在**聊天列
-底部、输入框上方的横向带**里：节点按 DFS 顺序从左到右排、可横向滚动，点卡片在
-带内展开该节点的计划；深度只做小幅错层，层级靠连接符、kind 与展开后的祖先路径表达。
-右侧副栏回归「任务与汇报」，收到 `design_tree_updated` 不再自动打开它。横带可折叠
-（偏好按会话存 localStorage），专注模式没有聊天列因而不显示，切回标准模式即恢复。
-每个节点必须带 `tag`（该节点的详细计划：做什么 / 边界 / 验收 / 依赖）。
+`module → feature → capability/description` 的节点树。桌面壳把它放在**右侧副栏的
+「设计树」页签**：按 `tree(1)` 的写法铺成文本树（`├─` / `└─` / 竖线引导），当前
+节点带强调边，模型推进时自动滚到中间；点一行进入该节点的**详细设计**（概述 /
+机制 / 策略 / 架构 / 边界 / 验收），子设计可继续下钻，计划可就地编辑。副栏的两个
+页签「设计树 / 任务与汇报」按会话记住选择，没有选择时打开有树的那一页；专注模式
+没有副栏，切回标准模式即恢复。收到 `design_tree_updated` 会自动打开副栏。
+
+每个节点必须带 `tag`（该节点的详细设计文档，分层书写；机制与策略每条给出可点名
+的设计决定）：
+
+```
+## 概述
+一句话说明交付什么。
+## 机制
+- 命名决定：怎么运转。
+## 策略
+- 命名决定：为什么这样取舍。
+## 架构
+- 落点：文件 / 模块。
+## 边界
+- 不做什么、失败时怎样。
+## 验收
+- 可检验的结果。
+```
+
+旧树里的自由文本仍可读（整段落在「设计」一节），但新写或重写的 tag 必须分层。
 
 - **机制**：与 plan 同构的 bundled plugin（`tui/src/plugins/design-tree/`）。
   纯规则在 `tree.ts`，磁盘 `.waw/design/<sessionId>.json`，configDir 快照
   `design-snapshots/`（强杀 / 重开 / 换 workspace root 后回填），事件
   `design_tree_updated`，连接快照由 `host/session-state.ts` 补发。
 - **一次一个分支**：`start_node` 至多一个 `in_progress`；模型 `complete_node`
-  只能推进到 `awaiting_confirmation`，`done` 由用户在横带卡片的 ✓ 上确认（宿主路由
-  `POST /design-tree/confirm|reject`，与工具共用同一套 service）。
+  只能推进到 `awaiting_confirmation`，`done` 由用户在节点详细设计底部确认（宿主路由
+  `POST /design-tree/confirm|reject`，与工具共用同一套 service）。计划编辑走
+  `POST /design-tree/update`（`title` / `tag`），改已确认或待确认节点的计划同样
+  退回 `pending`。
 - **更新机制**：`add_node` / `update_node` / `move_node` / `delete_node` 随时
   可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；
   已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新
@@ -492,7 +514,7 @@ specs/<NNN>-<slug>/
 - **方法书**：`tui/skills/waw-design-tree/SKILL.md`，`open` 的返回体前置全文；
   系统提示的桌面规则段在模块开启时注入。
 - **开关**：`/modules` 关掉 `design-tree` 即隐藏工具、turn-start 注入与
-  横带数据来源；已有树文件保留。
+  副栏「设计树」页签的数据来源；已有树文件保留。
 
 ## 远端 agent（TUI host 作为控制面）
 

@@ -104,7 +104,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::open',
         description:
-          '开一棵设计树：把一次设计——新项目，或对现有项目的整体性修改/更新——表达成「项目 → 模块 → 功能 → 能力组件/功能描述」的节点树，实时展示在桌面右侧副栏。每个节点必须带 tag（该节点的详细计划：目标 / 边界 / 验收 / 依赖）。树与 todo 同机制但完成需用户确认，并按会话落盘（强杀 / 暂停后回来状态还在）。',
+          '开一棵设计树：把一次设计——新项目，或对现有项目的整体性修改/更新——表达成「项目 → 模块 → 功能 → 能力组件/功能描述」的节点树，实时展示在桌面右侧副栏。每个节点必须带 tag（该节点的详细设计文档，按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层，机制与策略每条给出可点名的设计决定）。树与 todo 同机制但完成需用户确认，并按会话落盘（强杀 / 暂停后回来状态还在）。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -134,7 +134,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::add_node',
         description:
-          '往设计树加一个节点。根节点必须是 module；module 下放 feature（或子 module），feature 下放 capability / description。tag 必填且要写成该节点的详细计划，不是一句标题复述。',
+          '往设计树加一个节点。根节点必须是 module；module 下放 feature（或子 module），feature 下放 capability / description。tag 必填且要写成该节点的详细设计文档（概述 / 机制 / 策略 / 架构 / 边界 / 验收），机制与策略每条先给可点名的设计决定，不是一句标题复述。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -143,7 +143,8 @@ export function designTools(deps: {
             title: { type: 'string', description: '节点名，简短' },
             tag: {
               type: 'string',
-              description: '该节点的详细计划：做什么、边界、验收标准、依赖；必须具体到可核对',
+              description:
+                '该节点的详细设计文档：## 概述 / ## 机制 / ## 策略 / ## 架构 / ## 边界 / ## 验收；机制与策略每条写成「名字：说明」',
             },
           },
           required: ['kind', 'title', 'tag'],
@@ -177,7 +178,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::update_node',
         description:
-          '改已有节点的标题、tag（详细计划）或类型。tag 不能改成空；改类型时层级归属必须合法。',
+          '改已有节点的标题、tag（详细设计文档）或类型。tag 不能改成空，仍按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层；改类型时层级归属必须合法。',
         inputSchema: {
           type: 'object',
           properties: {

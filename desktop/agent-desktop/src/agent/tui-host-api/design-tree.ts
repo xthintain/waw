@@ -25,6 +25,15 @@ export interface TuiDesignTreeMutationResult {
   message?: string
 }
 
+export async function tuiDesignTreeUpdate(input: {
+  sessionId: string
+  nodeId: string
+  tag: string
+}): Promise<TuiDesignTreeMutationResult> {
+  const r = await post<{ tree?: DesignTree | null }>('/design-tree/update', input)
+  return { ok: r.ok, tree: r.tree, message: r.message }
+}
+
 export async function tuiDesignTreeConfirm(input: {
   sessionId: string
   nodeId: string

@@ -1,9 +1,10 @@
 /**
- * `/design-tree/*`：面板的确认 / 打回路径。
+ * `/design-tree/*`：面板的读取 / 编辑 / 确认 / 打回路径。
  *
- * 规则（谁能从 awaiting_confirmation 变成 done）只在 design-tree 的 service
- * 里写一遍；这里只翻译 HTTP。模块关掉时 503，而不是假装没有树。响应带整棵树，
- * 客户端即使错过 `design_tree_updated` 帧也能立刻收敛。
+ * 规则（谁能从 awaiting_confirmation 变成 done、改 tag 会把已确认节点退回
+ * pending）只在 design-tree 的 service 里写一遍；这里只翻译 HTTP。模块关掉时
+ * 503，而不是假装没有树。响应带整棵树，客户端即使错过 `design_tree_updated`
+ * 帧也能立刻收敛。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BodyTooLargeError, readJsonObject, sendJson } from './http-io.js'
@@ -51,6 +52,7 @@ export async function handleDesignTreeRoutes(
   const path = url.pathname.replace(/\/+$/, '')
   if (
     path !== '/design-tree' &&
+    path !== '/design-tree/update' &&
     path !== '/design-tree/confirm' &&
     path !== '/design-tree/reject'
   ) {
@@ -101,6 +103,30 @@ export async function handleDesignTreeRoutes(
   }
 
   try {
+    if (path === '/design-tree/update') {
+      const title = typeof body.title === 'string' ? body.title : undefined
+      const tag = typeof body.tag === 'string' ? body.tag : undefined
+      if (title === undefined && tag === undefined) {
+        fail(res, 'title or tag required')
+        return true
+      }
+      // Editing a done/awaiting node's plan sends it back to pending in the
+      // service — confirmation belongs to the old plan, not this one.
+      const result = await api.updateNode(
+        {
+          nodeId,
+          ...(title !== undefined ? { title } : {}),
+          ...(tag !== undefined ? { tag } : {}),
+        },
+        sessionId,
+      )
+      if (!result.ok) {
+        fail(res, result.error ?? 'update failed', 409)
+        return true
+      }
+      sendJson(res, 200, { ok: true, tree: result.tree ?? null })
+      return true
+    }
     if (path === '/design-tree/confirm') {
       const result = await api.confirmNode(nodeId, sessionId)
       if (!result.ok) {

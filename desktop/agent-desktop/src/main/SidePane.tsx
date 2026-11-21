@@ -1,10 +1,18 @@
 /**
  * The chat's right column: one list of everything happening beside the
- * conversation — reports, workflow runs and scheduled tasks.
+ * conversation — reports, workflow runs and scheduled tasks — plus the design
+ * tree, which is the other thing a conversation can produce.
  *
- * The three kinds are blocks of the same shape, ordered by when they were
+ * The three feed kinds are blocks of the same shape, ordered by when they were
  * created rather than grouped by type: a task run, the report it produced and
  * the timer waiting in the background read as one timeline.
+ *
+ * TABS
+ *
+ * A conversation with a design tree gets two tabs, 设计树 / 任务与汇报. The
+ * reader's choice is stored per session; with no choice the pane opens on the
+ * tree, because that is what the conversation is waiting on. Without a tree
+ * there is one view and no tab strip.
  *
  * COLLAPSE RULE
  *
@@ -26,6 +34,13 @@ import {
   subscribeSidePane,
   type SidePaneItem,
 } from '../agent/side-pane-store'
+import {
+  getPaneTabVersion,
+  setSidePaneTab,
+  sidePaneTab,
+  subscribePaneTab,
+  type SidePaneTab,
+} from '../agent/pane-tab-store'
 import { isTuiHostConnected, tuiCancelWorkflowRun } from '../agent/tui-host-api'
 import type {
   TuiReport,
@@ -35,6 +50,7 @@ import type {
   TuiWorkflowRun,
 } from '../agent/tui-types'
 import { formatCountdown, formatScheduleAt, repeatLabel } from '../lib/schedule-format'
+import { designTreeForSession } from '../lib/design-tree-source'
 import {
   currentWorkflowNode,
   workflowElapsedMs,
@@ -43,6 +59,7 @@ import {
 } from '../lib/workflow-format'
 import { stageDurationMs, stageView } from '../lib/workflow-stages'
 import { useDesktop } from '../store'
+import { DesignTreePane } from './DesignTreePane'
 import { MarkdownBody } from './MarkdownBody'
 
 /** Blocks open at once when the user has not said otherwise. */
@@ -186,8 +203,15 @@ export function SidePane({ onClose }: { onClose: () => void }) {
   const { session } = useDesktop()
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
+  useSyncExternalStore(subscribePaneTab, getPaneTabVersion, getPaneTabVersion)
 
   const items = sidePaneItems(session.id)
+  const designTree = designTreeForSession(session.id)
+  const awaiting = designTree
+    ? designTree.nodes.filter((node) => node.status === 'awaiting_confirmation').length
+    : 0
+  // No stored choice: a conversation with a tree opens on it.
+  const tab: SidePaneTab = designTree ? (sidePaneTab(session.id) ?? 'design') : 'feed'
   const error = sidePaneError()
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState<string | null>(null)
@@ -195,17 +219,19 @@ export function SidePane({ onClose }: { onClose: () => void }) {
 
   const ids = items.map((item) => item.id).join('|')
   // Only while something can change on screen — countdowns, progress, elapsed.
-  const ticking = items.some((item) => isLiveItem(item) || item.kind === 'schedule')
+  const ticking =
+    tab === 'feed' && items.some((item) => isLiveItem(item) || item.kind === 'schedule')
   useEffect(() => {
     if (!ticking) return
     const timer = setInterval(() => setNow(Date.now()), 1_000)
     return () => clearInterval(timer)
   }, [ticking])
 
-  // Seen while on screen: a block that lands now is not "unread" later.
+  // Seen while on screen: a block that lands now is not "unread" later. The
+  // feed tab is the only place a block is on screen.
   useEffect(() => {
-    if (ids) markSidePaneSeen(session.id)
-  }, [ids, session.id])
+    if (tab === 'feed' && ids) markSidePaneSeen(session.id)
+  }, [ids, session.id, tab])
 
   // Drop choices for blocks that no longer exist, so a reused id starts fresh.
   useEffect(() => {
@@ -236,17 +262,43 @@ export function SidePane({ onClose }: { onClose: () => void }) {
     }
   }, [])
 
-  if (items.length === 0) return null
+  if (!designTree && items.length === 0) return null
 
   const live = items.filter(isLiveItem).length
   const isOpen = (id: string): boolean => overrides[id] ?? defaults.has(id)
   const meta = live > 0 ? `${live} 进行中` : `${items.length} 块`
 
   return (
-    <aside className="side-pane" aria-label="任务与汇报">
-      <header className="side-pane-head">
-        <strong>任务与汇报</strong>
-        <span className="side-pane-meta">{meta}</span>
+    <aside className="side-pane" aria-label={designTree ? '设计树与任务汇报' : '任务与汇报'}>
+      <header className="side-pane-head" data-tabs={designTree ? 'true' : undefined}>
+        {designTree ? (
+          <div className="side-pane-tabs" role="tablist" aria-label="副栏内容">
+            <button
+              type="button"
+              role="tab"
+              className="side-pane-tab"
+              aria-selected={tab === 'design'}
+              onClick={() => setSidePaneTab(session.id, 'design')}
+            >
+              设计树
+              {awaiting > 0 ? <span className="side-pane-tab-count">{awaiting}</span> : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="side-pane-tab"
+              aria-selected={tab === 'feed'}
+              onClick={() => setSidePaneTab(session.id, 'feed')}
+            >
+              任务与汇报
+            </button>
+          </div>
+        ) : (
+          <>
+            <strong>任务与汇报</strong>
+            <span className="side-pane-meta">{meta}</span>
+          </>
+        )}
         <button
           type="button"
           className="side-pane-close"
@@ -257,22 +309,33 @@ export function SidePane({ onClose }: { onClose: () => void }) {
           ×
         </button>
       </header>
-      {error ? <p className="side-pane-error">{error}</p> : null}
-      <div className="side-pane-list">
-        {items.map((item) => (
-          <SideBlock
-            key={item.id}
-            item={item}
-            open={isOpen(item.id)}
-            now={now}
-            busy={busy}
-            onToggle={() => setOverrides((prev) => ({ ...prev, [item.id]: !isOpen(item.id) }))}
-            onStop={() => {
-              if (item.kind === 'task') void stop(item.run)
-            }}
-          />
-        ))}
-      </div>
+      {tab === 'feed' && error ? <p className="side-pane-error">{error}</p> : null}
+      {tab === 'design' && designTree ? (
+        <div className="side-pane-design" role="tabpanel" aria-label="设计树">
+          <DesignTreePane sessionId={session.id} />
+        </div>
+      ) : (
+        <div
+          className="side-pane-list"
+          role={designTree ? 'tabpanel' : undefined}
+          aria-label={designTree ? '任务与汇报' : undefined}
+        >
+          {items.map((item) => (
+            <SideBlock
+              key={item.id}
+              item={item}
+              open={isOpen(item.id)}
+              now={now}
+              busy={busy}
+              onToggle={() => setOverrides((prev) => ({ ...prev, [item.id]: !isOpen(item.id) }))}
+              onStop={() => {
+                if (item.kind === 'task') void stop(item.run)
+              }}
+            />
+          ))}
+          {items.length === 0 ? <p className="side-pane-empty">还没有任务与汇报。</p> : null}
+        </div>
+      )}
     </aside>
   )
 }

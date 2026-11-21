@@ -173,12 +173,37 @@ function seedSession(
 /**
  * Demo design tree for the side pane's 「设计树」 tab.
  *
- * Deliberately larger than the five-wide budget under 核心 so the focused form
- * can be checked in a plain browser, with one of every status on the visible
- * branch (done / awaiting confirmation / in progress / pending) and a passed
- * verification whose revision is older than the tree — the "needs re-verify"
- * state.
+ * One of every status on the tree (done / awaiting confirmation / in progress /
+ * blocked / skipped / pending), a failed verification with an issue chip, and
+ * layered design documents on every node so the detail view has something real
+ * to show. `f6` keeps a legacy one-line tag on purpose: old trees must still
+ * read.
  */
+type DemoDocItem = string | [string, string]
+
+function demoDesignDoc(doc: {
+  overview: string
+  mechanism?: DemoDocItem[]
+  strategy?: DemoDocItem[]
+  architecture?: DemoDocItem[]
+  boundary?: DemoDocItem[]
+  acceptance: DemoDocItem[]
+}): string {
+  const sections: Array<[string, DemoDocItem[] | undefined]> = [
+    ['概述', [doc.overview]],
+    ['机制', doc.mechanism],
+    ['策略', doc.strategy],
+    ['架构', doc.architecture],
+    ['边界', doc.boundary],
+    ['验收', doc.acceptance],
+  ]
+  const line = (item: DemoDocItem) => (typeof item === 'string' ? item : `- ${item[0]}：${item[1]}`)
+  return sections
+    .filter((entry): entry is [string, DemoDocItem[]] => Boolean(entry[1]?.length))
+    .map(([title, items]) => `## ${title}\n${items.map(line).join('\n')}`)
+    .join('\n\n')
+}
+
 function designNode(
   id: string,
   parentId: string | null,
@@ -215,12 +240,18 @@ export const DEMO_DESIGN_TREE: DesignTree = {
   createdAt: new Date(now - 7_200_000).toISOString(),
   updatedAt: new Date(now - 600_000).toISOString(),
   verification: {
-    status: 'passed',
+    status: 'failed',
     at: new Date(now - 1_800_000).toISOString(),
-    revision: 3,
+    revision: 5,
     runId: 'demo-run-verify',
     checked: 3,
-    issues: [],
+    issues: [
+      {
+        nodeId: 'd-f5',
+        code: 'not_implemented',
+        message: '设置项：模块开关尚未接入设置面板',
+      },
+    ],
   },
   nodes: [
     designNode(
@@ -228,7 +259,27 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       null,
       'module',
       '核心',
-      '会话、设计树与流式输出。验收：一轮对话内树实时更新。',
+      demoDesignDoc({
+        overview: '会话、设计树与流式输出合成一条可确认、可验证的实现链路。',
+        mechanism: [
+          ['分支推进', '一次只推进一个分支，currentNodeId 唯一，下一节点由模型选定。'],
+          ['用户确认', '模型最多把节点推到 awaiting_confirmation；done 只由副栏的确认产生。'],
+          ['逐层下钻', '模块 → 功能 → 能力/描述，每层都带自己的分层设计文档。'],
+        ],
+        strategy: [
+          ['树是权威', '计划与确认都落在 .waw/design/<sessionId>.json，聊天里不重复贴树。'],
+          ['改动即重做', '已确认或待确认节点的计划被修改时退回 pending，避免拿旧确认覆盖新计划。'],
+        ],
+        architecture: [
+          ['宿主', 'tui/src/plugins/design-tree：规则、落盘与 design_tree_updated 广播。'],
+          ['桌面', '副栏「设计树」页签订阅同一事件，文本树与详细设计都在这里。'],
+        ],
+        boundary: [['专注模式', '没有副栏；树与确认状态保留，回标准模式即恢复。']],
+        acceptance: [
+          ['实时', '一轮对话内树随模型推进更新，当前节点自动居中。'],
+          ['恢复', '刷新或重连后当前节点与确认状态不丢。'],
+        ],
+      }),
       'pending',
       0,
     ),
@@ -237,7 +288,27 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'd-m1',
       'feature',
       '会话接入',
-      '建立 WS/SSE 连接、断线重连；验收：断网重连后历史不缺。',
+      demoDesignDoc({
+        overview: '建立 SSE 连接，首连取快照，断线后对齐会话状态。',
+        mechanism: [
+          [
+            '首连快照',
+            '连接后先收 plan / goal / report / suggestions 与设计树，之后才是增量事件。',
+          ],
+          ['断线重连', 'sync 补发 memory_sync、activeRun 与半截消息，前端据此重建。'],
+          ['按会话归属', '事件自带 sessionId，切走的会话也照常更新自己的状态。'],
+        ],
+        strategy: [
+          ['先订阅再连接', '订阅晚于连接会把整份快照丢给零个监听者。'],
+          ['服务端为准', '重连后本地临时态由快照覆盖，不保留猜测。'],
+        ],
+        architecture: [['传输', 'tui/src/host/http-host.ts 的 SSE；桌面侧 tui-host-transport。']],
+        boundary: [['宿主重启', '未完成的 run 不自动恢复，只保留落盘内容。']],
+        acceptance: [
+          ['重连', '断网 30s 后重连，历史不缺、不重复。'],
+          ['首连', '首次连接就能看到当前设计树。'],
+        ],
+      }),
       'done',
       0,
     ),
@@ -246,7 +317,33 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'd-m1',
       'feature',
       '设计树展示',
-      '副栏纵向树；验收：状态颜色与确认按钮可用。',
+      demoDesignDoc({
+        overview: '把设计树放进右侧副栏，以文本树呈现，点节点进入详细设计。',
+        mechanism: [
+          ['文本树', 'DFS 排序，├─ / └─ 与竖线引导表达层级，整行等宽，标题不被缩进挤碎。'],
+          [
+            '状态字形',
+            '✓ 已确认、◆ 待确认、● 进行中、✕ 受阻、○ 未开始、– 跳过；当前行带左侧强调边。',
+          ],
+          ['自动跟随', 'currentNodeId 变化时把该行滚到中间并闪一次；用户点开的节点不被抢走。'],
+          ['页签', '「设计树 / 任务与汇报」按会话记住选择，没有选择时打开有树的那一页。'],
+        ],
+        strategy: [
+          ['树只读展示', '结构由模型维护，树里不提供加/删/移动，用户只确认与编辑计划。'],
+          ['点行即下钻', '一行进入整栏详细设计，返回时回到原行，不丢阅读位置。'],
+        ],
+        architecture: [
+          ['行构建', 'lib/design-tree-text.ts（纯函数，带 guide / prefix / depth）。'],
+          ['页签状态', 'agent/pane-tab-store.ts，localStorage 按会话分键。'],
+          ['展示', 'main/DesignTreePane.tsx + styles/design-tree.css。'],
+        ],
+        boundary: [['极深树', '窄栏里标题会截断，完整内容在详细设计里看。']],
+        acceptance: [
+          ['跟随', '模型推进时当前节点自动居中，点击其他节点不被拉回。'],
+          ['几何', '960 与 1440 宽度下不横向溢出，长标题省略而不撑破副栏。'],
+          ['页签', '切换会话回到各自的页签选择。'],
+        ],
+      }),
       'in_progress',
       1,
     ),
@@ -254,8 +351,19 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'd-c1',
       'd-f2',
       'capability',
-      '纵向缩进列表',
-      '一行一个节点，缩进 14px/级；验收：1440 与 960 宽均不横向滚动。',
+      '文本树',
+      demoDesignDoc({
+        overview: '用 tree(1) 的写法渲染节点，层级一眼可读。',
+        mechanism: [
+          ['DFS 顺序', '兄弟节点按 order 排序，父节点紧接在自己的子树之前。'],
+          ['引导线', 'guide 累积祖先的竖线，prefix 给当前层 ├─ / └─；根节点两者都为空。'],
+        ],
+        strategy: [['只靠文本', '层级由引导线与等宽字体表达，不再叠卡片或连接线。']],
+        architecture: [
+          ['落点', 'lib/design-tree-text.ts，DesignTextRow 带 node / guide / prefix / depth。'],
+        ],
+        acceptance: [['顺序', 'DFS 顺序、引导线与深度与单测一致。']],
+      }),
       'done',
       0,
     ),
@@ -264,7 +372,33 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'd-f2',
       'capability',
       '完成确认',
-      '模型只能置 awaiting_confirmation；用户点确认后变绿。验收：打回后节点回到进行中并带原因。',
+      demoDesignDoc({
+        overview: '用户在副栏确认模型完成的节点，确认后节点变绿并计入进度。',
+        mechanism: [
+          [
+            '模型只推到待确认',
+            'complete_node 写 awaiting_confirmation，并附 note 说明做了什么、证据在哪。',
+          ],
+          ['用户决定', '确认写 done + confirmedAt；打回回到 in_progress，并把原因写进 note。'],
+          ['一次性解锁', '请求带 nodeId，只作用于该节点，不误伤并行会话。'],
+        ],
+        strategy: [
+          ['done 只由用户产生', '模型不能自证完成，避免把未验证的工作标记为已确认。'],
+          ['打回原因回喂', '模型下一轮能读到「为什么被打回」，而不是重新猜。'],
+        ],
+        architecture: [
+          ['宿主', 'POST /design-tree/confirm 与 /design-tree/reject。'],
+          ['桌面', 'tuiDesignTreeConfirm / tuiDesignTreeReject，返回整棵树后按 revision 收敛。'],
+        ],
+        boundary: [
+          ['树已结束', 'status 不是 active 时确认与打回都不可用。'],
+          ['旧计划', '确认前改了计划，节点会退回 pending，确认按钮随之消失。'],
+        ],
+        acceptance: [
+          ['确认', '计数与颜色立即更新，模式坞角标减少。'],
+          ['打回', '节点回到进行中并带原因，模型按原因继续。'],
+        ],
+      }),
       'awaiting_confirmation',
       1,
       '已实现确认/打回路由，单测覆盖；未在真实宿主上验证。',
@@ -272,18 +406,82 @@ export const DEMO_DESIGN_TREE: DesignTree = {
     designNode(
       'd-c3',
       'd-f2',
-      'description',
-      '验证进度条',
-      '验证期间显示 run 的 done/total 与当前节点。',
+      'capability',
+      '详细设计',
+      demoDesignDoc({
+        overview: '点节点进入该节点的完整设计，而不是只看一行计划。',
+        mechanism: [
+          [
+            '分层解析',
+            'tag 按 ## 概述 / 机制 / 策略 / 架构 / 边界 / 验收 切节，条目按「名字：说明」拆开。',
+          ],
+          ['旧文本兜底', '没有小标题的 tag 整段落在「设计」一节，历史树不丢内容。'],
+          ['就地编辑', '编辑器从规范文本开始，保存写回宿主；保存后重新解析展示。'],
+        ],
+        strategy: [
+          ['展示不改写', '解析只发生在展示层，原文保留，避免一打开就产生 diff。'],
+          ['编辑才规范化', '用户保存时才生成「## 节 / - 名字：说明」的统一格式。'],
+        ],
+        architecture: [
+          ['解析', 'lib/design-tree-doc.ts（parse / serialize / edit 起始文本）。'],
+          ['写回', 'POST /design-tree/update → service.updateNode。'],
+        ],
+        boundary: [['改计划', '已确认或待确认节点的文档被修改会退回 pending，需重新实现与确认。']],
+        acceptance: [
+          ['分节', '六层文档正确分节，条目名与说明分开显示。'],
+          ['往返', '保存后重新打开内容一致；旧自由文本仍可读。'],
+        ],
+      }),
       'pending',
       2,
+    ),
+    designNode(
+      'd-c9',
+      'd-f2',
+      'description',
+      '验证进度',
+      demoDesignDoc({
+        overview: '完整性验证进行时，在概览行显示同一工作流 run 的进度。',
+        mechanism: [
+          ['复用 run', '按 verification.runId 从 side-pane-store 取同一个 run，不另开进度通道。'],
+          ['结束切换', 'run 结束后显示验证结论；结论 revision 落后于树时提示需重新验证。'],
+        ],
+        strategy: [['一份数据', '验证进度与任务页签读同一份 run，两边不会讲两个故事。']],
+        architecture: [['落点', 'main/DesignTreePane.tsx + agent/side-pane-store.ts。']],
+        acceptance: [
+          ['运行中', '概览行显示 n/m，并随 run 推进更新。'],
+          ['结束', '切换为通过 / 未通过与问题数。'],
+        ],
+      }),
+      'pending',
+      3,
     ),
     designNode(
       'd-f3',
       'd-m1',
       'feature',
       '流式输出',
-      'token 合并与中断；验收：中断后无悬挂 run。',
+      demoDesignDoc({
+        overview: 'token 合并、中断与断线续跑。',
+        mechanism: [
+          ['50ms 合并', '同 requestId 的连续 token / thinking 合并成一帧再推送。'],
+          [
+            '中断即取消',
+            'interrupt 按 requestId abort 对应 AbortController，生成器在下一个 yield 退出。',
+          ],
+          ['断线不杀 run', '只卸下推送 socket，run 后台继续，重连 sync 对齐。'],
+        ],
+        strategy: [
+          ['token 不丢', 'thinking 可合并或丢弃，正文增量只合并、不丢字。'],
+          ['保留半截', '中断时保留已生成内容并标 interrupted，不丢上下文。'],
+        ],
+        architecture: [['落点', 'api/token-coalesce.ts 分桶；agent-runner 每轮检查 signal。']],
+        boundary: [['工具执行中', '等当前工具退出后停止，不强杀子进程。']],
+        acceptance: [
+          ['中断', '中断后 200ms 内停止推送 token。'],
+          ['重连', '消息不重复、不缺失。'],
+        ],
+      }),
       'pending',
       2,
     ),
@@ -291,17 +489,103 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'd-f4',
       'd-m1',
       'feature',
-      '验证工作流',
-      '每功能一个只读 Agent，并发 4；验收：失败项定位到节点。',
+      '工具审批 HITL',
+      demoDesignDoc({
+        overview: '危险工具调用先停下来给用户审阅：批准才执行，拒绝则把结果回喂模型。',
+        mechanism: [
+          [
+            'HITL 用户审阅阻塞',
+            '工具调用命中审批规则时，run 停在 pendingHitl，不再流式输出；批准才执行，拒绝则把「用户拒绝」回喂模型。',
+          ],
+          [
+            '一次性解锁',
+            'hitl_response 携带 requestId + toolCallId，只解锁对应审批，不误伤并行 run。',
+          ],
+          ['断线保留', 'pendingHitl 挂在 run 状态上，WS 断开不丢；重连 sync 后前端重新弹出审批。'],
+        ],
+        strategy: [
+          ['只拦危险操作', 'shell 的 rm -rf、写系统目录、部署与提权命令；普通读写直接执行。'],
+          ['超时按拒绝', '默认 10 分钟无响应按拒绝处理，避免 run 永久挂起。'],
+          ['会话内记忆', '「本次会话都允许」按命令前缀记在 run 内存，不落盘，重启失效。'],
+        ],
+        architecture: [
+          ['判定', 'business/agents/tool-approval-hitl.ts。'],
+          ['状态', 'run.pendingHitl：runId、toolCallId、命令与超时计时器。'],
+          ['传输', 'agent.gateway 收 hitl_response → action-queue 解锁；gateway 只转发。'],
+        ],
+        boundary: [
+          ['同一 run', '同时只挂一个待审批工具，后续工具排队。'],
+          ['审批期间断线', '计时继续，超时仍按拒绝。'],
+          ['进程重启', '未决审批丢失，run 标记失败并告知用户。'],
+        ],
+        acceptance: [
+          ['拒绝', '模型收到明确结果并改方案，不重复尝试同一命令。'],
+          ['重连', '审批不重复弹出、不丢。'],
+        ],
+      }),
       'pending',
       3,
+    ),
+    designNode(
+      'd-c4',
+      'd-f4',
+      'capability',
+      '用户审阅阻塞',
+      demoDesignDoc({
+        overview: '命中审批规则时暂停 run，等用户批准或拒绝。',
+        mechanism: [
+          ['停在审批点', '工具调用进入 pendingHitl，执行器不前进，聊天里出现审批卡。'],
+          ['一个决定', '批准后工具执行一次；拒绝后把「用户拒绝」作为工具结果回喂模型。'],
+        ],
+        strategy: [
+          ['审批只出现一次', '同一工具调用不重复堆卡；重连只恢复那一个待审批。'],
+          ['精确解锁', 'requestId + toolCallId 一起校验，并行 run 不会被误放行。'],
+        ],
+        architecture: [['落点', 'shared/run-shell + tool-approval-hitl；审批状态挂在 run 上。']],
+        acceptance: [
+          ['批准前', '没有任何工具输出。'],
+          ['批准后', '命令只执行一次，审批卡收起。'],
+        ],
+      }),
+      'pending',
+      0,
+    ),
+    designNode(
+      'd-c5',
+      'd-f4',
+      'capability',
+      '超时按拒绝',
+      demoDesignDoc({
+        overview: '审批挂起超过时限就按拒绝解锁，run 不会永久等下去。',
+        mechanism: [
+          ['计时器', '挂起时启动 10 分钟计时，到点写入拒绝结果并继续 run。'],
+          ['重连不重置', '计时挂在 run 上，重连只重新展示审批。'],
+        ],
+        strategy: [['不给无限等待', '模型收到拒绝结果后自行改方案。']],
+        boundary: [['进程重启', '未决审批丢失，run 标记失败。']],
+        acceptance: [['超时', 'run 在 1s 内继续，并提示已按拒绝处理。']],
+      }),
+      'pending',
+      1,
     ),
     designNode(
       'd-f5',
       'd-m1',
       'feature',
       '设置项',
-      '模块开关与聚焦偏好；验收：关模块后工具与页签消失。',
+      demoDesignDoc({
+        overview: '设计树模块与工具模块的开关，以及树内的聚焦偏好。',
+        mechanism: [
+          ['开关落状态', '设置面板写宿主 app_state，宿主与前端各读自己的键。'],
+          ['默认全开', '缺省时模块与页签都出现，关闭后才消失。'],
+        ],
+        strategy: [
+          ['开关即契约', '关闭模块后下一次对话不再广告对应工具，而不是只在界面上藏起来。'],
+        ],
+        architecture: [['落点', '设置 → 通用；读取在宿主 tools 装配与副栏页签判断。']],
+        boundary: [['前置', '需要先完成设置面板分节改造，否则开关没有落点。']],
+        acceptance: [['关闭', '关闭模块后工具与页签一起消失，重开即恢复。']],
+      }),
       'blocked',
       4,
       '等待设置面板改造',
@@ -315,17 +599,67 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'skipped',
       5,
     ),
-    designNode('d-m2', null, 'module', '运维', '部署与观测。验收：失败可回滚。', 'pending', 1),
+    designNode(
+      'd-m2',
+      null,
+      'module',
+      '运维',
+      demoDesignDoc({
+        overview: '部署、监控与失败回滚。',
+        mechanism: [
+          [
+            'systemd user',
+            'waw.target 汇总 postgres / auth / agent / gateway 四个单元，登录即起。',
+          ],
+          ['单端口入口', 'gateway :3000 同时提供 SPA、/api 与 /agent WS。'],
+        ],
+        strategy: [
+          ['不自动部署', '只在明确要求时执行；重启会断 WS，完成后刷新页面。'],
+          ['路径可重写', '部署脚本只改 Node 路径与 PG ExecStart。'],
+        ],
+        architecture: [
+          ['落点', 'infra/systemd/*.service + scripts/deploy-local-domain*.sh；日志走 journal。'],
+        ],
+        boundary: [['仓库搬家', '需同步改 unit 并 daemon-reload。']],
+        acceptance: [['重启', '健康检查三服务 + 首页全绿。']],
+      }),
+      'pending',
+      1,
+    ),
     designNode(
       'd-f7',
       'd-m2',
       'feature',
       '部署',
-      'systemd 用户单元；验收：一条命令重启。',
+      demoDesignDoc({
+        overview: 'waw.target 编排四个服务，崩溃后自动拉起。',
+        mechanism: [
+          ['target 编排', 'waw.target Wants 四个服务，stop / restart 一起生效。'],
+          ['失败重启', 'Restart=on-failure，崩溃后自动拉起。'],
+        ],
+        strategy: [['无 root', '全部 user 单元，PG 用嵌入式二进制。']],
+        acceptance: [['恢复', 'kill 任一 dist 进程后 5s 内恢复。']],
+      }),
       'pending',
       0,
     ),
-    designNode('d-f8', 'd-m2', 'feature', '监控', '回合耗时与工具数落盘。', 'pending', 1),
+    designNode(
+      'd-f8',
+      'd-m2',
+      'feature',
+      '监控',
+      demoDesignDoc({
+        overview: '回合耗时与工具数落盘，排查时能还原一次请求。',
+        mechanism: [
+          ['结构化日志', '各服务共用 @waw/logger，request id 贯穿 HTTP / WS。'],
+          ['回合记账', 'run 结束写耗时与工具计数，随会话保存。'],
+        ],
+        strategy: [['字段优先', '关键事件打字段，不打拼接字符串。']],
+        acceptance: [['还原', '用 request id 能串起一次请求的三服务日志。']],
+      }),
+      'pending',
+      1,
+    ),
   ],
 }
 

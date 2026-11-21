@@ -276,9 +276,13 @@ export function dispatchTuiAgentEvent(
     }
     case 'design_tree_updated': {
       // Conversation state like the plan: applied for its own session even
-      // while another one is on screen. The tree renders in the band above the
-      // composer, not the side pane, so it has nothing to reveal.
-      syncDesignTreeFromServer(sid, event.tree as DesignTree | null)
+      // while another one is on screen. The first tree of a conversation
+      // reveals the pane it lives in; `report-open` is the generic "show the
+      // side pane for this session" action and still respects a pane the user
+      // closed.
+      const tree = event.tree as DesignTree | null
+      if (sid && tree) dispatch({ type: 'report-open', sessionId: sid })
+      syncDesignTreeFromServer(sid, tree)
       return
     }
     case 'report_updated': {

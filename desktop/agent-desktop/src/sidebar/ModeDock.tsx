@@ -1,16 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import {
-  getDesignTreeBandVersion,
-  isDesignBandCollapsed,
-  requestDesignTreeFocus,
-  subscribeDesignTreeBand,
-} from '../agent/design-tree-band-store'
-import {
-  designTreeAwaiting,
-  getDesignTreeVersion,
-  subscribeDesignTrees,
-} from '../agent/design-tree-store'
+import { getDesignTreeVersion, subscribeDesignTrees } from '../agent/design-tree-store'
+import { requestDesignPaneFocus } from '../agent/pane-tab-store'
 import { getSidePaneVersion, sidePaneUnread, subscribeSidePane } from '../agent/side-pane-store'
+import { designTreeForSession } from '../lib/design-tree-source'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { closeNodeTree, getTreeVersion, nodeTreeUi, subscribeTree } from '../agent/tree-store'
 import { Icon, type IconName } from '../components/ui/Icon'
@@ -25,16 +17,21 @@ export function ModeDock() {
   // pane marks everything seen, so the badge clears on its own.
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
   useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
-  useSyncExternalStore(subscribeDesignTreeBand, getDesignTreeBandVersion, getDesignTreeBandVersion)
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
   // Design nodes waiting for the user are not "unread content": they need an
   // answer. They ride the same badge, and the label says which it is.
+  const tree = designTreeForSession(session.id)
+  const awaitingNode =
+    state.mode === 'standard'
+      ? (tree?.nodes.find((node) => node.status === 'awaiting_confirmation') ?? null)
+      : null
   const unread = state.mode === 'standard' ? sidePaneUnread(session.id) : 0
-  const awaiting = state.mode === 'standard' ? designTreeAwaiting(session.id) : 0
+  const awaiting =
+    state.mode === 'standard'
+      ? (tree?.nodes.filter((node) => node.status === 'awaiting_confirmation').length ?? 0)
+      : 0
   const badge = unread + awaiting
-  // With nodes waiting the button leads to the design band; the pane is only
-  // the target when the feed has something the user has not seen.
-  const targetOpen = awaiting > 0 ? !isDesignBandCollapsed(session.id) : state.sidePaneOpen
+  const targetOpen = state.sidePaneOpen
   // The project this conversation belongs to; only a 工程树 project has a node
   // tree to show (a plain local one gets its first snapshot via the bootstrap
   // that also flips its kind).
@@ -96,10 +93,11 @@ export function ModeDock() {
                 dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
                 return
               }
-              // Awaiting confirmation is the reason to look: expand the band
-              // and open the first such node. Otherwise the pane is the feed.
-              if (awaiting > 0) {
-                requestDesignTreeFocus(session.id)
+              // Awaiting confirmation is the reason to look: open the pane on
+              // the design tab and land on the first such node.
+              if (awaitingNode) {
+                dispatch({ type: 'side-pane', open: true })
+                requestDesignPaneFocus(session.id, awaitingNode.id)
                 return
               }
               dispatch({ type: 'side-pane', open: !state.sidePaneOpen })

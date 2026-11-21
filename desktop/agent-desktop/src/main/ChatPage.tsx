@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { getDesignTreeVersion, subscribeDesignTrees } from '../agent/design-tree-store'
 import { getReportsVersion, subscribeReports } from '../agent/report-store'
 import {
   getSidePaneVersion,
@@ -21,9 +22,9 @@ import {
   subscribeLayoutPrefs,
 } from '../shell/layout-prefs'
 import { useViewportWidth } from '../shell/use-viewport-width'
+import { designTreeForSession } from '../lib/design-tree-source'
 import { useDesktop } from '../store'
 import { Composer } from './Composer'
-import { DesignTreeBand } from './DesignTreeBand'
 import { ParallelRail } from './ParallelRail'
 import { RunStatus } from './RunStatus'
 import { SidePane } from './SidePane'
@@ -55,9 +56,12 @@ export function ChatPage() {
   // never floats beside an empty column.
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
-  // The design tree is not pane content any more: it sits in the band above the
-  // composer, so only feed items can justify the pane.
-  const showPane = state.sidePaneOpen && sidePaneItems(session.id).length > 0
+  useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
+  // The pane is worth mounting when either tab has content: a design tree, the
+  // feed's blocks, or both.
+  const designTree = designTreeForSession(session.id)
+  const showPane =
+    state.sidePaneOpen && (designTree !== null || sidePaneItems(session.id).length > 0)
 
   // CSS backgrounds have no error event. Probe first so a dead blob URL or a
   // blocked remote image falls back to the plain surface instead of painting
@@ -112,7 +116,6 @@ export function ChatPage() {
             <Transcript />
             <TaskStrip />
             <RunStatus />
-            <DesignTreeBand sessionId={session.id} />
             <Composer />
           </div>
           {showPane ? (
