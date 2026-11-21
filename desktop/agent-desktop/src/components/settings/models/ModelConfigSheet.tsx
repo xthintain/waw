@@ -433,10 +433,6 @@ export function ModelConfigSheet({
             <div className="effort-map">
               <div className="model-config-head">
                 <strong>强度对齐映射</strong>
-                <span className="settings-row-note">
-                  UI → 上游取值；留空用方言默认
-                  {dialect === 'auto' ? '（自动预览按 OpenAI Chat）' : ''}
-                </span>
               </div>
               {MAPPABLE_EFFORTS.map((effort: MappableEffort) => {
                 if (!supported.includes(effort)) return null

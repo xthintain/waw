@@ -110,9 +110,6 @@ export function ProviderSetupSheet({
           />
           <div>
             <h3>{title}</h3>
-            {mode !== 'edit' ? (
-              <p className="settings-row-note">添加后会自动拉取上游模型（默认隐藏，按需启用）</p>
-            ) : null}
           </div>
         </div>
         <button type="button" className="btn ghost" onClick={onCancel}>

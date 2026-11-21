@@ -344,7 +344,6 @@ export const Composer = memo(function Composer() {
                     <button
                       type="button"
                       className="busy-choice-btn"
-                      title="当前任务结束后，在同一上下文处理这条消息"
                       aria-label="排队"
                       onClick={doQueue}
                     >
@@ -353,7 +352,6 @@ export const Composer = memo(function Composer() {
                     <button
                       type="button"
                       className="busy-choice-btn"
-                      title="新开独立上下文执行，完成后只把总结和文件合并回主会话"
                       aria-label="并行"
                       onClick={() => void doParallel()}
                     >

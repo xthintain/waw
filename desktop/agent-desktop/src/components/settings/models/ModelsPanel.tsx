@@ -336,7 +336,6 @@ export function ModelsPanel() {
       <header className="models-head">
         <div className="models-head-copy">
           <h3>模型</h3>
-          <p className="settings-row-note">选择默认模型，管理提供商与可用模型</p>
         </div>
         <div className="models-head-actions">
           <span className="settings-row-note">
@@ -487,9 +486,7 @@ export function ModelsPanel() {
       ) : (
         <div className="provider-empty">
           <ProviderIcon name="Custom" size={40} />
-          <p className="settings-row-note">
-            还没有提供商。添加后会从上游自动导入模型，默认隐藏，按需启用。
-          </p>
+          <p className="settings-row-note">还没有提供商。</p>
           <button
             type="button"
             className="btn solid"

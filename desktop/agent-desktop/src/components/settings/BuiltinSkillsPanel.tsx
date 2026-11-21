@@ -173,11 +173,6 @@ export function BuiltinSkillsPanel() {
       <div className="models-head">
         <div>
           <h3>内置 Skill</h3>
-          <p className="settings-row-note">
-            随程序发布的 {rows.length || '—'} 本 skill 书（`tui/skills/&lt;id&gt;/SKILL.md`）。
-            这里改的是整份文档：保存写到书目录下的 <code>.edited/SKILL.md</code>，不改发布副本，
-            所以恢复默认总是回到干净的原版，程序升级也不会抹掉你的修改。
-          </p>
         </div>
       </div>
 
@@ -302,7 +297,6 @@ export function BuiltinSkillsPanel() {
                   </p>
                   <p className="bskill-meta">
                     {row.files.length} 个文件 · {(row.bytes / 1024).toFixed(1)} KiB
-                    {row.baseChanged ? ' · 内置版已更新，恢复默认会得到当前版本' : ''}
                   </p>
 
                   {isEditing && draft ? (
@@ -356,11 +350,6 @@ export function BuiltinSkillsPanel() {
                           {dirty ? ' · 未保存' : ''}
                         </span>
                       </div>
-                      <p className="bskill-editor-hint">
-                        整份 SKILL.md（frontmatter + 正文）。「润色」只把正文发给当前默认模型，
-                        frontmatter 原样回贴，不自动保存。
-                        {draft.descriptionDefault ? ` 内置简介：${draft.descriptionDefault}` : ''}
-                      </p>
                       {tooBig ? (
                         <p className="settings-row-note guide-note err">
                           超过单本 256 KiB 上限，无法保存；请删减后再存。
@@ -374,11 +363,6 @@ export function BuiltinSkillsPanel() {
           </ul>
         )}
       </div>
-
-      <p className="settings-row-note">
-        用户自装的同名书、GitHub / ClawHub 书不在本页；开关仍在「插件」里（关闭的书照样可编辑，
-        只是不进提示索引）。正文保存后 <code>skill::read</code> 立即读到。
-      </p>
     </section>
   )
 }

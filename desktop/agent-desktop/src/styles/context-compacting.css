@@ -33,14 +33,6 @@
   font-weight: 600;
 }
 
-.ctx-compacting-hint {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--faint);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .ctx-compacting-elapsed {
   flex: none;
   margin-left: auto;

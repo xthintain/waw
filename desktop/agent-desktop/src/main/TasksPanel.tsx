@@ -109,13 +109,7 @@ export function TasksPanel({ onClose }: { onClose?: () => void } = {}) {
   return (
     <section className="tasks-panel" data-testid="tasks-panel">
       <header className="tasks-head">
-        <div>
-          <h2>任务</h2>
-          <p className="tasks-note">
-            模型在后台跑的任务。这里只显示队列、状态与报告；任务由模型通过 workflow
-            工具发起，完成后唤醒本会话（正在对话时排队）。
-          </p>
-        </div>
+        <h2>任务</h2>
         <div className="tasks-head-actions">
           <button type="button" className="btn ghost" onClick={() => void refresh()}>
             刷新
@@ -157,9 +151,7 @@ export function TasksPanel({ onClose }: { onClose?: () => void } = {}) {
 
       <h3 className="tasks-subhead">已完成</h3>
       {finished.length === 0 ? (
-        <p className="tasks-empty">
-          本进程还没有完成的任务。Run 存在 host 内存里，重启 host 会清空。
-        </p>
+        <p className="tasks-empty">还没有完成的任务。</p>
       ) : (
         <div className="task-list">
           {finished.map((run) => (
@@ -232,7 +224,7 @@ function TaskCard({
       {run.wakeError ? (
         <p className="task-note">唤醒未送达：{run.wakeError}</p>
       ) : run.notified ? (
-        <p className="task-note">报告已交给会话{status === 'completed' ? '（忙时排队）' : ''}</p>
+        <p className="task-note">报告已交给会话</p>
       ) : null}
       {open ? <pre className="task-output">{report || '（无输出）'}</pre> : null}
       <div className="task-actions">

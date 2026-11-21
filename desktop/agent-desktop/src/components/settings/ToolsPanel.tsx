@@ -253,10 +253,6 @@ export function ToolsPanel({ policy }: Props) {
       <div className="models-head">
         <div>
           <h3>工具与权限</h3>
-          <p className="settings-row-note">
-            目录来自 TUI host <code>GET /tools</code>
-            （desktop 专有模式全量注册）。未写入黑名单的工具直接执行。
-          </p>
         </div>
       </div>
 
@@ -442,11 +438,6 @@ export function ToolsPanel({ policy }: Props) {
                 }${overrideCount > 0 ? ` · ${overrideCount} 个已自定义` : ''}`}
           </span>
         </div>
-        <p className="settings-row-note">
-          每个内置工具 definition 里的「用法」——模型据此决定何时调用。缺指导的工具只剩
-          description，选工具时只能靠猜。可直接编辑；「润色」会把草稿发给当前默认模型，
-          保存后从下一轮对话起生效。
-        </p>
         {editNote ? (
           <p
             className={
@@ -572,19 +563,10 @@ export function ToolsPanel({ policy }: Props) {
                                 {editing.draft.trim().length}/{MAX_GUIDANCE_CHARS}
                               </span>
                             </div>
-                            <p className="guide-editor-hint">
-                              保存后从下一轮对话起生效；清空后保存即恢复默认。
-                              {tool.overridden
-                                ? ` 当前默认：${tool.usageDefault?.trim() || '（原本没有）'}`
-                                : ''}
-                            </p>
                           </div>
                         ) : (
                           <>
-                            <p className="guide-text">
-                              {tool.usage ||
-                                `没有 usage；模型只能看到 description：${tool.summary || '—'}`}
-                            </p>
+                            <p className="guide-text">{tool.usage || '没有 usage'}</p>
                             {tool.overridden ? (
                               <p className="guide-text guide-default">
                                 默认：{tool.usageDefault?.trim() || '（原本没有）'}
@@ -615,11 +597,6 @@ export function ToolsPanel({ policy }: Props) {
           </>
         )}
       </div>
-
-      <p className="settings-row-note">
-        MCP / Skill 扩展工具在「插件」分节管理；需经 tool::search → tool::load
-        后才会进入本轮可调用列表。
-      </p>
     </section>
   )
 }

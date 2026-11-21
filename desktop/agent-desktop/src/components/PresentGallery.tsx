@@ -158,10 +158,13 @@ export function PresentGallery({ pending }: { pending: PendingHitl }) {
   useEffect(() => {
     if (!zoom) return
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setZoom(null)
+      if (event.key !== 'Escape') return
+      // Esc leaves the viewer; it must not reach the shell's 中断 binding.
+      event.stopPropagation()
+      setZoom(null)
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [zoom])
 
   const srcdoc = useMemo(() => {

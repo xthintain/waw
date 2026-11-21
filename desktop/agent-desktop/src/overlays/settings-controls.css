@@ -213,7 +213,11 @@
   color: var(--ok);
 }
 
-.plugins-lead {
+.plugin-toolbar {
+  margin-bottom: 8px;
+}
+
+.plugin-filters {
   margin: 0 0 12px;
 }
 

@@ -75,13 +75,14 @@ export function BackgroundTaskPanel() {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        closeTaskPanel()
-      }
+      if (event.key !== 'Escape') return
+      // The panel is on top: Esc closes it without also closing the side pane
+      // or interrupting the run behind it.
+      event.stopPropagation()
+      closeTaskPanel()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [open])
 
   // Follow the log: refetch on every row change (the host pushes one per state
@@ -137,12 +138,7 @@ export function BackgroundTaskPanel() {
           aria-label="后台任务"
           onMouseDown={(event) => event.stopPropagation()}
         >
-          <header
-            className="bgt-panel-head"
-            title="拖动移动 · 双击复位"
-            onPointerDown={beginMove}
-            onDoubleClick={reset}
-          >
+          <header className="bgt-panel-head" onPointerDown={beginMove} onDoubleClick={reset}>
             <span className="bgt-panel-title">后台任务</span>
             <div className="bgt-panel-scope" role="group" aria-label="任务范围" data-no-drag>
               <button
@@ -174,11 +170,7 @@ export function BackgroundTaskPanel() {
 
           <div className="bgt-panel-body">
             <ul className="bgt-list" aria-label="任务列表">
-              {rows.length === 0 ? (
-                <li className="bgt-list-empty">
-                  还没有后台任务。工具调用超过前台预算后会自动转到这里继续运行。
-                </li>
-              ) : null}
+              {rows.length === 0 ? <li className="bgt-list-empty">还没有后台任务。</li> : null}
               {rows.map((task) => (
                 <li key={task.id}>
                   <button
@@ -249,7 +241,7 @@ export function BackgroundTaskPanel() {
                   ) : null}
                 </>
               ) : (
-                <p className="bgt-log-empty">选择左侧任务查看输出。</p>
+                <p className="bgt-log-empty">（暂无输出）</p>
               )}
             </section>
           </div>

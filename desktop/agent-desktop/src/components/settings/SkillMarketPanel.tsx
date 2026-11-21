@@ -191,7 +191,6 @@ export function SkillMarketPanel({ onInstalled }: { onInstalled?: () => void }) 
         >
           <span className="skill-hit-main">
             <span className="skill-hit-name">{direct.installRef}</span>
-            <span className="settings-row-note">直接预览这个引用（不搜索）</span>
           </span>
         </button>
       ) : null}

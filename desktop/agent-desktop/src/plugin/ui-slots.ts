@@ -119,7 +119,6 @@ export const UI_SLOT_IDS = [
   'settings.modules',
   'settings.workflows',
   'settings.netdisk',
-  'settings.history',
   'settings.keybindings',
   'settings.tools',
   'settings.builtin-skills',

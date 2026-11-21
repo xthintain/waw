@@ -2,13 +2,11 @@
 //
 // 各分节实现在 ./settings/（通用 / 外观 / 快捷键 / 插件 等各一个文件），
 // 本文件只保留布局与选中态，分节自身从 store 取数，props 不变。
-import { useEffect, useState } from 'react'
 import { getSettingsSections } from '../plugin/registry'
 import { UiSlot } from '../plugin/UiSlot'
 import { PANEL_EDGES } from '../settings/panel-geometry'
 import { useDesktop } from '../store'
 import { getTuiHostBase } from '../agent/tui-host-api'
-import { HistoryPanel } from './settings/HistoryPanel'
 import { ModelsPanel } from './settings/models/ModelsPanel'
 import { ModulesPanel } from './settings/ModulesPanel'
 import { NetdiskPanel } from './settings/NetdiskPanel'
@@ -28,15 +26,16 @@ import { Section } from './settings/SettingsRow'
 export function Settings() {
   const { commands, plugins, dispatch, state } = useDesktop()
   const sections = getSettingsSections(plugins)
-  const [section, setSection] = useState(state.settingsSection ?? '通用')
-  // 旧版本存过「主题文字」这类已改名的分节：落到空页比落回「通用」更糟。
-  useEffect(() => {
-    const keys = new Set([
-      ...NAV_GROUPS.flatMap((group) => group.items.map((item) => item.key)),
-      ...sections.map(navKey),
-    ])
-    if (!keys.has(section)) setSection('通用')
-  }, [section, sections])
+  // 分节由 store 持有：斜杠命令可以在面板已打开时指定分节，本地 state 会漏掉
+  // 这种切换。旧版本存过「主题文字」这类已改名的分节，落到「通用」。
+  const known = new Set([
+    ...NAV_GROUPS.flatMap((group) => group.items.map((item) => item.key)),
+    ...sections.map(navKey),
+  ])
+  const requested = state.settingsSection ?? '通用'
+  const section = known.has(requested) ? requested : '通用'
+  const openSection = (key: string) =>
+    dispatch({ type: 'dialog', dialog: 'settings', section: key })
   const { rect, dragging, resizing, beginMove, beginResize, reset } = usePanelRect()
   // The card is resizable, so "compact" follows the card, not the window.
   const wide = rect.width >= 800
@@ -58,12 +57,7 @@ export function Settings() {
         style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
       >
         <UiSlot id="settings.head">
-          <header
-            className="settings-head"
-            title="拖动移动 · 双击复位"
-            onPointerDown={beginMove}
-            onDoubleClick={reset}
-          >
+          <header className="settings-head" onPointerDown={beginMove} onDoubleClick={reset}>
             <div className="settings-brand">
               <span className="settings-brand-mark" aria-hidden>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
@@ -117,17 +111,17 @@ export function Settings() {
                       label={item.label}
                       icon={item.icon}
                       active={section === item.key}
-                      onClick={() => setSection(item.key)}
+                      onClick={() => openSection(item.key)}
                     />
                   ))}
-                  {group.title === '其他'
+                  {group.title === '插件'
                     ? sections.map((item) => (
                         <NavButton
                           key={navKey(item)}
                           label={item.title}
                           icon="plug"
                           active={section === navKey(item)}
-                          onClick={() => setSection(navKey(item))}
+                          onClick={() => openSection(navKey(item))}
                         />
                       ))
                     : null}
@@ -137,7 +131,7 @@ export function Settings() {
                       label={item.label}
                       icon={item.icon}
                       active={section === item.key}
-                      onClick={() => setSection(item.key)}
+                      onClick={() => openSection(item.key)}
                     />
                   ))}
                 </div>
@@ -171,11 +165,6 @@ export function Settings() {
             {section === '工作流' ? (
               <UiSlot id="settings.workflows">
                 <WorkflowsPanel />
-              </UiSlot>
-            ) : null}
-            {section === '会话' ? (
-              <UiSlot id="settings.history">
-                <HistoryPanel />
               </UiSlot>
             ) : null}
             {section === '百度网盘' ? (

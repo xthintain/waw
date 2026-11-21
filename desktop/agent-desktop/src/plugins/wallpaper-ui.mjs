@@ -346,7 +346,7 @@ export function createWallpaperUi(h, deps) {
             onChange: onGroupThemeChange,
           }),
           section.images.length === 0
-            ? h('p', { className: 'wp-group-empty' }, '还没有本地图片，导入后自动出现在这里')
+            ? h('p', { className: 'wp-group-empty' }, '还没有本地图片')
             : h(
                 'div',
                 {

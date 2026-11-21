@@ -9,7 +9,6 @@ const TYPOGRAPHY_FIELDS: SettingsField[] = [
     kind: 'segmented',
     id: 'fontSize',
     label: '文字大小',
-    description: '界面正文字号（聊天、侧栏、设置）',
     options: FONT_SIZE_OPTIONS,
     default: 'md',
   },
@@ -17,7 +16,6 @@ const TYPOGRAPHY_FIELDS: SettingsField[] = [
     kind: 'select',
     id: 'fontFamily',
     label: '文字类型',
-    description: '界面正文字体；等宽适合偏代码阅读',
     options: FONT_FAMILY_OPTIONS,
     default: 'default',
   },
@@ -29,7 +27,6 @@ function ZoomRow({ zoom }: { zoom: number }) {
     <div className="settings-row">
       <div className="settings-row-copy">
         <span className="settings-row-label">界面缩放</span>
-        <span className="settings-row-note">整页缩放；也可 Ctrl+Shift+＋ / −</span>
       </div>
       <div className="settings-row-control zoom-control" role="group" aria-label="界面缩放">
         <button
@@ -72,9 +69,6 @@ export function TypographyPanel() {
         />
       ))}
       <ZoomRow zoom={app.uiZoom} />
-      <p className="settings-row-note settings-typo-hint">
-        快捷键：Ctrl+Shift+＋ 放大 · Ctrl+Shift+− 缩小 · Ctrl+Shift+0 重置
-      </p>
     </Section>
   )
 }

@@ -247,9 +247,7 @@ export function NodeTreeDetail<T extends NodeTreeSourceNode>({
           </div>
         </form>
       ) : null}
-      {!node.restorable ? (
-        <p className="nodetree-hint">这个节点没有可恢复的文件清单，只能进入它的对话。</p>
-      ) : null}
+      {!node.restorable ? <p className="nodetree-hint">这个节点没有可恢复的文件清单。</p> : null}
     </aside>
   )
 }

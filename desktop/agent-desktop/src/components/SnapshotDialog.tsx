@@ -56,9 +56,6 @@ export function SnapshotDialog() {
   return (
     <>
       <h2 id="desk-dialog-title">创建快照</h2>
-      <p className="form-hint">
-        会把当前项目的文件和「{session?.title ?? '当前对话'}」一起存成一个时间线节点。
-      </p>
       <label>
         快照信息
         <input
@@ -76,12 +73,6 @@ export function SnapshotDialog() {
         <p className="form-hint">这段对话会一起归入本项目（它目前不在任何项目目录下）。</p>
       ) : null}
       {!plan.ok ? <p className="form-error">{plan.reason}</p> : null}
-      {tree.nodes.length === 0 ? (
-        <p className="form-hint">
-          第一次快照会在项目里创建 <code>.bdynd/</code>（快照库），并可能在 <code>.git/hooks</code>{' '}
-          里装一个提交记录钩子。
-        </p>
-      ) : null}
       {tree.busy ? <p className="form-hint">项目上有操作正在进行，完成后再试。</p> : null}
       {error ? <p className="form-error">{error}</p> : null}
       <div className="modal-actions">

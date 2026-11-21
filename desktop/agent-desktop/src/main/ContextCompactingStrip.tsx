@@ -31,9 +31,6 @@ export function ContextCompactingStrip() {
     <div className="ctx-compacting" role="status" aria-live="polite">
       <span className="ctx-compacting-spinner" aria-hidden />
       <span className="ctx-compacting-title">正在压缩上下文…</span>
-      <span className="ctx-compacting-hint">
-        保留最近对话，较早内容折叠为摘要 · 压缩完成后自动继续
-      </span>
       {seconds > 0 ? <span className="ctx-compacting-elapsed">{seconds}s</span> : null}
     </div>
   )

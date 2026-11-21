@@ -27,7 +27,7 @@ export function PermissionPanel() {
       }
       setShell(data.shellBlacklist.join('\n'))
       setTools(data.toolBlacklist.join('\n'))
-      setNote('空名单表示全部直接执行')
+      setNote('')
     })()
   }, [])
 
@@ -38,15 +38,11 @@ export function PermissionPanel() {
       toolBlacklist: linesOf(tools),
     })
     setBusy(false)
-    setNote(result.ok ? '已保存，下一轮工具调用生效' : (result.reason ?? '保存失败'))
+    setNote(result.ok ? '已保存' : (result.reason ?? '保存失败'))
   }
 
   return (
     <div className="perm-panel">
-      <p className="settings-row-note">
-        模型可以调用全部已注册工具。只有写在下面的 shell 命令或工具名会先询问。一行一条，`*`
-        为通配。
-      </p>
       <label className="perm-field">
         <span>Shell 命令黑名单</span>
         <textarea

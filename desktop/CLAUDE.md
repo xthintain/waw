@@ -61,7 +61,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **轮末快捷选项（`ui::suggest`）**：desktop 模式下模型可在答复末尾给出 2–4 个选项（如「发布 / 不发布」），**不阻塞本轮**（与 `misc::ask_human` 的 HITL 相反）；选项渲染在答复下方（`src/main/QuickReplies.tsx`），点击即把 `value` 作为下一条用户消息发出。落盘 `.waw/suggestions/<sessionId>.json`（整文件 tmp+rename，同计划/汇报约定），宿主连上时随快照补发，新 run 开始时删除并发 `suggestions:null`。前端 `src/agent/suggest-store.ts` 按 `updatedAt` 取新、只认宿主发的 null 清空——**`run_started` 不清**：无游标的首连会从事件环重放旧 run，若在 `run_started` 清空会把快照刚恢复的选项抹掉。系统提示里的使用规则只在 desktop 模式注入（`system-prompt.ts` 的 `SUGGEST_RULE`）。
 
-**插件双运行时（对齐 TUI）**：同一 `*.plugin.mjs` 在 **tui-host**（`tools`/`modules`/`servers`）与 **浏览器**（`ui`/`extras`：mount + backgrounds/command/settingsSection）各 eval 一次，用 `api.capabilities` 分支。Host：`tui/src/host/session.ts` `loadPlugins` + `GET /plugin-files` `/plugin-source/:name` `POST /plugins/control`。FE：`src/plugin/backend/`（DOM UI kit + host 源优先）。安装目录 `~/.waw/tui/plugins/` 或 bundled `src/plugins/`；演示 `remote-agent.plugin.mjs`。契约见 `design/plugin-interfaces.md`。
+**插件双运行时（对齐 TUI）**：同一 `*.plugin.mjs` 在 **tui-host**（`tools`/`modules`/`servers`）与 **浏览器**（`ui`/`extras`：mount + backgrounds/command/settingsSection）各 eval 一次，用 `api.capabilities` 分支。Host：`tui/src/host/session.ts` `loadPlugins` + `GET /plugin-files` `/plugin-source/:name` `POST /plugins/control`。FE：`src/plugin/backend/`（DOM UI kit + host 源优先）。安装目录 `~/.waw/tui/plugins/` 或 bundled `src/plugins/`；演示 `remote-agent.plugin.mjs`。契约见 `design/plugin-interfaces.md`。设置 → 插件把内核/浏览器两半的插件、Hub 的 MCP server 与 skill 书合成一张清单（`src/lib/plugin-catalog.ts`：类别 `plugin|mcp|skill`、按名称/类别/状态搜索、每页 12 条），行内按来源走各自的开关与删除通道；纯逻辑带单测。
 
 ```bash
 cd desktop/agent-desktop

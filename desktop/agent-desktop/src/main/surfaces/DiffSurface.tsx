@@ -26,7 +26,7 @@ export function DiffSurface() {
   if (!card?.diff) {
     return (
       <p className="surface-empty" aria-label="代码更改">
-        还没有代码更改。模型用「应用补丁」改文件时，补丁会显示在这里。
+        还没有代码更改。
       </p>
     )
   }

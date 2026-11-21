@@ -218,10 +218,6 @@ function CreateDialog() {
           placeholder="my-app"
         />
       </label>
-      <p className="form-hint">
-        相对 ~/projects 的路径，可写 cli/tool
-        建多级目录。目录在第一次发消息时创建；已有目录请用「打开」。
-      </p>
       {error ? <p className="form-error">{error}</p> : null}
       <div className="modal-actions">
         <button

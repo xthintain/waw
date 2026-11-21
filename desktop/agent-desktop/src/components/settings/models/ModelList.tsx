@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { formatTokens } from '../../../llm/format'
 import { isModelAuto } from '../../../llm/model-auto'
 import { activateModel, addModel, setModelsEnabled, updateModel } from '../../../llm/store'
@@ -29,7 +29,6 @@ export function ModelList({
   const [requestId, setRequestId] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [addError, setAddError] = useState('')
-  const search = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setQuery('')
@@ -37,17 +36,6 @@ export function ModelList({
     setAdding(false)
     setAddError('')
   }, [provider.id])
-
-  // 搜索框自带 Ctrl K：设计稿里标在输入框右侧，键位在这里落地。
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return
-      event.preventDefault()
-      search.current?.focus()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
 
   const normalized = query.trim().toLowerCase()
   const visible = useMemo(() => {
@@ -112,7 +100,6 @@ export function ModelList({
           />
         </svg>
         <input
-          ref={search}
           className="theme-field catalog-search-input"
           type="search"
           value={query}
@@ -129,9 +116,7 @@ export function ModelList({
           >
             清除
           </button>
-        ) : (
-          <kbd className="catalog-search-kbd">Ctrl K</kbd>
-        )}
+        ) : null}
       </div>
 
       <div className="model-list-head">
@@ -161,7 +146,7 @@ export function ModelList({
 
       {visible.length === 0 ? (
         <p className="settings-row-note models-empty">
-          {models.length === 0 ? '暂无模型，点「从上游同步」或手动添加。' : '无匹配模型'}
+          {models.length === 0 ? '暂无模型。' : '无匹配模型'}
         </p>
       ) : (
         <ul className="model-list">

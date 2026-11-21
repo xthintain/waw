@@ -139,13 +139,16 @@ export function TodoRail() {
       setOpen(false)
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key !== 'Escape') return
+      // Esc closes the drawer; the shell's Esc binding must not also fire.
+      event.stopPropagation()
+      setOpen(false)
     }
     document.addEventListener('mousedown', onPointer)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('mousedown', onPointer)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 

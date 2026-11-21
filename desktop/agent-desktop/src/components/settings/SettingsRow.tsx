@@ -44,9 +44,6 @@ export function FieldRow({
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">{field.label}</span>
-          {field.description ? (
-            <span className="settings-row-note">{field.description}</span>
-          ) : null}
         </div>
         <div className="settings-row-control">
           {field.kind === 'toggle' ? (

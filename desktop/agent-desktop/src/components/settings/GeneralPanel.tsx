@@ -1,7 +1,7 @@
 // 设置 → 通用：外观/推理强度/工具卡样式，以及聊天区背景。
 import { useDesktop } from '../../store'
 import { useAppSettings } from '../../settings/app-settings'
-import { REASONING_EFFORT_USAGE, REASONING_OPTIONS } from '../../llm/reasoning'
+import { REASONING_OPTIONS } from '../../llm/reasoning'
 import type { RegisteredBackground } from '../../plugin/registry'
 import type { SettingsField } from '../../plugin/types'
 import type { BackgroundSelection } from '../../types'
@@ -14,7 +14,6 @@ const GENERAL_FIELDS: SettingsField[] = [
     kind: 'segmented',
     id: 'appearance',
     label: '外观',
-    description: '决定界面明暗',
     options: [
       { value: 'light', label: '浅色' },
       { value: 'dark', label: '深色' },
@@ -26,7 +25,6 @@ const GENERAL_FIELDS: SettingsField[] = [
     kind: 'segmented',
     id: 'reasoning',
     label: '推理强度默认值',
-    description: `新会话默认思考深度（合集：${REASONING_EFFORT_USAGE.replace(/\|/g, '/')}）`,
     options: REASONING_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
     default: 'medium',
   },
@@ -34,7 +32,6 @@ const GENERAL_FIELDS: SettingsField[] = [
     kind: 'segmented',
     id: 'toolCardStyle',
     label: '工具卡样式',
-    description: '聊天里工具调用的画法：两拍卡（想/调）/ 网页版单行 / 极简单行',
     options: [
       { value: 'beats', label: '两拍卡' },
       { value: 'web', label: '网页版' },
@@ -83,16 +80,12 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
         <div className="settings-row">
           <div className="settings-row-copy">
             <span className="settings-row-label">背景来源不可用</span>
-            <span className="settings-row-note">
-              当前背景来自已停用或尚未加载的插件，聊天区已回退纯色。
-            </span>
           </div>
         </div>
       ) : null}
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">背景</span>
-          <span className="settings-row-note">聊天区背景图，默认纯色</span>
         </div>
         <div className="settings-row-control">
           <ThemeSelect
@@ -120,9 +113,6 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">背景遮罩</span>
-          <span className="settings-row-note">
-            更柔和 = 更厚的白遮罩；更清晰 = 壁纸更明显（文字对比度更低）
-          </span>
         </div>
         <div className="settings-row-control">
           <div className="segmented" role="group" aria-label="背景遮罩">
@@ -130,7 +120,7 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
               <button
                 key={option.value}
                 type="button"
-                disabled={currentImage === null}
+                disabled={!currentImage}
                 className={background?.scrim === option.value ? 'on' : undefined}
                 aria-pressed={background?.scrim === option.value}
                 onClick={() => setScrim(option.value)}

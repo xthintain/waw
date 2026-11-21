@@ -102,8 +102,7 @@ export function SubagentCard({ tool }: { tool: ToolCard }) {
 
         {report.kind === 'background' ? (
           <p className="subagent-note">
-            后台运行，结果不自动回传；用 <code>cmd::subagent</code> 的 <code>action=status</code> +{' '}
-            <code>runId={report.runId}</code> 查询。
+            后台运行 · runId <code>{report.runId}</code>
           </p>
         ) : null}
 

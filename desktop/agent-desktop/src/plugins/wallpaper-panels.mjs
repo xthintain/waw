@@ -255,11 +255,6 @@ export function createWallpaperPanels(h, deps) {
           deps.randomImageAndApply()
           rerender()
         }),
-        h(
-          'span',
-          { style: { fontSize: 12, color: `var(--muted, ${colors.dim})` } },
-          '点缩略图立即应用；每张图或整个栏目都可以绑定一个“壁纸 + 字体 + UI”主题。',
-        ),
       ),
       h(ErrorBox, { error: art.error }),
       h(ThemeBar, themeBarProps(rerender)),
@@ -267,11 +262,6 @@ export function createWallpaperPanels(h, deps) {
         'div',
         { style: { marginTop: 12 } },
         h(GalleryGrid, { ...galleryGridProps(rerender), compact: true }),
-      ),
-      h(
-        'p',
-        { style: { margin: '10px 0 0', fontSize: 12, color: colors.dim, lineHeight: 1.6 } },
-        '本地图片只保存在这台设备，不会上传；以未加密形式存放在浏览器存储中，本机其他插件也能读取。清除应用数据会一并删除。主题绑定只保存主题 id，不包含图片内容。',
       ),
       art.input,
     )

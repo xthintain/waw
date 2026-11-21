@@ -193,7 +193,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     // 取消迟到的 resume，避免覆盖本轮气泡
     bodyLoadAbortRef.current?.abort()
     dispatch({ type: 'running', running: true, sessionId })
-    dispatch({ type: 'run-phase', phase: '生成中' })
+    dispatch({ type: 'run-phase', phase: '生成中', sessionId })
     dispatch({ type: 'draft', sessionId, draft: '' })
     dispatch({
       type: 'user',
@@ -385,7 +385,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       bodyLoadAbortRef.current?.abort()
       dispatch({ type: 'retry-start', sessionId, id: crypto.randomUUID() })
       dispatch({ type: 'running', running: true, sessionId })
-      dispatch({ type: 'run-phase', phase: '生成中' })
+      dispatch({ type: 'run-phase', phase: '生成中', sessionId })
       pendingBySessionRef.current.set(sessionId, [])
       void (async () => {
         const boundModel = session.modelId ?? getLlmHub().activeModelId

@@ -43,7 +43,7 @@ export function NodeTreeCanvas<T extends NodeTreeSourceNode>({
       style={{ '--nodetree-gutter': `${gutter}px` } as CSSProperties}
     >
       {rows.length === 0 ? (
-        <p className="nodetree-empty">还没有快照。初始化后这里会出现第一个节点。</p>
+        <p className="nodetree-empty">还没有快照。</p>
       ) : (
         <div className="nodetree-stack" style={{ height }}>
           <svg

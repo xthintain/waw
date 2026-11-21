@@ -61,12 +61,7 @@ export function ScheduledTasks() {
   return (
     <section className="sched-panel" data-testid="scheduled-tasks">
       <div className="sched-head">
-        <div>
-          <h3 className="tasks-subhead">定时任务</h3>
-          <p className="tasks-note">
-            模型给本会话排的到点任务。到点执行时若正在对话则排队；关掉应用后任务仍在，重启后未到期的继续计时，错过的补跑一次。
-          </p>
-        </div>
+        <h3 className="tasks-subhead">定时任务</h3>
         <button type="button" className="btn ghost" onClick={() => void refresh()}>
           刷新
         </button>

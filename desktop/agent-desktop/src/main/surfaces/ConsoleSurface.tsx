@@ -36,7 +36,7 @@ export function ConsoleSurface() {
   if (tools.length === 0) {
     return (
       <p className="surface-empty" aria-label="控制台">
-        还没有工具调用。模型一开始动手，这里就会出现每一次调用。
+        还没有工具调用。
       </p>
     )
   }

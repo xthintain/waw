@@ -65,10 +65,13 @@ export function ParallelPanel() {
   useEffect(() => {
     if (!childId) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') openParallel(null)
+      if (event.key !== 'Escape') return
+      // Esc closes the panel first, not the run it is showing.
+      event.stopPropagation()
+      openParallel(null)
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [childId])
 
   if (!childId || !task) return null

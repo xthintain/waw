@@ -188,6 +188,8 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
           setSelectedId(geometry.rows.at(-1)?.node.id ?? null)
         } else if (event.key === 'Escape') {
           event.preventDefault()
+          // The workspace is on top; Esc leaves it without interrupting a run.
+          event.stopPropagation()
           closeNodeTree()
         }
       }}

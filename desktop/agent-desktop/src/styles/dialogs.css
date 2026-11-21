@@ -265,9 +265,19 @@
   color: var(--ink);
 }
 
+/* A disabled control has to look disabled. The solid fill is the panel's
+   strongest "click me" cue, so it cannot survive at full strength — the row
+   below washes it out and drops the ink, while a ghost button just fades. */
 .btn:disabled {
   cursor: default;
   color: var(--faint);
+  opacity: 0.55;
+}
+
+.btn.solid:disabled {
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
+  color: var(--faint);
+  opacity: 1;
 }
 
 .project-list {

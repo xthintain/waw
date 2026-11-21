@@ -116,9 +116,6 @@ export function SshRemotePanel() {
       <div className="ssh-form-head">
         <div className="settings-section-copy">
           <h3>Remote Agent</h3>
-          <p className="settings-row-note">
-            管理本机 <code>~/.ssh/config</code> 主机与口令。创建远程项目请点工具栏「远程」。
-          </p>
         </div>
         <button type="button" className="btn ghost" onClick={() => void refresh()}>
           重新扫描
@@ -131,11 +128,7 @@ export function SshRemotePanel() {
           : '正在读取 ~/.ssh …'}
       </p>
 
-      {usingDemo ? (
-        <p className="ssh-banner ssh-banner-info">
-          当前是演示数据。请确认 tui-host 已启动，再点「重新扫描」。
-        </p>
-      ) : null}
+      {usingDemo ? <p className="ssh-banner ssh-banner-info">当前是演示数据。</p> : null}
 
       {warnings.length ? (
         <ul className="ssh-warn-list">
@@ -163,7 +156,7 @@ export function SshRemotePanel() {
           <span>操作</span>
         </div>
         {filtered.length === 0 ? (
-          <p className="remote-empty">没有主机。检查 ~/.ssh/config 或点重新扫描。</p>
+          <p className="remote-empty">没有主机。</p>
         ) : (
           filtered.map((host) => {
             const selected = draft.sshConfigHost === host.alias
@@ -232,7 +225,6 @@ export function SshRemotePanel() {
 
       <div className="ssh-field">
         <span className="ssh-field-label">默认项目根</span>
-        <span className="ssh-field-hint">新建远程项目时预填；也可在创建流程里浏览修改</span>
         <input
           className="theme-field wide"
           value={draft.remoteWorkspaceRoot}
@@ -244,7 +236,6 @@ export function SshRemotePanel() {
 
       <div className="ssh-field">
         <span className="ssh-field-label">私钥口令</span>
-        <span className="ssh-field-hint">加密私钥需要；自动写入本机数据库并同步到 SSH 宿主</span>
         <input
           className="theme-field wide"
           type="password"

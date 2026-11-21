@@ -44,7 +44,6 @@ export function CatalogSheet({
         <div className="models-form-title">
           <div>
             <h3>添加提供商</h3>
-            <p className="settings-row-note">选择预设，或自定义端点；添加后会自动拉取上游模型</p>
           </div>
         </div>
         <button type="button" className="btn ghost" onClick={onCancel}>

@@ -114,15 +114,6 @@ export function TreeProjectDialog() {
           </button>
         </div>
       </label>
-      <p className="form-hint">
-        写相对路径（建在 ~/projects 下）或已存在的绝对目录（挂载里面的 Git 仓库）。创建会建立
-        .bdynd/、初始化或导入 Git 历史、安装 post-commit
-        hook，并抓取首份本地备份；大仓库可能需要几分钟。
-      </p>
-      <p className="form-hint">
-        百度网盘登录不在这里：未登录时快照先在本机排队，到设置 →「百度网盘」登录后自动续传。
-        主目录、~/projects 本身、文件系统根、本仓库与远端路径会被拒绝。
-      </p>
       {busy ? (
         <p className="form-hint">初始化中…（导入 Git 历史可能需要几分钟，请不要关闭窗口）</p>
       ) : null}

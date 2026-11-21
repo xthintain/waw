@@ -72,9 +72,7 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
     <div className="folder-browser">
       <header className="folder-browser-head">
         <h2 id="desk-dialog-title">选择目录</h2>
-        <p className="folder-browser-sub">
-          {sshHost ? `正在浏览 ${sshHost} 上的目录` : '双击进入文件夹，选中后确认'}
-        </p>
+        {sshHost ? <p className="folder-browser-sub">正在浏览 {sshHost} 上的目录</p> : null}
       </header>
 
       <div className="folder-toolbar">

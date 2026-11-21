@@ -82,7 +82,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
 }
 
-.desk .btn.solid {
+.desk .btn.solid:not(:disabled) {
   color: ${ui.accentInk};
 }
 

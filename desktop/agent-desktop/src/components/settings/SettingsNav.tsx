@@ -4,8 +4,8 @@ import type { SettingsSectionContribution } from '../../plugin/types'
 import { UiSlot } from '../../plugin/UiSlot'
 
 /**
- * 导航按用途分组（常规 / 模型与工具 / 其他）。插件贡献的 section 落在「其他」
- * 里、排在「关于」之前——它们是同一类东西（本机能力开关），不应该另起一组。
+ * 导航按用途分组（常规 / 模型与工具 / 插件 / 其他）。插件贡献的 section
+ * （壁纸、远程设备等）与「插件」本身同组，排在它之后。
  */
 type NavIconName =
   | 'sliders'
@@ -16,7 +16,6 @@ type NavIconName =
   | 'flow'
   | 'shield'
   | 'book'
-  | 'chat'
   | 'cloud'
   | 'plug'
   | 'info'
@@ -43,11 +42,13 @@ export const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: '插件',
+    items: [{ key: '插件', label: '插件', icon: 'plug' }],
+  },
+  {
     title: '其他',
     items: [
-      { key: '会话', label: '会话', icon: 'chat' },
       { key: '百度网盘', label: '百度网盘', icon: 'cloud' },
-      { key: '插件', label: '插件', icon: 'plug' },
       { key: '关于', label: '关于', icon: 'info' },
     ],
   },
@@ -77,7 +78,6 @@ function NavIcon({ name }: { name: NavIconName }) {
     book: (
       <path d="M2.5 3.2A1.7 1.7 0 0 1 4.2 1.5h9.3v11.4H4.2a1.7 1.7 0 0 0-1.7 1.6zM2.5 3.2v11.3" />
     ),
-    chat: <path d="M2 3h12v7H7l-3 3v-3H2z" />,
     cloud: <path d="M4.5 12.5a3 3 0 0 1-.3-6 3.6 3.6 0 0 1 7 0 2.6 2.6 0 0 1-.2 6z" />,
     plug: <path d="M6 1.8v3M10 1.8v3M4 4.8h8v3a4 4 0 0 1-8 0zM8 11.8v2.4" />,
     info: (

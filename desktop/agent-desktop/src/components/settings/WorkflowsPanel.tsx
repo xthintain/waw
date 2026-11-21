@@ -134,10 +134,6 @@ export function WorkflowsPanel() {
       <header className="settings-section-head">
         <div className="settings-section-copy">
           <h3>工作流</h3>
-          <p className="settings-row-note">
-            对齐 web 的 Run 面板：启动已存模板、查看进度、取消运行。图的编辑在
-            Canvas（尚未移植），这里只读模板。
-          </p>
         </div>
         <button type="button" className="btn ghost" onClick={() => void refresh()}>
           刷新
@@ -150,9 +146,7 @@ export function WorkflowsPanel() {
       {templates === null ? (
         <p className="settings-row-note">正在读取模板…</p>
       ) : templates.length === 0 ? (
-        <p className="settings-row-note">
-          没有已保存的模板 — 模型用 workflow::save 写入，或把 JSON 放到 host 配置目录的 workflows/。
-        </p>
+        <p className="settings-row-note">没有已保存的模板。</p>
       ) : (
         <div className="workflow-list">
           {templates.map((template) => (
@@ -185,9 +179,7 @@ export function WorkflowsPanel() {
       {runs === null ? (
         <p className="settings-row-note">正在读取运行记录…</p>
       ) : runs.length === 0 ? (
-        <p className="settings-row-note">
-          暂无运行 — Run 只保留在 host 进程内，重启即清空（模板不会）。
-        </p>
+        <p className="settings-row-note">暂无运行。</p>
       ) : (
         <div className="workflow-list">
           {runs.map((run) => {

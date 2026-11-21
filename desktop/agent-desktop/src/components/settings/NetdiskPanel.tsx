@@ -135,18 +135,10 @@ export function NetdiskPanel() {
       <header className="settings-section-head">
         <div className="settings-section-copy">
           <h3>百度网盘</h3>
-          <p className="settings-row-note">
-            快照先存在本机；登录百度网盘后，快照会在后台同步到网盘的「我的应用数据 /
-            baiduyunStorage」。项目按稳定 ID 对齐，换机器后可从这里绑定并拉取。
-          </p>
         </div>
       </header>
 
       <h4 className="settings-subhead">应用凭据</h4>
-      <p className="settings-hint">
-        需要百度开发者应用的 AppKey 与 SecretKey。它们只保存在本机
-        `~/.waw/tui/bdy/config.json`（仅本人可读），不会上传，也不会写进日志。
-      </p>
       {status?.hasApp ? (
         <p className="settings-row-note netdisk-saved">
           已保存：AppKey {status.appKeyHint} · SecretKey {status.secretKeyHint}
@@ -217,11 +209,9 @@ export function NetdiskPanel() {
             </div>
           ) : null}
           <div className="netdisk-code">
-            <p className="settings-row-note">
-              {qrFailed || !qrUrl.startsWith('https://')
-                ? '二维码图片暂不可用，请改用下面的授权码：'
-                : '用百度 App 扫码；也可以手动打开授权页。'}
-            </p>
+            {qrFailed || !qrUrl.startsWith('https://') ? (
+              <p className="settings-row-note">二维码图片暂不可用，请改用下面的授权码：</p>
+            ) : null}
             {device.verificationUrl ? (
               <a
                 className="netdisk-link"
@@ -296,11 +286,6 @@ export function NetdiskPanel() {
             </button>
           </div>
           {netdisk.message ? <p className="settings-row-note">{netdisk.message}</p> : null}
-          {!hasApp ? (
-            <p className="settings-hint">
-              先填写上面的 AppKey / SecretKey：二维码要用它向百度换取授权码。
-            </p>
-          ) : null}
         </>
       )}
       {netdisk.error ? <p className="settings-error">{netdisk.error}</p> : null}
@@ -340,9 +325,7 @@ export function NetdiskPanel() {
                 <li className="netdisk-bind-note">正在读取网盘项目…</li>
               ) : null}
               {!netdisk.projectsLoading && netdisk.remoteProjects.length === 0 ? (
-                <li className="netdisk-bind-note">
-                  网盘里还没有项目：第一次同步会自动创建，并绑定到当前项目。
-                </li>
+                <li className="netdisk-bind-note">网盘里还没有项目。</li>
               ) : null}
               {netdisk.remoteProjects.map((remote) => {
                 const updated = remoteUpdated(remote)
@@ -430,14 +413,10 @@ export function NetdiskPanel() {
         </>
       ) : (
         <p className="settings-hint">
-          {status?.needsProject
-            ? '在侧栏打开一个本地项目后，这里会显示它的网盘同步状态；扫码登录本身不需要项目。'
-            : (status?.note ?? '正在读取同步状态…')}
+          {status?.needsProject ? '未选择本地项目。' : (status?.note ?? '正在读取同步状态…')}
         </p>
       )}
-      {sync?.exception ? (
-        <p className="settings-row-note">网盘凭据已过期，重新登录后暂存快照会自动继续上传。</p>
-      ) : null}
+      {sync?.exception ? <p className="settings-row-note">网盘凭据已过期。</p> : null}
     </section>
   )
 }

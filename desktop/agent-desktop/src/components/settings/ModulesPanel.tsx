@@ -47,9 +47,6 @@ export function ModulesPanel() {
       <header className="settings-section-head">
         <div className="settings-section-copy">
           <h3>模块</h3>
-          <p className="settings-row-note">
-            对齐 TUI <code>/modules</code>：可选模块可开关，必需模块不可关。
-          </p>
         </div>
         <button type="button" className="btn ghost" onClick={() => void refresh()}>
           刷新

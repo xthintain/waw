@@ -52,14 +52,6 @@
   color: inherit;
 }
 
-.tasks-note {
-  margin: 0;
-  max-width: 60ch;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
 .tasks-error {
   margin: 0;
   color: var(--danger);
@@ -209,4 +201,3 @@
 .task-actions .btn {
   font-size: 12px;
 }
-

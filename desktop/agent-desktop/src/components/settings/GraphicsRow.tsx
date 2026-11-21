@@ -40,7 +40,6 @@ export function GraphicsRow() {
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">硬件加速</span>
-          <span className="settings-row-note">仅桌面版可配置（WebKitGTK DMABUF）</span>
         </div>
       </div>
     )
@@ -72,7 +71,7 @@ export function GraphicsRow() {
               ? prefs.fallback
               : prefs?.restartRequired
                 ? '已保存；重启应用后生效'
-                : '默认关闭以避免 Wayland 花屏。若画面正常，开启后滚动/动画更快'}
+                : ''}
         </span>
         {error ? <span className="settings-row-note settings-error">{error}</span> : null}
       </div>

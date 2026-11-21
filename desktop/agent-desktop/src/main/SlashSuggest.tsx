@@ -30,7 +30,7 @@ export function SlashSuggest({ trigger, onPick }: SlashSuggestProps) {
             role="option"
             onMouseDown={(event) => {
               event.preventDefault()
-              onPick(`/${cmd.name}${cmd.argsRequired ? ' ' : ' '}`)
+              onPick(`/${cmd.name} `)
             }}
           >
             <strong>/{cmd.name}</strong>
