@@ -40,6 +40,25 @@ describe('present sandbox', () => {
     expect(doc).toContain("source: 'waw-present'")
   })
 
+  it('draws a pre-rendered mermaid card instead of showing its source', () => {
+    const doc = buildPresentSrcdoc({
+      mode: 'pick_one',
+      layout: 'grid',
+      items: [
+        {
+          id: 'm1',
+          kind: 'mermaid',
+          title: '流程',
+          mermaid: 'graph TD; A-->B',
+          svg: '<svg data-check="drawn"><circle r="2"/></svg>',
+        },
+      ],
+    })
+    expect(doc).toContain('waw-svg')
+    expect(doc).toContain('data-check="drawn"')
+    expect(doc).not.toContain('graph TD')
+  })
+
   it('substitutes {{cards}} in custom html', () => {
     const doc = buildPresentSrcdoc({
       mode: 'pick_one',

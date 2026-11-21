@@ -14,6 +14,12 @@ import type { TuiPresentItem, TuiPresentRequest } from './tui-types'
 export interface TuiPresentCardView extends TuiPresentItem {
   /** A URL the iframe can load: data:, https:, or the host's request-scoped asset route. */
   embedSrc?: string
+  /**
+   * Mermaid source the gallery has already rendered. A srcdoc frame has no
+   * module graph, so the diagram cannot be drawn inside it; the parent draws it
+   * (same renderer as the transcript) and hands the SVG in.
+   */
+  svg?: string
 }
 
 export interface TuiPresentSandboxInput {
@@ -56,6 +62,9 @@ export function escapeHtml(s: string): string {
 }
 
 function mediaHtml(item: TuiPresentCardView): string {
+  if (item.svg) {
+    return `<div class="waw-media waw-svg">${item.svg}</div>`
+  }
   if (item.embedSrc) {
     return `<img class="waw-media" alt="${escapeHtml(item.title ?? item.filename ?? item.id ?? '')}" src="${escapeHtml(item.embedSrc)}" />`
   }
@@ -117,6 +126,8 @@ export const PRESENT_DEFAULT_CSS = `html,body{margin:0;height:100%;background:
   background:radial-gradient(120px 80px at 50% 0,#fde6d4,transparent 70%),#fffaf5}
 .waw-file-icon{font-size:28px;filter:drop-shadow(0 2px 0 rgb(196 92 38 / .15))}
 .waw-html{padding:8px;overflow:auto;max-height:240px;background:#fffaf5}
+.waw-svg{display:flex;align-items:center;justify-content:center;padding:8px;box-sizing:border-box;overflow:auto;background:#fffaf5}
+.waw-svg svg{max-width:100%;max-height:100%;height:auto}
 `
 
 const HOST_JS = `(() => {

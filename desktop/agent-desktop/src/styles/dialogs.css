@@ -600,6 +600,28 @@
   font-size: 12px;
 }
 
+/* Mermaid 卡片：九宫格里缩进格子，其余布局允许内部滚动看全图。 */
+.present-media-mermaid {
+  min-height: 120px;
+  padding: 6px;
+  overflow: auto;
+}
+
+.present-media-mermaid .md-mermaid {
+  width: 100%;
+  margin: 0;
+}
+
+/* The nine-grid cell has a definite height (aspect-ratio), so the SVG can be
+   told to fit it; the percentage needs that definite parent height to resolve. */
+.present-layout-nine .present-media-mermaid .md-mermaid {
+  height: 100%;
+}
+
+.present-media-mermaid .md-mermaid svg {
+  max-height: 100%;
+}
+
 .present-caption {
   margin: 0;
   color: var(--muted);

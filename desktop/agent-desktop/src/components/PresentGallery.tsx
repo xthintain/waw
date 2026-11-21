@@ -30,7 +30,9 @@ import {
 import { clearPendingHitl, type PendingHitl } from '../agent/hitl-store'
 import { resolveTuiHostBase, tuiRespond } from '../agent/tui-host-api'
 import type { TuiPresentItem } from '../agent/tui-types'
+import { renderMermaidSvg } from '../lib/mermaid-render'
 import { MarkdownBody } from '../main/MarkdownBody'
+import { MermaidBlock } from '../main/MermaidBlock'
 
 type ViewItem = TuiPresentCardView & { index: number }
 
@@ -108,12 +110,34 @@ export function PresentGallery({ pending }: { pending: PendingHitl }) {
     }
   }, [custom, items, inlined])
 
+  // A custom layout is one sandboxed document: it cannot import mermaid, so
+  // diagrams are drawn here first and handed in as SVG.
+  const [svgs, setSvgs] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!custom) return
+    let cancelled = false
+    for (const item of items) {
+      const source = item.mermaid
+      if (item.kind !== 'mermaid' || !source || svgs[item.id!]) continue
+      // The sandbox document is the light cream sheet regardless of the shell
+      // theme, so its diagrams use the neutral theme rather than the shell's.
+      void renderMermaidSvg(source, 'neutral').then((svg) => {
+        if (!svg || cancelled) return
+        setSvgs((prev) => ({ ...prev, [item.id!]: svg }))
+      })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [custom, items, svgs])
+
   // A new request is a new question even when the modal never unmounted.
   useEffect(() => {
     setSelected(mode === 'confirm' ? items.map((item) => item.id ?? '') : [])
     setComment('')
     setZoom(null)
     setFailed(new Set())
+    setSvgs({})
   }, [pending.id, mode, items])
 
   // The sandbox cannot touch this DOM, so selection comes back as a message.
@@ -142,9 +166,15 @@ export function PresentGallery({ pending }: { pending: PendingHitl }) {
 
   const srcdoc = useMemo(() => {
     if (!custom) return ''
-    const withInline = items.map((item) =>
-      item.embedSrc && inlined[item.id!] ? { ...item, embedSrc: inlined[item.id!] } : item,
-    )
+    const withInline = items.map((item) => {
+      const inlinedSrc = item.embedSrc && inlined[item.id!] ? inlined[item.id!] : undefined
+      const drawn = item.kind === 'mermaid' ? svgs[item.id!] : undefined
+      return {
+        ...item,
+        ...(inlinedSrc ? { embedSrc: inlinedSrc } : {}),
+        ...(drawn ? { svg: drawn } : {}),
+      }
+    })
     return buildPresentSrcdoc({
       mode,
       layout,
@@ -152,7 +182,7 @@ export function PresentGallery({ pending }: { pending: PendingHitl }) {
       ...(request?.css ? { css: request.css } : {}),
       ...(request?.html ? { html: request.html } : {}),
     })
-  }, [custom, items, inlined, layout, mode, request?.css, request?.html])
+  }, [custom, items, inlined, svgs, layout, mode, request?.css, request?.html])
 
   if (!request) return null
 
@@ -391,6 +421,13 @@ function PresentMedia({
     return (
       <div className="present-media present-media-md">
         <MarkdownBody text={item.markdown ?? item.text ?? ''} />
+      </div>
+    )
+  }
+  if (item.kind === 'mermaid' && item.mermaid) {
+    return (
+      <div className="present-media present-media-mermaid">
+        <MermaidBlock source={item.mermaid} />
       </div>
     )
   }

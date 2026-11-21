@@ -62,6 +62,20 @@
   white-space: pre;
 }
 
+/* Mermaid 图：容器不画框，配色由图的主题决定；流式/解析失败时退回
+   .md-mermaid-source（沿用上面 .markdown-body pre 的代码块外观）。 */
+.md-mermaid {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0;
+  overflow-x: auto;
+}
+
+.md-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
 .md-inline-code {
   padding: 0 4px;
   border-radius: 4px;

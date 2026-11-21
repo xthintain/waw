@@ -1,9 +1,11 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { isValidElement, memo, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
+import { isMermaidFence } from '../lib/mermaid-render'
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown'
+import { MermaidBlock } from './MermaidBlock'
 
 const LONG_TEXT_THRESHOLD = 2500
 const LONG_PREVIEW_LEN = 1800
@@ -53,8 +55,17 @@ export const MarkdownBody = memo(function MarkdownBody({
         remarkPlugins={[remarkGfm, remarkBreaks]}
         rehypePlugins={[rehypeSanitize]}
         components={{
-          code({ className, children, ...props }) {
+          code({ className, children, node: _node, ...props }) {
             const isBlock = Boolean(className)
+            if (isBlock && isMermaidFence(className)) {
+              return (
+                <MermaidBlock
+                  source={String(children).replace(/\n$/, '')}
+                  className={className}
+                  streaming={streaming}
+                />
+              )
+            }
             if (!isBlock) {
               return (
                 <code className={`md-inline-code ${className ?? ''}`} {...props}>
@@ -67,6 +78,18 @@ export const MarkdownBody = memo(function MarkdownBody({
                 {children}
               </code>
             )
+          },
+          // Mermaid renders a block-level element from the code node; wrapping
+          // it in the default <pre> would nest a block in a pre. Detect the
+          // class rather than the component identity — react-markdown may wrap
+          // or reuse the element.
+          pre({ children }) {
+            const only = Array.isArray(children) ? children[0] : children
+            const childClass = isValidElement(only)
+              ? (only.props as { className?: string }).className
+              : undefined
+            if (isMermaidFence(childClass)) return <>{children}</>
+            return <pre>{children}</pre>
           },
         }}
       >
