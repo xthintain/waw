@@ -104,6 +104,20 @@ describe('extractWrittenPath', () => {
     ])
   })
 
+  it('does not count discard devices or kernel pseudo-files as writes', () => {
+    expect(extractShellWriteFiles('lscpu > /dev/null 2>&1', '/ws')).toEqual([])
+    expect(extractShellWriteFiles('lspci 2>/dev/null', '/ws')).toEqual([])
+    expect(extractShellWriteFiles('echo 1 > /proc/self/oom_score_adj', '/ws')).toEqual([])
+    expect(extractShellWriteFiles('echo x > /sys/kernel/note', '/ws')).toEqual([])
+    expect(extractShellWriteFiles('echo x > /dev/tty', '/ws')).toEqual([])
+    expect(extractShellWriteFiles('echo x > NUL', '/ws')).toEqual([])
+    expect(extractShellWriteFiles('echo x > nul.txt', '/ws')).toEqual([])
+    // tmpfs paths hold real files and stay in the tally.
+    expect(extractShellWriteFiles('echo x > /dev/shm/note.txt', '/ws')).toEqual([
+      '/dev/shm/note.txt',
+    ])
+  })
+
   it('falls back to the workspace root when the directory is a variable', () => {
     // The command may have written somewhere else entirely; the executor marks
     // the row unknown once this path turns out not to exist.

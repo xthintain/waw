@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { changeBar, changeTotals, mergeChanges, parseEditNote, splitPath } from './file-edits'
+import {
+  changeBar,
+  changeTotals,
+  isRealFileChange,
+  mergeChanges,
+  parseEditNote,
+  splitPath,
+} from './file-edits'
 
 describe('parseEditNote', () => {
   it('parses the CLI tally into rows', () => {
@@ -27,6 +34,33 @@ describe('parseEditNote', () => {
         { path: 'switch-inventory/neigh90.txt', added: 0, removed: 0, unknown: true },
       ],
     )
+  })
+})
+
+describe('realFileChanges', () => {
+  it('drops devices and kernel pseudo-files from either side', () => {
+    expect(
+      mergeChanges(
+        [{ path: '/dev/null', added: 0, removed: 0 }],
+        [
+          { path: '/dev/tty', added: 0, removed: 0 },
+          { path: 'NUL', added: 0, removed: 0 },
+          { path: 'src/a.ts', added: 3, removed: 1 },
+          { path: '/dev/shm/note.txt', added: 1, removed: 0 },
+        ],
+      ),
+    ).toEqual([
+      { path: 'src/a.ts', added: 3, removed: 1 },
+      { path: '/dev/shm/note.txt', added: 1, removed: 0 },
+    ])
+  })
+
+  it('keeps ordinary workspace paths', () => {
+    expect(isRealFileChange('src/a.ts')).toBe(true)
+    expect(isRealFileChange('switch-inventory/neigh90.txt')).toBe(true)
+    expect(isRealFileChange('/proc/self/oom_score_adj')).toBe(false)
+    expect(isRealFileChange('/sys/kernel/note')).toBe(false)
+    expect(isRealFileChange('C:\\ws\\nul.txt')).toBe(false)
   })
 })
 

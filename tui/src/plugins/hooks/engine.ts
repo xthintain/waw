@@ -233,15 +233,38 @@ function shellBaseBefore(cmd: string, at: number, root: string): string {
 }
 
 /**
+ * Redirect targets that are not file edits.
+ *
+ * `… > /dev/null` silences output; it does not write a file, and counting it put
+ * a "变更 1 个文件 /dev/null +0 -0" card under read-only commands. The same goes
+ * for the other character devices, kernel pseudo-files, and Windows' reserved
+ * device names. `/dev/shm/...` is deliberately allowed — those are real files on
+ * a tmpfs.
+ */
+const NON_FILE_TARGET =
+  /^(?:\/dev\/(?:null|zero|full|random|urandom|stdin|stdout|stderr|tty|console|fd(?:\/.*)?|pts\/.*)|\/proc\/.*|\/sys\/.*)$/i
+
+function isNonFileTarget(target: string): boolean {
+  const path = target.replace(/\\/g, '/')
+  if (NON_FILE_TARGET.test(path)) return true
+  // `NUL`, `nul.txt`, `CON`, `COM1` — reserved on Windows, bare or as the basename.
+  const base = path.slice(path.lastIndexOf('/') + 1)
+  return /^(?:nul|con|prn|aux|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(base)
+}
+
+/**
  * Absolute paths a shell command's redirects write, each resolved against the
  * directory the command `cd`s into before it. Absolute targets pass through.
+ *
+ * Only real file targets come back: descriptors (`2>&1`), discard devices and
+ * kernel pseudo-files are not edits.
  */
 export function extractShellWriteFiles(cmd: string, root: string): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const { target, index } of scanShellWriteTargets(cmd)) {
     const file = stripShellQuotes(target)
-    if (!file) continue
+    if (!file || isNonFileTarget(file)) continue
     const abs = isAbsolute(file) ? file : resolve(shellBaseBefore(cmd, index, root), file)
     if (seen.has(abs)) continue
     seen.add(abs)

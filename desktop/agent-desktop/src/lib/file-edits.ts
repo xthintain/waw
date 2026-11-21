@@ -37,13 +37,34 @@ export function parseEditNote(text: string): FileChange[] | null {
   return changes.length > 0 ? changes : null
 }
 
+/**
+ * Discard devices and kernel pseudo-files.
+ *
+ * `cmd > /dev/null 2>&1` is how a read-only command silences output; it is not
+ * a file edit. Older hosts counted every redirect target, so their transcripts
+ * carry `/dev/null +0 -0` rows — drop them wherever the tally is assembled.
+ */
+const NON_FILE_PATH =
+  /^(?:\/dev\/(?:null|zero|full|random|urandom|stdin|stdout|stderr|tty|console|fd(?:\/.*)?|pts\/.*)|\/proc\/.*|\/sys\/.*)$/i
+
+export function isRealFileChange(path: string): boolean {
+  const normalized = path.replace(/\\/g, '/')
+  if (NON_FILE_PATH.test(normalized)) return false
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1)
+  return !/^(?:nul|con|prn|aux|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(base)
+}
+
+export function realFileChanges(changes: FileChange[]): FileChange[] {
+  return changes.filter((change) => isRealFileChange(change.path))
+}
+
 /** Merge rows by path, summing deltas; insertion order is preserved. */
 export function mergeChanges(
   current: FileChange[] | undefined,
   incoming: FileChange[],
 ): FileChange[] {
-  const merged = [...(current ?? [])]
-  for (const change of incoming) {
+  const merged = realFileChanges(current ?? [])
+  for (const change of realFileChanges(incoming)) {
     const index = merged.findIndex((row) => row.path === change.path)
     if (index < 0) {
       merged.push({ ...change })

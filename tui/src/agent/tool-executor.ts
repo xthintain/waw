@@ -2,7 +2,7 @@
 import { createChain } from '../core/chain.js'
 import type { Chain } from '../core/chain.js'
 import { TOOL_APPROVAL_REQUIRED } from './approval.js'
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { extractShellWriteFiles, extractWrittenPath } from '../plugins/hooks/engine.js'
 import {
   countFileLines,
@@ -325,10 +325,17 @@ export class ToolExecutor {
       // The command claimed a redirect but the file is not where the command's
       // `cd` says it should be (a variable directory, an output path this
       // parser cannot see): say the delta is unknown instead of claiming zero.
-      if (!existsSync(path)) {
+      let stat
+      try {
+        stat = statSync(path)
+      } catch {
         ledger.recordUnknown(display)
         continue
       }
+      // Only regular files are edits. A directory, FIFO or device (e.g. a
+      // redirect the target parser could not recognise) is not one, and
+      // recording it produced a "+0 -0" row for a read-only command.
+      if (!stat.isFile()) continue
       // write_file: prefer the content argument's own line count.
       if (WRITE_PATH_TOOLS.has(name) && typeof args.content === 'string') {
         const content = args.content

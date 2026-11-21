@@ -100,6 +100,31 @@ describe('edit ledger for shell writes', () => {
     )
   })
 
+  it('records nothing for a read-only command that discards its output', async () => {
+    const ledger = new FileEditLedger()
+    await executorWith(ledger, () => undefined).call(
+      'shell::exec',
+      { command: 'lscpu > /dev/null 2>&1' },
+      ctx(),
+    )
+
+    expect(ledger.isEmpty()).toBe(true)
+    expect(ledger.formatMeta()).toBeNull()
+  })
+
+  it('skips redirect targets that are not regular files', async () => {
+    const ledger = new FileEditLedger()
+    // `out` exists, but it is a directory — a redirect into it is a shell error,
+    // not a file edit to report.
+    await executorWith(ledger, () => mkdirSync(join(root, 'out'), { recursive: true })).call(
+      'shell::exec',
+      { command: 'mkdir -p out && echo x > out' },
+      ctx(),
+    )
+
+    expect(ledger.isEmpty()).toBe(true)
+  })
+
   it('says the delta is unknown when the redirect cannot be located', async () => {
     const ledger = new FileEditLedger()
     const command = 'cd "$OUT_DIR" && cat > report.txt <<EOF\nhi\nEOF'
