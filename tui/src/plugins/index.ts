@@ -12,6 +12,7 @@
  */
 import type { BundledPlugin } from '../plugin/bundled.js'
 import { attachmentPlugin } from './attachment/index.js'
+import { designTreePlugin } from './design-tree/index.js'
 import { goalPlugin } from './goal/index.js'
 import { hooksPlugin } from './hooks/index.js'
 import { memoryPlugin } from './memory/index.js'
@@ -34,6 +35,10 @@ export const BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   memoryPlugin,
   observabilityPlugin,
   planPlugin,
+  // After observability: its turnStart stage is synchronous, and an async stage
+  // ahead of it would let a caller that does not await the pipeline finish a
+  // turn before the ledger has recorded its start.
+  designTreePlugin,
   presentPlugin,
   pursuitPlugin,
   remotePlugin,

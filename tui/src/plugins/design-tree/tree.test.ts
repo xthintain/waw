@@ -1,0 +1,263 @@
+import { describe, expect, it } from 'vitest'
+import type { DesignTree } from '@waw/shared-types'
+import {
+  addNode,
+  closeGate,
+  completeNode,
+  confirmNode,
+  createDesignTree,
+  deleteNode,
+  moveNode,
+  nextNode,
+  nodeById,
+  rejectNode,
+  startNode,
+  structuralIssues,
+  updateNode,
+} from './tree.js'
+
+const AT = '2026-01-01T00:00:00.000Z'
+
+function empty(): DesignTree {
+  const created = createDesignTree({ id: 'tree', sessionId: 's1', title: '项目', at: AT })
+  if (!created.ok) throw new Error(created.error)
+  return created.tree
+}
+
+function withNodes(): { tree: DesignTree; moduleId: string; featureId: string; capId: string } {
+  let tree = empty()
+  let r = addNode(tree, {
+    id: 'm1',
+    parentId: null,
+    kind: 'module',
+    title: '账户模块',
+    tag: '注册、登录、会话',
+    at: AT,
+  })
+  if (!r.ok) throw new Error(r.error)
+  tree = r.tree
+  r = addNode(tree, {
+    id: 'f1',
+    parentId: 'm1',
+    kind: 'feature',
+    title: '登录',
+    tag: '账号密码登录；验收：错误提示与跳转正确',
+    at: AT,
+  })
+  if (!r.ok) throw new Error(r.error)
+  tree = r.tree
+  r = addNode(tree, {
+    id: 'c1',
+    parentId: 'f1',
+    kind: 'capability',
+    title: '表单校验',
+    tag: '空值/长度/格式；验收：单测覆盖三种失败',
+    at: AT,
+  })
+  if (!r.ok) throw new Error(r.error)
+  return { tree: r.tree, moduleId: 'm1', featureId: 'f1', capId: 'c1' }
+}
+
+describe('design tree rules', () => {
+  it('requires a title and a tag on every node', () => {
+    const tree = empty()
+    expect(
+      addNode(tree, { id: 'x', parentId: null, kind: 'module', title: ' ', tag: 't', at: AT }),
+    ).toEqual({ ok: false, error: '节点标题不能为空' })
+    const noTag = addNode(tree, {
+      id: 'x',
+      parentId: null,
+      kind: 'module',
+      title: 'A',
+      tag: '  ',
+      at: AT,
+    })
+    expect(noTag.ok).toBe(false)
+    expect(noTag.ok ? '' : noTag.error).toContain('tag')
+  })
+
+  it('enforces module → feature → capability/description', () => {
+    const tree = empty()
+    expect(
+      addNode(tree, { id: 'f', parentId: null, kind: 'feature', title: 'F', tag: 't', at: AT }).ok,
+    ).toBe(false)
+    const { tree: built } = withNodes()
+    const bad = addNode(built, {
+      id: 'x',
+      parentId: 'm1',
+      kind: 'capability',
+      title: 'C',
+      tag: 't',
+      at: AT,
+    })
+    expect(bad.ok).toBe(false)
+    const nestedModule = addNode(built, {
+      id: 'm2',
+      parentId: 'm1',
+      kind: 'module',
+      title: '子模块',
+      tag: 't',
+      at: AT,
+    })
+    expect(nestedModule.ok).toBe(true)
+  })
+
+  it('bumps revision only for node changes', () => {
+    const { tree } = withNodes()
+    expect(tree.revision).toBe(3)
+    const updated = updateNode(tree, { nodeId: 'c1', tag: '新验收', at: AT })
+    expect(updated.ok && updated.tree.revision).toBe(4)
+  })
+
+  it('lets the model ask for confirmation but never write done', () => {
+    const { tree } = withNodes()
+    const started = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!started.ok) throw new Error(started.error)
+    expect(started.tree.currentNodeId).toBe('c1')
+    const done = completeNode(started.tree, { nodeId: 'c1', note: '已加校验', at: AT })
+    if (!done.ok) throw new Error(done.error)
+    expect(nodeById(done.tree, 'c1')?.status).toBe('awaiting_confirmation')
+    expect(nodeById(done.tree, 'c1')?.note).toBe('已加校验')
+
+    // Re-completing cannot skip the user; only confirmNode produces `done`.
+    expect(completeNode(done.tree, { nodeId: 'c1', at: AT }).ok).toBe(false)
+    const confirmed = confirmNode(done.tree, { nodeId: 'c1', at: AT })
+    if (!confirmed.ok) throw new Error(confirmed.error)
+    expect(nodeById(confirmed.tree, 'c1')?.status).toBe('done')
+    expect(nodeById(confirmed.tree, 'c1')?.confirmedAt).toBe(AT)
+  })
+
+  it('allows one in_progress branch and no new branch while one awaits confirmation', () => {
+    const { tree } = withNodes()
+    const first = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!first.ok) throw new Error(first.error)
+    const second = startNode(first.tree, { nodeId: 'f1', at: AT })
+    expect(second.ok).toBe(false)
+    expect(second.ok ? '' : second.error).toContain('一次只推进一个分支')
+
+    const awaiting = completeNode(first.tree, { nodeId: 'c1', at: AT })
+    if (!awaiting.ok) throw new Error(awaiting.error)
+    const other = startNode(awaiting.tree, { nodeId: 'f1', at: AT })
+    expect(other.ok).toBe(false)
+    expect(other.ok ? '' : other.error).toContain('等用户确认')
+  })
+
+  it('sends a rejected node back to work with the reason', () => {
+    const { tree } = withNodes()
+    const started = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!started.ok) throw new Error(started.error)
+    const awaiting = completeNode(started.tree, { nodeId: 'c1', at: AT })
+    if (!awaiting.ok) throw new Error(awaiting.error)
+    const rejected = rejectNode(awaiting.tree, { nodeId: 'c1', note: '只校验了空值', at: AT })
+    if (!rejected.ok) throw new Error(rejected.error)
+    const node = nodeById(rejected.tree, 'c1')
+    expect(node?.status).toBe('in_progress')
+    expect(node?.note).toContain('只校验了空值')
+    expect(rejected.tree.currentNodeId).toBe('c1')
+  })
+
+  it('sends a confirmed node back to pending when its plan changes', () => {
+    const { tree } = withNodes()
+    const started = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!started.ok) throw new Error(started.error)
+    const awaiting = completeNode(started.tree, { nodeId: 'c1', at: AT })
+    if (!awaiting.ok) throw new Error(awaiting.error)
+    const confirmed = confirmNode(awaiting.tree, { nodeId: 'c1', at: AT })
+    if (!confirmed.ok) throw new Error(confirmed.error)
+    expect(nodeById(confirmed.tree, 'c1')?.status).toBe('done')
+
+    // The user changed the idea: editing the tag must invalidate the agreement.
+    const revised = updateNode(confirmed.tree, {
+      nodeId: 'c1',
+      tag: '改成先校验格式再校验长度',
+      at: AT,
+    })
+    if (!revised.ok) throw new Error(revised.error)
+    const node = nodeById(revised.tree, 'c1')
+    expect(node?.status).toBe('pending')
+    expect(node?.confirmedAt).toBeUndefined()
+    expect(node?.note).toContain('计划已更新')
+    expect(revised.tree.currentNodeId).toBeUndefined()
+  })
+
+  it('deletes a subtree and forgets a deleted current node', () => {
+    const { tree } = withNodes()
+    const started = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!started.ok) throw new Error(started.error)
+    const deleted = deleteNode(started.tree, { nodeId: 'f1', at: AT })
+    if (!deleted.ok) throw new Error(deleted.error)
+    expect(deleted.deleted).toBe(2)
+    expect(deleted.tree.nodes.map((node) => node.id)).toEqual(['m1'])
+    expect(deleted.tree.currentNodeId).toBeUndefined()
+  })
+
+  it('refuses to move a node under its own descendant', () => {
+    const { tree } = withNodes()
+    const moved = moveNode(tree, { nodeId: 'm1', parentId: 'f1', at: AT })
+    expect(moved.ok).toBe(false)
+    expect(moved.ok ? '' : moved.error).toContain('后代')
+  })
+
+  it('offers the next leaf-first node, and nothing while a branch is open', () => {
+    const { tree } = withNodes()
+    // c1 is the only leaf under f1; m1 has pending children so it is not next.
+    expect(nextNode(tree)?.id).toBe('c1')
+    const started = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!started.ok) throw new Error(started.error)
+    expect(nextNode(started.tree)).toBeNull()
+  })
+
+  it('reports structural problems before any model call', () => {
+    let tree = empty()
+    let r = addNode(tree, {
+      id: 'm1',
+      parentId: null,
+      kind: 'module',
+      title: 'M',
+      tag: 't',
+      at: AT,
+    })
+    if (!r.ok) throw new Error(r.error)
+    tree = r.tree
+    r = addNode(tree, { id: 'f1', parentId: 'm1', kind: 'feature', title: 'F', tag: 't', at: AT })
+    if (!r.ok) throw new Error(r.error)
+    tree = r.tree
+    r = addNode(tree, { id: 'f2', parentId: 'm1', kind: 'feature', title: 'f', tag: 't', at: AT })
+    if (!r.ok) throw new Error(r.error)
+    tree = r.tree
+    const codes = structuralIssues(tree).map((issue) => issue.code)
+    expect(codes).toContain('missing_children')
+    expect(codes).toContain('duplicate_title')
+    expect(codes).toContain('unfinished')
+  })
+
+  it('gates close on confirmation, a passing verification, and the exact revision', () => {
+    const { tree } = withNodes()
+    expect(closeGate(tree)).toContain('未确认完成')
+
+    const allDone = tree.nodes.reduce<DesignTree>((current, node) => {
+      const started = startNode(current, { nodeId: node.id, at: AT })
+      if (!started.ok) return current
+      const awaiting = completeNode(started.tree, { nodeId: node.id, at: AT })
+      if (!awaiting.ok) return current
+      const confirmed = confirmNode(awaiting.tree, { nodeId: node.id, at: AT })
+      return confirmed.ok ? confirmed.tree : current
+    }, tree)
+    expect(allDone.nodes.every((node) => node.status === 'done')).toBe(true)
+    expect(closeGate(allDone)).toContain('完整性验证')
+
+    const passed: DesignTree = {
+      ...allDone,
+      verification: {
+        status: 'passed',
+        at: AT,
+        revision: allDone.revision,
+        checked: 1,
+        issues: [],
+      },
+    }
+    expect(closeGate(passed)).toBeNull()
+    const stale: DesignTree = { ...passed, revision: passed.revision + 1 }
+    expect(closeGate(stale)).toContain('重新 verify')
+  })
+})

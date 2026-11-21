@@ -65,6 +65,19 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   // playbooks and the memory rule, so it cannot wait behind tool::load.
   'session::search_context',
   // Prompt-driven planning and dispatch.
+  // The design tree is named by the system prompt's design rule, and its
+  // confirmation flow spans turns: a hidden `complete_node`/`verify` would turn
+  // those instructions into dead calls after a compaction.
+  'cmd::design::open',
+  'cmd::design::add_node',
+  'cmd::design::update_node',
+  'cmd::design::move_node',
+  'cmd::design::delete_node',
+  'cmd::design::start_node',
+  'cmd::design::complete_node',
+  'cmd::design::verify',
+  'cmd::design::close',
+  'cmd::design::get',
   'cmd::plan::clear',
   'cmd::plan::create',
   'cmd::plan::get',

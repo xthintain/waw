@@ -28,6 +28,8 @@ export interface SystemPromptCtx {
     suggest?: boolean
     /** `cmd::task` — jobs that outlive the turn and wake the conversation. */
     tasks?: boolean
+    /** `cmd::design::*` — the design tree shown in a side pane. */
+    designTree?: boolean
   }
   /**
    * Shorthand for a host that has every surface above (the desktop).
@@ -54,6 +56,9 @@ function surfacesOf(ctx: SystemPromptCtx): Required<NonNullable<SystemPromptCtx[
     present: all || ctx.surfaces?.present === true,
     suggest: all || ctx.surfaces?.suggest === true,
     tasks: all || ctx.surfaces?.tasks === true,
+    // Explicit `false` wins over the desktop default: the module (and with it
+    // every `cmd::design::*` tool) can be switched off at runtime.
+    designTree: ctx.surfaces?.designTree ?? all,
   }
 }
 
@@ -190,6 +195,21 @@ export const STAGE_METHOD_RULES = [
   '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',
   '- 改代码或新建模块的测试顺序见 waw-priority-test：先测改动面本身，长测试到复现修复即止，最后再做综合稳定性审查。',
   '- 若本轮没有 cmd::plan::* 工具（模块被关），按同样的强度判断推进：需要追踪就分步完成并在总结说明，不需要就直接做完。',
+]
+
+/**
+ * The design tree's rule. Desktop-only, because the tree is confirmed in a side
+ * pane: a rule telling a terminal agent to ask for panel confirmation would be
+ * an instruction it cannot carry out.
+ */
+export const DESIGN_RULE = [
+  '## 设计树（桌面副栏）',
+  '- 用户要方案 / 架构 / 模块拆分，或对现有项目做整体性修改、更新（要动多个模块、需要逐项确认）时，先 cmd::design::open 建树，再按 module → feature → capability/description 用 add_node 建节点。',
+  '- 每个节点的 tag 就是该节点的详细计划（做什么、边界、验收、依赖），必须具体；用户靠副栏读设计，不要把整棵树或长计划贴进聊天。',
+  '- 一次只推进一个分支：cmd::design::start_node → 按 tag 实现 → cmd::design::complete_node（附证据）。done 只能由用户在副栏「设计树」确认；确认前不要开下一个分支，被打回就继续改。',
+  '- 本次设计（含整体性修改/更新）实现结束必须 cmd::design::verify：它阻塞对话、并发核对每个功能的描述是否真的实现。按返回的 issues 修完再 verify，通过且树未再变更后才 cmd::design::close status="done"。',
+  '- 用户改主意或项目变化时先改树再改代码（update_node / add_node / delete_node / move_node）；改已确认节点的计划会退回 pending，必须重做并重新确认；已 close 的树用 close status="active" 重开，改完重新 verify。',
+  '- 恢复会话或不确定位置时用 cmd::design::get；上下文里的 [系统·设计树快照] 是位置摘要，以副栏为准。',
 ]
 
 /**
@@ -352,6 +372,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     // which a host without background tasks does not have.
     ...renderTaskChainRouter({ tasks: surfaces.tasks }),
     ...STAGE_METHOD_RULES,
+    ...(surfaces.designTree ? DESIGN_RULE : []),
     ...MEMORY_RULES,
     ...PROJECT_RULES,
     ...DIALOGUE_OUTPUT_RULES,

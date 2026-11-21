@@ -1,3 +1,4 @@
+import type { DesignNode, DesignTree } from '@waw/shared-types'
 import type { TuiTimelineNode } from './agent/tui-types'
 import { deriveSyncVitals, type SyncVitals } from './lib/tree-vitals-status'
 import type { Project, Session, Step } from './types'
@@ -167,6 +168,165 @@ function seedSession(
     pinned: opts.pinned ?? false,
     archived: opts.archived ?? false,
   }
+}
+
+/**
+ * Demo design tree for the side pane's 「设计树」 tab.
+ *
+ * Deliberately larger than the five-wide budget under 核心 so the focused form
+ * can be checked in a plain browser, with one of every status on the visible
+ * branch (done / awaiting confirmation / in progress / pending) and a passed
+ * verification whose revision is older than the tree — the "needs re-verify"
+ * state.
+ */
+function designNode(
+  id: string,
+  parentId: string | null,
+  kind: DesignNode['kind'],
+  title: string,
+  tag: string,
+  status: DesignNode['status'],
+  order: number,
+  note?: string,
+): DesignNode {
+  return {
+    id,
+    parentId,
+    kind,
+    title,
+    tag,
+    status,
+    order,
+    ...(note ? { note } : {}),
+    ...(status === 'done' ? { confirmedAt: new Date(now - 3_600_000).toISOString() } : {}),
+    createdAt: new Date(now - 7_200_000).toISOString(),
+    updatedAt: new Date(now - 600_000).toISOString(),
+  }
+}
+
+export const DEMO_DESIGN_TREE: DesignTree = {
+  id: 'demo-design',
+  sessionId: 'demo',
+  title: '示例项目 · 会话侧栏改版',
+  objective: '把会话接入与右侧设计展示做成可确认、可验证的一条链路',
+  status: 'active',
+  currentNodeId: 'd-f2',
+  revision: 5,
+  createdAt: new Date(now - 7_200_000).toISOString(),
+  updatedAt: new Date(now - 600_000).toISOString(),
+  verification: {
+    status: 'passed',
+    at: new Date(now - 1_800_000).toISOString(),
+    revision: 3,
+    runId: 'demo-run-verify',
+    checked: 3,
+    issues: [],
+  },
+  nodes: [
+    designNode(
+      'd-m1',
+      null,
+      'module',
+      '核心',
+      '会话、设计树与流式输出。验收：一轮对话内树实时更新。',
+      'pending',
+      0,
+    ),
+    designNode(
+      'd-f1',
+      'd-m1',
+      'feature',
+      '会话接入',
+      '建立 WS/SSE 连接、断线重连；验收：断网重连后历史不缺。',
+      'done',
+      0,
+    ),
+    designNode(
+      'd-f2',
+      'd-m1',
+      'feature',
+      '设计树展示',
+      '副栏纵向树；验收：状态颜色与确认按钮可用。',
+      'in_progress',
+      1,
+    ),
+    designNode(
+      'd-c1',
+      'd-f2',
+      'capability',
+      '纵向缩进列表',
+      '一行一个节点，缩进 14px/级；验收：1440 与 960 宽均不横向滚动。',
+      'done',
+      0,
+    ),
+    designNode(
+      'd-c2',
+      'd-f2',
+      'capability',
+      '完成确认',
+      '模型只能置 awaiting_confirmation；用户点确认后变绿。验收：打回后节点回到进行中并带原因。',
+      'awaiting_confirmation',
+      1,
+      '已实现确认/打回路由，单测覆盖；未在真实宿主上验证。',
+    ),
+    designNode(
+      'd-c3',
+      'd-f2',
+      'description',
+      '验证进度条',
+      '验证期间显示 run 的 done/total 与当前节点。',
+      'pending',
+      2,
+    ),
+    designNode(
+      'd-f3',
+      'd-m1',
+      'feature',
+      '流式输出',
+      'token 合并与中断；验收：中断后无悬挂 run。',
+      'pending',
+      2,
+    ),
+    designNode(
+      'd-f4',
+      'd-m1',
+      'feature',
+      '验证工作流',
+      '每功能一个只读 Agent，并发 4；验收：失败项定位到节点。',
+      'pending',
+      3,
+    ),
+    designNode(
+      'd-f5',
+      'd-m1',
+      'feature',
+      '设置项',
+      '模块开关与聚焦偏好；验收：关模块后工具与页签消失。',
+      'blocked',
+      4,
+      '等待设置面板改造',
+    ),
+    designNode(
+      'd-f6',
+      'd-m1',
+      'feature',
+      '文档',
+      '方法书与工具 usage；验收：open 返回前置方法书。',
+      'skipped',
+      5,
+    ),
+    designNode('d-m2', null, 'module', '运维', '部署与观测。验收：失败可回滚。', 'pending', 1),
+    designNode(
+      'd-f7',
+      'd-m2',
+      'feature',
+      '部署',
+      'systemd 用户单元；验收：一条命令重启。',
+      'pending',
+      0,
+    ),
+    designNode('d-f8', 'd-m2', 'feature', '监控', '回合耗时与工具数落盘。', 'pending', 1),
+  ],
 }
 
 export const SESSIONS: Session[] = [

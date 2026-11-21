@@ -1,0 +1,89 @@
+/**
+ * 每轮开始前把设计树的「位置」放回模型眼前。
+ *
+ * 树在磁盘上、完整内容在副栏；上下文压缩或恢复会话后，模型可能忘了自己做到
+ * 哪个分支、哪个节点等确认。这里只注入一屏摘要：当前分支路径、当前节点的
+ * tag、待确认与下一步、验证状态。按指纹替换，不累积。
+ */
+import type { TurnStartInput } from '../../agent/pipelines.js'
+import type { ChainStage } from '../../plugin/module-handle.js'
+import type { DesignTree } from '@waw/shared-types'
+import { readDesignTree } from './store.js'
+import { nextNode, pathOf, progressOf } from './tree.js'
+
+export const DESIGN_SNAPSHOT_TAG = '[系统·设计树快照]'
+
+const TAG_PREVIEW_MAX = 900
+
+export interface DesignTurnStart {
+  stage: ChainStage<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>
+}
+
+function textOf(message: TurnStartInput['messages'][number]): string {
+  if (!('content' in message) || message.content === undefined) return ''
+  const content = message.content
+  if (typeof content === 'string') return content
+  return content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+}
+
+export function designSnapshotText(tree: DesignTree, fingerprint: string): string {
+  const { done, total, awaiting } = progressOf(tree)
+  const current = tree.currentNodeId
+    ? pathOf(tree, tree.currentNodeId).map((node) => node.title)
+    : []
+  const node = tree.currentNodeId
+    ? tree.nodes.find((row) => row.id === tree.currentNodeId)
+    : undefined
+  const next = nextNode(tree)
+  const verification = tree.verification
+  const tag = node?.tag ?? ''
+  const lines = [
+    `${DESIGN_SNAPSHOT_TAG} ${tree.title}`,
+    `快照: ${fingerprint}`,
+    `进度: ${done}/${total} 已确认 · 待确认 ${awaiting} · 状态 ${tree.status} · revision ${tree.revision}`,
+  ]
+  if (current.length > 0) lines.push(`当前分支: ${current.join(' / ')}`)
+  if (node) {
+    lines.push(`当前节点: ${node.id} [${node.status}] ${node.title}`)
+    lines.push(
+      `tag: ${tag.length > TAG_PREVIEW_MAX ? `${tag.slice(0, TAG_PREVIEW_MAX)}…（完整内容在副栏）` : tag}`,
+    )
+  }
+  if (next) lines.push(`下一可做: ${next.id} [${next.kind}] ${next.title}`)
+  if (verification) {
+    lines.push(
+      `验证: ${verification.status}${verification.runId ? ` · run ${verification.runId}` : ''} · revision ${verification.revision}${verification.issues.length > 0 ? ` · ${verification.issues.length} issues` : ''}`,
+    )
+  }
+  lines.push(
+    '规则: 一次只推进当前分支；complete_node 后等用户在副栏「设计树」确认，不要继续下一个分支；收尾必须先 verify 通过再 close。整棵树在副栏，不要贴进聊天。',
+  )
+  return lines.join('\n')
+}
+
+export function createDesignTurnStart(
+  workspaceRoot: string,
+  isEnabled: () => boolean = () => true,
+): DesignTurnStart {
+  return {
+    stage: async (input, next) => {
+      if (!isEnabled()) return next(input)
+      const tree = await readDesignTree(workspaceRoot, input.sessionId).catch(() => null)
+      // Only an active tree drives the conversation. A finished one stays in the
+      // pane for review; injecting it every turn would keep a closed design in
+      // the model's way.
+      if (!tree || tree.status !== 'active') return next(input)
+      const fingerprint = `${tree.id}@${tree.revision}@${tree.verification?.status ?? 'none'}@${tree.verification?.revision ?? '-'}`
+      const fresh = input.messages.some((message) => {
+        const text = textOf(message)
+        return text.startsWith(DESIGN_SNAPSHOT_TAG) && text.includes(`快照: ${fingerprint}`)
+      })
+      if (fresh) return next(input)
+      const messages = input.messages.filter(
+        (message) => !textOf(message).startsWith(DESIGN_SNAPSHOT_TAG),
+      )
+      messages.push({ role: 'user', content: designSnapshotText(tree, fingerprint) })
+      return next({ ...input, messages })
+    },
+  }
+}

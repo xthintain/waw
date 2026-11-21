@@ -12,6 +12,8 @@
   --faint: #8a929e;
   --accent: #2c5f97;
   --ok: #22724e;
+  /* 待确认 / 需要用户决定：设计树与其它「等你点头」的状态共用。 */
+  --warn: #9a5b00;
   --danger: #b42318;
   /* Text and interaction tones. The wallpaper plugin already re-declares
      --ink on the themed panes, so surfaces that follow these tokens take a
@@ -41,6 +43,7 @@
   --faint: #6f7886;
   --accent: #6ea8e0;
   --ok: #3dba7e;
+  --warn: #e0a44b;
   --danger: #f07171;
   --ink: #e6eaf0;
   --ink-strong: #f2f7ff;

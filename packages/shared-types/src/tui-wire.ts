@@ -145,3 +145,72 @@ export type TuiTaskOutput = {
   bytesErr: number
   logTruncated: boolean
 }
+
+// ── 设计树（cmd::design / design_tree_updated） ───────────────────────
+//
+// 模型把一次设计（新项目，或对现有项目的整体性修改/更新）表达成节点树：
+// 项目 → 模块 → 功能 → 能力组件/功能描述。每个节点必须带 tag（该节点的
+// 详细计划）。节点状态与 todo 同构，但「完成」需用户在面板确认。
+
+export type DesignNodeKind = 'module' | 'feature' | 'capability' | 'description'
+
+export type DesignNodeStatus =
+  'pending' | 'in_progress' | 'awaiting_confirmation' | 'done' | 'blocked' | 'skipped'
+
+export type DesignNode = {
+  id: string
+  /** null = 直接挂在项目根下。 */
+  parentId: string | null
+  kind: DesignNodeKind
+  title: string
+  /** 该节点的详细计划（做什么 / 边界 / 验收 / 依赖），非空。 */
+  tag: string
+  status: DesignNodeStatus
+  /** 完成说明 / 受阻原因 / 验证证据。 */
+  note?: string
+  order: number
+  confirmedAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type DesignIssue = {
+  nodeId?: string
+  code:
+    | 'empty_tag'
+    | 'missing_children'
+    | 'duplicate_title'
+    | 'unfinished'
+    | 'not_implemented'
+    | 'no_verdict'
+  message: string
+}
+
+export type DesignVerification = {
+  status: 'running' | 'passed' | 'failed'
+  at: string
+  /** 验证时的树版本；之后树再变即视为过期。 */
+  revision: number
+  /** 验证工作流 run，用于展示进度。 */
+  runId?: string
+  /** 已验证的功能数。 */
+  checked: number
+  issues: DesignIssue[]
+}
+
+export type DesignTree = {
+  id: string
+  sessionId: string
+  /** 项目名。 */
+  title: string
+  objective?: string
+  status: 'active' | 'done' | 'cleared'
+  nodes: DesignNode[]
+  /** 当前分支上正在做的节点。 */
+  currentNodeId?: string
+  /** 每次变更 +1。 */
+  revision: number
+  verification?: DesignVerification
+  createdAt: string
+  updatedAt: string
+}

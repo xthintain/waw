@@ -1,4 +1,9 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import {
+  getDesignTreeVersion,
+  readDesignTreeFor,
+  subscribeDesignTrees,
+} from '../agent/design-tree-store'
 import { getReportsVersion, subscribeReports } from '../agent/report-store'
 import {
   getSidePaneVersion,
@@ -54,7 +59,15 @@ export function ChatPage() {
   // never floats beside an empty column.
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
-  const showPane = state.sidePaneOpen && sidePaneItems(session.id).length > 0
+  useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
+  // A design tree is content too: an empty feed must not keep the pane that
+  // holds it unmounted. The demo has no host to send one, so its fixture
+  // stands in for it.
+  const demo = (import.meta.env.VITE_DESKTOP_DEMO as string | undefined)?.trim()
+  const demoDesign = demo === '1' || demo === 'true'
+  const showPane =
+    state.sidePaneOpen &&
+    (sidePaneItems(session.id).length > 0 || readDesignTreeFor(session.id) !== null || demoDesign)
 
   // CSS backgrounds have no error event. Probe first so a dead blob URL or a
   // blocked remote image falls back to the plain surface instead of painting

@@ -1,0 +1,419 @@
+/*
+ * 设计树 —— 右侧副栏「设计树」页签的内容。
+ *
+ * 只新增 .design-* 类名；容器（.side-pane / .side-pane-design）来自
+ * side-pane.css，排在它之后加载，所以这里只描述树本身。
+ *
+ * 颜色全部走公开 token（base.css）：done = --ok、待确认 = --warn、
+ * 进行中 = --accent、受阻 = --danger，其余 --muted / --faint。壁纸主题覆盖
+ * token 即可换色，不需要改本文件。
+ */
+
+.design-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.design-pane-empty {
+  padding: 18px 16px;
+  color: var(--faint, #8a929e);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.design-pane-empty p {
+  margin: 0;
+}
+
+/* —— 顶部摘要 —— */
+
+.design-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 7px;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+  font-size: 11.5px;
+  color: var(--muted, #5c6572);
+}
+
+.design-summary-main {
+  font-variant-numeric: tabular-nums;
+}
+
+.design-summary-warn {
+  color: var(--warn, #9a5b00);
+  font-weight: 600;
+}
+
+.design-summary-ok {
+  color: var(--ok, #22724e);
+}
+
+.design-focus-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 7px;
+  background: var(--surface-muted, #f5f6f8);
+  color: var(--muted, #5c6572);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.design-focus-toggle[aria-pressed='true'] {
+  color: var(--accent, #2c5f97);
+  border-color: color-mix(in srgb, var(--accent, #2c5f97) 35%, var(--border, #e2e8f0));
+  background: var(--surface, #fff);
+}
+
+.design-focus-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* —— 验证横幅 —— */
+
+.design-verify {
+  margin: 8px 10px 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f5f6f8);
+  font-size: 11.5px;
+}
+
+.design-verify[data-status='running'] {
+  border-left-color: var(--accent, #2c5f97);
+}
+
+.design-verify[data-status='passed'] {
+  border-left-color: var(--ok, #22724e);
+}
+
+.design-verify[data-status='failed'] {
+  border-left-color: var(--danger, #b42318);
+}
+
+.design-verify[data-stale='true'] {
+  border-left-color: var(--warn, #9a5b00);
+}
+
+.design-verify-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--ink-soft, #3a4250);
+}
+
+.design-verify-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, #2c5f97);
+}
+
+.design-verify[data-status='passed'] .design-verify-dot {
+  background: var(--ok, #22724e);
+}
+
+.design-verify[data-status='failed'] .design-verify-dot {
+  background: var(--danger, #b42318);
+}
+
+.design-verify[data-stale='true'] .design-verify-dot {
+  background: var(--warn, #9a5b00);
+}
+
+.design-verify-stale {
+  margin-left: auto;
+  color: var(--warn, #9a5b00);
+  font-size: 10.5px;
+}
+
+.design-issues {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.design-issues button {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger, #b42318);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.design-issues button:hover {
+  text-decoration: underline;
+}
+
+.design-issues-more {
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+}
+
+.design-error {
+  margin: 6px 10px;
+  color: var(--danger, #b42318);
+  font-size: 11.5px;
+}
+
+/* —— 节点列表：纵向缩进 —— */
+
+.design-rows {
+  margin: 0;
+  padding: 6px 8px 14px;
+  list-style: none;
+}
+
+.design-row {
+  position: relative;
+  padding: 5px 6px 5px calc(6px + var(--design-indent, 0px));
+  border-radius: 8px;
+}
+
+.design-row::before {
+  content: '';
+  position: absolute;
+  left: calc(2px + var(--design-indent, 0px));
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--muted, #5c6572);
+  opacity: 0.45;
+}
+
+.design-row[data-status='done']::before {
+  background: var(--ok, #22724e);
+  opacity: 0.9;
+}
+
+.design-row[data-status='awaiting_confirmation']::before {
+  background: var(--warn, #9a5b00);
+  opacity: 1;
+}
+
+.design-row[data-status='in_progress']::before {
+  background: var(--accent, #2c5f97);
+  opacity: 1;
+}
+
+.design-row[data-status='blocked']::before {
+  background: var(--danger, #b42318);
+  opacity: 1;
+}
+
+.design-row[data-status='skipped']::before {
+  opacity: 0.2;
+}
+
+.design-row[data-current='true'] {
+  background: color-mix(in srgb, var(--accent, #2c5f97) 9%, transparent);
+}
+
+.design-row[data-open='true'] {
+  background: var(--surface-muted, #f5f6f8);
+}
+
+.design-row:hover {
+  background: var(--hover, #f0f2f5);
+}
+
+.design-row-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.design-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #1c212b);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.design-row-main > svg {
+  flex: 0 0 auto;
+  color: var(--muted, #5c6572);
+}
+
+.design-row[data-status='done'] .design-row-main {
+  color: var(--muted, #5c6572);
+}
+
+.design-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-row-status {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--faint, #8a929e);
+}
+
+.design-row[data-status='done'] .design-row-status {
+  color: var(--ok, #22724e);
+}
+
+.design-row[data-status='awaiting_confirmation'] .design-row-status {
+  color: var(--warn, #9a5b00);
+  font-weight: 600;
+}
+
+.design-row[data-status='in_progress'] .design-row-status {
+  color: var(--accent, #2c5f97);
+}
+
+.design-row[data-status='blocked'] .design-row-status {
+  color: var(--danger, #b42318);
+}
+
+.design-live-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent, #2c5f97);
+  animation: design-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes design-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .design-live-dot {
+    animation: none;
+  }
+}
+
+/* —— 待确认行：确认 / 打回 —— */
+
+.design-row-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.design-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  color: var(--muted, #5c6572);
+  cursor: pointer;
+}
+
+.design-action.confirm:hover {
+  color: var(--ok, #22724e);
+  border-color: color-mix(in srgb, var(--ok, #22724e) 45%, var(--border, #e2e8f0));
+}
+
+.design-action.reject:hover {
+  color: var(--warn, #9a5b00);
+  border-color: color-mix(in srgb, var(--warn, #9a5b00) 45%, var(--border, #e2e8f0));
+}
+
+.design-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* —— tag 预览与展开 —— */
+
+.design-tag-preview {
+  margin: 2px 0 0 22px;
+  overflow: hidden;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-row-body {
+  margin: 5px 0 1px 22px;
+  padding: 6px 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+}
+
+.design-tag {
+  margin: 0;
+  color: var(--ink-soft, #3a4250);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.design-note {
+  margin: 6px 0 0;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border, #e2e8f0);
+  color: var(--muted, #5c6572);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.design-confirmed {
+  margin: 4px 0 0;
+  color: var(--ok, #22724e);
+  font-size: 10.5px;
+}
+
+/* —— 折叠行 —— */
+
+.design-row-folded {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+}
+
+.design-row-folded::before {
+  background: var(--faint, #8a929e);
+  opacity: 0.35;
+}

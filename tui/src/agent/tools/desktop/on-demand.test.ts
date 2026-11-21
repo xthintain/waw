@@ -56,7 +56,9 @@ describe('desktop on-demand packs', () => {
     // and "what did an earlier session decide" is a first-round question.
     expect(names).toContain('session::search_context')
     // A guard against the surface quietly growing back to the whole catalogue.
-    expect(names.length).toBeLessThan(45)
+    // The design tree contributes 10 small schemas; its rule names them and its
+    // confirmation flow spans turns, so they cannot wait behind tool::load.
+    expect(names.length).toBeLessThan(56)
     c.bundled.dispose()
   })
 

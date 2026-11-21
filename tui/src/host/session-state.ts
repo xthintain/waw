@@ -15,18 +15,32 @@
  * are written to the connecting client only (not into the replay buffer): they
  * are a snapshot, not something that happened.
  */
+import type { DesignTree } from '@waw/shared-types'
 import type { AgentEvent } from '../feed/events.js'
+import { listDesignTrees } from '../plugins/design-tree/store.js'
 import { listGoals } from '../plugins/goal/store.js'
 import { listPlans } from '../plugins/plan/store.js'
 import { listReportFiles } from '../report/store.js'
 import { displayOrder } from '../report/service.js'
 import { listSuggestions } from '../suggest/store.js'
 
-/** One frame per persisted plan, goal and report block, addressed to its session. */
-export async function sessionStateFrames(workspaceRoot: string): Promise<AgentEvent[]> {
-  const [plans, goals, reports, suggestions] = await Promise.all([
+/**
+ * One frame per persisted plan, goal and report block, addressed to its session.
+ *
+ * `readDesign` is the design-tree module's service when it is enabled. The
+ * service repairs a `running` verification whose run died with a previous
+ * process; the raw store would replay "验证中" on every reconnect and leave the
+ * pane unable to verify or close. Without the module (or under test) the files
+ * are read as they are.
+ */
+export async function sessionStateFrames(
+  workspaceRoot: string,
+  readDesign?: (sessionId: string) => Promise<DesignTree | null>,
+): Promise<AgentEvent[]> {
+  const [plans, goals, designTrees, reports, suggestions] = await Promise.all([
     listPlans(workspaceRoot),
     listGoals(workspaceRoot),
+    listDesignTrees(workspaceRoot),
     listReportFiles(workspaceRoot),
     listSuggestions(workspaceRoot),
   ])
@@ -36,6 +50,14 @@ export async function sessionStateFrames(workspaceRoot: string): Promise<AgentEv
   }
   for (const row of goals) {
     frames.push({ type: 'goal_updated', sessionId: row.sessionId, goal: row.goal })
+  }
+  // The design tree is conversation state like the plan: a reconnecting client
+  // must receive the whole tree, or the pane comes back blank after a restart.
+  const resolvedDesign = await Promise.all(
+    designTrees.map(async (tree) => (readDesign ? await readDesign(tree.sessionId) : tree)),
+  )
+  for (const tree of resolvedDesign) {
+    if (tree) frames.push({ type: 'design_tree_updated', sessionId: tree.sessionId, tree })
   }
   // One frame per block: the pane upserts by id, so a reconnect and a live
   // update take the same path.

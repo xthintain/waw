@@ -3,6 +3,7 @@ import type { ParallelTask } from './parallel/types.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
 import type { Goal } from '../plugins/goal/store.js'
 import type { Plan } from '../plugins/plan/store.js'
+import type { DesignTree } from '@waw/shared-types'
 import type { TaskSummary } from '../agent/task-registry.js'
 import type { Report } from '../report/types.js'
 import type { Suggestion } from '../suggest/types.js'
@@ -157,6 +158,13 @@ export type AgentEvent = SessionScoped &
     | { type: 'goal_updated'; goal: Goal | null }
     /** The session plan changed. */
     | { type: 'plan_updated'; plan: Plan | null }
+    /**
+     * The session's design tree changed (whole tree; the pane replaces it).
+     *
+     * TUI-only, like `report_updated`: the web agent has no design pane, so
+     * there is deliberately no `WEB_EVENT_CARRIERS` row to mirror.
+     */
+    | { type: 'design_tree_updated'; tree: DesignTree | null }
     /**
      * A report block in the desktop's right pane changed.
      *

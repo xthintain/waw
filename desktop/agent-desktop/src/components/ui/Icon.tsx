@@ -31,6 +31,8 @@ export type IconName =
   | 'tasks'
   | 'upload'
   | 'close'
+  | 'check'
+  | 'reject'
 
 const DOT = (cx: number, cy: number, r = 1.15): ReactNode => (
   <circle cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
@@ -181,6 +183,17 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   close: <path d="M4 4l8 8M12 4l-8 8" />,
+  check: (
+    <>
+      <path d="M3.2 8.4 6.4 11.6 12.8 4.8" />
+    </>
+  ),
+  reject: (
+    <>
+      <path d="M3.6 6.2h5.6a3.1 3.1 0 0 1 0 6.2H6.2" />
+      <path d="M6 3.8 3.4 6.2 6 8.6" />
+    </>
+  ),
 }
 
 export function Icon({

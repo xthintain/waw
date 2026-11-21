@@ -71,15 +71,24 @@ export interface WorkflowRunDeps {
    * Put a finished run's report in front of the model. The feed owns the run
    * slot: a busy conversation queues the text, an idle one starts a turn.
    */
-  wake?: (
-    task: string,
-    sessionId: string,
-  ) => { ok: boolean; reason?: string }
+  wake?: (task: string, sessionId: string) => { ok: boolean; reason?: string }
 }
 
 export class WorkflowRuns {
   private readonly runs = new Map<string, WorkflowRunSummary>()
   private readonly live = new Map<string, AbortController>()
+  /**
+   * One deferred per run, resolved in `finish` (completed, failed or cancelled).
+   *
+   * A tool that must block on its own run (`cmd::design::verify`) cannot poll:
+   * the tool call holds the conversation's turn, and a poll loop is just a
+   * slower notification. Runs stay in-memory, so the promise never needs to
+   * outlive this process.
+   */
+  private readonly settled = new Map<
+    string,
+    { promise: Promise<WorkflowRunSummary>; resolve: (run: WorkflowRunSummary) => void }
+  >()
 
   constructor(private readonly deps: WorkflowRunDeps) {}
 
@@ -110,6 +119,11 @@ export class WorkflowRuns {
       progress: { done: 0, total: validated.order.length },
     }
     this.runs.set(id, summary)
+    let resolveSettled: (run: WorkflowRunSummary) => void = () => {}
+    const promise = new Promise<WorkflowRunSummary>((resolve) => {
+      resolveSettled = resolve
+    })
+    this.settled.set(id, { promise, resolve: resolveSettled })
     // Captured BEFORE execution starts: the executor runs synchronously up to
     // its first await, so by the end of this method the stored summary may
     // already say `running`. The caller's summary must describe what it
@@ -189,6 +203,20 @@ export class WorkflowRuns {
     return this.runs.get(runId)
   }
 
+  /**
+   * Resolve when the run reaches a terminal state (or immediately if it already
+   * has). Rejects for an unknown run id — a caller waiting on a typo would
+   * otherwise hold the turn forever.
+   */
+  wait(runId: string): Promise<WorkflowRunSummary> {
+    const summary = this.runs.get(runId)
+    if (!summary) return Promise.reject(new Error(`workflow run not found: ${runId}`))
+    if (isTerminal(summary.status)) return Promise.resolve(summary)
+    const deferred = this.settled.get(runId)
+    if (!deferred) return Promise.resolve(summary)
+    return deferred.promise
+  }
+
   /** Newest first; optionally only one conversation's. */
   list(sessionId?: string): WorkflowRunSummary[] {
     const all = [...this.runs.values()]
@@ -238,6 +266,12 @@ export class WorkflowRuns {
     }
 
     this.emit(runId)
+
+    const deferred = this.settled.get(runId)
+    this.settled.delete(runId)
+    // A shallow copy: the stored summary is the live object the panel reads, and
+    // a waiter must not observe later edits through it.
+    deferred?.resolve({ ...run })
   }
 
   private emit(runId: string): void {
@@ -291,4 +325,8 @@ function wakeMessage(run: WorkflowRunSummary): string {
     clipped || '（无输出）',
     '（完整节点进度见「任务」面板；结论请用 code::map / rg 核实到 file:line。）',
   ].join('\n')
+}
+
+function isTerminal(status: WorkflowRunStatus): boolean {
+  return status === 'completed' || status === 'failed' || status === 'cancelled'
 }

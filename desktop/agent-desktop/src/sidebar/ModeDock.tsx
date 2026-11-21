@@ -1,4 +1,9 @@
 import { useSyncExternalStore } from 'react'
+import {
+  designTreeAwaiting,
+  getDesignTreeVersion,
+  subscribeDesignTrees,
+} from '../agent/design-tree-store'
 import { getSidePaneVersion, sidePaneUnread, subscribeSidePane } from '../agent/side-pane-store'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { closeNodeTree, getTreeVersion, nodeTreeUi, subscribeTree } from '../agent/tree-store'
@@ -13,15 +18,25 @@ export function ModeDock() {
   // Closed, not blind: count what landed while the pane was shut. Open, the
   // pane marks everything seen, so the badge clears on its own.
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
+  useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
+  // Design nodes waiting for the user are not "unread content": they need an
+  // answer. They ride the same badge, and the label says which it is.
   const unread = state.mode === 'standard' ? sidePaneUnread(session.id) : 0
+  const awaiting = state.mode === 'standard' ? designTreeAwaiting(session.id) : 0
+  const badge = unread + awaiting
   // The project this conversation belongs to; only a 工程树 project has a node
   // tree to show (a plain local one gets its first snapshot via the bootstrap
   // that also flips its kind).
   const project = state.projects.find((item) => item.id === session.projectId)
   const treeProject = project?.kind === 'tree' && project.location ? project : null
   const nodesShown = treeProject !== null && nodeTreeUi().projectId === treeProject.id
-  const tasksLabel = unread > 0 ? `任务与汇报（${unread} 条新内容）` : '任务与汇报'
+  const tasksLabel =
+    awaiting > 0
+      ? `设计树（${awaiting} 个节点待确认）`
+      : unread > 0
+        ? `任务与汇报（${unread} 条新内容）`
+        : '任务与汇报'
   return (
     <div className="mode-dock">
       <div className="dock-row">
@@ -62,7 +77,7 @@ export function ModeDock() {
             type="button"
             className="dock-tasks"
             aria-label={tasksLabel}
-            data-unread={unread > 0 ? '1' : undefined}
+            data-unread={badge > 0 ? '1' : undefined}
             aria-pressed={state.mode === 'standard' ? state.sidePaneOpen : undefined}
             onClick={() => {
               // Standard mode docks the panel beside the conversation; focus
@@ -75,9 +90,12 @@ export function ModeDock() {
             }}
           >
             <Icon name="tasks" />
-            {unread > 0 ? (
-              <span className="dock-badge" aria-label={`${unread} 条新内容`}>
-                {unread > 99 ? '99+' : unread}
+            {badge > 0 ? (
+              <span
+                className="dock-badge"
+                aria-label={awaiting > 0 ? `${awaiting} 个设计节点待确认` : `${unread} 条新内容`}
+              >
+                {badge > 99 ? '99+' : badge}
               </span>
             ) : null}
           </button>

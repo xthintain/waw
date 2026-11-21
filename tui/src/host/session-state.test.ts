@@ -133,6 +133,60 @@ describe('sessionStateFrames', () => {
     })
   })
 
+  it('reports a design tree through the module service when one is given', async () => {
+    // The file still says `running`; only the service knows the run died with
+    // the previous process. The snapshot must carry the service's repair, or
+    // every reconnect shows "验证中" and the user cannot close the tree.
+    const { root } = workspace()
+    const design = join(root, '.waw', 'design')
+    mkdirSync(design, { recursive: true })
+    writeJson(design, 's6.json', {
+      id: 't1',
+      sessionId: 's6',
+      title: '项目',
+      status: 'active',
+      revision: 3,
+      nodes: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      verification: {
+        status: 'running',
+        at: '2026-01-01T00:00:00.000Z',
+        revision: 3,
+        checked: 0,
+        issues: [],
+      },
+    })
+
+    const frames = await sessionStateFrames(root, async (sessionId) => {
+      expect(sessionId).toBe('s6')
+      return {
+        id: 't1',
+        sessionId: 's6',
+        title: '项目',
+        status: 'active',
+        revision: 3,
+        nodes: [],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        verification: {
+          status: 'failed',
+          at: '2026-01-01T00:00:00.000Z',
+          revision: 3,
+          checked: 0,
+          issues: [],
+        },
+      }
+    })
+
+    expect(frames).toHaveLength(1)
+    expect(frames[0]).toMatchObject({
+      type: 'design_tree_updated',
+      sessionId: 's6',
+      tree: { verification: { status: 'failed' } },
+    })
+  })
+
   it('is empty when the workspace has no state directories', async () => {
     const root = mkdtempSync(join(tmpdir(), 'waw-session-state-empty-'))
     roots.push(root)

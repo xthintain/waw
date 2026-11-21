@@ -174,6 +174,11 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'goal_updated'; goal: unknown }
   | { type: 'plan_updated'; plan: unknown }
   /**
+   * The design tree changed (built-in `cmd::design::*`). The whole tree is
+   * carried; the host also sends one per session on connect.
+   */
+  | { type: 'design_tree_updated'; tree: unknown }
+  /**
    * One report block changed (built-in `ui::report`). The host also sends one
    * per existing block when `/events` connects, so a late client is complete.
    */

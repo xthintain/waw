@@ -457,6 +457,40 @@ specs/<NNN>-<slug>/
 唯一写入路径；这是已知的能力不对称，不是路由 bug。写是文件级 last-write-wins，与正在跑的模型 run
 可能互相覆盖，路由层没有锁。
 
+## 设计树（`cmd::design::*`）
+
+把一次设计——新项目，或对现有项目的整体性修改/更新——表达成
+`module → feature → capability/description` 的节点树，在桌面壳右侧副栏的
+「设计树」页签纵向展示。每个节点必须带 `tag`（该节点的详细计划：做什么 /
+边界 / 验收 / 依赖）。
+
+- **机制**：与 plan 同构的 bundled plugin（`tui/src/plugins/design-tree/`）。
+  纯规则在 `tree.ts`，磁盘 `.waw/design/<sessionId>.json`，configDir 快照
+  `design-snapshots/`（强杀 / 重开 / 换 workspace root 后回填），事件
+  `design_tree_updated`，连接快照由 `host/session-state.ts` 补发。
+- **一次一个分支**：`start_node` 至多一个 `in_progress`；模型 `complete_node`
+  只能推进到 `awaiting_confirmation`，`done` 由用户在面板确认（宿主路由
+  `POST /design-tree/confirm|reject`，与工具共用同一套 service）。
+- **更新机制**：`add_node` / `update_node` / `move_node` / `delete_node` 随时
+  可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；
+  已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新
+  验证。任何节点变化都会让 `revision` +1，旧验证结论随之过期。
+- **完整性验证**：`verify` 先跑结构检查（空 tag、feature 无子节点、同级重名、
+  未完成），再启动并发工作流（每个 feature 一个只读 `Agent` → `Output`，
+  `maxConcurrent: 4`、`timeoutSec: 900`、`network: deny`），工具同步等待结果
+  （`WorkflowRuns.wait`）。解析失败记为 `no_verdict`，不会当作通过。
+  `close status="done"` 要求 `verification.status === 'passed'` 且
+  `verification.revision === tree.revision`。
+- **验证中断的恢复**：run 只在内存里。进程在验证中死亡后，磁盘上残留的
+  `running` 会被 service 的 `read` 改写成 `failed`（`no_verdict`，「上次完整性
+  验证在运行中被中断」），否则 `verify` / `close` 会被永远挡住。连接快照
+  （`session-state.ts`）与 `GET /design-tree` 一样经 service 读取，重连后不会
+  再显示「验证中」。
+- **方法书**：`tui/skills/waw-design-tree/SKILL.md`，`open` 的返回体前置全文；
+  系统提示的桌面规则段在模块开启时注入。
+- **开关**：`/modules` 关掉 `design-tree` 即隐藏工具、turn-start 注入与
+  页签数据来源；已有树文件保留。
+
 ## 远端 agent（TUI host 作为控制面）
 
 web 平台的远端 agent 逆连 `ws://…/remote-agent`；TUI 的 host 是普通 HTTP 服务，所以同一套

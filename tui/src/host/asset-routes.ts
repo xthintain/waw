@@ -14,6 +14,7 @@ import {
   saveAttachment,
 } from '../local/attachments.js'
 
+import type { DesignTree } from '@waw/shared-types'
 import type { AgentEvent } from '../feed/events.js'
 import type { HostDeps } from './host-deps.js'
 import { HOST_PROTOCOL, HOST_SERVICE } from './host-identity.js'
@@ -195,7 +196,18 @@ export async function handleAssetRoutes(
     // — a plugin or a task appearing mid-loop could split the snapshot. All
     // frames are computed here, then written in one ordered run, and
     // `bootstrap: 'done'` marks the end for the client.
-    const stateFrames = await sessionStateFrames(deps.workspaceRoot)
+    // Read design trees through the module service, not the raw store: its
+    // `read` repairs a verification left `running` by a dead process, which
+    // would otherwise come back as still running on every reconnect. A disabled
+    // module keeps its old files but no longer surfaces the tab.
+    const designOn = feed.isModuleEnabled?.('design-tree') !== false
+    const design = designOn
+      ? feed.moduleApi<{ read: (sessionId?: string) => Promise<DesignTree | null> }>('design-tree')
+      : undefined
+    const stateFrames = await sessionStateFrames(
+      deps.workspaceRoot,
+      design?.read ? (sessionId: string) => design.read(sessionId) : undefined,
+    )
     const taskFrames = (feed.moduleApi<TaskRegistry>('tasks')?.list() ?? []).map((task) => ({
       type: 'task_updated' as const,
       sessionId: task.sessionId,

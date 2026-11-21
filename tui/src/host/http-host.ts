@@ -36,6 +36,9 @@
  *   POST /plan/create            { objective, kind?, title?, sessionId? }
  *   POST /plan/todo              { op: add|update|delete, … }
  *   POST /plan/status            { status }
+ *   GET  /design-tree            ?sessionId=
+ *   POST /design-tree/confirm    { nodeId }
+ *   POST /design-tree/reject     { nodeId, note? }
  *   GET  /modules
  *   POST /modules         { id, enabled }
  *   GET  /tools
@@ -101,6 +104,8 @@ import { BodyTooLargeError, applyCors, isAllowedOrigin, readJson, sendJson } fro
 import { handleRemoteRoutes } from './remote-routes.js'
 import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
 import { handlePlanRoutes } from './plan-routes.js'
+import { handleDesignTreeRoutes } from './design-tree-routes.js'
+import type { DesignService } from '../plugins/design-tree/service.js'
 import type { PlanService } from '../plugins/plan/service.js'
 import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
@@ -147,6 +152,7 @@ import {
 import { repairStaleRuns, type RepairedRun } from '../local/history.js'
 import { readPlan } from '../plugins/plan/store.js'
 import { restorePlanSnapshots } from '../plugins/plan/snapshot.js'
+import { restoreDesignSnapshots } from '../plugins/design-tree/snapshot.js'
 
 const PORT = Number(process.env.WAW_TUI_HOST_PORT || 5191)
 const HOST = process.env.WAW_TUI_HOST_BIND || '127.0.0.1'
@@ -530,6 +536,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return
   }
 
+  // ---- design tree pane -------------------------------------------------
+  // Confirmation is the user's half of the mechanism; it goes through the same
+  // service the model's tools use, gated by the same module switch.
+  if (
+    await handleDesignTreeRoutes(req, res, url, {
+      api: () => feed.moduleApi<DesignService>('design-tree'),
+      currentSessionId: () => feed.currentSessionId?.() ?? undefined,
+    })
+  ) {
+    return
+  }
+
   if (req.method === 'POST' && path === '/reconfigure') {
     const body = (await readJson(req)) as ConfigPatch
     const result = feed.reconfigure?.(body) ?? {
@@ -616,6 +634,18 @@ void session.ready.then(async () => {
   } catch (err) {
     process.stderr.write(
       `[tui-host] plan snapshot restore skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+  }
+  // Same reasoning as the plan restore above: the tree is conversation state
+  // whose authoritative copy sits under a launch-time root.
+  try {
+    const restored = await restoreDesignSnapshots(workspaceRoot, configDir)
+    if (restored.length > 0) {
+      process.stderr.write(`[tui-host] restored ${restored.length} design snapshot(s)\n`)
+    }
+  } catch (err) {
+    process.stderr.write(
+      `[tui-host] design snapshot restore skipped: ${err instanceof Error ? err.message : String(err)}\n`,
     )
   }
   let repaired: RepairedRun[] = []

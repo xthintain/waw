@@ -6,6 +6,7 @@
 export * from '../tui-host-transport'
 export * from './session'
 export * from './plans'
+export * from './design-tree'
 export * from './workflows'
 export * from './llm'
 export * from './plugins'

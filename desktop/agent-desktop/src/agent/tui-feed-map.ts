@@ -1,5 +1,5 @@
 import type { Dispatch } from 'react'
-import type { SessionGoal, SessionPlan } from '@waw/shared-types'
+import type { DesignTree, SessionGoal, SessionPlan } from '@waw/shared-types'
 import type { Action } from '../store/actions'
 import type { TuiAgentEvent, TuiStreamBlock } from './tui-types'
 import type { PendingTool, TuiFeedCtx } from './feed-types'
@@ -24,6 +24,7 @@ import {
 } from './parallel-store'
 import { syncGoalFromServer } from '../slash/goal-store'
 import { syncPlanFromServer } from '../slash/plan-store'
+import { syncDesignTreeFromServer } from './design-tree-store'
 import { detectPluginSlash } from '../plugin/backend/boot'
 
 let toolSeq = 0
@@ -271,6 +272,17 @@ export function dispatchTuiAgentEvent(
     }
     case 'plan_updated': {
       syncPlanFromServer(sid, event.plan as SessionPlan | null)
+      return
+    }
+    case 'design_tree_updated': {
+      // Conversation state like the plan: applied for its own session even
+      // while another one is on screen. The first tree of a conversation
+      // reveals the pane it lives in; the reveal is the generic "show the side
+      // pane for this session" action (the state field predates this feature),
+      // and it respects a pane the user closed.
+      const tree = event.tree as DesignTree | null
+      if (sid && tree) dispatch({ type: 'report-open', sessionId: sid })
+      syncDesignTreeFromServer(sid, tree)
       return
     }
     case 'report_updated': {

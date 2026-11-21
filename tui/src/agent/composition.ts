@@ -839,6 +839,9 @@ export function createComposition(
         suggest: ports.suggest !== undefined,
         present: opts.present !== undefined,
         tasks: tasks !== null,
+        // The design-tree module owns these tools; the prompt rule must follow
+        // the module switch, not the host name.
+        designTree: registry.list().some((tool) => tool.name === 'cmd::design::open'),
       },
       // Read from a cache refreshed in the background: this function is
       // synchronous and also feeds the context meter on every render.
