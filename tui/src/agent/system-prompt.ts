@@ -270,9 +270,13 @@ export const BLOCKING_WAITING_RULES = [
  * End-of-turn choices. Desktop-only because the rule names `ui::suggest`,
  * which the slim CLI surface does not offer; the difference from ask_human is
  * the point — one waits, the other does not.
+ *
+ * MANDATORY: every normally finished turn ends with this call. The options are
+ * a prediction of the user's next message, so they must be written from this
+ * task's own objects and state, not as generic "continue / stop" buttons.
  */
 export const SUGGEST_RULE =
-  '- 本轮已收尾、而下一步通常只有少数几种选择时，在最终答复末尾调用一次 ui::suggest（2–4 个选项，label 要能直接当作下一句用户消息）；它不阻塞本轮，选项显示在答复下方，正文不要重复这些选项。还需要用户先回答才能继续时，仍用 misc::ask_human。'
+  '- 每一轮正常收尾都必须在最终总结之前调用一次 ui::suggest（作为最后一个 tool call，消息里不带正文），不得省略：2–4 个选项，label 要能直接当作下一句用户消息读通。选项必须结合本轮任务的具体对象、当前状态和已有结论，预测用户接下来最可能发来的消息（具体到要改的文件、要跑的命令、要确认的取舍、要看的报告），不要写「继续」「好的」「还有什么」这类空泛话术。它不阻塞本轮，选项显示在答复下方，正文不要重复这些选项。被 misc::ask_human 阻塞等待时以 ask_human 的具体可选项为准，不要再叠加一次 ui::suggest。'
 
 /**
  * Progress has a surface of its own. Without this rule the model narrates a

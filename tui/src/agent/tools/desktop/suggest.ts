@@ -24,16 +24,16 @@ import type { SuggestService } from '../../../suggest/service.js'
 
 export const SUGGEST_TOOL = 'ui::suggest'
 
-const USAGE = `在答复末尾给出可点击的下一步（不阻塞）。
+const USAGE = `在每轮最终总结之前给出可点击的下一步（不阻塞）。这是常规收尾的一部分，不是可选项。
 
 什么时候用：
-- 本轮工作已经收尾，但用户下一步通常只有几种选择（发布/不发布、继续查/先停、修 A/修 B）。
-- 把选项放在最终总结末尾，让用户点一下就能作为下一条消息发回，省去手动输入。
+- 每一轮正常收尾都必须用一次。选项是你对用户下一条消息的预测：结合本轮任务的具体对象、当前状态和已有结论，写出用户接下来最可能发来的 ${SUGGEST_MIN_OPTIONS}–${SUGGEST_MAX_OPTIONS} 条具体消息。
+- label 要能直接当作一条用户消息读通，例如「把 P0 三项一起执行」「先只清 journald 限额」「给我看 coredump 的占用明细」；不要写「继续」「好的」「还有什么」这类空泛话术。
+- 作为最后一个 tool call 调用，消息里不带正文；随后正常输出最终总结。
 
 什么时候不用：
-- 还需要用户先回答才能继续做事 → 用 misc::ask_human（会等待）。
-- 需要自由文本（路径、账号、一段描述）→ 直接在正文里问，或 ask_human。
-- 已经有明确的下一步要执行 → 直接做，不要问。
+- 本轮以 misc::ask_human 阻塞等待时：选项已在 ask_human 里给出，不要再叠加 ui::suggest。
+- 即使用户需要提供自由文本（路径、账号、一段描述），也要给出 ${SUGGEST_MIN_OPTIONS}–${SUGGEST_MAX_OPTIONS} 个最可能的预测消息，而不是只留一句开放式问题。
 
 规则：
 - ${SUGGEST_MIN_OPTIONS}–${SUGGEST_MAX_OPTIONS} 个选项；label 必须能直接当作一条用户消息读通。
@@ -43,7 +43,7 @@ const USAGE = `在答复末尾给出可点击的下一步（不阻塞）。
 const definition: ToolDefinition = {
   name: SUGGEST_TOOL,
   description:
-    'Offer 2–4 clickable next steps under the final reply. Non-blocking: the turn ends normally and a click becomes the user’s next message. Use when the work is finished and the next move is a small choice; use misc::ask_human when you must wait for an answer.',
+    'Required before the final reply of every normally finished turn: offer 2–4 clickable messages the user is most likely to send next, predicted from this task’s concrete objects and state (not generic “continue”). Non-blocking: the turn ends normally and a click becomes the user’s next message. When you must wait for an answer, misc::ask_human already carries its own choices.',
   inputSchema: {
     type: 'object',
     properties: {
