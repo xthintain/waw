@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignIssue, DesignTree } from '@waw/shared-types'
-import { createDesignTurnStart, designSnapshotText, DESIGN_SNAPSHOT_TAG } from './turn-start'
+import { createDesignTurnStart, designSnapshotText, DESIGN_SNAPSHOT_TAG } from './turn-start.js'
 import type { TurnStartInput } from '../../agent/pipelines.js'
 
 function tree(patch: Partial<DesignTree> = {}): DesignTree {
