@@ -21,9 +21,11 @@
  * Rows are one string each, like every other panel here: Ink drops the padding
  * between sibling `<Text>` nodes, so a table assembled from parts is not a table.
  */
+import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import { at, COLS } from './panel-columns.js'
 import type { ModuleStatus } from '../core/registry.js'
+import { windowRowRange } from '../lib/window-rows.js'
 import { theme } from '../theme.js'
 
 /** One group as the panel draws it: a heading and its members. */
@@ -102,11 +104,68 @@ function ModuleRow({ m, selected }: { m: ModuleStatus; selected: boolean }) {
   )
 }
 
-export function ModulesPanel({ view }: { view: ModulesView }) {
+export function ModulesPanel({
+  view,
+  maxRows,
+}: {
+  view: ModulesView
+  /** Rows the overlay can give the panel, header and notice lines included. */
+  maxRows?: number
+}) {
   const total = view.groups.reduce((n, g) => n + g.members.length, 0) + view.loose.length
   const on = [...view.groups.flatMap((g) => g.members), ...view.loose].filter(
     (m) => m.enabled,
   ).length
+
+  // One array of drawn lines, so the cursor-following window is arithmetic on
+  // ROWS rather than a guess about how many group Boxes fit. A group heading and
+  // the blank line that separates it from the next group are lines too.
+  const lines: { key: string; node: ReactNode; selected: boolean }[] = []
+  const pushGroup = (key: string, heading: ReactNode, members: ModuleStatus[]): void => {
+    lines.push({
+      key: `h:${key}`,
+      node: heading,
+      selected: false,
+    })
+    for (const m of members) {
+      lines.push({
+        key: `m:${m.id}`,
+        node: <ModuleRow m={m} selected={m.id === view.cursorId} />,
+        selected: m.id === view.cursorId,
+      })
+    }
+    lines.push({ key: `gap:${key}`, node: <Text> </Text>, selected: false })
+  }
+
+  for (const g of view.groups) {
+    pushGroup(
+      g.id,
+      <Text wrap="truncate">
+        <Text color={theme.accent}>{'  ' + g.id}</Text>
+        <Text color={theme.dim}>{'   ' + g.summary}</Text>
+      </Text>,
+      g.members,
+    )
+  }
+  if (view.loose.length > 0) {
+    // Not called "other": these are modules no group claims, which is a statement
+    // about the grouping rather than about the modules.
+    pushGroup('ungrouped', <Text color={theme.dim}>{'  ungrouped'}</Text>, view.loose)
+  }
+
+  const selectedLine = lines.findIndex((l) => l.selected)
+  // header (2 rows incl. its margin) + reason (2) + notice (2).
+  const reserved = 2 + (view.via === 'fallback' && view.reason ? 2 : 0) + (view.notice ? 2 : 0)
+  const budget = maxRows === undefined ? Number.MAX_SAFE_INTEGER : Math.max(1, maxRows - reserved)
+  const range =
+    maxRows === undefined
+      ? { start: 0, end: lines.length }
+      : windowRowRange(
+          lines.map(() => 1),
+          selectedLine,
+          budget,
+        )
+  const shown = lines.slice(range.start, range.end)
 
   return (
     <Box flexDirection="column">
@@ -130,28 +189,11 @@ export function ModulesPanel({ view }: { view: ModulesView }) {
         </Box>
       ) : null}
 
-      {view.groups.map((g) => (
-        <Box key={g.id} flexDirection="column" marginBottom={1}>
-          <Text wrap="truncate">
-            <Text color={theme.accent}>{'  ' + g.id}</Text>
-            <Text color={theme.dim}>{'   ' + g.summary}</Text>
-          </Text>
-          {g.members.map((m) => (
-            <ModuleRow key={m.id} m={m} selected={m.id === view.cursorId} />
-          ))}
+      {shown.map((line) => (
+        <Box key={line.key} flexDirection="column">
+          {line.node}
         </Box>
       ))}
-
-      {view.loose.length > 0 ? (
-        <Box flexDirection="column" marginBottom={1}>
-          {/* Not called "other": these are modules no group claims, which is a
-              statement about the grouping rather than about the modules. */}
-          <Text color={theme.dim}>{'  ungrouped'}</Text>
-          {view.loose.map((m) => (
-            <ModuleRow key={m.id} m={m} selected={m.id === view.cursorId} />
-          ))}
-        </Box>
-      ) : null}
 
       {/* A refusal, in full. The registry's own words, not a rewritten summary:
           the reason names the module that needs this one, and paraphrasing it
@@ -161,13 +203,6 @@ export function ModulesPanel({ view }: { view: ModulesView }) {
           <Text color={theme.warn}>{' '.repeat(COLS.cursor) + view.notice}</Text>
         </Box>
       ) : null}
-
-      <Box marginTop={1}>
-        <Text color={theme.dim}>
-          {' '.repeat(COLS.cursor) +
-            'esc close · ↑↓ row · enter toggle · set from core-manager.plugin.mjs'}
-        </Text>
-      </Box>
     </Box>
   )
 }

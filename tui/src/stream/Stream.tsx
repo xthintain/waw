@@ -417,7 +417,14 @@ function Line({
     }
     case 'meta':
       if (clipTop > 0 || clipBottom > 0) return null
-      return <Text color={b.err ? theme.err : theme.dim}>{metaLine(b)}</Text>
+      // ONE row, like the budget charged for it. A wrapped system line pushed
+      // the rows below it down by one the budget never reserved, so at 40
+      // columns `/help`'s entries split mid-sentence and the list overflowed.
+      return (
+        <Text color={b.err ? theme.err : theme.dim} wrap="truncate">
+          {metaLine(b)}
+        </Text>
+      )
     default:
       // Render nothing for a kind this build does not know.
       return null
@@ -456,22 +463,70 @@ function RailPrefix({ mark }: { mark: RailMark }) {
 }
 
 /**
+ * What the window's TOP EDGE inherited from the blocks it cut off.
+ *
+ * `fitStream` slices the transcript before it reaches the renderer, so a scan
+ * over the visible blocks alone starts at depth 0: on a tall turn in a short
+ * terminal every visible block read as OUTSIDE a turn, and the spine vanished
+ * mid-turn (`rail` false for the text and tool cards below the cut) while the
+ * indent collapsed back to the left margin. `railBaseAt` measures the blocks
+ * above the window so the rail carries through the clip.
+ */
+export interface RailBase {
+  /** Turn depth when the window starts (`> 0` ⇒ its first block is inside one). */
+  depth: number
+  /** Global index of the last `open` before the window (`-1` ⇒ none). */
+  lastOpen: number
+  /** Global index of the window's first block. */
+  startIndex: number
+}
+
+export const RAIL_BASE: RailBase = { depth: 0, lastOpen: -1, startIndex: 0 }
+
+/** The turn structure of `blocks[0…count)`, for `scanRails`’ `base`. */
+export function railBaseAt(blocks: StreamBlock[], count: number): RailBase {
+  let depth = 0
+  let lastOpen = -1
+  for (let i = 0; i < count && i < blocks.length; i++) {
+    const b = blocks[i]!
+    if (b.kind === 'open') {
+      depth++
+      lastOpen = i
+    } else if (b.kind === 'close') {
+      depth = Math.max(0, depth - 1)
+    }
+  }
+  return { depth, lastOpen, startIndex: Math.min(count, blocks.length) }
+}
+
+/**
  * One scan over the blocks marking turn membership: everything from an `open`
  * to its matching `close` sits inside the frame (rail + indent). The turn that
  * is currently running (the last open, while `running`) gets the accent rail;
  * settled turns keep a dim spine.
+ *
+ * `base` carries what a sliced window's top edge cut off (see `RailBase`), so a
+ * mid-turn viewport keeps the spine and the running turn keeps its accent.
  */
-export function scanRails(blocks: StreamBlock[], running: boolean): RailMark[] {
-  let lastOpen = -1
-  for (let i = 0; i < blocks.length; i++) if (blocks[i]!.kind === 'open') lastOpen = i
-  let depth = 0
+export function scanRails(
+  blocks: StreamBlock[],
+  running: boolean,
+  base: RailBase = RAIL_BASE,
+): RailMark[] {
+  // The last open is measured across prefix AND window before mapping, so a
+  // later open still makes earlier blocks of the same window non-active.
+  let lastOpen = base.lastOpen
+  for (let i = 0; i < blocks.length; i++)
+    if (blocks[i]!.kind === 'open') lastOpen = base.startIndex + i
+  let depth = base.depth
   return blocks.map((b, i) => {
+    const at = base.startIndex + i
     if (b.kind === 'open') depth++
     const inside = depth > 0 || b.kind === 'open' || b.kind === 'close'
     if (b.kind === 'close') depth = Math.max(0, depth - 1)
     return {
       rail: inside && b.kind !== 'user' && b.kind !== 'meta',
-      active: running && lastOpen >= 0 && i >= lastOpen,
+      active: running && lastOpen >= 0 && at >= lastOpen,
     }
   })
 }
@@ -493,6 +548,7 @@ export function Stream({
   phase = 0,
   think = thinkCtxDefault,
   columns,
+  railBase = RAIL_BASE,
 }: {
   blocks: StreamBlock[]
   /**
@@ -510,8 +566,14 @@ export function Stream({
   phase?: number
   think?: ThinkCtx
   columns?: number
+  /**
+   * Turn structure that the window's top edge cut off (`railBaseAt` on the full
+   * list). Without it a mid-turn viewport in a short terminal loses the spine.
+   * Callers that render a whole transcript can omit it.
+   */
+  railBase?: RailBase
 }) {
-  const marks = scanRails(blocks, running)
+  const marks = scanRails(blocks, running, railBase)
   // Which block the global keys act on: the LAST tool card / reasoning segment
   // the band draws. That is the rule the reducer uses (`toolIndexUpTo`), so the
   // hint is the answer to "what happens if I press it". Everything else gets

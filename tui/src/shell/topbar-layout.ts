@@ -20,7 +20,7 @@
  */
 import { strWidth } from '../lib/ea-width.js'
 import { glyph } from '../theme.js'
-import { fitFromLeft } from './fit-left.js'
+import { fitFromLeft } from '../lib/fit-left.js'
 import { shortModel } from '../lib/format.js'
 import { menus } from './menu.js'
 import type { AppState } from '../ui-state/reducer.js'

@@ -76,6 +76,8 @@ export function nextSettingValue(
       return cycle(TOGGLES, current)
     case 'threshold':
       return cycle(THRESHOLDS, current)
+    case 'apiKey':
+      return current
     default:
       return current
   }
@@ -195,6 +197,11 @@ export function panelKey(
       }
     }
     if (row?.kind === 'setting') {
+      // Not a cycler: pressing enter used to be a silent no-op on this row. Say
+      // where a key actually comes from instead of nothing.
+      if (row.setting.id === 'apiKey') {
+        return { state: { ...s, notice: 'the api key is entered with a when adding a provider' } }
+      }
       const value = nextSettingValue(row.setting.id, row.setting.value)
       if (value === row.setting.value) return { state: s }
       const settings = s.settings.map((x) =>

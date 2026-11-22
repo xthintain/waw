@@ -2,6 +2,7 @@ import { Box, Text } from 'ink'
 import { registryRows } from './model.js'
 import type { MountedUI, PluginFileRow, ServerRow } from './model.js'
 import { LifecyclePill } from './Lifecycle.js'
+import { windowRowRange } from '../lib/window-rows.js'
 import { theme } from '../theme.js'
 
 /** State → pill colour. A failed server must not read like a healthy one. */
@@ -22,7 +23,11 @@ function stateColor(state: string): string {
 function ServerRowView({ s, selected }: { s: ServerRow; selected: boolean }) {
   return (
     <Box flexDirection="column">
-      <Box>
+      {/* One root Text: siblings would each wrap on their own when the row
+          outgrew a narrow terminal, and the pieces landed on top of each other
+          (`waw-spec-specify — active file file`). A single truncating Text ends
+          the row in an honest `…` instead. */}
+      <Text wrap="truncate">
         <Text color={selected ? theme.accent : theme.dim}>{selected ? '› ' : '  '}</Text>
         <Text color={selected ? theme.accent : theme.ink} bold={selected}>
           {s.name}
@@ -40,12 +45,12 @@ function ServerRowView({ s, selected }: { s: ServerRow; selected: boolean }) {
             pid <Text color={theme.ink}>{s.pids.join(',')}</Text>
           </Text>
         ) : null}
-      </Box>
+      </Text>
       {s.error ? (
-        <Box>
-          <Text color={theme.dim}> </Text>
-          <Text color={theme.warn}>{s.error}</Text>
-        </Box>
+        <Text color={theme.warn} wrap="truncate">
+          {'  '}
+          {s.error}
+        </Text>
       ) : null}
     </Box>
   )
@@ -73,6 +78,7 @@ export function PluginRegistry({
   cursor,
   notice,
   add = null,
+  maxRows,
 }: {
   plugins: Record<string, MountedUI>
   servers?: ServerRow[]
@@ -83,6 +89,8 @@ export function PluginRegistry({
   notice?: string | null
   /** The open `a` declaration line, or null when nothing is being typed. */
   add?: string | null
+  /** Rows the overlay can give this panel, header/notice/add lines included. */
+  maxRows?: number
 }) {
   const rows = registryRows(plugins, servers, files)
   const none = rows.length === 0
@@ -90,45 +98,75 @@ export function PluginRegistry({
   // caller's arrays: `registryRows` drops loaded files, so `files[0]` would
   // label a row that is not there whenever the first file happens to be loaded.
   const offFiles = files.filter((f) => f.state !== 'loaded')
+  // A row with an error/reason draws a second line; a section label draws one
+  // above its first row. Count those, so a window that fits by item count does
+  // not still overflow by lines.
+  const heights = rows.map((row) => {
+    let h = 1
+    if (row.kind === 'server') {
+      if (row.server.error) h += 1
+      if (servers[0] === row.server) h += 1
+    } else if (row.kind === 'file') {
+      if (row.file.reason) h += 1
+      if (offFiles[0] === row.file) h += 1
+    }
+    return h
+  })
+  const reserved = 1 + (add !== null && add !== undefined ? 2 : 0) + (notice ? 2 : 0)
+  const budget = maxRows === undefined ? Number.MAX_SAFE_INTEGER : Math.max(1, maxRows - reserved)
+  const range =
+    maxRows === undefined ? { start: 0, end: rows.length } : windowRowRange(heights, cursor, budget)
+  const view = rows.slice(range.start, range.end)
+  const position =
+    range.end - range.start < rows.length
+      ? ` · ${range.start + 1}-${range.end} of ${rows.length}`
+      : ''
   return (
     <Box flexDirection="column">
-      <Text color={theme.dim}>plugins — the host renders what each plugin reports</Text>
+      <Text color={theme.dim} wrap="truncate">
+        plugins — the host renders what each plugin reports{position}
+      </Text>
       {none ? (
         <Text color={theme.dim}> (no plugins)</Text>
       ) : (
-        rows.map((row, i) =>
-          row.kind === 'ui' ? (
-            <UIRowView key={row.ui.uiId} m={row.ui} selected={i === cursor} />
+        view.map((row, i) => {
+          const index = range.start + i
+          return row.kind === 'ui' ? (
+            <UIRowView key={row.ui.uiId} m={row.ui} selected={index === cursor} />
           ) : row.kind === 'file' ? (
             <Box key={`off:${row.file.name}`} flexDirection="column">
               {offFiles[0] === row.file ? (
                 <Text color={theme.dim}>switched off / broken</Text>
               ) : null}
-              <FileRowView f={row.file} selected={i === cursor} />
+              <FileRowView f={row.file} selected={index === cursor} />
             </Box>
           ) : (
             // The section label rides on the FIRST server row, so the sections
             // stay legible without a second pass over the list.
             <Box key={row.server.id} flexDirection="column">
               {servers[0] === row.server ? <Text color={theme.dim}>tool servers</Text> : null}
-              <ServerRowView s={row.server} selected={i === cursor} />
+              <ServerRowView s={row.server} selected={index === cursor} />
             </Box>
-          ),
-        )
+          )
+        })
       )}
       {add !== null && add !== undefined ? (
         // The grammar is shown NEXT TO the line, not only in the docs: this is the
         // one prompt where the user has to know the shape before they can type it.
         <Box marginTop={1}>
-          <Text color={theme.accent}>add </Text>
-          <Text color={theme.dim}>id command [args…]</Text>
-          <Text color={theme.ink}> ❯ {add}</Text>
-          <Text color={theme.accent}>▊</Text>
+          <Text wrap="truncate">
+            <Text color={theme.accent}>add </Text>
+            <Text color={theme.dim}>id command [args…]</Text>
+            <Text color={theme.ink}> ❯ {add}</Text>
+            <Text color={theme.accent}>▊</Text>
+          </Text>
         </Box>
       ) : null}
       {notice ? (
         <Box marginTop={1}>
-          <Text color={theme.warn}>{notice}</Text>
+          <Text color={theme.warn} wrap="truncate">
+            {notice}
+          </Text>
         </Box>
       ) : null}
     </Box>
@@ -139,7 +177,7 @@ export function PluginRegistry({
 function UIRowView({ m, selected }: { m: MountedUI; selected: boolean }) {
   return (
     <Box flexDirection="column">
-      <Box>
+      <Text wrap="truncate">
         <Text color={selected ? theme.accent : theme.dim}>{selected ? '› ' : '  '}</Text>
         <Text color={selected ? theme.accent : theme.ink} bold={selected}>
           {m.plugin}
@@ -155,7 +193,7 @@ function UIRowView({ m, selected }: { m: MountedUI; selected: boolean }) {
             pid <Text color={theme.ink}>{m.pids.join(',')}</Text>
           </Text>
         ) : null}
-      </Box>
+      </Text>
     </Box>
   )
 }
@@ -172,7 +210,7 @@ function UIRowView({ m, selected }: { m: MountedUI; selected: boolean }) {
 function FileRowView({ f, selected }: { f: PluginFileRow; selected: boolean }) {
   return (
     <Box flexDirection="column">
-      <Box>
+      <Text wrap="truncate">
         <Text color={selected ? theme.accent : theme.dim}>{selected ? '› ' : '  '}</Text>
         <Text color={selected ? theme.accent : theme.ink} bold={selected}>
           {f.name}
@@ -182,12 +220,12 @@ function FileRowView({ f, selected }: { f: PluginFileRow; selected: boolean }) {
           {f.state === 'failed' ? 'failed' : 'off'}
         </Text>
         <Text color={theme.dim}> · d {f.state === 'failed' ? 'retries' : 'loads it'}</Text>
-      </Box>
+      </Text>
       {f.reason ? (
-        <Box>
-          <Text color={theme.dim}> </Text>
-          <Text color={theme.warn}>{f.reason}</Text>
-        </Box>
+        <Text color={theme.warn} wrap="truncate">
+          {'  '}
+          {f.reason}
+        </Text>
       ) : null}
     </Box>
   )

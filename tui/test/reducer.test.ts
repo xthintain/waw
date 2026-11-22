@@ -366,11 +366,15 @@ describe('appReducer — reasoning effort switch', () => {
     expect(s.metrics.reasoning).toBe('high')
   })
 
-  it('an unusable slash line is kept (never silently discarded)', () => {
+  it('an unknown slash line says so instead of doing nothing', () => {
     const s = typed('/nope')
     expect(s.palette).toMatchObject({ kind: '/' })
     const after = appReducer(s, { type: 'paletteEnter' })
-    expect(after).toBe(s)
+    expect(after.palette).toBeNull()
+    expect(after.input).toBe('')
+    const last = after.blocks.at(-1)
+    expect(last?.kind).toBe('meta')
+    expect(last?.kind === 'meta' ? last.text : '').toContain('unknown command /nope')
   })
 
   it('the Agent menu items drive the same switch', () => {
@@ -654,6 +658,12 @@ describe('appReducer — commands', () => {
     expect(s.blocks.some((b) => b.kind === 'text')).toBe(true)
   })
 
+  it('/help and /tools typed mid-turn do not claim the turn finished', () => {
+    const running = { ...initialState(), agentState: 'run' as const }
+    expect(appReducer(running, { type: 'runCommand', name: 'help' }).agentState).toBe('run')
+    expect(appReducer(running, { type: 'runCommand', name: 'tools' }).agentState).toBe('run')
+  })
+
   it('/help leads with the running build + effective request settings', () => {
     const s = appReducer(initialState(), { type: 'runCommand', name: 'help' })
     const text = s.blocks.find((b) => b.kind === 'text')
@@ -663,7 +673,13 @@ describe('appReducer — commands', () => {
     expect(body).toContain('model ')
     expect(body).toContain('reasoning off')
     expect(body).toMatch(/build \d\d-\d\d \d\d:\d\d/)
-    expect(body).toContain('/reasoning')
+    // The command list is one meta line each (no paragraph leading between them).
+    const listed = s.blocks
+      .filter((b) => b.kind === 'meta')
+      .map((b) => (b.kind === 'meta' ? b.text : ''))
+      .join('\n')
+    expect(listed).toContain('/reasoning')
+    expect(listed).toContain('/quit')
   })
 })
 

@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink'
 import { filterTools } from '../input/toolIndex.js'
 import type { ToolEntry, ToolKind, ToolState } from '../input/toolIndex.js'
+import { clipText } from '../lib/clip-text.js'
 import { strWidth } from '../lib/ea-width.js'
 import { theme, type Theme } from '../theme.js'
 
@@ -27,27 +28,10 @@ const MARKER_COLS = 2
 /** Below this a description is a fragment rather than information, so it goes. */
 const MIN_DESC_COLS = 8
 
-/**
- * Clip a string to `max` display columns, CJK-aware, ending in `…`.
- *
- * `String#length` counts code units, and these descriptions are Chinese — a
- * 10-char string is 20 columns wide. Measuring with the wrong one is how the row
- * ended up one column short and Ink wrapped it mid-token.
- */
-function clip(s: string, max: number): string {
-  if (max <= 0) return ''
-  if (strWidth(s) <= max) return s
-  if (max === 1) return '…'
-  let out = ''
-  let w = 0
-  for (const ch of s) {
-    const cw = strWidth(ch)
-    if (w + cw > max - 1) break
-    out += ch
-    w += cw
-  }
-  return out + '…'
-}
+/** One drawn line: a group heading, or a tool. */
+type Line =
+  | { kind: 'group'; key: string; label: string; count: number }
+  | { kind: 'tool'; key: string; tool: ToolEntry; index: number }
 
 /**
  * One tool row: `● name desc [state]`, fitted to `width`.
@@ -58,7 +42,7 @@ function clip(s: string, max: number): string {
  * as corruption rather than as truncation. A row that knows its width can end in
  * an honest `…` instead.
  */
-function Row({ t, width }: { t: ToolEntry; width?: number }) {
+function Row({ t, width, selected }: { t: ToolEntry; width?: number; selected: boolean }) {
   const pill = ` [${t.state}]`
   // What is left for the description once the marker, the name and the pill have
   // taken theirs. With no width given (an unfixed pane) the desc is unclipped —
@@ -66,12 +50,14 @@ function Row({ t, width }: { t: ToolEntry; width?: number }) {
   const descMax =
     width === undefined ? Infinity : width - MARKER_COLS - strWidth(t.name) - strWidth(pill) - 1
   const desc =
-    descMax >= MIN_DESC_COLS ? clip(t.desc, width === undefined ? Infinity : descMax) : ''
+    descMax >= MIN_DESC_COLS ? clipText(t.desc, width === undefined ? Infinity : descMax) : ''
   return (
     <Box>
-      <Text color={theme[kindToken[t.kind]]}>● </Text>
-      <Text color={theme.ink} bold>
-        {clip(t.name, width === undefined ? Infinity : width - MARKER_COLS)}
+      <Text color={selected ? theme.accent : theme[kindToken[t.kind]]}>
+        {selected ? '› ' : '● '}
+      </Text>
+      <Text color={selected ? theme.accent : theme.ink} bold>
+        {clipText(t.name, width === undefined ? Infinity : width - MARKER_COLS)}
       </Text>
       {desc ? <Text color={theme.dim}> {desc}</Text> : null}
       <Text color={theme[stateToken[t.state]]}>{pill}</Text>
@@ -80,52 +66,85 @@ function Row({ t, width }: { t: ToolEntry; width?: number }) {
 }
 
 /**
- * The `/tools` inventory pane body (design board /tools). Groups the built-in
- * tools, the ecosystem's servers and any skills, each with a kind marker and a
- * readiness pill.
+ * Start of the visible window that keeps `cursorLine` on screen.
  *
- * Purely presentational: the rows are handed in, assembled by the feed from the
- * live registry and hub (`buildToolInventory`). It must not reach for a source
- * of its own — that is how this pane ended up rendering a demo list while
- * `/plugins` rendered the truth.
+ * A cursor-centred window, not pagination: the arrow keys are the only
+ * navigation, so the highlighted row must never be the one scrolled off.
+ */
+export function toolWindowStart(total: number, cursorLine: number, rows: number): number {
+  if (rows <= 0 || total <= rows) return 0
+  const centred = cursorLine < 0 ? 0 : cursorLine - Math.floor(rows / 2)
+  return Math.max(0, Math.min(centred, total - rows))
+}
+
+/**
+ * The `/tools` inventory: grouped by kind, each row with a readiness pill.
  *
- * `width` is the pane's content width from `planPanes`: this component is the one
- * place that knows how to fit a tool row into it.
+ * It is both the overlay's whole body and (historically) a docked pane, so the
+ * component owns its own fitting: row clipping, and the cursor-following window
+ * that keeps a 147-row inventory inside the terminal. `query` / `cursor` come
+ * from the reducer (`/tools` is searchable); with no cursor handed in the shelf
+ * draws the first window, which is what a docked pane wants.
  */
 export function ToolsShelf({
   items,
   query = '',
   width,
+  cursor = 0,
+  maxRows,
 }: {
   items: readonly ToolEntry[]
   query?: string
   width?: number
+  cursor?: number
+  /** Rows available to the whole shelf (its own header included), when bounded. */
+  maxRows?: number
 }) {
   const shown = filterTools(items, query)
+  // The GROUP order is the drawing order, so the cursor indexes this list — not
+  // the feed's original interleaved order.
+  const ordered = groupOrder.flatMap((g) => shown.filter((t) => t.kind === g))
+  const sel = Math.min(Math.max(cursor, 0), Math.max(ordered.length - 1, 0))
+
+  const lines: Line[] = []
+  groupOrder.forEach((g) => {
+    const rows = ordered.filter((t) => t.kind === g)
+    if (rows.length === 0) return
+    lines.push({ kind: 'group', key: g, label: groupLabel[g], count: rows.length })
+    for (const t of rows) {
+      lines.push({ kind: 'tool', key: t.name, tool: t, index: ordered.indexOf(t) })
+    }
+  })
+  const cursorLine = lines.findIndex((l) => l.kind === 'tool' && l.index === sel)
+  const budget = maxRows === undefined ? lines.length + 1 : Math.max(1, maxRows)
+  const listRows = Math.max(1, budget - 1) // header line
+  const start = toolWindowStart(lines.length, cursorLine, listRows)
+  const view = lines.slice(start, start + listRows)
+  const end = start + view.length
+
+  const counter = `${ordered.length} of ${items.length}`
+  const position = lines.length > listRows ? ` · rows ${start + 1}-${end} of ${lines.length}` : ''
+  const header = clipText(
+    // The cursor marks the filter field; an empty query shows what it is for
+    // instead of leaving a bare `❯ ·` that reads as a broken row.
+    `❯ ${query || 'filter'} · ${counter}${position}`,
+    width ?? Number.MAX_SAFE_INTEGER,
+  )
+
   return (
-    <Box flexDirection="column" paddingY={1}>
-      <Box>
-        <Text color={theme.accent}>❯ </Text>
-        <Text color={theme.dim}>{query}</Text>
-        <Text color={theme.dim}>
-          {' '}
-          · {shown.length} of {items.length}
-        </Text>
-      </Box>
-      {groupOrder.map((g) => {
-        const rows = shown.filter((t) => t.kind === g)
-        if (rows.length === 0) return null
-        return (
-          <Box key={g} flexDirection="column" paddingY={1}>
-            <Text color={theme.dim} bold>
-              {groupLabel[g]} ({rows.length})
-            </Text>
-            {rows.map((t) => (
-              <Row key={t.name} t={t} width={width} />
-            ))}
-          </Box>
-        )
-      })}
+    <Box flexDirection="column">
+      <Text color={theme.dim} wrap="truncate">
+        {header}
+      </Text>
+      {view.map((line) =>
+        line.kind === 'group' ? (
+          <Text key={`g:${line.key}`} color={theme.dim} bold>
+            {clipText(`${line.label} (${line.count})`, width ?? Number.MAX_SAFE_INTEGER)}
+          </Text>
+        ) : (
+          <Row key={`t:${line.key}`} t={line.tool} width={width} selected={line.index === sel} />
+        ),
+      )}
       {shown.length === 0 ? <Text color={theme.dim}> (no matches)</Text> : null}
     </Box>
   )

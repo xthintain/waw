@@ -131,7 +131,12 @@ export function providerRow(
   ]
   let out = ' '.repeat(COLS.marker) + cells.marker
   let pos = COLS.marker + strWidth(cells.marker)
-  for (const [text, col] of cells4) {
+  // Trailing empty cells are not walked to their columns. Their padding is
+  // invisible, but a row that then hits the terminal edge truncates that run of
+  // spaces into a stray `…` after the last real word (`● default      …`).
+  let end = cells4.length - 1
+  while (end >= 0 && cells4[end]![0] === '') end -= 1
+  for (const [text, col] of cells4.slice(0, end + 1)) {
     // The gap is what is LEFT, and zero is legitimate: when a cell already sits on its
     // column the next one follows immediately. Forcing a minimum of one space pushed
     // every later column a place to the right (measured: the host column at 19).

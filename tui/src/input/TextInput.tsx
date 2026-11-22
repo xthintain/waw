@@ -72,19 +72,40 @@ export function TextInput({
   // The caret must stay visible, so what follows it only ever takes the right
   // half of the room; the rest shows the TAIL of what was typed (the typing
   // edge is the interesting part of a long buffer).
-  const shownAfter = columns === undefined ? after : head(after, Math.floor(avail / 2))
-  const shownBefore = columns === undefined ? before : tail(before, avail - strWidth(shownAfter))
+  //
+  // A clipped side says so with a `…`: a long buffer that shows only its last
+  // characters is indistinguishable from one that starts there, so the line
+  // reads as having LOST the beginning. The marker costs one column and is
+  // taken from the text it marks, so the row still measures exactly `avail`.
+  const half = Math.floor(avail / 2)
+  let shownAfter = columns === undefined ? after : head(after, half)
+  // The marker is only worth drawing when a character still fits beside it;
+  // at two columns there is no room to say both "more" and "what".
+  const tailMark = columns !== undefined && after !== '' && shownAfter !== after && half >= 2
+  if (tailMark) shownAfter = head(after, half - 1)
+  const afterWidth = strWidth(shownAfter) + (tailMark ? 1 : 0)
+  const beforeBudget = avail - afterWidth
+  let shownBefore = columns === undefined ? before : tail(before, beforeBudget)
+  const headMark =
+    columns !== undefined && before !== '' && shownBefore !== before && beforeBudget >= 2
+  if (headMark) shownBefore = tail(before, beforeBudget - 1)
 
   return (
     <Box paddingX={1}>
       <Box flexShrink={0}>
         <Text color={theme.accent}>❯ </Text>
       </Box>
-      <Text wrap="truncate">{shownBefore}</Text>
+      <Text wrap="truncate">
+        {headMark ? '…' : ''}
+        {shownBefore}
+      </Text>
       <Box flexShrink={0}>
         <Text color={theme.accent}>{blink ? '▊' : ' '}</Text>
       </Box>
-      <Text wrap="truncate">{shownAfter}</Text>
+      <Text wrap="truncate">
+        {shownAfter}
+        {tailMark ? '…' : ''}
+      </Text>
       {palette ? (
         <Box flexShrink={0}>
           <Text color={theme.dim}>{hint}</Text>

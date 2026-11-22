@@ -276,9 +276,15 @@ describe('help with h', () => {
     expect(after.overlay).toBe(PLUGIN_REGISTRY_UI)
   })
 
-  it('closes on escape like every other overlay', () => {
+  it('goes BACK to the registry on escape — it is a page of it, not a sibling', () => {
     const s = run(open([srv()], 0), 'h')
     const after = keyToActions({ escape: true } as KeyEvent, s).reduce(appReducer, s)
-    expect(after.overlay).toBeNull()
+    expect(after.overlay).toBe(PLUGIN_REGISTRY_UI)
+  })
+
+  it('keeps the registry cursor while the help is open', () => {
+    const s = run(open([srv()], 0), 'down', 'down', 'h')
+    const after = keyToActions({ escape: true } as KeyEvent, s).reduce(appReducer, s)
+    expect(after.registryCursor).toBe(s.registryCursor)
   })
 })

@@ -17,7 +17,7 @@ import { activeProvider, readProviders } from './provider-choices.js'
 import type { ProviderList } from './provider-choices.js'
 
 /** A setting the panel can change, in the order it draws them. */
-export type SettingId = 'shell' | 'leading' | 'theme' | 'autoCompact' | 'threshold'
+export type SettingId = 'shell' | 'leading' | 'theme' | 'autoCompact' | 'threshold' | 'apiKey'
 
 export interface SettingRow {
   id: SettingId
@@ -176,9 +176,11 @@ export function isDirty(s: PanelState): boolean {
 export function keyRow(draft: ProviderList, fromEnv: boolean): SettingRow {
   const p = activeProvider(draft)
   return {
-    // Drawn inside the settings group; the cursor does not act on it (a key is not
-    // cycled with ←→ — it is typed in the file or the picker's line).
-    id: 'theme',
+    // Its OWN id, not the palette's: sharing `theme` made a palette cycle rewrite
+    // this row too, so the panel claimed the key was "dark". The cursor can rest
+    // here, but the value is not a cycler — the picker's line is where a key is
+    // entered.
+    id: 'apiKey',
     label: 'api key',
     value: p?.apiKey ? '•••••• set' : 'not set',
     when: 'next',

@@ -73,8 +73,10 @@ describe('/tools opens an overlay and leaves the layout alone', () => {
       // inventory replaces the frame rather than sharing the row with it.
       expect(overlay).not.toContain('Changelog')
       expect(overlay).not.toContain('▐ tools')
-      // A read-only list has no cursor, so the footer must not advertise arrows.
-      expect(overlay).not.toContain('navigate')
+      // The inventory is 147 rows in a real session, so it is a cursor list and
+      // a searchable one; the footer says both.
+      expect(overlay).toContain('navigate')
+      expect(overlay).toContain('filter')
 
       // Nothing is wider than the terminal it is drawn in.
       for (const r of t.rows()) expect(strWidth(r), r).toBeLessThanOrEqual(COLS)

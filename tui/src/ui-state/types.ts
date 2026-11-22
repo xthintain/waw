@@ -111,6 +111,12 @@ export interface AppState {
   /** The open fullscreen overlay's uiId, or null. */
   overlay: string | null
   /**
+   * First visible line of the plugin-help pager. Kept in state (not the pane)
+   * because the reducer owns the keys — the same rule as every other cursor.
+   * Clamped where it is drawn, since the wrap width is the renderer's business.
+   */
+  helpOffset: number
+  /**
    * The `/resume` picker, or null when it is closed.
    *
    * Separate from `resumeRequested`: that field is the INTENT to read the
@@ -158,6 +164,19 @@ export interface AppState {
    */
   moduleOrder: string[]
   moduleCount: number
+  /**
+   * The `/tools` inventory's filter and cursor.
+   *
+   * The inventory has 147 rows in a normal session — far more than a terminal
+   * shows — so the panel is searchable and cursor-navigable rather than a
+   * read-only first screen. The cursor indexes the GROUP-ORDERED filtered list,
+   * which is the order `ToolsShelf` draws; `toolCount` is that list's length,
+   * mirrored here for the same reason `moduleCount` is (the key router cannot
+   * reach the feed).
+   */
+  toolsQuery: string
+  toolsCursor: number
+  toolCount: number
   /**
    * The `/config` panel's own state, or null when it is closed. Its shape lives with
    * the panel (`config/panel-state`) so the keys, the rows and the drawing cannot
@@ -302,6 +321,8 @@ export type AppAction =
   | { type: 'pluginAddOpen' }
   /** `h` — open the plugin-authoring help, over the registry. */
   | { type: 'pluginHelpOpen' }
+  /** Scroll the plugin-help pager by `delta` lines (positive = down). */
+  | { type: 'helpScroll'; delta: number }
   | { type: 'pluginAddInput'; ch: string }
   | { type: 'pluginAddBackspace' }
   | { type: 'pluginAddCancel' }
@@ -317,6 +338,10 @@ export type AppAction =
   | { type: 'modulesToggle'; id: string }
   | { type: 'modulesOpDone'; notice: string | null }
   | { type: 'setModuleOrder'; order: string[] }
+  | { type: 'toolsMove'; dir: number; count: number }
+  | { type: 'toolsQueryInput'; ch: string }
+  | { type: 'toolsQueryBackspace' }
+  | { type: 'setToolCount'; count: number }
   | { type: 'setHitl'; hitl: HitlData }
   | { type: 'clearHitl'; id: string }
   | { type: 'thinkToggle' }

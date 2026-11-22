@@ -2,7 +2,7 @@ import { openPanel } from './config/panel-state.js'
 import type { PluginUICtx } from './plugin/model.js'
 import type { ThinkCtx } from './stream/Stream.js'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Box, useInput } from 'ink'
+import { Box, Text, useInput } from 'ink'
 import { appReducer, initialState, lastThinkingIndex } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
 import type { StreamBlock } from './ui-state/model.js'
@@ -11,17 +11,20 @@ import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
 import { resolveShellTarget } from './agent/shell-target.js'
 import { chunkToKeyEvents, keyToActions } from './input/keys.js'
+import { filterTools } from './input/toolIndex.js'
+import { parseSlash } from './slash/index.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
 import { captureSessionConfig } from './config/session-config.js'
 import { useTerminalSize } from './lib/terminal-size.js'
 import { theme, type ThemeMode } from './theme.js'
 import { TopBar } from './shell/TopBar.js'
 import { planTopbar } from './shell/topbar-layout.js'
-import { styledPinnedRows } from './layout/frame-budget.js'
+import { PALETTE_ROWS, styledPinnedRows } from './layout/frame-budget.js'
 import { planPanes } from './layout/plan-panes.js'
 import { StatusBar } from './shell/StatusBar.js'
-import { Stream, fitStream } from './stream/Stream.js'
+import { Stream, fitStream, metaLine, railBaseAt } from './stream/Stream.js'
 import { EmptyState } from './stream/EmptyState.js'
+import { clipText } from './lib/clip-text.js'
 import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
 import { HitlPrompt } from './feed/HitlPrompt.js'
@@ -228,6 +231,15 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     () => feed.toolInventory?.() ?? [],
     [feed, state.pluginServers, state.moduleOrder],
   )
+  // The key router must clamp the /tools cursor against the FILTERED list, and it
+  // cannot call the feed. Mirror that count into the state, the same way the
+  // module order is mirrored.
+  useEffect(() => {
+    dispatch({
+      type: 'setToolCount',
+      count: filterTools(toolInventory, state.toolsQuery).length,
+    })
+  }, [toolInventory, state.toolsQuery])
 
   const closePlugin = (uiId: string) => dispatch({ type: 'pluginClose', uiId })
 
@@ -530,19 +542,29 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     // The /config panel owns the keyboard while it is open: its keys must not fall
     // through into the prompt (a panel "x" is a command, not a letter).
     if (state.overlay === CONFIG_UI || state.overlay === MODEL_UI) {
+      const type = state.overlay === CONFIG_UI ? 'configKey' : 'modelKey'
       for (const ev of chunkToKeyEvents(input, key)) {
-        // The two overlays speak the same key shape, so the MESSAGE differs and nothing
-        // else does — which is why they can be learned from each other.
-        dispatch({
-          type: state.overlay === CONFIG_UI ? 'configKey' : 'modelKey',
-          key: {
-            input: ev.input,
-            upArrow: ev.upArrow,
-            downArrow: ev.downArrow,
-            return: ev.return,
-            escape: ev.escape,
-          },
-        })
+        const special = ev.upArrow || ev.downArrow || ev.return || ev.escape || ev.backspace
+        // A chunk can carry SEVERAL letters (`pt` from a fast type, a paste).
+        // The panels take one character per key, so the chunk is split here —
+        // otherwise everything after the first letter was silently dropped.
+        const parts = !special && ev.input.length > 1 ? [...ev.input] : [ev.input]
+        for (const part of parts) {
+          // The two overlays speak the same key shape, so the MESSAGE differs and
+          // nothing else does — which is why they can be learned from each other.
+          dispatch({
+            type,
+            key: {
+              // Both panels delete on a backspace they can SEE: it carries no
+              // `input`, and dropping the flag made the key do nothing at all.
+              input: ev.backspace ? '\b' : part,
+              upArrow: ev.upArrow,
+              downArrow: ev.downArrow,
+              return: ev.return,
+              escape: ev.escape,
+            },
+          })
+        }
       }
       return
     }
@@ -595,8 +617,10 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         const running = shadow.agentState === 'run'
         step(a)
         // A message typed mid-turn is queued into the running kernel (drained
-        // at its next turn); an idle submit starts a fresh run.
-        if (prompt) {
+        // at its next turn); an idle submit starts a fresh run. A `/…` line is
+        // handled entirely by the reducer (`submit` runs the command), so it
+        // must not also reach the model as prose.
+        if (prompt && !parseSlash(prompt)) {
           if (running) feed.queue(prompt)
           else feed.run(prompt)
         }
@@ -636,6 +660,13 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // The plan already includes an open submenu (and hides the status row while
   // the menu bar is focused), so this IS the header height.
   const topbarRows = planTopbar(columns, state).rows
+  // The dropdown is the one piece of chrome that can yield rows. On a short
+  // terminal the full 9-row dropdown plus the header, status bar, input and the
+  // body's borders is taller than the screen, and the INPUT row fell off the
+  // bottom. Cap it to what is actually left, and charge the budget the same cap.
+  const paletteRows = palette
+    ? Math.min(PALETTE_ROWS, Math.max(4, (rows ?? 24) - topbarRows - 6))
+    : 0
   // Chrome = header + StatusBar + TextInput, plus the palette when open, plus an
   // open approval gate, plus the body frame's 2 border rows. The frame REPLACED
   // the old two 1-row gutters: its top/bottom rules ARE the air separating the
@@ -645,6 +676,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   const reserved = styledPinnedRows({
     headerRows: topbarRows,
     palette: palette !== null,
+    paletteRows,
     hitl: state.hitl,
   })
   // The stream is bounded to that budget so a huge block never overflows into the
@@ -710,22 +742,41 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     }
   }
 
-  const center =
-    state.blocks.length > 0 ? (
-      <Stream
-        blocks={visibleBlocks}
-        air={air}
-        clipTop={clipTop}
-        clipBottom={clipBottom}
-        firstIndex={firstIndex}
-        running={running}
-        phase={phase}
-        think={thinkCtx}
+  // A status line (`reasoning → low`, a refused command) is not a conversation.
+  // Before this split, appending one meta block REPLACED the welcome card with a
+  // blank band holding that single row: switching reasoning effort looked like it
+  // had wiped the screen. Keep the lines, keep the card under them.
+  const metaBlocks = state.blocks.filter(
+    (b): b is Extract<StreamBlock, { kind: 'meta' }> => b.kind === 'meta',
+  )
+  const metaOnly = metaBlocks.length === state.blocks.length
+  const metaLines = metaOnly ? metaBlocks.flatMap((b) => metaLine(b).split('\n')) : []
+  const center = metaOnly ? (
+    <Box flexDirection="column">
+      {metaLines.map((line, i) => (
+        <Text key={i} color={theme.dim}>
+          {clipText(` ${line}`, plan.centerColumns)}
+        </Text>
+      ))}
+      <EmptyState
         columns={plan.centerColumns}
+        rows={rows ? Math.max(1, tail - metaLines.length) : undefined}
       />
-    ) : (
-      <EmptyState columns={plan.centerColumns} />
-    )
+    </Box>
+  ) : (
+    <Stream
+      blocks={visibleBlocks}
+      air={air}
+      clipTop={clipTop}
+      clipBottom={clipBottom}
+      firstIndex={firstIndex}
+      railBase={railBaseAt(sourceBlocks, firstIndex)}
+      running={running}
+      phase={phase}
+      think={thinkCtx}
+      columns={plan.centerColumns}
+    />
+  )
 
   // The `/tools` inventory, built HERE rather than with the other overlays above:
   // its rows are clipped to the terminal width, and the whole terminal is what an
@@ -759,6 +810,10 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         flexDirection="column"
         borderStyle="round"
         borderColor={theme.line2}
+        // The band's height is a budget, not a suggestion: a child that asks for
+        // more rows (a fixed-height card, a list that grew) must be cut here
+        // instead of painting over the frame's border and the status bar.
+        overflow="hidden"
       >
         <Panes
           layout={state.layout}
@@ -783,7 +838,13 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       </Box>
       {palette ? (
         <Box flexShrink={0}>
-          <Palette kind={palette.kind} input={state.input} cursor={palette.cursor} />
+          <Palette
+            kind={palette.kind}
+            input={state.input}
+            cursor={palette.cursor}
+            columns={columns}
+            maxRows={paletteRows}
+          />
         </Box>
       ) : null}
       {state.hitl ? (

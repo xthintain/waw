@@ -3,7 +3,7 @@ import { chunkToKeyEvents, keyToActions, toKeyEvent } from '../src/input/keys.js
 import type { KeyEvent } from '../src/input/keys.js'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { THINK_PAGE_LINES } from '../src/ui-state/model.js'
-import { PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../src/plugin/model.js'
+import { PLUGIN_HELP_UI, PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../src/plugin/model.js'
 
 const ev = (p: Partial<KeyEvent>): KeyEvent => ({
   input: '',
@@ -196,6 +196,16 @@ describe('keyToActions — routing', () => {
     ])
   })
 
+  it('alt+m focuses the menu bar; alt+m again closes it', () => {
+    // ctrl+m cannot be pressed: a terminal sends it as CR, which Ink reports as
+    // Enter (`return: true`), so the menu bar needed a binding that survives a
+    // real terminal.
+    let s = initialState()
+    expect(keyToActions(ev({ meta: true, input: 'm' }), s)).toEqual([{ type: 'menuNav', dir: 1 }])
+    s = { ...s, menu: { active: 0, open: false, cursor: 0 } }
+    expect(keyToActions(ev({ meta: true, input: 'm' }), s)).toEqual([{ type: 'closeMenu' }])
+  })
+
   it('ctrl+m focuses the menu bar; ctrl+m again closes it', () => {
     let s = initialState()
     expect(keyToActions(ev({ ctrl: true, text: 'm' }), s)).toEqual([{ type: 'menuNav', dir: 1 }])
@@ -275,6 +285,22 @@ describe('keyToActions — overlay mode', () => {
     ])
   })
 
+  it('the plugin-help pager scrolls with arrows and page keys', () => {
+    const helpOv = { ...initialState(), overlay: PLUGIN_HELP_UI }
+    expect(keyToActions(ev({ downArrow: true }), helpOv)).toEqual([
+      { type: 'helpScroll', delta: 1 },
+    ])
+    expect(keyToActions(ev({ upArrow: true }), helpOv)).toEqual([{ type: 'helpScroll', delta: -1 }])
+    expect(keyToActions(ev({ pageDown: true }), helpOv)[0]).toMatchObject({ type: 'helpScroll' })
+    expect(keyToActions(ev({ escape: true }), helpOv)).toEqual([
+      { type: 'pluginClose', uiId: PLUGIN_HELP_UI },
+    ])
+    // …and that closes the PAGE, not the registry it was opened from.
+    expect(appReducer(helpOv, { type: 'pluginClose', uiId: PLUGIN_HELP_UI }).overlay).toBe(
+      PLUGIN_REGISTRY_UI,
+    )
+  })
+
   it('overlay mode takes precedence over plain input routing', () => {
     expect(keyToActions(ev({ return: true }), pluginOv)).toEqual([])
     expect(keyToActions(ev({ ctrl: true, text: 'l' }), pluginOv)).toEqual([])
@@ -295,8 +321,9 @@ describe('keyToActions — mouse wheel scrolls the transcript', () => {
     expect(keyToActions(ev({ wheel: 1 }), initialState())).toEqual([{ type: 'scroll', delta: -6 }])
   })
 
-  it('works in every mode: the wheel always means "scroll the transcript"', () => {
+  it('scrolls the transcript in every mode WITHOUT a list of its own', () => {
     for (const [name, state] of Object.entries(modes)) {
+      if (name === 'overlay') continue
       expect(keyToActions(ev({ wheel: -1 }), state()), `${name} · up`).toEqual([
         { type: 'scroll', delta: 6 },
       ])
@@ -304,6 +331,17 @@ describe('keyToActions — mouse wheel scrolls the transcript', () => {
         { type: 'scroll', delta: -6 },
       ])
     }
+  })
+
+  it('moves the row under the cursor in a fullscreen list', () => {
+    // Scrolling the transcript HIDDEN BEHIND the overlay moved nothing the user
+    // could see, and lost their place when the surface closed.
+    expect(keyToActions(ev({ wheel: -1 }), modes.overlay())).toEqual([
+      { type: 'registryMove', dir: -1 },
+    ])
+    expect(keyToActions(ev({ wheel: 1 }), modes.overlay())).toEqual([
+      { type: 'registryMove', dir: 1 },
+    ])
   })
 
   it('leaves clicks alone (only the wheel is mapped)', () => {

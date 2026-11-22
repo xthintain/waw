@@ -121,20 +121,19 @@ function Line({ r, selected }: { r: PanelRow; selected: boolean }) {
   )
 }
 
-/** The footer names what the keys do, and repeats WHEN whatever changed will land. */
+/**
+ * The panel's own footer carries only what the overlay chrome cannot know: WHEN
+ * a change lands. The key hints moved to the overlay footer, where every surface
+ * declares its bindings once — the panel used to repeat `esc close` that the
+ * chrome already showed, two rows apart.
+ */
 function Footer({ state }: { state: PanelState }) {
-  const dirty = isDirty(state)
+  if (!isDirty(state)) return null
   return (
     <Box marginTop={1}>
-      <Text color={theme.dim}>
-        {' '.repeat(COLS.cursor) + 'esc close · ↑↓ row · enter switch · a add · x remove · s save'}
+      <Text color={theme.warn}>
+        {' '.repeat(COLS.cursor) + 'next turn: provider · now: settings'}
       </Text>
-      {dirty ? (
-        <Text color={theme.warn}>
-          {'   '}
-          {'next turn: provider · now: settings'}
-        </Text>
-      ) : null}
     </Box>
   )
 }

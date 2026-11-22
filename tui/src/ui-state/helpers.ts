@@ -252,9 +252,16 @@ export function paletteEnter(state: AppState): AppState {
   const base = { ...state, palette: null }
   if (p.kind === '/') {
     const target = slashTarget(state.input, p.cursor)
-    // No match: keep the line so it can be corrected (never silently discard it).
-    if (!target) return state
-    return runCommand({ ...base, input: '', cursor: 0 }, target.name, parseSlash(state.input)?.arg)
+    const parsed = parseSlash(state.input)
+    // No match: `runCommand` answers with an explicit "unknown command" line and
+    // clears the line. Keeping the palette open on `(no matches)` made Enter a
+    // key that visibly did nothing — the one outcome a command line must never
+    // produce. A bare `/` has no name to report, so it keeps the line for editing.
+    if (!target) {
+      if (!parsed?.name) return state
+      return runCommand({ ...base, input: '', cursor: 0 }, parsed.name, parsed.arg)
+    }
+    return runCommand({ ...base, input: '', cursor: 0 }, target.name, parsed?.arg)
   }
   const list = paletteList(state)
   const item = list[Math.min(p.cursor, Math.max(list.length - 1, 0))]
@@ -268,6 +275,12 @@ const QUEUED_NOTE = '（已加入运行队列，模型将按优先级一并处�
 export function submit(state: AppState): AppState {
   const prompt = state.input.trim()
   if (!prompt) return state
+  // A `/…` line is a command even when the palette is closed (esc, then enter).
+  // Letting it fall through to the model was the same silent no-op in reverse:
+  // `/clear` typed after closing the dropdown became a chat message.
+  const parsed = parseSlash(prompt)
+  if (parsed)
+    return runCommand({ ...state, palette: null, input: '', cursor: 0 }, parsed.name, parsed.arg)
   const queued = state.agentState === 'run'
   return {
     ...state,
@@ -367,11 +380,26 @@ export function runCommand(state: AppState, name: string, arg?: string): AppStat
       ]
         .filter(Boolean)
         .join(' · ')
-      const text = `${header}\n\n${commands.map((c) => `/${c.name} — ${c.desc}`).join('\n')}`
+      // One meta line per command, NOT one text block: body text is drawn with the
+      // configured paragraph leading (1.5 by default), so a 15-line list became
+      // 29 rows of half-empty transcript. Meta lines are tight by design and the
+      // header stays a text block so it keeps the turn rail.
       return {
         ...state,
-        agentState: 'done',
-        blocks: [...state.blocks, { kind: 'meta', text: 'help' }, { kind: 'text', text }],
+        // An informational command typed mid-turn must not claim the turn is
+        // over: the status chip would say `done` while tokens are still
+        // arriving. Only a settled conversation is marked settled.
+        agentState: state.agentState === 'run' ? 'run' : 'done',
+        blocks: [
+          ...state.blocks,
+          { kind: 'text', text: header },
+          ...commands.map((c): StreamBlock => ({
+            kind: 'meta',
+            // The shortcut rides with the command: `ctrl+n` is advertised
+            // nowhere else, and an unadvertised binding is one nobody finds.
+            text: `/${c.name} — ${c.desc}${c.kb ? ` · ${c.kb.toLowerCase()}` : ''}`,
+          })),
+        ],
       }
     }
     case 'tools':
@@ -381,8 +409,10 @@ export function runCommand(state: AppState, name: string, arg?: string): AppStat
       // question, and answering it must not rearrange the user's layout.
       return {
         ...state,
-        agentState: 'done',
+        agentState: state.agentState === 'run' ? 'run' : 'done',
         overlay: TOOLS_UI,
+        toolsQuery: '',
+        toolsCursor: 0,
         palette: null,
         input: '',
         cursor: 0,
@@ -461,6 +491,9 @@ export function runCommand(state: AppState, name: string, arg?: string): AppStat
         modulesNotice: null,
       }
     default:
-      return state
+      // A command line that names nothing must say so. Silently returning the
+      // same state made `/noluch` indistinguishable from a key that was never
+      // delivered — and left the palette open on `(no matches)`.
+      return withMeta(state, `unknown command /${name} · /help lists them`)
   }
 }

@@ -20,6 +20,12 @@ export interface FrameInputs {
   headerRows: number
   /** The slash/file dropdown is open. */
   palette: boolean
+  /**
+   * Rows the palette ACTUALLY draws, when the terminal is too short for the
+   * full dropdown. The App caps it to what is left; the budget must charge the
+   * same number or the input row is pushed off the bottom.
+   */
+  paletteRows?: number
   /** A pending approval gate, or null. */
   hitl: Pick<HitlData, 'prompt'> | null
 }
@@ -40,9 +46,9 @@ export function hitlRows(hitl: Pick<HitlData, 'prompt'> | null): number {
  * Header + status bar + input, plus whatever else is open. This is the minimum
  * the frame must hold before the body gets a single row.
  */
-export function pinnedRows({ headerRows, palette, hitl }: FrameInputs): number {
+export function pinnedRows({ headerRows, palette, paletteRows, hitl }: FrameInputs): number {
   const base = headerRows + 2 // status bar + input
-  return base + (palette ? PALETTE_ROWS : 0) + hitlRows(hitl)
+  return base + (palette ? (paletteRows ?? PALETTE_ROWS) : 0) + hitlRows(hitl)
 }
 
 /**

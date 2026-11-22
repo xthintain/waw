@@ -6,6 +6,21 @@ import { modeForBackground, queryBackground } from './lib/terminal-theme.js'
 import { loadConfig } from './config/index.js'
 import { setThemeMode, type ThemeMode } from './theme.js'
 
+// Node writes `ExperimentalWarning: SQLite is an experimental feature` to stderr
+// the first time `node:sqlite` is touched (the host's session database, opened by
+// `/resume`). Stderr and stdout share the terminal, so the line lands in the
+// middle of Ink's frame and stays there: the `/resume` picker opened with the
+// warning printed above its header. Keep the default warning handler for
+// everything else, and swallow only this one.
+{
+  const handlers = process.listeners('warning')
+  process.removeAllListeners('warning')
+  process.on('warning', (warning) => {
+    if (warning.name === 'ExperimentalWarning' && /SQLite/i.test(warning.message)) return
+    for (const handler of handlers) handler(warning)
+  })
+}
+
 /**
  * Pick the palette BEFORE the first frame.
  *

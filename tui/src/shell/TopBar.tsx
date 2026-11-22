@@ -65,6 +65,9 @@ export function TopBar({
               key={menu.label}
               color={i === state.menu.active ? theme.accent : theme.dim}
               bold={i === state.menu.active}
+              // Colour alone is not a cursor: the focused menu also reads as
+              // INVERSE, the cue layout mode already uses for the cell it owns.
+              inverse={i === state.menu.active}
               wrap="truncate"
             >
               {menu.label}

@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink'
 import type { AgentState } from '../ui-state/model.js'
 import { commands } from '../slash/index.js'
-import { fitFromLeft, usedWidth } from './fit-left.js'
+import { fitFromLeft, usedWidth } from '../lib/fit-left.js'
 import { strWidth } from '../lib/ea-width.js'
 import { theme } from '../theme.js'
 
@@ -53,33 +53,41 @@ export function StatusBar({
 }) {
   let left = null
   let right = null
+  const width = columns ?? Number.MAX_SAFE_INTEGER
   if (layoutMode) {
+    // The left cluster already names `esc exit`; repeating it on the right was
+    // noise, and at narrow widths the duplicate was the first thing to collide.
     left = (
-      <Text color={theme.accent}>
-        layout{grabbing ? ' · dragging' : ''} ←→ move · enter grab · esc exit
-      </Text>
-    )
-    right = (
-      <Text>
-        <Text color={theme.accent}>esc</Text> exit
+      <Text color={theme.accent} wrap="truncate">
+        {width < 44
+          ? `layout${grabbing ? ' · dragging' : ''} · enter · esc`
+          : `layout${grabbing ? ' · dragging' : ''} ←→ move · enter grab · esc exit`}
       </Text>
     )
   } else if (palette) {
-    // Slash mode advertises tab-completion (the slash module's contract).
+    // Slash mode advertises tab-completion (the slash module's contract). On a
+    // narrow terminal the full sentence truncates mid-word; the short form keeps
+    // every key that still works.
+    const short =
+      width < 40
+        ? `${palette} ↑↓ · enter · esc`
+        : width < 68
+          ? `${palette} palette ↑↓ · enter · esc`
+          : `${palette} palette ↑↓ filter · enter pick${
+              palette === '/' ? ' · tab complete' : ''
+            } · esc close`
     left = (
-      <Text color={theme.accent}>
-        {palette} palette ↑↓ filter · enter pick
-        {palette === '/' ? ' · tab complete' : ''} · esc close
-      </Text>
-    )
-    right = (
-      <Text>
-        <Text color={theme.accent}>esc</Text> close
+      <Text color={theme.accent} wrap="truncate">
+        {short}
       </Text>
     )
   } else if (thinkFocus) {
     // The pager owns the navigation keys: the bar says so, like layout/palette.
-    left = <Text color={theme.accent}>thinking ↑↓ line · pgup/pgdn page · hm/end jump</Text>
+    left = (
+      <Text color={theme.accent} wrap="truncate">
+        thinking ↑↓ line · pgup/pgdn page · home/end jump
+      </Text>
+    )
     right = (
       <Text>
         <Text color={theme.accent}>esc</Text> collapse
@@ -133,9 +141,19 @@ export function StatusBar({
           // While browsing history the roster gives way to the one hint that
           // matters: where you are and how to get back. Scrolling with no
           // feedback is what made the old paging feel broken.
-          <Text color={theme.warn} wrap="truncate">
-            ↑ history · {scrollRows} rows · <Text color={theme.accent}>end</Text> back to live
-          </Text>
+          // The long form truncates at 100 columns and its `…` lands flush
+          // against the agent state, reading as one word (`end …done`). The
+          // short form fits where the roster used to, and the reserved trailing
+          // column keeps the `…` apart from the state even when it does clip.
+          <Box paddingRight={1}>
+            <Text color={theme.warn} wrap="truncate">
+              {(columns ?? Number.MAX_SAFE_INTEGER) < 120
+                ? `↑ history ${scrollRows} · `
+                : `↑ history · ${scrollRows} rows · `}
+              <Text color={theme.accent}>end</Text>
+              {(columns ?? Number.MAX_SAFE_INTEGER) < 120 ? ' live' : ' back to live'}
+            </Text>
+          </Box>
         ) : rosterRoom - ROSTER_OVERHEAD >= ROSTER_MIN ? (
           <Box flexShrink={1} paddingRight={2}>
             <Text color={theme.dim} wrap="truncate">
@@ -178,7 +196,9 @@ export function StatusBar({
     // `width="100%"` because Ink's Box defaults to `align-items: flex-start`:
     // without it the row is only as wide as its content, the spacer below has
     // nothing to expand into, and the two clusters end up glued together
-    // (`enter senddone`).
+    // (`enter senddone`). `gap` covers the other way that happens: a truncated
+    // left cluster ends in `…`, and at zero slack it landed on the state word
+    // (`end …done`), so a column of air is kept between the clusters.
     <Box paddingX={1} width="100%">
       {left}
       <Box flexGrow={1} />

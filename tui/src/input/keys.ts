@@ -1,6 +1,15 @@
 import type { Key } from 'ink'
 import type { AppAction, AppState } from '../ui-state/reducer.js'
-import { MODULES_UI, PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../plugin/model.js'
+
+/** One PgUp/PgDn in the plugin-help pager. */
+const HELP_PAGE_LINES = 10
+import {
+  MODULES_UI,
+  PLUGIN_HELP_UI,
+  PLUGIN_REGISTRY_UI,
+  SESSIONS_UI,
+  TOOLS_UI,
+} from '../plugin/model.js'
 import { THINK_PAGE_LINES } from '../ui-state/model.js'
 import type { PaletteKind } from '../ui-state/model.js'
 import { slashKeyActions } from '../slash/index.js'
@@ -180,6 +189,22 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
     if (s.overlay === SESSIONS_UI) {
       return [{ type: 'sessionCursor', dir: k.wheel === -1 ? -1 : 1 }]
     }
+    // The same rule for the other cursor-driven lists: a wheel over a fullscreen
+    // list moves the row under the cursor. It used to scroll the transcript
+    // hidden behind the overlay, which moved nothing the user could see.
+    if (s.overlay === PLUGIN_REGISTRY_UI) {
+      return [{ type: 'registryMove', dir: k.wheel === -1 ? -1 : 1 }]
+    }
+    if (s.overlay === MODULES_UI) {
+      return [{ type: 'modulesMove', dir: k.wheel === -1 ? -1 : 1, count: s.moduleCount }]
+    }
+    if (s.overlay === TOOLS_UI) {
+      return [{ type: 'toolsMove', dir: k.wheel === -1 ? -1 : 1, count: s.toolCount }]
+    }
+    if (s.overlay === PLUGIN_HELP_UI) {
+      // The help is a long document, not a list: the wheel pages it.
+      return [{ type: 'helpScroll', delta: k.wheel === -1 ? -WHEEL_STEP : WHEEL_STEP }]
+    }
     return [{ type: 'scroll', delta: k.wheel === -1 ? WHEEL_STEP : -WHEEL_STEP }]
   }
 
@@ -196,7 +221,15 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   if (k.ctrl && (k.text === 'l' || k.text === 'L')) {
     return [{ type: 'layoutMode', on: !s.layoutMode }]
   }
-  if (k.ctrl && k.text === 'm' && !k.return && !k.upArrow && !k.downArrow) {
+  // Menu bar focus. A terminal delivers ctrl+m as CR — the same byte as Enter —
+  // so the ctrl form can only ever fire when a terminal reports it apart from
+  // `return`; alt+m is the binding that actually works everywhere, and the
+  // reason the menu bar is not a dead surface.
+  if (
+    // `input`, not `text`: `toKeyEvent` only fills `text` for ctrl combos.
+    (k.meta && (k.input === 'm' || k.input === 'M')) ||
+    (k.ctrl && k.text === 'm' && !k.return && !k.upArrow && !k.downArrow)
+  ) {
     return s.menu.active === null ? [{ type: 'menuNav', dir: 1 }] : [{ type: 'closeMenu' }]
   }
   // Thinking window toggle — global, so it also collapses while the pager owns
@@ -207,6 +240,10 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   if (k.ctrl && (k.text === 'o' || k.text === 'O')) return [{ type: 'toolToggle' }]
   // Reasoning effort cycle (off→none→minimal→low→medium→high→xhigh→max→off).
   if (k.ctrl && (k.text === 'r' || k.text === 'R')) return [{ type: 'cycleReasoning' }]
+  // Ctrl+N starts a fresh session. The slash registry has advertised `Ctrl+N`
+  // beside `/new` all along; until now nothing was bound, so the one shortcut the
+  // menu promised was the one that did nothing.
+  if (k.ctrl && (k.text === 'n' || k.text === 'N')) return [{ type: 'runCommand', name: 'new' }]
   if (s.menu.open) return menuKeys(k)
   if (s.menu.active !== null) return menuFocusKeys(k)
   if (s.layoutMode) return layoutKeys(k, s)
@@ -299,6 +336,16 @@ function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
   // registry and silently discard what was being typed.
   if (s.overlay === PLUGIN_REGISTRY_UI && s.registryAdd !== null) return addLineKeys(k)
   if (k.escape) return [{ type: 'pluginClose', uiId: s.overlay! }]
+  if (s.overlay === PLUGIN_HELP_UI) {
+    // A pager, not a list: the contract is longer than the terminal, so it
+    // scrolls. Without this the keys fell through to `[]` and the bottom of the
+    // document was simply unreachable.
+    if (k.upArrow) return [{ type: 'helpScroll', delta: -1 }]
+    if (k.downArrow) return [{ type: 'helpScroll', delta: 1 }]
+    if (k.pageUp) return [{ type: 'helpScroll', delta: -HELP_PAGE_LINES }]
+    if (k.pageDown) return [{ type: 'helpScroll', delta: HELP_PAGE_LINES }]
+    return []
+  }
   if (s.overlay === PLUGIN_REGISTRY_UI) {
     if (k.upArrow) return [{ type: 'registryMove', dir: -1 }]
     if (k.downArrow) return [{ type: 'registryMove', dir: 1 }]
@@ -337,6 +384,18 @@ function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
       const id = s.moduleOrder[s.modulesCursor]
       return id ? [{ type: 'modulesToggle', id }] : []
     }
+  }
+  if (s.overlay === TOOLS_UI) {
+    // 147 rows with no way to search was a first screen, not an inventory.
+    if (k.upArrow) return [{ type: 'toolsMove', dir: -1, count: s.toolCount }]
+    if (k.downArrow) return [{ type: 'toolsMove', dir: 1, count: s.toolCount }]
+    if (k.pageUp) return [{ type: 'toolsMove', dir: -10, count: s.toolCount }]
+    if (k.pageDown) return [{ type: 'toolsMove', dir: 10, count: s.toolCount }]
+    if (k.backspace) return [{ type: 'toolsQueryBackspace' }]
+    // Letters are a QUERY here, matched on `input` for the reason the registry
+    // records above: `text` is blanked for a plain keypress.
+    if (k.ctrl || !k.input) return []
+    return [...k.input].map((ch) => ({ type: 'toolsQueryInput', ch }) as AppAction)
   }
   // A plugin overlay is its own surface; only `esc` is routed from here.
   return []

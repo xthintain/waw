@@ -2,6 +2,7 @@ import { Box, Text } from 'ink'
 import { COLS, at, modelRow } from './panel-columns.js'
 import { modelRows } from './model-panel.js'
 import type { ModelPanelState } from './model-panel.js'
+import { windowRowRange } from '../lib/window-rows.js'
 import { theme } from '../theme.js'
 
 /**
@@ -15,8 +16,28 @@ import { theme } from '../theme.js'
  * whitespace between nested `<Text>` nodes, so padding assembled from parts is silently
  * eaten (measured; see the note in ProviderPicker).
  */
-export function ModelPanel({ state }: { state: ModelPanelState }) {
+export function ModelPanel({
+  state,
+  maxRows,
+}: {
+  state: ModelPanelState
+  /** Rows the overlay can give the panel, header/filter/notice included. */
+  maxRows?: number
+}) {
   const shown = modelRows(state)
+  // header (2 with its margin) + filter row + the empty/notice rows.
+  const reserved = 3 + (shown.length === 0 ? 1 : 0) + (state.notice ? 2 : 0)
+  const budget = maxRows === undefined ? Number.MAX_SAFE_INTEGER : Math.max(1, maxRows - reserved)
+  const sel = Math.min(Math.max(state.cursor, 0), Math.max(shown.length - 1, 0))
+  const range =
+    maxRows === undefined
+      ? { start: 0, end: shown.length }
+      : windowRowRange(
+          shown.map(() => 1),
+          sel,
+          budget,
+        )
+  const view = shown.slice(range.start, range.end)
   return (
     <Box flexDirection="column">
       <Box marginBottom={1}>
@@ -42,29 +63,35 @@ export function ModelPanel({ state }: { state: ModelPanelState }) {
 
       {shown.length === 0 ? (
         <Text color={theme.dim}>
-          {' '.repeat(COLS.label) + '(no model matches — backspace to widen)'}
+          {' '.repeat(COLS.label) +
+            (state.query
+              ? '(no model matches — backspace to widen)'
+              : '(this provider reported no models)')}
         </Text>
       ) : (
-        shown.map((m, i) => (
-          // One string per row, built by `modelRow` so the id and its source label can
-          // never fuse — the columns are walked there, not offset by arithmetic here.
-          // The `●` marks the model in force: the row you are USING is worth telling
-          // apart from the row you are looking at.
-          <Text
-            key={m.id}
-            wrap="truncate"
-            color={m.id === state.current ? theme.ok : theme.dim}
-            bold={i === state.cursor}
-          >
-            {modelRow({
-              mark: i === state.cursor ? '›' : m.id === state.current ? '●' : '○',
-              id: m.id,
-              // WHERE the row came from — a model the endpoint reported and one the
-              // preset suggested are not the same claim.
-              source: m.source,
-            })}
-          </Text>
-        ))
+        view.map((m, i) => {
+          const index = range.start + i
+          return (
+            // One string per row, built by `modelRow` so the id and its source label
+            // can never fuse — the columns are walked there, not offset by
+            // arithmetic here. The `●` marks the model in force: the row you are
+            // USING is worth telling apart from the row you are looking at.
+            <Text
+              key={m.id}
+              wrap="truncate"
+              color={m.id === state.current ? theme.ok : theme.dim}
+              bold={index === state.cursor}
+            >
+              {modelRow({
+                mark: index === state.cursor ? '›' : m.id === state.current ? '●' : '○',
+                id: m.id,
+                // WHERE the row came from — a model the endpoint reported and one
+                // the preset suggested are not the same claim.
+                source: m.source,
+              })}
+            </Text>
+          )
+        })
       )}
 
       {state.notice ? (
@@ -78,12 +105,6 @@ export function ModelPanel({ state }: { state: ModelPanelState }) {
           </Text>
         </Box>
       ) : null}
-
-      <Box marginTop={1}>
-        <Text color={theme.dim}>
-          {' '.repeat(COLS.cursor) + 'esc close · ↑↓ row · enter use · type to filter'}
-        </Text>
-      </Box>
     </Box>
   )
 }

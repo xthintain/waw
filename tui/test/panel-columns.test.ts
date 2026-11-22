@@ -86,6 +86,9 @@ describe('the panel’s columns line up by construction', () => {
     // empty cell must not move the columns before it.
     const line = providerRow({ marker: ' ', id: 'a', host: 'h/v1', wire: 'openai_chat', model: '' })
     expect(line.indexOf('openai_chat')).toBe(COLS.providerWire)
+    // …and the empty tail is not padded out: a row that ends in spaces truncates
+    // into a naked `…` at the terminal edge (`● default      …`).
+    expect(line.endsWith(' ')).toBe(false)
   })
 
   it('puts the pending note after the model column, not over it', () => {

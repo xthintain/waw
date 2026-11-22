@@ -144,6 +144,6 @@ describe('the panel flips the module under the cursor', () => {
     const frame = lastFrame() ?? ''
     unmount()
     expect(frame).toMatch(/toggle/)
-    expect(frame).toMatch(/row/)
+    expect(frame).toMatch(/navigate/)
   })
 })

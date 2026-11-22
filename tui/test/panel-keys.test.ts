@@ -237,3 +237,26 @@ describe('frame D — saving settles the account', () => {
     expect(panelKey(open(), esc).effect).toEqual({ kind: 'close' })
   })
 })
+
+describe('the api key row has an identity of its own', () => {
+  const idx = (id: string) =>
+    actable(open({ theme: 'auto' })).findIndex((r) => r.kind === 'setting' && r.setting.id === id)
+
+  it('cycling the palette never rewrites the api key row', () => {
+    // Both rows were once `id: 'theme'`, so the cycle wrote the palette's value
+    // into the key row too — the panel then reported the key as `dark`.
+    let s = { ...open({ theme: 'auto' }), cursor: idx('theme') }
+    s = press(s, enter)
+    const theme = s.settings.find((x) => x.id === 'theme')!.value
+    const key = s.settings.find((x) => x.id === 'apiKey')!.value
+    expect(theme).not.toBe('auto')
+    expect(key).toBe('•••••• set')
+  })
+
+  it('enter on it says where a key comes from instead of doing nothing', () => {
+    const s = { ...open({ theme: 'auto' }), cursor: idx('apiKey') }
+    const res = press(s, enter)
+    expect(res.notice).toMatch(/api key/)
+    expect(res.notice).toMatch(/\ba\b/)
+  })
+})

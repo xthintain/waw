@@ -345,6 +345,27 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, modulesOp: { id: action.id } }
     case 'modulesOpDone':
       return { ...state, modulesOp: null, modulesNotice: action.notice }
+    case 'toolsMove':
+      return {
+        ...state,
+        toolsCursor: Math.max(0, Math.min(state.toolsCursor + action.dir, action.count - 1)),
+      }
+    case 'toolsQueryInput':
+      // A new query is a new list: keeping the old offset would land the cursor
+      // somewhere arbitrary in it.
+      return { ...state, toolsQuery: state.toolsQuery + action.ch, toolsCursor: 0 }
+    case 'toolsQueryBackspace':
+      return {
+        ...state,
+        toolsQuery: [...state.toolsQuery].slice(0, -1).join(''),
+        toolsCursor: 0,
+      }
+    case 'setToolCount':
+      return {
+        ...state,
+        toolCount: action.count,
+        toolsCursor: Math.min(state.toolsCursor, Math.max(action.count - 1, 0)),
+      }
     case 'setModuleOrder':
       // A shorter list must not leave the cursor past its end — the same
       // re-clamp the scroll window needs when content shrinks.
@@ -357,6 +378,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'pluginOpen':
       return openUI(state, action.uiId)
     case 'pluginClose':
+      // The help is a PAGE of the registry, not a sibling it replaces: `h` opened
+      // it from a row, so esc must put the user back on that row rather than
+      // dropping them out of `/plugins` entirely.
+      if (action.uiId === PLUGIN_HELP_UI) return { ...state, overlay: PLUGIN_REGISTRY_UI }
       return closeUI(state, action.uiId)
     case 'pluginToggle':
       return toggleUI(state, action.uiId)
@@ -380,7 +405,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       // contract plus a runnable skeleton is far longer than a list of rows, and
       // cramming it into the registry would make both unreadable. `esc` closes it
       // like every other overlay — the same rule, not a special one.
-      return { ...state, overlay: PLUGIN_HELP_UI }
+      return { ...state, overlay: PLUGIN_HELP_UI, helpOffset: 0 }
+    case 'helpScroll':
+      // Clamped to 0 here; the UPPER bound needs the wrapped line count, which
+      // only the renderer knows, so the pane clamps that side as it draws.
+      return { ...state, helpOffset: Math.max(0, state.helpOffset + action.delta) }
     case 'pluginAddInput':
       // A keystroke with no line open is not a draft: the router only sends these
       // while the prompt is up, so anything else is a stale dispatch.

@@ -5,6 +5,7 @@ import { Overlay } from '../src/plugin/Overlay.js'
 import { PluginRegistry } from '../src/plugin/PluginRegistry.js'
 import { ToolsShelf } from '../src/panes/ToolsShelf.js'
 import { StatusBar } from '../src/shell/StatusBar.js'
+import { TextInput } from '../src/input/TextInput.js'
 import type { MountedUI } from '../src/plugin/model.js'
 import type { ToolEntry } from '../src/input/toolIndex.js'
 
@@ -67,6 +68,41 @@ describe('ToolsShelf', () => {
     const { lastFrame } = render(<ToolsShelf items={items} query="weather" />)
     expect(lastFrame()).toContain('weather')
   })
+
+  it('names the filter field when no query is typed', () => {
+    // `❯ · 3 of 3` was what an empty filter looked like before: a dangling
+    // marker and separator that read as a row missing its content.
+    const { lastFrame } = render(<ToolsShelf items={items} />)
+    const header = (lastFrame() ?? '').split('\n')[0] ?? ''
+    expect(header).toContain('❯ filter')
+    expect(header).toContain('3 of 3')
+  })
+})
+
+describe('TextInput (one row, caret visible)', () => {
+  it('marks the clipped start of a long buffer', () => {
+    const value = '这一条输入很长，超过了终端的宽度，早先的字符会被裁掉'
+    const { lastFrame, unmount } = render(
+      <TextInput value={value} cursor={value.length} palette={null} columns={40} />,
+    )
+    const f = lastFrame() ?? ''
+    unmount()
+    expect(f.split('\n')).toHaveLength(1)
+    expect(f).toContain('…')
+    // The tail — the typing edge — is what stays visible.
+    expect(f).toContain(value.slice(-1))
+  })
+
+  it('draws the whole buffer when there is room', () => {
+    const value = 'short input'
+    const { lastFrame, unmount } = render(
+      <TextInput value={value} cursor={value.length} palette={null} columns={80} />,
+    )
+    const f = lastFrame() ?? ''
+    unmount()
+    expect(f).toContain(value)
+    expect(f).not.toContain('…')
+  })
 })
 
 describe('StatusBar (footer never wraps)', () => {
@@ -92,6 +128,28 @@ describe('StatusBar (footer never wraps)', () => {
     expect(f).toContain('/model')
     expect(f).toContain('/modules')
     expect(f.split('\n')).toHaveLength(1)
+  })
+
+  it('keeps a column between a clipped history hint and the agent state', () => {
+    // At 100 columns the hint used to truncate to `…` flush against `done`,
+    // which read as one word (`end …done`).
+    const { lastFrame, unmount } = render(
+      <Box width={100}>
+        <StatusBar
+          agentState="done"
+          layoutMode={false}
+          grabbing={false}
+          palette={null}
+          columns={100}
+          scrollRows={2}
+        />
+      </Box>,
+    )
+    const f = lastFrame() ?? ''
+    unmount()
+    expect(f).toContain('history')
+    expect(f).toContain('done')
+    expect(f).not.toContain('…done')
   })
 
   it('truncates the roster rather than wrapping, so `enter send` never splits', () => {
