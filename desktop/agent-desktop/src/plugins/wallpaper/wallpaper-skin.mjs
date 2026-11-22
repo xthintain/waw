@@ -11,15 +11,15 @@
  *   · createBindingActions — per-image / per-column / default bindings, the
  *                         "apply theme" action, and binding pruning
  */
-import { readThemeBindings } from './wallpaper-store'
-import { THEME_KEYS, THEME_VAR_KEY, themeCss, wallpaperVarCss } from './wallpaper-theme-css'
+import { readThemeBindings } from '../wallpaper-store'
+import { THEME_KEYS, THEME_VAR_KEY, themeCss, wallpaperVarCss } from '../wallpaper-theme-css'
 import {
   THEME_NONE,
   bindTheme,
   pruneImageBindings,
   resolveTheme,
   themeById,
-} from './wallpaper-themes'
+} from '../wallpaper-themes'
 
 export function createThemeSync(deps) {
   const { api, allImages, currentOfMine, builtinToneById, isLocalId, isStopped } = deps

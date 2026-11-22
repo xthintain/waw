@@ -50,6 +50,47 @@ describe('FileEditLedger', () => {
   })
 })
 
+describe('applySnapshot', () => {
+  const plain = (entries: ReturnType<FileEditLedger['entries']>) =>
+    entries.map(({ path, added, removed }) => ({ path, added, removed }))
+
+  it('replaces the guessed rows for measured paths and leaves the rest', () => {
+    const ledger = new FileEditLedger()
+    ledger.record('src/a.ts', 3, 3)
+    ledger.record('outside.txt', 2, 0)
+
+    ledger.applySnapshot([
+      { path: 'src/a.ts', added: 7, removed: 1 },
+      { path: 'src/new.ts', added: 2, removed: 0 },
+    ])
+
+    expect(plain(ledger.entries())).toEqual([
+      { path: 'outside.txt', added: 2, removed: 0 },
+      { path: 'src/a.ts', added: 7, removed: 1 },
+      { path: 'src/new.ts', added: 2, removed: 0 },
+    ])
+  })
+
+  it('resolves an unknown row when the snapshot counted the file', () => {
+    const ledger = new FileEditLedger()
+    ledger.recordUnknown('script/out.txt')
+
+    ledger.applySnapshot([{ path: 'script/out.txt', added: 4, removed: 1 }])
+
+    expect(ledger.entries()[0]).toMatchObject({ added: 4, removed: 1 })
+    expect(ledger.entries()[0]?.unknown).toBeUndefined()
+  })
+
+  it('keeps a row unknown when the snapshot could not count it either', () => {
+    const ledger = new FileEditLedger()
+    ledger.recordUnknown('bin/app')
+
+    ledger.applySnapshot([{ path: 'bin/app', added: 0, removed: 0, unknown: true }])
+
+    expect(ledger.formatMeta()).toBe(['改动文件：', '  bin/app'].join('\n'))
+  })
+})
+
 describe('countPatchLineDelta', () => {
   it('counts content +/- lines and ignores headers', () => {
     const patch = [

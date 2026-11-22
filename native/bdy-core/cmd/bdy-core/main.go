@@ -405,6 +405,21 @@ func (c *core) handle(ctx context.Context, req request) response {
 		resp.Result = out
 		return resp
 
+	case "tree.sync":
+		var p syncParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.syncTree(ctx, p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
 	case "tree.manifest":
 		var p manifestParams
 		if err := decodeParams(req.Params, &p); err != nil {

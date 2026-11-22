@@ -12,7 +12,7 @@ import {
 } from './tui-feed-map.js'
 import type { Action } from '../store'
 import { getPendingHitl } from './hitl-store'
-import { getPluginsVersion, resetHostEvents } from './host-events'
+import { getPluginsVersion, resetHostEvents, treeChangeState } from './host-events'
 import { resetStreamBuffers, takeStream } from './stream-store'
 import { resetWorkflowRuns, workflowRunStatus } from './workflow-run-store'
 import { applyParallelTask, resetParallelStore } from './parallel-store'
@@ -852,5 +852,21 @@ describe('dispatchTuiAgentEvent — end-of-turn suggestions', () => {
     collect([{ type: 'suggestions', sessionId: 's1', suggestion: { options, updatedAt: 1 } }])
     collect([{ type: 'run_started', sessionId: 's1', startedAt: '2026-01-01T00:00:00.000Z' }])
     expect(suggestionFor('s1')).not.toBeNull()
+  })
+})
+
+describe('dispatchTuiAgentEvent — Git-driven tree changes', () => {
+  it('forwards a watcher import as a tree change signal', () => {
+    resetHostEvents()
+    dispatchTuiAgentEvent(
+      { type: 'tree_changed', root: '/p', nodeId: 'git:abc', reason: 'git' },
+      () => undefined,
+      { sessionId: 's1', pendingTools: [] },
+    )
+    expect(treeChangeState().signal).toEqual({
+      root: '/p',
+      nodeId: 'git:abc',
+      reason: 'git',
+    })
   })
 })

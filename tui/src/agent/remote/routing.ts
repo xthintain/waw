@@ -39,6 +39,18 @@ export interface RemoteDirEntry {
   modTime?: string
 }
 
+/**
+ * How many lines a file has ON the remote host.
+ *
+ * A `reason` is not an error to report to the model: it is what the edit ledger
+ * needs to know. `missing` mirrors a write that never created its redirect
+ * target, `not-file` a target that is a directory or device, and the other two
+ * are "this host could not measure it" — the ledger records those as unknown
+ * rather than inventing a number.
+ */
+export type RemoteLineCount =
+  { lines: number } | { reason: 'missing' | 'not-file' | 'too-large' | 'error' }
+
 export type RemoteJobState = 'running' | 'done' | 'failed' | 'killed'
 
 export interface RemoteJobStatus {
@@ -83,6 +95,14 @@ export interface RemotePrimitives {
     maxBytes?: number,
   ): Promise<RemoteJobChunk>
   jobKill(jobId: string): Promise<void>
+  /**
+   * Line count of one file on the host, for the run's edit ledger.
+   *
+   * Optional ON PURPOSE: a transport installed before this method existed must
+   * leave those rows "unknown" (the truth) instead of failing every write's
+   * ledger update. The ledger already knows how to say unknown.
+   */
+  lineCount?(path: string, opts?: { signal?: AbortSignal }): Promise<RemoteLineCount>
 }
 
 /** The transport a desktop shell installs: one binding per workspace. */

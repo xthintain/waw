@@ -4,6 +4,8 @@ node_modules/
 
 # 构建产物
 dist/
+# esbuild output of scripts/build-wallpaper-dropin.mjs (installed to ~/.waw/tui/plugins)
+desktop/agent-desktop/dist-dropin/
 build/
 generated/
 .next/

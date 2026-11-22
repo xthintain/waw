@@ -190,7 +190,10 @@ func (c *core) listNodes(root string) (listResult, error) {
 	if err != nil {
 		return listResult{}, err
 	}
-	if err := c.consumeGitEvents(context.Background(), *r, store); err != nil {
+	// A read is the natural place to catch up with Git: it runs whenever the
+	// timeline is opened or refreshed, so a commit made while the host was not
+	// watching still shows up as a node.
+	if _, err := c.syncLocalTimeline(context.Background(), *r, store); err != nil {
 		return listResult{}, err
 	}
 	nodes, err := store.ListAllNodes()

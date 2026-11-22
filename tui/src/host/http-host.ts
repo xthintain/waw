@@ -128,6 +128,7 @@ import { handleStateRoutes } from './state-routes.js'
 import { handleTreeRoutes } from './bdy/bdy-routes.js'
 import { handleNetdiskRoutes } from './bdy/bdy-netdisk-routes.js'
 import { TimelineService } from './bdy/bdy-timeline.js'
+import { GitWatcher } from './bdy/bdy-git-watch.js'
 import { BdyService } from './bdy/bdy-service.js'
 import { bdyNetdiskPort } from './bdy/bdy-netdisk-port.js'
 import { bdyTreePort } from './bdy/bdy-tree-port.js'
@@ -227,6 +228,23 @@ const restartControl = createHostRestartController({
       .map((task) => task.command),
   shutdown: () => shutdown('host::restart', 0),
 })
+const sseClients = new Set<ServerResponse>()
+/**
+ * Sequence numbers + replay + delta coalescing. The desktop reconnects with
+ * `?after=<last seq>` (or the standard `Last-Event-ID` header) and gets the turn
+ * it missed instead of starting from "now".
+ */
+const hub = new EventHub()
+/**
+ * Commits in a project are timeline nodes, so the open tree has to hear about
+ * them. The watcher syncs after Git changes and publishes `tree_changed` on the
+ * same channel snapshots use.
+ */
+const gitWatcher = new GitWatcher({
+  sync: (root) => bdyService.syncTree(root),
+  publish: (event) => hub.publish(event),
+  log: (line) => process.stderr.write(`${line}\n`),
+})
 /**
  * Project timeline: snapshots of a project's files paired with the
  * conversation they were taken from. It drives `native/bdy-core` through a
@@ -237,14 +255,8 @@ const timeline = new TimelineService({
   feed: session.feed,
   service: bdyService,
   defaultRoot: workspaceRoot,
+  onTreeListed: (root) => gitWatcher.ensure(root),
 })
-const sseClients = new Set<ServerResponse>()
-/**
- * Sequence numbers + replay + delta coalescing. The desktop reconnects with
- * `?after=<last seq>` (or the standard `Last-Event-ID` header) and gets the turn
- * it missed instead of starting from "now".
- */
-const hub = new EventHub()
 
 /**
  * Workspace bindings must outlive a host restart. They used to live only in

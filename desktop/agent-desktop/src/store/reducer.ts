@@ -40,6 +40,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'rebase-session-id':
       return reduceSessions(state, action)
     case 'host-restart':
+    case 'host-lost':
     case 'stream-gap':
     case 'running':
     case 'run-phase':

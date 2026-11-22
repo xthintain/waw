@@ -6,7 +6,7 @@ import { resolveLlm } from './llm.js'
 import type { LlmProvider } from './llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
-import { ToolExecutor } from './tool-executor.js'
+import { ToolExecutor, type RemoteLineCounter } from './tool-executor.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
 import type { BdyNetdiskPort, HostRestartPort, TreePort } from './desktop-ports/types.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
@@ -21,6 +21,7 @@ import { boundRootFor, getRemoteWorkspace } from './session-workspace.js'
 import { cachedGitInfo } from './git-info.js'
 import { COMPOSED_REMOTE_TOOLS, remoteToolRouting } from './remote/routing.js'
 import { runAgent, defaultItemChain } from './runner.js'
+import { createWorkspaceChanges } from './workspace-changes/index.js'
 import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from './subagent-limits.js'
 import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
 import { PluginStore } from '../plugin-hub/store.js'
@@ -470,6 +471,21 @@ export function createComposition(
   )
 
   /**
+   * How the edit ledger measures a file the run wrote on a remote host.
+   *
+   * Resolved per call, because the transport is per conversation. An older
+   * plugin has no `lineCount` and a local conversation has no remote workspace:
+   * both return null, and the ledger keeps recording those edits as unknown
+   * instead of claiming zero lines changed.
+   */
+  const remoteLineCounter: RemoteLineCounter = async (sessionId, path, signal) => {
+    const port = remoteToolRouting.workspacePort(sessionId)
+    if (!port?.lineCount) return null
+    return port.lineCount(path, { signal })
+  }
+  executor.setRemoteLineCounter(remoteLineCounter)
+
+  /**
    * The single remote router for workspace-scoped tools.
    *
    * Installed in the kernel, not in a desktop plugin: the plugin used to hold a
@@ -601,6 +617,9 @@ export function createComposition(
       // routing, without which a subagent of a remote conversation ran its
       // shell/fs tools LOCALLY with the remote path as cwd.
       nestedExecutor.inheritStagesFrom(executor)
+      // A subagent in the same remote conversation writes on the same host;
+      // its ledger must be able to measure those files too.
+      nestedExecutor.setRemoteLineCounter(remoteLineCounter)
       const basePrompt = buildSystemPrompt({
         workspaceRoot,
         shell: resolveShellTarget(),
@@ -1007,6 +1026,11 @@ export function createComposition(
           systemPrompt: remotePrompt,
           overheadTokens,
           ...(rt?.fileEdits ? { fileEdits: rt.fileEdits } : {}),
+          workspaceChanges: createWorkspaceChanges({
+            root: effectiveRoot,
+            ...(runParams.sessionId ? { sessionId: runParams.sessionId } : {}),
+            signal: runParams.signal,
+          }),
           contextTokens: rt?.contextTokens ?? contextTokens,
           autoCompact: rt?.autoCompact ?? true,
           compactThreshold: rt?.compactThreshold ?? 0.85,

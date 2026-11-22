@@ -40,6 +40,7 @@ import { createChain, type Chain } from '../core/chain.js'
 import type { CompactionConnector, HitlConnector } from '../core/connectors.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
+import type { WorkspaceChangePort } from './workspace-changes/index.js'
 
 import type {
   CompactionInput,
@@ -159,6 +160,14 @@ export interface RunnerDeps {
    * note (the three-part end-of-turn summary).
    */
   fileEdits?: FileEditLedger
+  /**
+   * The workspace snapshot for this run, when the host can take one.
+   *
+   * It measures files the per-call pass cannot see — a shell command, a script,
+   * a formatter — and its rows replace those guesses at summary time. Absent
+   * (tests, an embedding host) leaves the per-call behaviour untouched.
+   */
+  workspaceChanges?: WorkspaceChangePort
   /**
    * The lifecycle seams, all optional so a caller that predates them keeps the
    * old behaviour. Each is an identity chain when the composition supplies it
@@ -582,6 +591,11 @@ export async function* llmTurn(
   }
   const ledger = deps.fileEdits
   if (calls.length === 0 && ledger) {
+    // The workspace itself is the last word on what changed: it sees a shell
+    // command's output file, a script's writes, a formatter. Rows replace the
+    // per-call guesses for the same paths; nothing else is touched.
+    const measured = deps.workspaceChanges ? await deps.workspaceChanges.finish() : []
+    if (measured.length > 0) ledger.applySnapshot(measured)
     const editNote = ledger.formatMeta()
     if (editNote) {
       const meta: StreamBlock = {

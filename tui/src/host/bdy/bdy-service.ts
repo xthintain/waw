@@ -303,6 +303,8 @@ export type BdyNetdiskPollResult = {
 const LIST_TIMEOUT_MS = 30_000
 const MUTATE_TIMEOUT_MS = 10 * 60_000
 const RECOVER_TIMEOUT_MS = 2 * 60_000
+/** A catch-up sync imports a node per unseen commit; same budget as recovery. */
+const SYNC_TIMEOUT_MS = RECOVER_TIMEOUT_MS
 // Baidu's endpoint is on the far side of the network; Go has no client timeout,
 // so this budget is also the point where the child gets recycled.
 const NETDISK_READ_TIMEOUT_MS = 20_000
@@ -352,6 +354,22 @@ export class BdyService {
       { timeoutMs: LIST_TIMEOUT_MS },
     )
     return Array.isArray(result?.nodes) ? result.nodes : []
+  }
+
+  /**
+   * Import commits the timeline does not know yet and re-arm the Git hooks.
+   *
+   * Idempotent, and the first call after a long history can be slow (one node
+   * per commit), hence its own budget. `tree.list` runs the same sync, so this
+   * is only the watcher's proactive entry.
+   */
+  async syncTree(root: string): Promise<{ changed: boolean; added: number }> {
+    const result = await this.core.call<{ changed?: boolean; added?: number }>(
+      'tree.sync',
+      { root },
+      { timeoutMs: SYNC_TIMEOUT_MS },
+    )
+    return { changed: result?.changed === true, added: result?.added ?? 0 }
   }
 
   /** Branch creations the hook recorded but no timeline node represents yet. */

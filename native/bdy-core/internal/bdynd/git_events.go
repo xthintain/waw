@@ -51,28 +51,56 @@ func InstallGitHooks(root string, r Repo) error {
 	return installHook(hooksDir, "reference-transaction", "bdynd git branch hook", branchHook(r))
 }
 
-// installHook writes one hook script, preserving the user's own hook (once)
-// as <name>.bdynd-original; the wrapper runs that backup before its own work.
+// installHook writes one hook script, preserving every user hook it replaces
+// as a .bdynd-original sibling; the wrapper runs those siblings first.
+//
+// The backup is versioned rather than single-slot: users (and their tooling)
+// reinstall the same hook path later — the auto-push hook in this repository
+// is one — and overwriting the one backup would silently drop whichever hook
+// came before it. Identical content is not copied twice.
 func installHook(hooksDir, name, marker, content string) error {
 	hookPath := filepath.Join(hooksDir, name)
-	backupPath := hookPath + ".bdynd-original"
-	if data, err := os.ReadFile(hookPath); err == nil {
-		if strings.Contains(string(data), marker) {
-			// Already ours (or a previous version of ours).
-		} else if _, backupErr := os.Stat(backupPath); os.IsNotExist(backupErr) {
-			if err := os.Rename(hookPath, backupPath); err != nil {
-				return err
-			}
+	if data, err := os.ReadFile(hookPath); err == nil && !strings.Contains(string(data), marker) {
+		if err := preserveHook(hookPath, data); err != nil {
+			return err
 		}
+	}
+	if data, err := os.ReadFile(hookPath); err == nil && string(data) == content {
+		return nil
 	}
 	return os.WriteFile(hookPath, []byte(content), 0o755)
 }
 
+// preserveHook keeps one foreign hook as <hook>.bdynd-original[-N]. Reusing an
+// existing identical copy makes reinstalling ours idempotent.
+func preserveHook(hookPath string, data []byte) error {
+	base := hookPath + ".bdynd-original"
+	candidate := base
+	for index := 2; ; index++ {
+		existing, err := os.ReadFile(candidate)
+		if os.IsNotExist(err) {
+			return os.WriteFile(candidate, data, 0o755)
+		}
+		if err == nil {
+			if string(existing) == string(data) {
+				return nil
+			}
+			candidate = fmt.Sprintf("%s-%d", base, index)
+			continue
+		}
+		return err
+	}
+}
+
 func postCommitHook(r Repo) string {
-	backupPath := filepath.Join(r.Root, ".git", "hooks", "post-commit.bdynd-original")
+	hookPath := filepath.Join(r.Root, ".git", "hooks", "post-commit")
 	return fmt.Sprintf(`#!/bin/sh
-# bdynd git event hook: records commit metadata; never blocks a Git commit.
-if [ -x %q ]; then %q "$@" || true; fi
+# bdynd git event hook: runs the user's own hooks first, then records this
+# commit; never blocks a Git commit.
+hook=%q
+for f in "$hook".bdynd-original*; do
+  if [ -x "$f" ]; then "$f" "$@" || true; fi
+done
 meta_dir=%q
 mkdir -p "$meta_dir" || exit 0
 sha=$(git rev-parse HEAD 2>/dev/null) || exit 0
@@ -80,16 +108,20 @@ parent=$(git rev-parse HEAD^ 2>/dev/null || true)
 branch=$(git branch --show-current 2>/dev/null || true)
 now=$(date +%%s000 2>/dev/null || true)
 printf '%%s\t%%s\t%%s\t%%s\n' "$sha" "$parent" "$branch" "$now" >> %q
-`, backupPath, backupPath, r.Dir, r.GitEventsPath())
+`, hookPath, r.Dir, r.GitEventsPath())
 }
 
 func branchHook(r Repo) string {
-	backupPath := filepath.Join(r.Root, ".git", "hooks", "reference-transaction.bdynd-original")
+	hookPath := filepath.Join(r.Root, ".git", "hooks", "reference-transaction")
 	return fmt.Sprintf(`#!/bin/sh
-# bdynd git branch hook: records newly created local branches; never blocks Git.
+# bdynd git branch hook: runs the user's own hooks first, then records newly
+# created local branches; never blocks Git.
+hook=%q
 tmp=$(mktemp 2>/dev/null) || tmp=
 if [ -n "$tmp" ]; then cat > "$tmp"; fi
-if [ -x %q ]; then %q "$@" < "${tmp:-/dev/null}" || true; fi
+for f in "$hook".bdynd-original*; do
+  if [ -x "$f" ]; then "$f" "$@" < "${tmp:-/dev/null}" || true; fi
+done
 [ "$1" = "committed" ] || { [ -n "$tmp" ] && rm -f "$tmp"; exit 0; }
 meta_dir=%q
 mkdir -p "$meta_dir" || { [ -n "$tmp" ] && rm -f "$tmp"; exit 0; }
@@ -105,7 +137,7 @@ while IFS=' ' read -r old new ref; do
 done < "${tmp:-/dev/null}"
 [ -n "$tmp" ] && rm -f "$tmp"
 exit 0
-`, backupPath, backupPath, r.Dir, r.GitBranchesPath())
+`, hookPath, r.Dir, r.GitBranchesPath())
 }
 
 // excludeBdyndFromGit keeps bdynd's local index, event queue, and timeline

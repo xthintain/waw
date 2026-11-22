@@ -17,6 +17,7 @@ import {
   sanitizeApplyPatchArgs,
 } from '../tools/apply-patch-text.js'
 import { jsonResult, textResult } from '../tools/_result.js'
+import { parsePatchFileEdits } from '../tools/patch-edits.js'
 import { isRemoteRoot, remoteRoots, resolveRemotePath, shQuote } from './paths.js'
 import type { RemotePrimitives } from './routing.js'
 
@@ -166,6 +167,12 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
   if (!patch.endsWith('\n')) patch += '\n'
   const roots = rootsOf(ws)
   const root = roots[0] ?? ws.root
+  // Same report as the local tool: the patch, not a path guess, names every
+  // file and its own +/- lines.
+  const withEdits = (result: CallToolResult): CallToolResult => {
+    const edits = parsePatchFileEdits(patch)
+    return edits.length > 0 && !result.isError ? { ...result, edits } : result
+  }
 
   const applyCodex = async (): Promise<CallToolResult> => {
     const done = await applyCodexPatchWith(root, patch, {
@@ -179,7 +186,7 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
         }
       },
     })
-    return textResult(done.join('\n') || 'patch applied successfully')
+    return withEdits(textResult(done.join('\n') || 'patch applied successfully'))
   }
 
   try {
@@ -227,7 +234,7 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
           true,
         )
       }
-      return textResult(output || 'patch applied successfully')
+      return withEdits(textResult(output || 'patch applied successfully'))
     } finally {
       await provider.exec(`rm -f -- ${shQuote(patchPath)}`, { cwd: root }).catch(() => undefined)
     }

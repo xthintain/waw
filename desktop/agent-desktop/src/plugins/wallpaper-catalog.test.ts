@@ -6,6 +6,7 @@ import {
   groupOf,
   nextInPool,
   randomFromPool,
+  wallpaperPreview,
   wallpaperUrl,
 } from './wallpaper-catalog'
 
@@ -23,10 +24,18 @@ describe('wallpaper catalogue', () => {
       expect(spec.hint.length).toBeGreaterThan(0)
       const url = wallpaperUrl(spec)
       if (spec.url) {
-        // A photo built-in ships with the app instead of inside localStorage.
-        expect(spec.url.startsWith('/wallpapers/')).toBe(true)
+        // An explicit override: the spec pins its own URL.
         expect(spec.svg).toBeUndefined()
         expect(url).toBe(spec.url)
+        continue
+      }
+      if (!spec.svg) {
+        // A photo built-in resolves its bytes through the photo source seam, so
+        // the same catalogue serves the app build (site-relative asset) and the
+        // standalone drop-in build (inline data URL).
+        expect(url.length).toBeGreaterThan(0)
+        expect(url.startsWith('/wallpapers/') || url.startsWith('data:image/')).toBe(true)
+        expect(wallpaperPreview(spec).length).toBeGreaterThan(0)
         continue
       }
       expect(url.startsWith('data:image/svg+xml,')).toBe(true)

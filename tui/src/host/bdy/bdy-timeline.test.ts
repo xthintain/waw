@@ -253,7 +253,7 @@ describe('TimelineService.snapshot', () => {
 })
 
 describe('TimelineService.list', () => {
-  it('hides git-history nodes and shows the bound conversation', async () => {
+  it('lists git-history nodes as read-only pointer nodes', async () => {
     const configDir = await tempRoot()
     const root = await tempRoot()
     await bindNode(configDir, root, 'c1', SESSION)
@@ -263,9 +263,12 @@ describe('TimelineService.list', () => {
 
     const list = await timeline.list(root)
 
-    expect(list.nodes.map((node) => node.id)).toEqual(['c1'])
+    expect(list.nodes.map((node) => node.id)).toEqual(['c1', 'git:abc'])
     expect(list.nodes[0]?.sessionId).toBe(SESSION)
     expect(list.nodes[0]?.restorable).toBe(true)
+    expect(list.nodes[1]?.kind).toBe('git')
+    expect(list.nodes[1]?.restorable).toBe(false)
+    expect(list.nodes[1]?.sessionId).toBeNull()
     expect(list.checkoutId).toBe('c1')
   })
 })

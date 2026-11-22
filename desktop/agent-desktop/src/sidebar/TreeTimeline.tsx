@@ -10,6 +10,7 @@
  * nothing at all — an entry that cannot work is worse than no entry.
  */
 import { useEffect, useSyncExternalStore } from 'react'
+import { treeChangeState, subscribeTreeChanged } from '../agent/host-events'
 import { bootstrapState, getBootstrapVersion, subscribeBootstrap } from '../agent/tree-bootstrap'
 import {
   branchState,
@@ -44,6 +45,11 @@ export function TreeTimeline({ project }: { project: Project }) {
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
   useSyncExternalStore(subscribeBranches, getBranchVersion, getBranchVersion)
   useSyncExternalStore(subscribeBootstrap, getBootstrapVersion, getBootstrapVersion)
+  const treeChangeVersion = useSyncExternalStore(
+    subscribeTreeChanged,
+    () => treeChangeState().version,
+    () => 0,
+  )
   const tree = treeState(project.id)
   const open = isTreeOpen(project.id)
   const branch = branchState(project.id)
@@ -60,9 +66,19 @@ export function TreeTimeline({ project }: { project: Project }) {
     void loadTree(project.id, project.location)
   }, [eligible, open, tree.loaded, tree.loading, project.id, project.location])
 
+  // A Git commit (host watcher) or a tool added nodes. The rail keeps only
+  // snapshots, but its forks and bound conversations still move.
+  useEffect(() => {
+    if (!eligible || !open || treeChangeVersion === 0) return
+    void loadTree(project.id, project.location, { force: true })
+  }, [treeChangeVersion, eligible, open, project.id, project.location])
+
   if (!eligible || (tree.loaded && !tree.available)) return null
 
-  const rows = treeRows(tree.nodes, tree.checkoutId)
+  // The rail is "snapshots + the conversation they carry". Git pointer nodes
+  // are readable in the workbench; a row here would restore nothing.
+  const snapshots = tree.nodes.filter((node) => node.kind === 'native')
+  const rows = treeRows(snapshots, tree.checkoutId)
   // Short enough for the 260px rail: the full sentence is in the tooltip.
   const branchLabel =
     branch.phase === 'consuming'
@@ -116,9 +132,9 @@ export function TreeTimeline({ project }: { project: Project }) {
               <span className="tree-title" aria-hidden>
                 <Icon name="timeline" size={12} />
               </span>
-              {tree.nodes.length > 0 ? (
-                <span className="tree-count" title={`${tree.nodes.length} 个快照`}>
-                  {tree.nodes.length}
+              {snapshots.length > 0 ? (
+                <span className="tree-count" title={`${snapshots.length} 个快照`}>
+                  {snapshots.length}
                 </span>
               ) : null}
               {tree.loading ? <span className="tree-loading" aria-hidden /> : null}

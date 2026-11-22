@@ -16,7 +16,8 @@ const listeners = new Set<() => void>()
 export type TreeChangeSignal = {
   root: string
   nodeId?: string
-  reason: 'snapshot' | 'checkout' | 'merge' | 'increment'
+  /** `git` comes from the host watcher, not from a tool call. */
+  reason: 'snapshot' | 'checkout' | 'merge' | 'increment' | 'git'
 }
 
 let treeChange: TreeChangeSignal | null = null

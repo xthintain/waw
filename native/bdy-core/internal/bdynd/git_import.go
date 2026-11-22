@@ -136,6 +136,168 @@ func ImportLocalGitHistory(ctx context.Context, r Repo, store *timeline.Store) (
 	return consumed, nil
 }
 
+// SyncGitHistory imports every commit reachable from local branches that the
+// timeline does not know yet, then refreshes the git/<branch> refs.
+//
+// This is the refs-based backstop for the hook queue: a commit made while the
+// post-commit hook was missing (a user hook replaced ours, a hookless clone)
+// still becomes a node on the next read. Unlike ImportLocalGitHistory it asks
+// Git for metadata of NEW commits only, so running it on every tree read stays
+// cheap; it never captures file manifests (git nodes remain pointers).
+func SyncGitHistory(ctx context.Context, r Repo, store *timeline.Store) (int, error) {
+	if store == nil {
+		return 0, fmt.Errorf("timeline store is required")
+	}
+	if !HasGit(r.Root) {
+		return 0, nil
+	}
+	tips, err := localBranchTips(r.Root)
+	if err != nil || len(tips) == 0 {
+		return 0, err
+	}
+	nodes, err := store.ListAllNodes()
+	if err != nil {
+		return 0, err
+	}
+	known := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		if node.GitSHA != "" {
+			known[node.GitSHA] = struct{}{}
+		}
+	}
+	bySHA := map[string]*gitRev{}
+	order := make([]string, 0)
+	for _, tip := range tips {
+		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--topo-order", "--reverse", tip.Name)
+		if err != nil {
+			return 0, fmt.Errorf("rev-list %s: %w", tip.Name, err)
+		}
+		for _, line := range strings.Split(listing, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			sha := fields[0]
+			rec, ok := bySHA[sha]
+			if !ok {
+				rec = &gitRev{SHA: sha, Parents: append([]string{}, fields[1:]...)}
+				bySHA[sha] = rec
+				order = append(order, sha)
+			}
+			if rec.Branch == "" {
+				rec.Branch = tip.Name
+			}
+		}
+	}
+	pending := make([]string, 0, len(order))
+	for _, sha := range order {
+		if _, ok := known[sha]; !ok {
+			pending = append(pending, sha)
+		}
+	}
+	if err := fillGitCommitMeta(r.Root, bySHA, pending); err != nil {
+		return 0, err
+	}
+	imported := 0
+	// Parent first: a node whose parent is also being imported must be written
+	// after it, or the child hangs off an empty parent. A parent outside the
+	// walk (shallow clone) or already in the timeline does not block.
+	remaining := pending
+	for len(remaining) > 0 {
+		next := make([]string, 0, len(remaining))
+		progress := false
+		for _, sha := range remaining {
+			rec := bySHA[sha]
+			ready := true
+			for _, parent := range rec.Parents {
+				if parent == "" {
+					continue
+				}
+				if _, inWalk := bySHA[parent]; !inWalk {
+					continue
+				}
+				if _, done := known[parent]; !done {
+					ready = false
+					break
+				}
+			}
+			if !ready {
+				next = append(next, sha)
+				continue
+			}
+			created, err := appendGitPointerNode(ctx, r, store, rec)
+			if err != nil {
+				return imported, err
+			}
+			known[sha] = struct{}{}
+			progress = true
+			if created {
+				imported++
+			}
+		}
+		if !progress {
+			// A reshaped history (a replaced commit whose old parent is gone):
+			// append the rest as it stands rather than looping forever.
+			for _, sha := range next {
+				created, err := appendGitPointerNode(ctx, r, store, bySHA[sha])
+				if err != nil {
+					return imported, err
+				}
+				known[sha] = struct{}{}
+				if created {
+					imported++
+				}
+			}
+			break
+		}
+		remaining = next
+	}
+	for _, tip := range tips {
+		node, err := store.DB.NodeByGitSHA(tip.SHA)
+		if err != nil || node.GitSHA == "" {
+			continue
+		}
+		if err := store.UpdateRef(ctx, "git/"+tip.Name, node.CommitID); err != nil {
+			return imported, err
+		}
+	}
+	return imported, nil
+}
+
+// fillGitCommitMeta reads author/subject/time for the given commits in
+// batches. One `git log --no-walk` per batch instead of a subprocess per
+// commit keeps a first sync of a long history in the tens of milliseconds.
+func fillGitCommitMeta(root string, bySHA map[string]*gitRev, shas []string) error {
+	const batchSize = 200
+	for start := 0; start < len(shas); start += batchSize {
+		end := start + batchSize
+		if end > len(shas) {
+			end = len(shas)
+		}
+		args := []string{"log", "--no-walk=unsorted", "--format=%H%x1f%an%x1f%ct%x1f%s"}
+		args = append(args, shas[start:end]...)
+		out, err := gitOutput(root, args...)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.SplitN(line, "\x1f", 4)
+			if len(fields) != 4 {
+				continue
+			}
+			rec := bySHA[fields[0]]
+			if rec == nil {
+				continue
+			}
+			rec.Author = fields[1]
+			unix, _ := strconv.ParseInt(fields[2], 10, 64)
+			rec.TimeMs = unix * 1000
+			rec.Subject = fields[3]
+		}
+	}
+	return nil
+}
+
 // MaterializeTimelineRootManifests captures the full filtered file tree of
 // every timeline-root git commit (no parent node). Later commits stay pointers.
 func MaterializeTimelineRootManifests(ctx context.Context, r Repo, store *timeline.Store) (int, error) {

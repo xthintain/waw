@@ -108,6 +108,30 @@ for (const file of pluginFiles) {
   cpSync(join(pluginsSrc, file), join(stagingDir, 'plugins', file))
 }
 
+/**
+ * The wallpaper plugin is a drop-in bundle, not a loose `src/plugins/*.mjs`: its
+ * entry lives in `src/plugins/wallpaper/` and esbuild inlines every helper plus
+ * the photo assets into one self-contained file. Build it here so a fresh
+ * install ships a working wallpaper plugin without a Tauri rebuild — the whole
+ * point of the drop-in layout. A failure is reported, not fatal: the rest of the
+ * extras are still worth installing.
+ */
+const dropinOut = join(desktopRoot, 'dist-dropin', 'wallpaper.plugin.mjs')
+try {
+  execFileSync(process.execPath, [join(desktopRoot, 'scripts', 'build-wallpaper-dropin.mjs')], {
+    stdio: 'inherit',
+  })
+  if (existsSync(dropinOut)) {
+    cpSync(dropinOut, join(stagingDir, 'plugins', 'wallpaper.plugin.mjs'))
+    pluginFiles.push('wallpaper.plugin.mjs')
+  }
+} catch (err) {
+  process.stderr.write(
+    `[extras] warning: wallpaper drop-in build failed (${err instanceof Error ? err.message : String(err)}); ` +
+      'the wallpaper plugin will be missing until you run scripts/build-wallpaper-dropin.mjs\n',
+  )
+}
+
 const binaries = []
 for (const target of NATIVE) {
   const exe = exeName(target.name)

@@ -1,3 +1,17 @@
+/**
+ * Wallpaper plugin — SOURCE of the drop-in bundle.
+ *
+ * This file is NOT the plugin entry Vite sees: it deliberately sits one level
+ * below `src/plugins/`, so `import.meta.glob('/src/plugins/*.plugin.mjs')` does
+ * not pick it up and the desktop shell loads the plugin from the host instead
+ * (`/plugin-modules/wallpaper.plugin.mjs`). That is what makes it a true
+ * drop-in: editing themes or photos only rebuilds this one file
+ * (`scripts/build-wallpaper-dropin.mjs`), never the Tauri binary.
+ *
+ * Built by esbuild into a single self-contained `.mjs`; every sibling helper is
+ * inlined, and `wallpaper-photo-src` is swapped for a generated module that
+ * carries the photos as data URLs.
+ */
 import { WALLPAPER_CSS } from './wallpaper-ui-css.mjs'
 
 /**
@@ -82,6 +96,8 @@ export default async function wallpaper(api) {
 
   // Browser-only helpers are imported HERE, not at module top: tui-host runs
   // the same file in Node where `.ts` specifiers do not resolve.
+  const { h, useState, useRef, useEffect } = api.ui
+
   const [
     catalog,
     store,
@@ -93,17 +109,19 @@ export default async function wallpaper(api) {
     themesModule,
     selectTools,
   ] = await Promise.all([
-    import('./wallpaper-catalog'),
-    import('./wallpaper-store'),
-    import('./wallpaper-image'),
+    import('../wallpaper-catalog'),
+    import('../wallpaper-store'),
+    import('../wallpaper-image'),
     import('./wallpaper-ui.mjs'),
     import('./wallpaper-panels.mjs'),
     import('./wallpaper-skin.mjs'),
     import('./wallpaper-slash.mjs'),
-    import('./wallpaper-themes'),
-    import('../components/settings/ThemeSelect'),
+    import('../wallpaper-themes'),
+    import('./wallpaper-select.mjs'),
   ])
-  const { ThemeSelect } = selectTools
+  // The app's own `ThemeSelect` is not reachable from a drop-in plugin (it lives
+  // in the app's Vite graph), so the plugin draws its own dropdown instead.
+  const ThemeSelect = selectTools.createThemeSelect(h, { useState, useEffect, useRef })
   const { WALLPAPERS, galleryImages, nextInPool, randomFromPool } = catalog
   const {
     MAX_LOCAL_DATA_URL,
@@ -142,7 +160,6 @@ export default async function wallpaper(api) {
     return WALLPAPERS.find((spec) => spec.id === image.id)?.hint ?? '本地图片'
   }
 
-  const { h, useState, useRef, useEffect } = api.ui
   const builtin = galleryImages()
   const builtinToneById = new Map(builtin.map((image) => [image.id, image.tone]))
   let localIds = new Set()

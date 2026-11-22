@@ -203,7 +203,8 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
       type: 'tree_changed'
       root: string
       nodeId?: string
-      reason: 'snapshot' | 'checkout' | 'merge' | 'increment'
+      /** `git`: a commit appeared in the project's real history (watcher sync). */
+      reason: 'snapshot' | 'checkout' | 'merge' | 'increment' | 'git'
     }
   | {
       type: 'workflow_run_updated'
@@ -469,9 +470,9 @@ export type TuiSessionMeta = {
  * One checkpoint of a project: the files at that moment plus the conversation
  * they were captured with (the host keeps the pairing).
  *
- * `kind` is always `native` here — the host filters git-history nodes out of
- * the list, because a git node can only be opened in a worktree, not restored
- * in place. `restorable` says whether the node has a manifest to put back.
+ * `kind: 'git'` marks a pointer node mirrored from the project's real Git
+ * history (one per commit). It opens in a worktree; `restorable` stays false
+ * because in-place restore only supports snapshot manifests.
  */
 export type TuiTimelineNode = {
   id: string

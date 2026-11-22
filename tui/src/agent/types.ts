@@ -67,11 +67,30 @@ export interface ToolHookReport {
   detail?: string
 }
 
+/**
+ * One file a tool wrote, as the TOOL itself measured it.
+ *
+ * Counting from the tool's own knowledge (the patch it applied, the path it
+ * wrote) is exact where the executor's name-and-redirect heuristics are not: a
+ * multi-file patch is several rows, and a patch that deletes a file never has
+ * to be mistaken for an edit of the first header.
+ */
+export interface ToolFileEdit {
+  /** Absolute or workspace-relative; the executor turns it into a display path. */
+  path: string
+  added: number
+  removed: number
+  /** The file changed, but this tool cannot say by how many lines. */
+  unknown?: boolean
+}
+
 /** MCP-style tool result. */
 export interface CallToolResult {
   content: Array<{ type: 'text'; text: string } | { type: 'json'; json: unknown }>
   isError?: boolean
   hooks?: ToolHookReport[]
+  /** Files this call wrote, when the tool measured them itself. */
+  edits?: ToolFileEdit[]
   /**
    * The call was suspended into a background task instead of finishing.
    *

@@ -1813,6 +1813,43 @@ describe('the edit tally', () => {
     expect(meta.block.text).toContain('改动文件')
     expect(fileEdits.isEmpty()).toBe(true)
   })
+
+  it('lets the workspace snapshot correct a guessed row at the final round', async () => {
+    const { FileEditLedger } = await import('./file-edit-ledger.js')
+    const fileEdits = new FileEditLedger()
+    // The redirect scan saw 3 added lines; the snapshot saw the whole file.
+    fileEdits.record('script/out.txt', 3, 0)
+    let begins = 0
+    let finishes = 0
+    const workspaceChanges = {
+      async begin() {
+        begins += 1
+      },
+      async finish() {
+        finishes += 1
+        return [{ path: 'script/out.txt', added: 9, removed: 1 }]
+      },
+    }
+    const deps = { ...buildDeps(), fileEdits, workspaceChanges }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const meta = events.find(
+      (e) => e.type === 'block' && e.block.kind === 'meta' && e.block.metaKind === 'file-edits',
+    )
+    if (meta?.type !== 'block' || meta.block.kind !== 'meta') throw new Error('no tally')
+    expect(meta.block.files).toEqual([{ path: 'script/out.txt', added: 9, removed: 1 }])
+    expect(begins).toBe(1)
+    expect(finishes).toBe(1)
+  })
 })
 
 describe('the stream finish drives the end of a run', () => {

@@ -71,6 +71,29 @@ export class FileEditLedger {
     this.record(displayPath, added, removed)
   }
 
+  /**
+   * Replace rows with what a workspace snapshot measured.
+   *
+   * The snapshot sees every file the run changed, no matter how it changed —
+   * a shell command, a script the model wrote, a formatter. Its rows therefore
+   * supersede the per-call guesses for the same paths, and its counts replace
+   * an `unknown` that a redirect scan could not resolve. Rows outside the
+   * snapshot's reach (another host, a path outside the workspace) stay as the
+   * per-call pass recorded them.
+   */
+  applySnapshot(rows: readonly FileEditDelta[]): void {
+    for (const row of rows) {
+      const key = row.path.replace(/\\/g, '/')
+      this.byPath.set(key, {
+        path: key,
+        added: row.added,
+        removed: row.removed,
+        ...(row.unknown ? { unknown: true } : {}),
+        updatedAt: Date.now(),
+      })
+    }
+  }
+
   isEmpty(): boolean {
     return this.byPath.size === 0
   }

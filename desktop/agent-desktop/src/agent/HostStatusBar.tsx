@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { getHostStatus, subscribeHostStatus } from './host-status'
+import { getHostStatus, setHostStatus, subscribeHostStatus } from './host-status'
 import { restartTuiHost } from './tui-host-api'
 import { isTauriRuntime } from '../shell/isTauri'
 
@@ -36,11 +36,17 @@ export function HostStatusBar() {
         {status.base}
       </span>
       {isTauriRuntime() ? (
+        // Never disabled: the state it was disabled in — "正在重启 TUI 宿主…" —
+        // is exactly the one where the automatic attempt had gone nowhere and
+        // the user needed to ask again. A second ask is cheap (the shell adopts
+        // a host that came up in the meantime).
         <button
           type="button"
           className="host-status-retry"
-          onClick={() => void restartTuiHost()}
-          disabled={status.phase === 'restarting'}
+          onClick={() => {
+            setHostStatus({ phase: 'restarting', message: '正在重启 TUI 宿主…' })
+            void restartTuiHost()
+          }}
         >
           重启宿主
         </button>

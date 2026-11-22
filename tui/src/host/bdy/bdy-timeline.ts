@@ -137,6 +137,11 @@ export type TimelineDeps = {
   /** The host's own workspace — the root a session has when it was never
    * bound to a project. Those are adoptable; another project's root is not. */
   defaultRoot: string
+  /**
+   * A listed root is a root someone is looking at: arm its Git watcher here so
+   * a later commit reaches the open timeline without a manual refresh.
+   */
+  onTreeListed?: (root: string) => void
 }
 
 /** The root is busy: a run or another restore owns it (maps to HTTP 409). */
@@ -448,18 +453,22 @@ export class TimelineService {
   async list(location: string): Promise<TimelineList> {
     const root = await this.rootOf(location)
     this.assertUsable(root)
+    this.deps.onTreeListed?.(root)
     const recovered = await this.recover(root)
     const [nodes, checkoutId, bindings] = await Promise.all([
       this.deps.service.listNodes(root),
       this.deps.service.checkout(root),
       bindingsForRoot(this.deps.configDir, root),
     ])
-    const native = nodes.filter((node) => kindOf(node) === 'native')
-    const byId = new Map(native.map((node) => [node.commitId, node]))
+    // Every node the timeline holds — including Git commits imported from the
+    // project's real history — so the workbench mirrors Git. `tree.list` in
+    // bdy-core syncs Git first, so this is current even without the watcher.
+    const byId = new Map(nodes.map((node) => [node.commitId, node]))
     return {
       root,
-      nodes: native.map((node) => {
+      nodes: nodes.map((node) => {
         const parent = node.parentId ? byId.get(node.parentId) : undefined
+        const kind = kindOf(node)
         return {
           id: node.commitId,
           ...(node.parentId ? { parentId: node.parentId } : {}),
@@ -467,8 +476,8 @@ export class TimelineService {
           seq: node.seq,
           message: node.message,
           timeMs: node.timeMs,
-          kind: 'native' as const,
-          restorable: Boolean(node.manifestOid),
+          kind,
+          restorable: kind === 'native' && Boolean(node.manifestOid),
           sessionId: bindings[node.commitId] ?? null,
           ...(node.gitSha ? { gitSha: node.gitSha } : {}),
           ...(node.mergeSources?.length ? { mergeSources: node.mergeSources } : {}),

@@ -54,6 +54,41 @@ export function resolveRemoteCwd(wsRoot, cwd) {
   return `${base}/${raw.replace(/^\.\//, '')}`.replace(/\/+$/, '') || '/'
 }
 
+/** Above this a file is not a source edit's line delta; reading it would stall a turn. */
+export const LINE_COUNT_MAX_BYTES = 20 << 20
+
+/**
+ * The shell the remote agent runs to measure one file for the edit ledger.
+ *
+ * `wc -l` counts newline bytes, while `tui/src/agent/file-edit-ledger.ts` counts
+ * the entries of a `\r?\n` split: every split yields one more entry than there
+ * are newlines (an empty file is the special case, and counts as 0). Adding
+ * that entry back keeps a remote `+N` the same number the same file would show
+ * in a local conversation.
+ */
+export function lineCountCommand(path) {
+  const p = shQuote(path)
+  return (
+    `if [ -f ${p} ]; then ` +
+    `s=$(wc -c < ${p}); ` +
+    `if [ "$s" -gt ${LINE_COUNT_MAX_BYTES} ]; then echo TOOBIG; else ` +
+    `n=$(wc -l < ${p}); ` +
+    `if [ "$s" -gt 0 ]; then n=$((n + 1)); fi; ` +
+    `echo "$n"; fi; ` +
+    `elif [ -e ${p} ]; then echo NOTFILE; else echo MISSING; fi`
+  )
+}
+
+/** A count, or why there is none — never a made-up zero. */
+export function parseLineCount(stdout) {
+  const text = String(stdout ?? '').trim()
+  if (/^\d+$/.test(text)) return { lines: Number(text) }
+  if (text === 'MISSING') return { reason: 'missing' }
+  if (text === 'NOTFILE') return { reason: 'not-file' }
+  if (text === 'TOOBIG') return { reason: 'too-large' }
+  return { reason: 'error' }
+}
+
 async function rpc(ws, method, params, opts = {}) {
   try {
     return await withRemoteAgent(ws, async (conn) => {
@@ -145,6 +180,22 @@ function primitivesFor(ws) {
     },
     async jobKill(jobId) {
       await rpc(ws, 'job_kill', { jobId })
+    },
+    /**
+     * Deliberately `exec`, not `read_file`/`stat`: the agent fences its file
+     * RPCs to the configured roots, while `shell::exec` may redirect anywhere
+     * (a /tmp scratch file included). The measurement must reach everything the
+     * write could reach, or those rows stay unknown for no reason.
+     */
+    async lineCount(path, opts = {}) {
+      const result = await rpc(
+        ws,
+        'exec',
+        { command: lineCountCommand(path), cwd: ws.root, timeoutMs: 20_000 },
+        { timeoutMs: 25_000, signal: opts.signal },
+      )
+      if (result.exitCode !== 0) return { reason: 'error' }
+      return parseLineCount(result.stdout)
     },
   }
 }

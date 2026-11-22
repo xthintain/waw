@@ -40,11 +40,24 @@ const HOST_SERVICE: &str = "tui-host";
 const HOST_PROTOCOL: u32 = 1;
 const START_TIMEOUT: Duration = Duration::from_secs(12);
 const TERM_GRACE: Duration = Duration::from_millis(1200);
+/** How often the shell checks that the host it owns is still there. */
+const WATCH_INTERVAL: Duration = Duration::from_secs(4);
+/** Two quiet checks (~8s) mean the host died, not that it is still booting. */
+const WATCH_QUIET_CHECKS: u32 = 2;
+/** Never respawn faster than this: a crash loop must not become a fork bomb. */
+const WATCH_RETRY: Duration = Duration::from_secs(30);
 
 /** What the app owns: a child it spawned, or a pid it adopted on startup. */
 pub enum HostHandle {
   Child(Child),
   Pid(u32),
+}
+
+/** Set once the app is quitting, so the watchdog stops resurrecting hosts. */
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+pub fn begin_quit() {
+  QUITTING.store(true, Ordering::SeqCst);
 }
 
 pub struct TuiHostState {
@@ -511,9 +524,109 @@ impl Drop for StartGuard<'_> {
  * probe keeps failing. Returns at once; the retry loop watches `/health`.
  */
 pub fn restart(app: &AppHandle) {
+  note("restart requested by the frontend");
   stop(app);
   let handle = app.clone();
-  std::thread::spawn(move || ensure_running(&handle));
+  std::thread::spawn(move || {
+    // A frontend retry or the single-instance callback may hold the start
+    // token; a lost `begin_start` must not be the reason no host comes back.
+    for _ in 0..3 {
+      ensure_running(&handle);
+      if listening() {
+        note("host answers again after restart");
+        return;
+      }
+      std::thread::sleep(Duration::from_millis(600));
+    }
+    note("restart did not bring the host up; the watchdog keeps trying");
+  });
+}
+
+/** Whether the shell currently holds a handle for the host. */
+fn owns_host(app: &AppHandle) -> bool {
+  app.try_state::<TuiHostState>()
+    .and_then(|state| state.handle.lock().ok().map(|slot| slot.is_some()))
+    .unwrap_or(false)
+}
+
+/**
+ * Drop a handle whose process already exited.
+ *
+ * `std::process::Child` is not reaped unless `try_wait`/`wait` is called, and a
+ * host that exits on its own (`host::restart`, a crash) leaves a zombie for as
+ * long as the app runs. Everything that asks "is that pid alive" — including
+ * the host's own restart supervisor — then gets a yes.
+ */
+fn reap_exited(app: &AppHandle) {
+  let Some(state) = app.try_state::<TuiHostState>() else {
+    return;
+  };
+  let Ok(mut slot) = state.handle.lock() else {
+    return;
+  };
+  let exited = match slot.as_mut() {
+    Some(HostHandle::Child(child)) => matches!(child.try_wait(), Ok(Some(_))),
+    Some(HostHandle::Pid(pid)) => !process_alive(*pid),
+    None => false,
+  };
+  if exited {
+    *slot = None;
+  }
+}
+
+/**
+ * The shell owns the host, so it also notices when the host is gone.
+ *
+ * Two exits are normal and must not be undone here: quitting the app (the
+ * process is on its way out) and `host::restart` (its own supervisor brings a
+ * replacement back within a second). Everything else — a crash, a supervisor
+ * that could not spawn, a killing by the OS — used to leave the window with no
+ * host and no way back until the app was relaunched. `ensure_running` adopts a
+ * host that is already listening, so this never races a healthy process.
+ */
+pub fn watch_host(app: AppHandle) {
+  std::thread::spawn(move || {
+    let mut quiet = 0u32;
+    let mut last_attempt: Option<Instant> = None;
+    let mut last_adopt: Option<Instant> = None;
+    loop {
+      std::thread::sleep(WATCH_INTERVAL);
+      if QUITTING.load(Ordering::SeqCst) {
+        return;
+      }
+      reap_exited(&app);
+      if listening() {
+        quiet = 0;
+        // `host::restart` brings its replacement back through a detached
+        // supervisor, so the shell does not own the process that answers now.
+        // Adopt it: quitting the app must still stop the host, and a second
+        // restart must go through `stop` rather than race it.
+        if !owns_host(&app)
+          && last_adopt
+            .map(|at: Instant| at.elapsed() >= WATCH_RETRY)
+            .unwrap_or(true)
+        {
+          last_adopt = Some(Instant::now());
+          adopt(&app);
+        }
+        continue;
+      }
+      quiet += 1;
+      if quiet < WATCH_QUIET_CHECKS {
+        continue;
+      }
+      if last_attempt
+        .map(|at: Instant| at.elapsed() < WATCH_RETRY)
+        .unwrap_or(false)
+      {
+        continue;
+      }
+      last_attempt = Some(Instant::now());
+      note("host is not listening; starting it again");
+      ensure_running(&app);
+      quiet = 0;
+    }
+  });
 }
 
 #[cfg(unix)]
@@ -528,7 +641,27 @@ fn signal(pid: i32, sig: i32) {
   }
 }
 
+/** Field 3 of `/proc/<pid>/stat`, after the parenthesised (possibly spaced) command. */
+#[cfg(target_os = "linux")]
+fn stat_state(stat: &str) -> Option<char> {
+  let close = stat.rfind(')')?;
+  stat.get(close + 2..)?.chars().next()
+}
+
 fn process_alive(pid: u32) -> bool {
+  #[cfg(target_os = "linux")]
+  {
+    // A zombie still answers `kill(pid, 0)`. The desktop never reaps a host
+    // that exited on its own until the app quits, so the state field is the
+    // only honest answer here.
+    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+      match stat_state(&stat) {
+        Some('Z') | Some('X') => return false,
+        Some(_) => return true,
+        None => {}
+      }
+    }
+  }
   #[cfg(unix)]
   unsafe {
     libc::kill(pid as i32, 0) == 0
@@ -709,6 +842,32 @@ mod tests {
   fn health_ignores_a_foreign_service() {
     let port = serve_once("HTTP/1.1 200 OK\r\n\r\n{\"ok\":false}");
     assert!(health_at(port).is_none());
+  }
+
+  /**
+   * The host usually IS a zombie when anything asks: it exited on its own and
+   * the shell reaps only when the app quits. Reading the state field is what
+   * keeps `wait_dead` and the restart supervisor from waiting on a corpse.
+   */
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn stat_state_reads_field_three() {
+    assert_eq!(stat_state("1234 (node) S 1 1234 1234 0 -1"), Some('S'));
+    assert_eq!(stat_state("1234 (node) Z 1 1234 1234 0 -1"), Some('Z'));
+    // A command name may contain spaces and parentheses.
+    assert_eq!(stat_state("77 (my host (tui)) R 1"), Some('R'));
+    assert_eq!(stat_state("garbage"), None);
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn process_alive_is_false_for_a_zombie() {
+    // A child that exited is a zombie until this process reaps it.
+    let mut child = Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(!process_alive(pid), "an exited child must not read as alive");
+    let _ = child.wait();
   }
 
   #[test]

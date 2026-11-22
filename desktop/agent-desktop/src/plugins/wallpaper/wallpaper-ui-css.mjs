@@ -1,7 +1,7 @@
 /**
  * Stylesheet for the wallpaper plugin's own UI.
  *
- * Extracted from `wallpaper.plugin.mjs` to keep that file below the repo's
+ * Extracted from the entry (`wallpaper/entry.mjs`) to keep that file below the repo's
  * size limit. Pure string: safe for the host-side (Node) evaluation too.
  */
 export const WALLPAPER_CSS = `
@@ -198,5 +198,48 @@ export const WALLPAPER_CSS = `
   .wp-btn, .wp-card, .wp-card-media { transition: none; }
   .wp-card:hover { transform: none; }
   .wp-card:hover .wp-card-media { transform: none; }
+}
+
+/* ── the plugin's own dropdown ───────────────────────────────────────────────
+   A drop-in plugin cannot import the app's ThemeSelect component, so it draws this one.
+   The list opens IN FLOW: the gallery overlay and the settings card both clip
+   overflow, so a portal/fixed menu would be cut off at the panel edge. */
+.wp-sel { position: relative; display: inline-block; min-width: 132px; }
+.wp-sel-trigger {
+  display: inline-flex; align-items: center; gap: 6px; width: 100%;
+  height: 28px; padding: 0 8px 0 10px;
+  border: 1px solid var(--border, rgba(0,0,0,.14));
+  border-radius: 7px;
+  background: var(--surface-muted, rgba(0,0,0,.04));
+  color: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.wp-sel-trigger:hover:not(:disabled) { border-color: var(--accent, #2F6FED); }
+.wp-sel.open .wp-sel-trigger {
+  border-color: var(--accent, #2F6FED);
+  box-shadow: inset 0 0 0 1px var(--accent, #2F6FED);
+}
+.wp-sel-trigger:disabled { opacity: .55; cursor: not-allowed; }
+.wp-sel-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp-sel-chev { flex: none; color: var(--faint, #6b7280); }
+.wp-sel.open .wp-sel-chev { transform: rotate(180deg); }
+.wp-sel-menu {
+  position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px);
+  margin: 0; padding: 4px; list-style: none;
+  max-height: 260px; overflow: auto;
+  border: 1px solid var(--border, rgba(0,0,0,.14));
+  border-radius: 9px;
+  background: var(--surface, #fff);
+  box-shadow: 0 10px 28px rgba(0,0,0,.16);
+}
+.wp-sel-menu button {
+  display: block; width: 100%; padding: 6px 8px;
+  border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.wp-sel-menu button:hover { background: var(--hover, rgba(0,0,0,.06)); }
+.wp-sel-menu button.on { background: var(--active, rgba(47,111,237,.14)); color: var(--accent, #2F6FED); }
+.wp-sel-group {
+  padding: 6px 8px 2px; font-size: 10.5px; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--faint, #6b7280);
 }
 `

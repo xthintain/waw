@@ -14,7 +14,27 @@ import { MODIFIERS, parseKeys } from '../command/registry'
 export type KeybindingOverrides = Record<string, string | null>
 
 /** The palette opens on this before commands are consulted. */
-const RESERVED = new Set(['Ctrl+K'])
+const RESERVED = new Set(['Ctrl+K', 'Ctrl+Shift+P'])
+
+/**
+ * Whether a keydown asks for the command palette.
+ *
+ * `Ctrl+K` is the app's own key and stays reserved. `Ctrl+Shift+P` is accepted
+ * as well because that is the shortcut most editors use — muscle memory should
+ * not land on nothing.
+ */
+export function isPaletteShortcut(event: {
+  key: string
+  ctrlKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+}): boolean {
+  const key = event.key.toLowerCase()
+  const mod = event.ctrlKey || event.metaKey
+  if (!mod) return false
+  if (key === 'k') return true
+  return key === 'p' && event.shiftKey
+}
 
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta'])
 const NAMED_KEYS: Record<string, string> = { '+': 'Plus', '-': 'Minus', '=': 'Equal' }

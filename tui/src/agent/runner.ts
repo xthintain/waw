@@ -108,6 +108,10 @@ async function* runAgentInner(
   const compactAcc: { current: CompactReport | null } = { current: null }
   const hardLimit = { passes: 0, stalled: false, warned: false }
   deps.executor.setEditLedger(fileEdits)
+  // Before picture, taken before the first tool can write. A backend that
+  // cannot take one (no git, another host without the transport) leaves the
+  // per-call ledger as the only record, which is the previous behaviour.
+  if (runDeps.workspaceChanges) await runDeps.workspaceChanges.begin()
 
   // Persist progress while the run is still streaming. Without this the session
   // file was written only once, in the `finally` below: a killed host lost the

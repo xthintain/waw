@@ -1,7 +1,7 @@
 // reducer 分族 —— 运行态：宿主重启、流缺口、运行中/阶段、轨迹与收尾结果。
 import type { AppState, RunOutcome } from '../../types'
 import type { Action } from '../actions'
-import { updateSession } from '../session-mutations'
+import { finishThinking, updateSession } from '../session-mutations'
 import { averageTokPerSec, resetRunUsage } from '../usage'
 import { sessionUsage } from '../state'
 
@@ -10,6 +10,7 @@ type RunsAction = Extract<
   {
     type:
       | 'host-restart'
+      | 'host-lost'
       | 'stream-gap'
       | 'running'
       | 'run-phase'
@@ -53,6 +54,64 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
             },
           }
         : next
+    }
+    /**
+     * The host is gone, not merely disconnected: no process can ever answer
+     * these calls. A card that said `Running` when the socket dropped used to
+     * stay that way for as long as the app was open — the last `state:run`
+     * frame had no counterpart, and no body reload happens without a new host.
+     */
+    case 'host-lost': {
+      const owners = Object.keys(state.runsBySession)
+      let next = state
+      for (const session of state.sessions) {
+        const running = session.messages.some((message) =>
+          message.tools.some((tool) => tool.status === 'running'),
+        )
+        const busy = running || session.slot?.running || Boolean(state.runsBySession[session.id])
+        if (!busy) continue
+        next = updateSession(next, session.id, (current) => {
+          const settled = finishThinking(current)
+          return {
+            ...settled,
+            slot: settled.slot ? { ...settled.slot, running: false } : settled.slot,
+            messages: settled.messages.map((message) =>
+              message.tools.some((tool) => tool.status === 'running')
+                ? {
+                    ...message,
+                    tools: message.tools.map((tool) =>
+                      tool.status === 'running'
+                        ? {
+                            ...tool,
+                            status: 'error' as const,
+                            result: 'TUI 宿主已断开，这次调用没有返回结果。',
+                          }
+                        : tool,
+                    ),
+                  }
+                : message,
+            ),
+          }
+        })
+      }
+      if (owners.length === 0) return next
+      return {
+        ...next,
+        runsBySession: {},
+        ...(owners.includes(state.activeSessionId)
+          ? {
+              running: false,
+              runningSessionId: null,
+              runStartedAt: null,
+              runPhase: null,
+              lastRun: {
+                sessionId: state.activeSessionId,
+                outcome: 'interrupted' as const,
+                elapsedMs: null,
+              },
+            }
+          : {}),
+      }
     }
     case 'stream-gap': {
       // Same process, missing frames — and the gap is not tied to one

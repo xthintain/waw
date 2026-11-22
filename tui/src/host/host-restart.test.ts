@@ -1,5 +1,6 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,11 +9,13 @@ import {
   buildRestartReport,
   claimRestartIntent,
   createHostRestartController,
+  hostRestartLogPath,
   lastRestartAgeMs,
   readRestartIntent,
   recordRestartCompleted,
   releaseRestartIntent,
   resumeRestartWake,
+  spawnRestartSupervisor,
   writeRestartIntent,
   writeSupervisorSpec,
   type RestartIntent,
@@ -94,6 +97,77 @@ describe('supervisor spec', () => {
     }
     const file = await writeSupervisorSpec(configDir, spec)
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(spec)
+  })
+})
+
+async function until(check: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (check()) return true
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  return check()
+}
+
+function listenOnFreePort(): Promise<{ server: Server; port: number }> {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      resolve({ server, port: typeof address === 'object' && address ? address.port : 0 })
+    })
+  })
+}
+
+describe('the detached supervisor', () => {
+  /**
+   * The old host usually outlives its exit as an unreaped zombie under the
+   * desktop shell, and a zombie still answers `kill(pid, 0)` — which made the
+   * supervisor wait out its whole budget and exit without starting anything.
+   */
+  it('starts the replacement once the old process is gone', async () => {
+    const configDir = dir()
+    const marker = join(configDir, 'spawned.txt')
+    const entry = join(configDir, 'entry.cjs')
+    await writeFile(entry, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'up')\n`)
+    const { server, port } = await listenOnFreePort()
+    await new Promise<void>((done) => server.close(() => done()))
+
+    const spec: RestartSupervisorSpec = {
+      oldPid: 2 ** 22 - 1, // nothing can hold this pid
+      port,
+      execPath: process.execPath,
+      execArgv: [],
+      entry,
+      cwd: configDir,
+      env: { ...process.env },
+    }
+    const specFile = await writeSupervisorSpec(configDir, spec)
+    expect(await spawnRestartSupervisor(specFile, hostRestartLogPath(configDir))).toBe(true)
+    expect(await until(() => existsSync(marker))).toBe(true)
+  })
+
+  it('says why it gave up instead of exiting silently', async () => {
+    const configDir = dir()
+    const { server, port } = await listenOnFreePort()
+    try {
+      const spec: RestartSupervisorSpec = {
+        oldPid: 2 ** 22 - 1,
+        port,
+        execPath: process.execPath,
+        execArgv: [],
+        entry: join(configDir, 'never.cjs'),
+        cwd: configDir,
+        env: { ...process.env },
+        deadlineMs: 400,
+      }
+      const specFile = await writeSupervisorSpec(configDir, spec)
+      expect(await spawnRestartSupervisor(specFile, hostRestartLogPath(configDir))).toBe(true)
+      const logPath = hostRestartLogPath(configDir)
+      expect(await until(() => readFileSync(logPath, 'utf8').includes('still held'))).toBe(true)
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()))
+    }
   })
 })
 

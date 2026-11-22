@@ -77,7 +77,7 @@ export function KeybindingsPanel({ commands }: { commands: ResolvedCommand[] }) 
       return
     }
     if (isReservedAccelerator(next)) {
-      setHint('Ctrl+K 固定用于命令栏')
+      setHint('Ctrl+K / Ctrl+Shift+P 固定用于命令栏')
       return
     }
     assign(command, next)

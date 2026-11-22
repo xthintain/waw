@@ -19,6 +19,87 @@ function stateWithRun() {
   }
 }
 
+describe('reducer — host-lost', () => {
+  /**
+   * The reported bug: the host died mid-call, the banner said it was
+   * restarting, and the tool card kept its `Running` badge forever because no
+   * process was left to send the result.
+   */
+  it('settles a call the dead host never answered', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    const state = {
+      ...base,
+      activeSessionId: id,
+      sessions: base.sessions.map((session) =>
+        session.id === id
+          ? {
+              ...session,
+              bodyLoaded: true,
+              slot: {
+                key: 't1',
+                kind: 'tool' as const,
+                title: 'host::restart',
+                description: '',
+                running: true,
+              },
+              messages: [
+                {
+                  id: 'a1',
+                  role: 'assistant' as const,
+                  text: '',
+                  thinking: [
+                    { id: 'th1', text: '...', status: 'streaming' as const, startedAt: 1 },
+                  ],
+                  tools: [
+                    {
+                      id: 't1',
+                      name: 'host::restart',
+                      description: '',
+                      status: 'running' as const,
+                      args: '',
+                      result: '',
+                    },
+                    {
+                      id: 't0',
+                      name: 'shell::exec',
+                      description: '',
+                      status: 'done' as const,
+                      args: '',
+                      result: 'ok',
+                    },
+                  ],
+                },
+              ],
+            }
+          : session,
+      ),
+    }
+    const next = reducer(state, { type: 'host-lost' })
+    const session = next.sessions.find((item) => item.id === id)
+    expect(session?.messages[0]?.tools[0]).toMatchObject({ status: 'error' })
+    expect(session?.messages[0]?.tools[0]?.result).toContain('宿主已断开')
+    // A finished call is evidence; only the in-flight one is lost.
+    expect(session?.messages[0]?.tools[1]).toMatchObject({ status: 'done', result: 'ok' })
+    expect(session?.messages[0]?.thinking[0]?.status).toBe('done')
+    expect(session?.slot?.running).toBe(false)
+  })
+
+  it('retires the run slots it can still see', () => {
+    const { id, state } = stateWithRun()
+    const next = reducer(state, { type: 'host-lost' })
+    expect(next.runsBySession).toEqual({})
+    expect(next.running).toBe(false)
+    expect(next.lastRun).toEqual({ sessionId: id, outcome: 'interrupted', elapsedMs: null })
+  })
+
+  it('leaves a quiet transcript alone', () => {
+    const base = initialState()
+    const next = reducer(base, { type: 'host-lost' })
+    expect(next.sessions).toBe(base.sessions)
+  })
+})
+
 describe('reducer — host-restart', () => {
   it('retires every run slot and marks the active one interrupted', () => {
     const { id, state } = stateWithRun()

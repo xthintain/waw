@@ -175,7 +175,7 @@ export type AgentEvent = SessionScoped &
         type: 'tree_changed'
         root: string
         nodeId?: string
-        reason: 'snapshot' | 'checkout' | 'merge' | 'increment'
+        reason: 'snapshot' | 'checkout' | 'merge' | 'increment' | 'git'
       }
     /**
      * A report block in the desktop's right pane changed.

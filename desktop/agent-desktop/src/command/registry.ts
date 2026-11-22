@@ -1,6 +1,7 @@
 import type { Dispatch } from 'react'
 import type { RegisteredBackground, PluginCommand } from '../plugin/registry'
 import { bumpUiZoom, resetUiZoom } from '../settings/app-settings'
+import { isTauriRuntime } from '../shell/isTauri'
 import { toggleSidebar } from '../shell/layout-prefs'
 import { UI_ZOOM_STEP } from '../settings/typography'
 import { openTaskPanel } from '../agent/task-panel-store'
@@ -345,6 +346,34 @@ export function buildCommands(
       source: 'builtin',
       run: () => {
         bumpUiZoom(-UI_ZOOM_STEP)
+      },
+    },
+    {
+      // The webview keeps plugin modules, tool states and the stream in
+      // memory; a reload is the only way to re-run `bootPlugins` after
+      // installing or editing one, and it reconnects to the same host, so a
+      // live run is resynced rather than lost.
+      id: 'app.reload',
+      label: '重新载入界面',
+      group: '应用',
+      keys: 'Ctrl+R',
+      enabled: true,
+      source: 'builtin',
+      run: () => window.location.reload(),
+    },
+    {
+      // Only the packaged shell can restart itself; in the browser preview the
+      // command stays visible but disabled, like every other Tauri-only path.
+      id: 'app.restart',
+      label: '重启应用',
+      group: '应用',
+      keys: 'Ctrl+Shift+R',
+      enabled: isTauriRuntime(),
+      source: 'builtin',
+      run: () => {
+        void import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke('restart_app'))
+          .catch(() => undefined)
       },
     },
     {

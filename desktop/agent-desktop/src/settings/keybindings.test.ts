@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   acceleratorFromEvent,
+  isPaletteShortcut,
+  isReservedAccelerator,
   isValidAccelerator,
   resolveKeys,
   sanitizeKeybindings,
@@ -70,6 +72,29 @@ describe('sanitizeKeybindings', () => {
   it('treats non-objects as no overrides', () => {
     expect(sanitizeKeybindings(null)).toEqual({})
     expect(sanitizeKeybindings(['Ctrl+K'])).toEqual({})
+  })
+})
+
+describe('isPaletteShortcut', () => {
+  const press = (init: Partial<Parameters<typeof isPaletteShortcut>[0]> & { key: string }) =>
+    isPaletteShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, ...init })
+
+  it('opens on Ctrl+K and on the editor-style Ctrl+Shift+P', () => {
+    expect(press({ key: 'k', ctrlKey: true })).toBe(true)
+    expect(press({ key: 'K', ctrlKey: true, shiftKey: true })).toBe(true)
+    expect(press({ key: 'P', ctrlKey: true, shiftKey: true })).toBe(true)
+    expect(press({ key: 'p', metaKey: true, shiftKey: true })).toBe(true)
+  })
+
+  it('leaves plain letters and Ctrl+P alone', () => {
+    expect(press({ key: 'k' })).toBe(false)
+    expect(press({ key: 'p', ctrlKey: true })).toBe(false)
+    expect(press({ key: 'p', shiftKey: true })).toBe(false)
+  })
+
+  it('keeps both palette keys out of user bindings', () => {
+    expect(isReservedAccelerator('Ctrl+K')).toBe(true)
+    expect(isReservedAccelerator('Ctrl+Shift+P')).toBe(true)
   })
 })
 

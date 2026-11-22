@@ -47,6 +47,8 @@ export interface RestartSupervisorSpec {
   entry: string
   cwd: string
   env: Record<string, string | undefined>
+  /** Total budget for the old process to die and the port to free up. */
+  deadlineMs?: number
 }
 
 const intentPath = (configDir: string): string => join(configDir, 'host-restart.json')
@@ -185,8 +187,24 @@ const fs = require('node:fs')
 const net = require('node:net')
 const { spawn } = require('node:child_process')
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+// A process that exited but was never reaped still answers kill(pid, 0): the
+// desktop shell owns this host as a std::process::Child and only calls
+// try_wait when it restarts the app, so the old host usually IS such a zombie
+// by the time this supervisor looks. On Linux /proc states it outright.
 const alive = (pid) => {
+  try {
+    const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8')
+    // Field 3, after the parenthesised command (which may contain spaces).
+    const state = stat.charAt(stat.lastIndexOf(')') + 2)
+    return state !== 'Z' && state !== 'X'
+  } catch {
+    // No /proc entry (or another platform): fall back to the signal probe.
+  }
   try { process.kill(pid, 0); return true } catch { return false }
+}
+const fail = (code, message) => {
+  process.stderr.write('[tui-host-restart] ' + message + '\\n')
+  process.exit(code)
 }
 const listening = (port) => new Promise((done) => {
   const socket = net.connect({ host: '127.0.0.1', port })
@@ -203,13 +221,18 @@ const listening = (port) => new Promise((done) => {
 })
 ;(async () => {
   const spec = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'))
-  const deadline = Date.now() + 60000
+  const budget = spec.deadlineMs || 60000
+  const deadline = Date.now() + budget
   while (alive(spec.oldPid)) {
-    if (Date.now() > deadline) process.exit(2)
+    if (Date.now() > deadline) {
+      fail(2, 'old host pid ' + spec.oldPid + ' still alive after ' + budget + 'ms; replacement not started')
+    }
     await sleep(100)
   }
   while (await listening(spec.port)) {
-    if (Date.now() > deadline) process.exit(3)
+    if (Date.now() > deadline) {
+      fail(3, 'port ' + spec.port + ' still held after ' + budget + 'ms; replacement not started')
+    }
     await sleep(100)
   }
   const child = spawn(spec.execPath, spec.execArgv.concat([spec.entry]), {
@@ -220,7 +243,9 @@ const listening = (port) => new Promise((done) => {
     windowsHide: true,
   })
   child.unref()
-  process.exit(child.pid ? 0 : 4)
+  if (!child.pid) fail(4, 'replacement host failed to spawn (' + spec.execPath + ' ' + spec.entry + ')')
+  process.stderr.write('[tui-host-restart] spawned replacement host pid ' + child.pid + '\\n')
+  process.exit(0)
 })().catch((err) => {
   process.stderr.write('[tui-host-restart] supervisor failed: ' + (err && err.stack || err) + '\\n')
   process.exit(5)

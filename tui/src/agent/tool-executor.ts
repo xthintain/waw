@@ -10,6 +10,7 @@ import {
   displayPathFor,
   type FileEditLedger,
 } from './file-edit-ledger.js'
+import type { RemoteLineCount } from './remote/routing.js'
 import { getRemoteWorkspace } from './session-workspace.js'
 import { matchShellGlob } from './shell-policy.js'
 import { getParallelBridge, isWriteTool } from './parallel-bridge.js'
@@ -21,6 +22,19 @@ import type { RunToolSurface } from './tool-surface.js'
 
 const WRITE_PATH_TOOLS = new Set(['fs::write_file', 'write', 'create_file', 'fs::create_file'])
 const PATCH_TOOLS = new Set(['cmd::apply_patch', 'fs::apply_patch'])
+
+/**
+ * Measures one file on a conversation's remote host.
+ *
+ * Injected by the composition root, the only place that knows which transport
+ * (if any) is installed. `null` means this conversation cannot measure: its
+ * edits are recorded as unknown, which is the truth, not "+0 -0".
+ */
+export type RemoteLineCounter = (
+  sessionId: string | undefined,
+  path: string,
+  signal: AbortSignal,
+) => Promise<RemoteLineCount | null>
 
 /** One tool call, as a pipeline stage sees it. */
 export interface ToolCall {
@@ -95,6 +109,9 @@ export class ToolExecutor {
   /** Per-run file-edit ledger; set by the runner for the duration of one agent run. */
   private editLedger: FileEditLedger | null = null
 
+  /** How to measure a file that lives on the conversation's remote host, if any. */
+  private remoteLineCounter: RemoteLineCounter | null = null
+
   constructor(
     private readonly registry: ToolRegistry,
     private readonly surface: RunToolSurface,
@@ -108,6 +125,11 @@ export class ToolExecutor {
   /** Bind (or clear) the run-scoped edit ledger used for the end-of-turn file note. */
   setEditLedger(ledger: FileEditLedger | null): void {
     this.editLedger = ledger
+  }
+
+  /** Bind the remote measurement used for edits outside this machine. */
+  setRemoteLineCounter(counter: RemoteLineCounter | null): void {
+    this.remoteLineCounter = counter
   }
 
   /**
@@ -219,7 +241,7 @@ export class ToolExecutor {
       const tool = resolved?.tool
       if (tool) {
         try {
-          const beforeLines = this.snapshotBeforeWrite(runName, args, ctx)
+          const beforeLines = await this.snapshotBeforeWrite(runName, args, ctx)
           const result = await raceWithAbort(
             tool.handler(args, ctx),
             ctx.signal,
@@ -228,7 +250,7 @@ export class ToolExecutor {
               isError: true,
             }),
           )
-          if (!result.isError) this.recordEditAfterWrite(runName, args, ctx, beforeLines)
+          if (!result.isError) await this.recordResultEdits(result, runName, args, ctx, beforeLines)
           return result
         } catch (err) {
           // A handler that THROWS is this tool's failure, not the run's. Reporting it
@@ -240,9 +262,9 @@ export class ToolExecutor {
       }
       // Not a built-in: the plugin ecosystem's turn, if there is one.
       if (this.extern) {
-        const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+        const beforeLines = await this.snapshotBeforeWrite(name, args, ctx)
         const result = await this.callExtern(name, args, ctx)
-        if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
+        if (!result.isError) await this.recordResultEdits(result, name, args, ctx, beforeLines)
         return result
       }
       return {
@@ -281,27 +303,81 @@ export class ToolExecutor {
   }
 
   /** Line counts before a write, per target path. Empty when untracked. */
-  private snapshotBeforeWrite(
+  private async snapshotBeforeWrite(
     name: string,
     args: Record<string, unknown>,
     ctx: ToolContext,
-  ): Map<string, number> {
+  ): Promise<Map<string, number>> {
     const before = new Map<string, number>()
     if (!this.editLedger) return before
     if (PATCH_TOOLS.has(name)) return before
-    // A remote workspace's files are not on this machine: reading the same
-    // path locally finds nothing and the delta would read as a new file.
-    if (getRemoteWorkspace(ctx.sessionId)) return before
-    for (const path of this.writeTargets(name, args, ctx)) before.set(path, countFileLines(path))
+    const targets = this.writeTargets(name, args, ctx)
+    // A remote workspace's files are not on this machine: reading the same path
+    // locally finds nothing and the delta would read as a brand-new file. The
+    // transport measures them on the host; with none installed there is no
+    // before-count, and the after-pass records the edit as unknown.
+    if (getRemoteWorkspace(ctx.sessionId)) {
+      if (!this.remoteLineCounter) return before
+      await Promise.all(
+        targets.map(async (path) => {
+          before.set(path, await this.remoteLines(ctx, path))
+        }),
+      )
+      return before
+    }
+    for (const path of targets) before.set(path, countFileLines(path))
     return before
   }
 
-  private recordEditAfterWrite(
+  /** A remote file's line count; 0 when it does not exist yet or cannot be read. */
+  private async remoteLines(ctx: ToolContext, path: string): Promise<number> {
+    const counter = this.remoteLineCounter
+    if (!counter) return 0
+    try {
+      const measured = await counter(ctx.sessionId, path, ctx.signal)
+      return measured && 'lines' in measured ? measured.lines : 0
+    } catch {
+      // A dead transport must not add a second error to a write that may still
+      // have succeeded; the after-pass will call the row unknown.
+      return 0
+    }
+  }
+
+  /**
+   * Record what the tool measured itself, when it did.
+   *
+   * The tool's own rows are authoritative for this call: they name every file
+   * the patch touched (the name-based heuristic below sees one), and they need
+   * no stat or remote round-trip. A tool that reports nothing keeps the
+   * heuristic path unchanged.
+   */
+  private async recordResultEdits(
+    result: CallToolResult,
     name: string,
     args: Record<string, unknown>,
     ctx: ToolContext,
     before: Map<string, number>,
-  ): void {
+  ): Promise<void> {
+    const ledger = this.editLedger
+    if (!ledger) return
+    const edits = result.edits
+    if (edits && edits.length > 0) {
+      for (const edit of edits) {
+        const display = displayPathFor(ctx.workspaceRoot, edit.path)
+        if (edit.unknown) ledger.recordUnknown(display)
+        else ledger.record(display, edit.added, edit.removed)
+      }
+      return
+    }
+    await this.recordEditAfterWrite(name, args, ctx, before)
+  }
+
+  private async recordEditAfterWrite(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    before: Map<string, number>,
+  ): Promise<void> {
     const ledger = this.editLedger
     if (!ledger) return
     if (PATCH_TOOLS.has(name)) {
@@ -314,10 +390,12 @@ export class ToolExecutor {
     }
     const targets = this.writeTargets(name, args, ctx)
     if (targets.length === 0) return
-    // The write happened on the remote host; this process never saw the file.
-    // Record the path, but do not invent a line delta for it.
+    // The write happened on the remote host. Measure it there, or say unknown —
+    // never read the same path locally and report "+0 -0".
     if (getRemoteWorkspace(ctx.sessionId)) {
-      for (const path of targets) ledger.recordUnknown(displayPathFor(ctx.workspaceRoot, path))
+      await Promise.all(
+        targets.map((path) => this.recordRemoteEdit(ledger, name, args, ctx, path, before)),
+      )
       return
     }
     for (const path of targets) {
@@ -345,6 +423,51 @@ export class ToolExecutor {
       }
       ledger.recordLineRewrite(display, before.get(path) ?? 0, countFileLines(path))
     }
+  }
+
+  /**
+   * One remote write target, after the tool ran.
+   *
+   * The rules mirror the local (stat-based) pass above, because the display
+   * must not depend on which host the same edit happened on.
+   */
+  private async recordRemoteEdit(
+    ledger: FileEditLedger,
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    path: string,
+    before: Map<string, number>,
+  ): Promise<void> {
+    const display = displayPathFor(ctx.workspaceRoot, path)
+    // write_file carries the new content, so only the before-count needs the
+    // host. Guarded by `before.has` — without a transport there was no
+    // before-count, and using 0 would show the whole file as added.
+    if (WRITE_PATH_TOOLS.has(name) && typeof args.content === 'string' && before.has(path)) {
+      const content = args.content
+      const after = content.length === 0 ? 0 : content.split(/\r?\n/).length
+      ledger.recordLineRewrite(display, before.get(path) ?? 0, after)
+      return
+    }
+    const counter = this.remoteLineCounter
+    if (!counter) {
+      ledger.recordUnknown(display)
+      return
+    }
+    let measured: RemoteLineCount | null
+    try {
+      measured = await counter(ctx.sessionId, path, ctx.signal)
+    } catch {
+      measured = null
+    }
+    if (measured && 'lines' in measured) {
+      ledger.recordLineRewrite(display, before.get(path) ?? 0, measured.lines)
+      return
+    }
+    // A target that is not there was not written at all (a redirect this parser
+    // could not place) → unknown; a directory or device is not an edit → no row.
+    if (measured?.reason === 'not-file') return
+    ledger.recordUnknown(display)
   }
 
   /**

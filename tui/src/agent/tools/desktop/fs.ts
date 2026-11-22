@@ -9,6 +9,7 @@ import {
   looksLikeCodexPatch,
   sanitizeApplyPatchArgs,
 } from '../apply-patch-text.js'
+import { parsePatchFileEdits } from '../patch-edits.js'
 import { jsonResult, textResult } from '../_result.js'
 import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
@@ -336,10 +337,16 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       }
       if (!patch.endsWith('\n')) patch += '\n'
       const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
+      // The patch knows every file it touches; report them so the run's edit
+      // ledger does not attribute a multi-file patch to its first header.
+      const withEdits = (result: CallToolResult): CallToolResult => {
+        const edits = parsePatchFileEdits(patch)
+        return edits.length > 0 && !result.isError ? { ...result, edits } : result
+      }
       try {
         if (looksLikeCodexPatch(patch)) {
           const done = applyCodexPatch(workspaceRoot, patch)
-          return textResult(done.join('\n') || 'patch applied successfully')
+          return withEdits(textResult(done.join('\n') || 'patch applied successfully'))
         }
         let applied = await runGitApply(workspaceRoot, patch, ctx.signal)
         if (applied.code !== 0) {
@@ -350,14 +357,14 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
           const noValid = /no valid patches in input/i.test(output)
           if (noValid && /^\*\*\*/m.test(patch)) {
             const done = applyCodexPatch(workspaceRoot, patch)
-            return textResult(done.join('\n') || 'patch applied successfully')
+            return withEdits(textResult(done.join('\n') || 'patch applied successfully'))
           }
           return textResult(
             hintOnInvalidPatch(output || `apply_patch failed with exit code ${applied.code}`),
             true,
           )
         }
-        return textResult(output || 'patch applied successfully')
+        return withEdits(textResult(output || 'patch applied successfully'))
       } catch (err) {
         return textResult(`apply_patch failed: ${errText(err)}`, true)
       }

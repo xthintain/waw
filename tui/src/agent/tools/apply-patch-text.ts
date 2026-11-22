@@ -79,13 +79,14 @@ function applyHunk(content: string, hunkBody: string[]): string {
   return content.slice(0, idx) + newBlock + content.slice(idx + oldBlock.length)
 }
 
-interface CodexFileOp {
+export interface CodexFileOp {
   kind: 'add' | 'update' | 'delete'
   path: string
   lines: string[]
 }
 
-function parseCodexOps(text: string): CodexFileOp[] {
+/** File sections of a Codex patch, in order; shared with the per-file stat. */
+export function parseCodexOps(text: string): CodexFileOp[] {
   const body = text
     .replace(/^\*\*\*\s*Begin Patch\s*\n?/i, '')
     .replace(/\n?\*\*\*\s*End Patch\s*$/i, '')

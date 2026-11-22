@@ -21,7 +21,10 @@ fn restart_app(app: tauri::AppHandle) {
   #[cfg(target_os = "linux")]
   prefs::release_graphics_env();
   // The restarted process starts a host of its own; leaving this one running
-  // would make it adopt (and later kill) a host it did not spawn.
+  // would make it adopt (and later kill) a host it did not spawn. `begin_quit`
+  // also stops the watchdog from respawning one while this process is on its
+  // way out (the flag is per process, and the replacement gets a fresh one).
+  tui_host::begin_quit();
   tui_host::stop(&app);
   app.restart()
 }
@@ -77,6 +80,10 @@ pub fn run() {
       // `/health`, and retries while `ensure_running` works in the background.
       let handle = app.handle().clone();
       std::thread::spawn(move || tui_host::ensure_running(&handle));
+      // The shell owns the process: if the host dies while the window stays
+      // open (a crash, a failed restart) it brings one back on its own instead
+      // of leaving the UI to ask for it through the webview.
+      tui_host::watch_host(app.handle().clone());
 
       // Once the webview has been up for a while it has proved the graphics
       // path works: mark the launch record confirmed so a later death is not
@@ -188,6 +195,7 @@ pub fn run() {
       // A clean exit means this launch was usable: the next start may take
       // the fast graphics path again.
       prefs::note_clean_exit();
+      tui_host::begin_quit();
       tui_host::stop(handle);
     }
   });

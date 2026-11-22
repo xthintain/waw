@@ -1,0 +1,132 @@
+/**
+ * The run's file-change statistic, measured from the workspace itself.
+ *
+ * One capture when the run begins, one when it ends, and the difference between
+ * them is what the turn changed — through a tool, a shell command, a script the
+ * model ran, a formatter, or a background task that finished late. This is the
+ * only method that sees a `python x.py` write a file; parsing shell redirects
+ * can never get there.
+ *
+ * A backend failure is never the run's failure: the port simply reports nothing,
+ * and the per-call ledger (tools that measured themselves, the redirect scan)
+ * is what the summary shows, exactly as before this existed.
+ */
+import type { FileEditDelta } from '../file-edit-ledger.js'
+import { remoteToolRouting } from '../remote/routing.js'
+import { getSessionWorkspace } from '../session-workspace.js'
+import { LocalGitSnapshot } from './git-local.js'
+import { captureLocalManifest, diffManifests, type Manifest } from './manifest.js'
+import { RemoteGitSnapshot, RemoteManifestSnapshot, type RemoteShell } from './remote.js'
+import { capRows } from './rows.js'
+
+export interface WorkspaceChangePort {
+  /** Take the before picture. Called once, before any tool runs. */
+  begin(): Promise<void>
+  /** Diff against the before picture. Called once, at the run's final summary. */
+  finish(): Promise<FileEditDelta[]>
+}
+
+interface Backend {
+  begin(): Promise<void>
+  end(): Promise<FileEditDelta[]>
+}
+
+class LocalManifestBackend implements Backend {
+  private before: Manifest | null = null
+
+  constructor(
+    private readonly root: string,
+    private readonly signal?: AbortSignal,
+  ) {}
+
+  async begin(): Promise<void> {
+    this.before = await captureLocalManifest(this.root, {
+      ...(this.signal ? { signal: this.signal } : {}),
+    })
+  }
+
+  async end(): Promise<FileEditDelta[]> {
+    if (!this.before) return []
+    const after = await captureLocalManifest(this.root, {
+      ...(this.signal ? { signal: this.signal } : {}),
+    })
+    return diffManifests(this.before, after)
+  }
+}
+
+/** Try each backend in order; the first that can take a before picture wins. */
+class FirstAvailable implements Backend {
+  private active: Backend | null = null
+
+  constructor(private readonly candidates: readonly Backend[]) {}
+
+  async begin(): Promise<void> {
+    for (const candidate of this.candidates) {
+      try {
+        await candidate.begin()
+        this.active = candidate
+        return
+      } catch {
+        // A workspace that is not a git repository, a host without git, a
+        // directory over the file budget — the next backend is the answer.
+      }
+    }
+    this.active = null
+  }
+
+  async end(): Promise<FileEditDelta[]> {
+    if (!this.active) return []
+    try {
+      return await this.active.end()
+    } catch {
+      return []
+    }
+  }
+}
+
+export interface WorkspaceChangeOptions {
+  root: string
+  sessionId?: string
+  signal?: AbortSignal
+  /** Test seam: run the remote scripts through a local shell. */
+  shell?: RemoteShell
+}
+
+export function createWorkspaceChanges(options: WorkspaceChangeOptions): WorkspaceChangePort {
+  const { root, signal } = options
+  const workspace = getSessionWorkspace(options.sessionId)
+
+  let backend: Backend
+  if (workspace?.kind === 'remote') {
+    const shell =
+      options.shell ?? (remoteToolRouting.workspacePort(options.sessionId) as RemoteShell | null)
+    backend = shell
+      ? new FirstAvailable([
+          new RemoteGitSnapshot(shell, workspace.root),
+          new RemoteManifestSnapshot(shell, workspace.root),
+        ])
+      : new FirstAvailable([])
+  } else {
+    backend = new FirstAvailable([
+      new LocalGitSnapshot(root, signal),
+      new LocalManifestBackend(root, signal),
+    ])
+  }
+
+  let finished = false
+  return {
+    async begin(): Promise<void> {
+      try {
+        await backend.begin()
+      } catch {
+        // Nothing to report; the per-call ledger is the fallback.
+      }
+    },
+    async finish(): Promise<FileEditDelta[]> {
+      if (finished) return []
+      finished = true
+      const rows = await backend.end()
+      return capRows(rows)
+    },
+  }
+}

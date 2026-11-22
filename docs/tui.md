@@ -253,12 +253,14 @@ spawn 任意进程**的插件路由，所以它**只接受 loopback**；`id` 必
 
 1. **确认**：第一次调用只返回 `__waw_tool_confirm_required__` 标记，runner 弹出 HITL（`tool_approval`，提示文案在 `agent/tools/desktop/host.ts`）。这不是普通黑名单审批：`confirmOnly` 的调用在 HITL 关闭 / 无人值守 / `toolApproval=allow` 时**拒绝执行**，绝不静默重发。批准后的重入带 `confirmApproved`（不是 `bypassToolBlacklist`——覆盖黑名单不等于同意重启）。
 2. **前置拒绝**（都返回可读原因给模型，宿主继续运行）：没有会话可唤醒；还有别的会话在跑；还有后台任务在跑（重启会丢它们的输出）；30s 冷却内重复请求；已有未处理的重启意图。
-3. **意图与监督进程**：写 `<configDir>/host-restart.json`（会话 id、requestId、原因、端口、旧 pid/instance、时间），再写监督配置并启动一个 detached `node -e` 监督进程（不依赖 bundle 里的额外脚本）。监督进程等旧 pid 退出**且**端口释放（各 60s 上限）后，用同一 `execPath` / `execArgv` / 入口 / cwd / env 重新拉起宿主；启动失败则清掉意图并如实回报，宿主不退出。
+3. **意图与监督进程**：写 `<configDir>/host-restart.json`（会话 id、requestId、原因、端口、旧 pid/instance、时间），再写监督配置并启动一个 detached `node -e` 监督进程（不依赖 bundle 里的额外脚本）。监督进程等旧 pid 退出**且**端口释放（各 60s 上限）后，用同一 `execPath` / `execArgv` / 入口 / cwd / env 重新拉起宿主；启动失败则清掉意图并如实回报，宿主不退出。**旧进程的「存活」按 `/proc/<pid>/stat` 的状态位判断，`Z`/`X` 视为已死**：桌面壳把它当 `std::process::Child` 持有，只在 app 退出时才 reap，所以旧宿主通常是一个仍能通过 `kill(pid, 0)` 的僵尸——早先的 `kill(pid, 0)` 判断会让监督进程一直等到 60s 上限然后静默不拉起。等待超时、端口被占、spawn 失败现在都会写一行 `[tui-host-restart] …` 到 `host-restart.log`。
 4. **退出**：约 200ms 后走既有 `shutdown()`（会话落盘 → bdy-core → SSE/端口）。若 8s 宽限内没有退出，撤销重启并回报。
 5. **唤醒**：新宿主在 `listen` 后、`resumeInterruptedPlans` **之前**领取意图（rename 即锁，`host-restart.claimed.json`）。它从会话历史里找到旧进程留下的未回填 `tool_call`（`feed/restart-wake.ts` 的 `findDanglingToolCall`），把重启报告作为该调用的 `role:tool` 结果写回，替换掉 boot repair 留下的「此工具未记录结果」错误卡，然后以 `suppressUserTurn` 续跑同一轮——用户消息不会重复。没有悬挂调用时报告落成 meta 块并以系统提示开一轮。
 6. **报告与冷却**：报告含新实例/pid、耗时、插件文件（加载/停用/失败）、工具服务器在线数、当前工具数、重启原因与失败清单；完成后写 `host-restart-last.json`（冷却依据），过程日志在 `<configDir>/host-restart.log`。超过 10 分钟的意图视为上一轮没回来，直接丢弃。
 
 桌面侧不需要额外协议：宿主 `/health` 的 `instance` 变化即触发既有的 `host_restarted`（清空 live run、重读正文）。CLI 与 stdio 宿主不注入 `HostRestartPort`，因此不注册该工具。
+
+**谁负责把宿主拉回来**（四层，任一层成功即可；另可在连接横幅点「重启宿主」，任何未连接状态都可点、不再在「正在重启」时置灰）：监督进程（上面第 3 步，`host::restart` 的正常路径）；桌面壳的守卫线程（`tui_host.rs` 的 `watch_host`，每 4s：reap 已退出子进程、端口连续两次无人监听时 `ensure_running`、30s 内不重复尝试、对等监听但未持有的进程执行 adopt，退出中 `begin_quit` 后停止）；前端 `recoverHost`（`agent/host-recovery.ts`，连接断开后 6s 起探测，必要时 `invoke('restart_tui_host')` 并等 12×1.5s 的启动窗口，仍不行就 20s 一轮继续，直到 `/events` 重连）。前端确认宿主不可达时派发 `host-lost`：所有仍 `running` 的工具卡落成 `error`（「TUI 宿主已断开，这次调用没有返回结果」）、thinking 收尾、slot 停转——不会再出现断线后卡片永远 `Running`。新宿主出现后 `host-restarted` 照旧把 `bodyLoaded` 置假，用磁盘上的正文（含唤醒报告）覆盖这段临时结论。
 
 ## 工作方法与内置技能书
 
@@ -586,6 +588,13 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 - **工作区按会话绑定**：`POST /workspace { sessionId, location }` 只改该会话的根（`tui/src/agent/session-workspace.ts` 的 map）。`location` 是 `ssh://主机别名/绝对路径`（远程）、本机绝对路径（「打开」已有目录，必须存在），或相对 `~/projects` 的路径（「创建项目」，可多级，如 `cli/tool`，宿主按需 `mkdir -p`；`~/` 会展开成真实 home，`../` 越界一律 400）；空 location 只清自己的绑定，回到宿主配置的默认根（宿主进程的 cwd）。run 的 prompt 取本会话的根；**每次工具调用都重新解析**（`ToolContext.workspaceRoot` 由 `buildToolContext` 现取，桌面工具经 `DesktopToolPorts.rootFor(sessionId)`），所以 `workspace::switch` 中途换根对下一次调用立即生效，并发对话也不会共享/覆盖同一个全局工作区。并行子会话继承父会话的绑定，删除时一并清除。远程绑定的根在另一台机器上，因此只进 prompt 与远端路由，本机工具仍以默认根为准。plan/goal 仍落在程序启动根（会话状态、按 sessionId 存，不随项目迁移）。
 - **一个 agent 可服务多个根**：`--workspace` 永远是默认根与相对路径基准，`--root <abs>`（可重复）追加允许根；请求里的 `cwd`/路径必须落在任一允许根内，否则返回 `path outside allowed roots`。
 - **shell 回退**：`exec` 优先 `bash -lc`，镜像里没有 bash（Alpine 等）时自动用 `sh -lc`。
+- **改动行数统计**：远端工作区写出的文件由传输插件量行数（`desktop/agent-desktop/src/plugins/remote-exec.mjs` 的 `lineCount`，经同一条 `exec` 通道——`/tmp` 这类根外路径也要能量到，而 `read_file`/`stat` 受允许根围栏限制）。`tool-executor` 写前、写后各取一次，按 `\r?\n` 拆分的语义与本地 `countFileLines` 对齐（`write_file` 的写后值直接取 content 参数）；插件未提供该能力或测量失败时，该行仍记 unknown，不会被写成 `+0 -0`。这是**逐次调用**的兜底统计；工具自己量过、或本轮跑过工作区快照时，以更准的那份为准（见下两条）。
+- **工具自报改动**：`CallToolResult.edits`（`ToolFileEdit[]`）让写完就掌握行数的工具直接上报。`cmd::apply_patch`（本地与远端同一实现）按 unified diff 的 `@@` 行数或 Codex `*** Add/Update File` 段逐文件统计：多文件补丁不再被记成首个文件的总额，纯删除记 unknown（补丁只说删哪个文件，不说它原来几行）。执行器见到 `edits` 就跳过路径启发式；没有 `edits` 的工具行为不变。
+- **运行级工作区快照**（`tui/src/agent/workspace-changes/`）：run 开始时拍一次，最终纯文本回合再拍一次，两次之差就是这一轮真正改了什么——脚本、格式化器、`python x.py` 写出的文件都看得到，解析 shell 重定向永远到不了这里。快照行按路径**替换**逐次调用的猜测行（`FileEditLedger.applySnapshot`，unknown 也会被真实计数覆盖），只报告一次；任一后端失败都静默降级为逐次统计，不影响 run 本身。
+  - **git 工作区**按两棵树比较：快照用私有 `GIT_DIR`（`${WAW_SNAPSHOT_DIR:-~/.waw/snapshots}/git-<worktree hash>`），通过 `objects/info/alternates` 借用项目对象、复制项目 index 以复用 stat 缓存；每次拍快照用临时 index 跑 `diff-files --name-only` + `ls-files --others --exclude-standard` → `update-index` → `write-tree`，最后一次 `git diff --numstat -z -M`。项目的 index 与对象库不被改写。工作区是仓库子目录时只统计该子树，显示路径相对工作区根。**私有 store 的 `info/exclude` 在每次快照时重建**：镜像项目自己的 `$GIT_COMMON_DIR/info/exclude`（工程树的 `.bdynd/` 只写在那里，不在 `.gitignore`），并固定排除应用自己的 `.bdynd/`、`.waw/`，同时把旧 store index 里残留的这两类路径 `--force-remove` —— 否则 bdy-core 在 run 期间写的 SQLite WAL 与 pending 节点块会被算成本轮改动（本地与远端脚本同此规则）。
+  - **非 git 目录**（以及没有 git 的主机）按两份 stat 清单比较：size + `%y` 纳秒 mtime，忽略 `node_modules` 等重目录；行数只给「最近修改的」文件量（≤1500 个、单文件 ≤2 MiB、总量 ≤64 MiB、10 秒预算），量不到的文件仍会被列出，行数记 unknown。git 工作区里的远端清单走 `git ls-files`，自然遵守 ignore 规则。
+  - **远端**用同一批 POSIX 脚本经 `exec` 通道在目标机上执行，比较也在目标机完成，只把有变化的行传回来（`exec` 结果上限 512 KiB，整份清单放不下）；快照状态留在目标机 `~/.waw/snapshots`。
+  - **行数口径**：快照行用逻辑行（换行符个数，末行无换行再 +1），与 `git diff --numstat` 一致；逐次调用里的 `countFileLines` 保留旧的 `split(/\r?\n/)` 语义（会多算末尾空行）。单轮行数上限 1000，超出附一条「其余 N 个文件未逐条列出」。本地 git、本地普通目录、远端三条路径的测试分别在 `workspace-changes/{local,remote,tracker}.test.ts`，远端脚本用本机 `/bin/sh` 执行同一份脚本。
 - 断线处理：worker 退避重连；daemon 的 worker 回收宽限期仍是 `--idle-stop`（默认 30m）。
 - 与 `--dial-ws` 并存时以 `--dial-http` 为准，并在 stderr 明说。
 
@@ -707,7 +716,21 @@ web 工程树一致。
   供桌面区分「树已建、只差首快照」。工程树创建会导入已有 Git 历史、在 `.git/hooks` 装
   post-commit 与 reference-transaction 钩子，并把首份 branch-tip 备份排进网盘待传队列（未登录时
   留在本地，登录后续传）。回溯走 `restore.prepare → 写会话 → restore.commit → restore.recover`，
-  与 web 同一套 saga。列表只展示 native 节点（git 历史节点被过滤）。
+  与 web 同一套 saga。
+- **节点树镜像真实 Git：每个 commit 一个节点**（`tree_sync.go`）。`tree.list` 每次读取前先跑
+  同一份 `syncLocalTimeline`：幂等重装钩子 → 按 `refs/heads` 兜底导入时间线还不知道的 commit
+  （`SyncGitHistory`，只写指针节点、不预取文件清单）→ 消费钩子队列。所以**打开/刷新时间线就能看到
+  期间发生的提交**，不依赖钩子是否还在；钩子被工具重写（本仓库的自动 push 钩子就是）也不会漏，
+  原钩子按 `.bdynd-original`、`.bdynd-original-2`… 逐份保留并先于 bdynd 执行。
+- **三层同步**：① post-commit hook 写 `.bdynd/git-events.tsv`（最快）；② 上面 refs 兜底（钩子缺失
+  时仍正确）；③ 宿主 `bdy-git-watch.ts` 盯 `.bdynd/` 的队列文件、`.git/` 与 `.git/refs/heads`，
+  400ms 防抖后调 `tree.sync`，有新增就 `hub.publish({type:'tree_changed', reason:'git'})`。
+  第一层 `tree.list` 已经在原地同步，watcher 只负责让**已经打开**的界面不用手动刷新；同步幂等，
+  重复触发无害。`tree.sync` 是 RPC（不在 HTTP 路由表里），给 watcher 用，2 分钟预算。
+- **列表口径**：`/tree/nodes` 返回**全部**节点（`kind:'native'` 快照 + `kind:'git'` 指针）。
+  侧栏时间线只列快照（它是「快照 + 对话」的列表，commit 节点没有对话可开）；节点树工作台列全部，
+  git 节点按既有指针策略只读（`restorable:false`，进入/回溯按钮禁用）。`cmd::tree::list` 工具
+  默认 `includeGit:false`，模型侧视角不变。
 - **快照父节点按分支选**：无显式 `parentId` 时依次尝试当前分支 ref → 沿 `git rev-list HEAD` 找
   最近 native 锚点 → commit 的父节点；在 Git 分支上快照不会挂回 main 或另一个分叉。
 - **一个节点一份对话**：快照把会话 blob 写进节点，同时在 `<configDir>/tree-sessions.json` 记

@@ -1,6 +1,6 @@
 /**
  * Stateful panels for the wallpaper plugin: the gallery overlay and the
- * settings section's inline panel. Kept out of `wallpaper.plugin.mjs` so the
+ * settings section's inline panel. Kept out of the entry (`wallpaper/entry.mjs`) so the
  * wiring file stays small and under the repo's line limit.
  *
  * Data access and side effects arrive as `deps`; this module only renders and

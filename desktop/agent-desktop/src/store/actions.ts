@@ -62,6 +62,12 @@ export type Action =
    * the session, so the client has to retire all of them at once.
    */
   | { type: 'host-restart' }
+  /**
+   * The host is confirmed unreachable (not merely disconnected): every call it
+   * was holding is dead. Cards must not keep saying `Running` while no process
+   * exists to answer them.
+   */
+  | { type: 'host-lost' }
   | { type: 'stream-gap' }
   | { type: 'clear-transcript'; sessionId: string }
   /**

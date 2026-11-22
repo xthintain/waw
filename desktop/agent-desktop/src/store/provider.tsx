@@ -14,6 +14,7 @@ import {
 import {
   configureTuiHost,
   connectTuiHost,
+  isTuiHostConnected,
   probeTuiHost,
   restartTuiHost,
   subscribeTuiHost,
@@ -27,6 +28,7 @@ import {
   tuiResume,
 } from '../agent/tui-host-api'
 import { setHostStatus, whenHostReady } from '../agent/host-status'
+import { recoverHost } from '../agent/host-recovery'
 import { pushNotice } from '../lib/app-notice'
 import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
 import { applyHostRunState } from '../agent/tui-run-sync'
@@ -58,6 +60,7 @@ import {
 import { getSessionReasoning } from '../llm/session-reasoning'
 import { activateModel, getLlmHub, hydrateLlmHubFromHost } from '../llm/store'
 import { buildCommands, isBareKey, matchesEvent } from '../command/registry'
+import { isPaletteShortcut } from '../settings/keybindings'
 import { emptySession } from '../fixtures'
 
 import { bootPlugins, setExtrasHost } from '../plugin/backend/boot'
@@ -276,23 +279,34 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     let unsubTui = () => {}
     let stopSync = () => {}
     let cancelled = false
-    let recoveryTimer: ReturnType<typeof setTimeout> | null = null
+    let recoveryRunning = false
 
     /**
      * The stream can drop long after boot. EventSource retries on its own, but
-     * a dead host has nothing to reconnect to, so ask the shell once — with a
-     * delay, because a transient drop heals by itself.
+     * a dead host has nothing to reconnect to. `recoverHost` keeps probing and
+     * asking the shell until the stream is back — a status edge can be missed
+     * (a drop during a restart fires it while the host is still alive), so a
+     * single timer must not be the only watcher.
      */
-    const scheduleRecovery = () => {
-      if (recoveryTimer || cancelled) return
-      recoveryTimer = setTimeout(() => {
-        recoveryTimer = null
-        void (async () => {
-          if (cancelled || (await probeTuiHost())) return
-          setHostStatus({ phase: 'restarting', message: '正在重启 TUI 宿主…' })
-          await restartTuiHost()
-        })()
-      }, 6_000)
+    const startRecovery = () => {
+      if (recoveryRunning || cancelled) return
+      recoveryRunning = true
+      void recoverHost({
+        probe: probeTuiHost,
+        restart: restartTuiHost,
+        isDone: () => cancelled || isTuiHostConnected(),
+        onStatus: (status) => setHostStatus(status),
+        onLost: () => {
+          // Everything the dead process was running is gone. Until now those
+          // cards kept the "Running" they had when the host disappeared.
+          dispatch({ type: 'host-lost' })
+          pendingBySessionRef.current.clear()
+        },
+        onUp: () => connectTuiHost(),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      }).finally(() => {
+        recoveryRunning = false
+      })
     }
 
     void (async () => {
@@ -414,10 +428,6 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         },
         onStatus: (connected) => {
           if (connected) {
-            if (recoveryTimer) {
-              clearTimeout(recoveryTimer)
-              recoveryTimer = null
-            }
             setHostStatus({ phase: 'connected', message: undefined })
             // A reconnect may have skipped the connect-time snapshot (the host
             // restarted, or the stream re-opened after a drop): ask once more
@@ -427,7 +437,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             return
           }
           setHostStatus({ phase: 'unavailable', message: '与 TUI 宿主的连接已断开，正在重连' })
-          scheduleRecovery()
+          startRecovery()
           // The host went away: no conversation's run survives it.
           for (const id of Object.keys(stateRef.current.runsBySession)) {
             dispatch({ type: 'running', running: false, sessionId: id })
@@ -508,8 +518,9 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     })()
 
     return () => {
+      // The recovery loop reads `cancelled` on every tick; its pending timer is
+      // harmless and dies with the provider.
       cancelled = true
-      if (recoveryTimer) clearTimeout(recoveryTimer)
       unsubTui()
       stopSync()
       setSessionModelResolver(null)
@@ -748,7 +759,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           return
         }
       }
-      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) {
+      if (isPaletteShortcut(event)) {
         event.preventDefault()
         dispatch({ type: 'palette', open: !state.palette })
         return

@@ -4,11 +4,12 @@
  * Generated wallpapers are SVG strings served as `data:image/svg+xml,` URLs:
  * no network, no binary assets. A photo built-in may instead point at a file
  * bundled under `public/` (`url`), which keeps full resolution out of the
- * localStorage quota. The plugin (`wallpaper.plugin.mjs`) only decides where
+ * localStorage quota. The plugin (`wallpaper/entry.mjs`) only decides where
  * these images go; the shapes live in this module so a Node test can verify
  * them without a DOM.
  */
 import type { BackgroundFit, BackgroundMotion } from '../plugin/types'
+import { photoSource } from './wallpaper-photo-src'
 
 export type WallpaperTone = 'light' | 'warm' | 'cool' | 'deep'
 
@@ -23,9 +24,13 @@ export interface WallpaperSpec {
   hint: string
   /** Generated artwork. Exactly one of `svg` / `url` is set. */
   svg?: string
-  /** App-relative asset (e.g. `/wallpapers/name.jpg`) for a photo built-in. */
+  /**
+   * Photo built-ins resolve their bytes through `photoSource(id)`, so the same
+   * catalogue serves both the app build (`/wallpapers/x.jpg`) and the standalone
+   * drop-in build (inline data URLs). These two fields are explicit overrides
+   * for a spec that wants to pin a URL itself.
+   */
   url?: string
-  /** Small copy for the gallery grid; defaults to the full image. */
   previewUrl?: string
 }
 
@@ -57,8 +62,60 @@ export const WALLPAPERS: WallpaperSpec[] = [
     label: '哥特蔷薇',
     tone: 'warm',
     hint: '落日蔷薇 · 黑红礼裙',
-    url: '/wallpapers/gothic-rose.jpg',
-    previewUrl: '/wallpapers/gothic-rose.thumb.jpg',
+  },
+  {
+    id: 'rezero-blue',
+    label: '蕾姆蓝调',
+    tone: 'deep',
+    hint: '深海靛蓝 · 冷调天蓝',
+  },
+  {
+    id: 'sakura-crimson',
+    label: '樱绯',
+    tone: 'warm',
+    hint: '樱白雪色 · 绯红点缀',
+  },
+  {
+    id: 'ribbon-periwinkle',
+    label: '丝带雾蓝',
+    tone: 'cool',
+    hint: '雾蓝与白 · 安静冷调',
+  },
+  {
+    id: 'winter-white',
+    label: '雪原素白',
+    tone: 'light',
+    hint: '近白纸面 · 极简',
+  },
+  {
+    id: 'snow-dusk',
+    label: '雪夜蓝紫',
+    tone: 'deep',
+    hint: '蓝紫夜色 · 冷光',
+  },
+  {
+    id: 'kimono-rose',
+    label: '和服樱粉',
+    tone: 'warm',
+    hint: '暖粉和纸 · 绯红',
+  },
+  {
+    id: 'alice-white',
+    label: '白瓷少女',
+    tone: 'light',
+    hint: '白瓷高光 · 靛蓝',
+  },
+  {
+    id: 'rimuru-lilac',
+    label: '紫丁香',
+    tone: 'cool',
+    hint: '丁香淡紫 · 柔和',
+  },
+  {
+    id: 'stargazer-noir',
+    label: '捧星夜',
+    tone: 'deep',
+    hint: '墨黑夜空 · 星金',
   },
   {
     id: 'aurora',
@@ -313,7 +370,15 @@ export const WALLPAPERS: WallpaperSpec[] = [
 /** The image URL a spec contributes: a bundled asset, or inline SVG. */
 export function wallpaperUrl(spec: WallpaperSpec): string {
   if (spec.url) return spec.url
-  return `data:image/svg+xml,${encodeURIComponent(spec.svg ?? '')}`
+  if (spec.svg) return `data:image/svg+xml,${encodeURIComponent(spec.svg)}`
+  return photoSource(spec.id).url
+}
+
+/** Small version for the gallery grid: the spec's own, else the photo source's. */
+export function wallpaperPreview(spec: WallpaperSpec): string {
+  if (spec.previewUrl) return spec.previewUrl
+  if (spec.svg) return wallpaperUrl(spec)
+  return photoSource(spec.id).previewUrl
 }
 
 /** The built-in gallery in the shape the background contribution expects. */
@@ -322,7 +387,7 @@ export function galleryImages(): WallpaperImage[] {
     id: spec.id,
     label: spec.label,
     url: wallpaperUrl(spec),
-    ...(spec.previewUrl ? { previewUrl: spec.previewUrl } : {}),
+    previewUrl: wallpaperPreview(spec),
     fit: 'cover',
     motion: 'none',
     tone: spec.tone,
