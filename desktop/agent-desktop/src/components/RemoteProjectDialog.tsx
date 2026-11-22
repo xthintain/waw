@@ -1,10 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import {
-  tuiFetchSessions,
-  tuiPatchSessionMeta,
-  tuiSetWorkspace,
-  tuiUpsertProject,
-} from '../agent/tui-host-api'
+import { tuiUpsertProject } from '../agent/tui-host-api'
 import {
   applyHostToProfile,
   ensureSshDiscover,
@@ -35,7 +30,7 @@ function hostLine(host: SshConfigHost): string {
  *   3. name + create project
  */
 export function RemoteProjectDialog() {
-  const { dispatch, state } = useDesktop()
+  const { dispatch } = useDesktop()
   const { discover, passphrase, refresh } = useSshRemote()
   const hosts = discover?.hosts ?? []
   const [step, setStep] = useState<Step>('host')
@@ -159,21 +154,16 @@ export function RemoteProjectDialog() {
       })
       const saved = await tuiUpsertProject(project)
       if (!saved.ok) throw new Error(saved.message ?? '无法保存项目')
-      const activeId = state.activeSessionId
-      const bound = await tuiSetWorkspace(activeId, location)
-      if (!bound.ok) throw new Error(bound.message ?? '无法绑定远程工作区')
-      // The conversation must ALSO join the project. The host binding alone is
-      // not enough: every later turn re-derives the workspace from the session's
-      // project, so a bound-but-unassigned chat would see 默认项目 (no location)
-      // and clear the remote root on its next message — the chat then silently
-      // runs on this machine instead of the one the user just picked.
-      dispatch({ type: 'session-project', sessionId: activeId, projectId: project.id })
-      // Only a session that already exists on the host can carry the assignment
-      // there; a brand-new chat gets it when /new-session allocates its id.
-      const onHost = await tuiFetchSessions()
-      if (onHost.some((row) => row.id === activeId)) {
-        await tuiPatchSessionMeta(activeId, { projectId: project.id })
-      }
+      // Registering the project is ALL this dialog does to conversations.
+      //
+      // It used to rebind `state.activeSessionId` — whichever chat happened to
+      // be selected — to the new project, which stole a conversation out of its
+      // own project (and its workspace) when a project was created while
+      // another chat was open. The app treats a new project as "open a fresh
+      // chat in it": the project event below adds the project with a new
+      // session and selects it, exactly like 创建项目 / 打开. That session has
+      // no host row yet, so its workspace is bound from the project on its
+      // first turn (`bindWorkspace` in store/api.ts), not here.
       window.dispatchEvent(new CustomEvent('waw-desktop-project', { detail: project }))
       dispatch({ type: 'dialog', dialog: null })
     } catch (err) {
