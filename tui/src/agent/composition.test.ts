@@ -1,10 +1,12 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createComposition } from './composition.js'
 import type { AppConfig } from '../config/index.js'
 import { ModuleRegistry } from '../core/registry.js'
+import type { TreePort } from './desktop-ports/types.js'
+import { localWorkspace, setSessionWorkspace } from './session-workspace.js'
 
 const cfg: AppConfig = {
   stub: true,
@@ -30,6 +32,27 @@ const cfg: AppConfig = {
 }
 
 describe('createComposition', () => {
+  it('advertises the tree pack only for a session bound to a node-tree project', () => {
+    const treeRoot = mkdtempSync(join(tmpdir(), 'waw-tree-project-'))
+    mkdirSync(join(treeRoot, '.bdynd'))
+    writeFileSync(join(treeRoot, '.bdynd', 'config.json'), '{}')
+    const plainRoot = mkdtempSync(join(tmpdir(), 'waw-plain-project-'))
+    setSessionWorkspace('tree-session', localWorkspace(treeRoot))
+    setSessionWorkspace('plain-session', localWorkspace(plainRoot))
+
+    const tree = {
+      isNodeTree: (root: string) => root === treeRoot,
+      available: () => true,
+      unavailableReason: () => '',
+    } as unknown as TreePort
+    const c = createComposition({ ...cfg, workspaceRoot: plainRoot }, { mode: 'desktop', tree })
+    const forTree = c.toolsFor('tree-session').map((t) => t.function.name)
+    const forPlain = c.toolsFor('plain-session').map((t) => t.function.name)
+    expect(forTree).toContain('cmd::tree::status')
+    expect(forTree).toContain('cmd::tree::merge')
+    expect(forPlain).not.toContain('cmd::tree::status')
+  })
+
   it('registers the 5 built-in tools', () => {
     const c = createComposition(cfg)
     const names = c.registry.list().map((t) => t.name)

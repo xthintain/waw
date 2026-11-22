@@ -47,6 +47,8 @@ export type TimelineNode = {
   sessionId: string | null
   /** The real Git commit this node was taken at, when the worktree was clean. */
   gitSha?: string
+  /** Extra parents of a merge node (the primary parent is `parentId`). */
+  mergeSources?: string[]
   /** Parent node on a DIFFERENT branch: this node starts a line of its own. */
   forkedFrom?: { id: string; branch: string }
 }
@@ -469,6 +471,7 @@ export class TimelineService {
           restorable: Boolean(node.manifestOid),
           sessionId: bindings[node.commitId] ?? null,
           ...(node.gitSha ? { gitSha: node.gitSha } : {}),
+          ...(node.mergeSources?.length ? { mergeSources: node.mergeSources } : {}),
           ...(parent && parent.branch !== node.branch
             ? { forkedFrom: { id: parent.commitId, branch: parent.branch } }
             : {}),
@@ -516,6 +519,114 @@ export class TimelineService {
     })
     await bindNode(this.deps.configDir, root, result.commitId, input.sessionId)
     return { ...result, sessionId: input.sessionId }
+  }
+
+  /**
+   * Content inspection of one node. Root resolution is shared with every other
+   * timeline call, so a route cannot be talked into reading another project.
+   */
+  async treeStatus(location: string): Promise<{
+    root: string
+    head: string
+    branch: string
+    nodes: number
+    nativeNodes: number
+    branches: Array<{ branch: string; nodes: number; tip: string }>
+  }> {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    const [nodes, head] = await Promise.all([
+      this.deps.service.listNodes(root),
+      this.deps.service.checkout(root),
+    ])
+    const branches = new Map<string, { branch: string; nodes: number; tip: string }>()
+    const tips = new Map<string, number>()
+    for (const node of nodes) {
+      const row = branches.get(node.branch) ?? { branch: node.branch, nodes: 0, tip: '' }
+      row.nodes++
+      if (!row.tip || node.seq > (tips.get(node.branch) ?? -1)) {
+        row.tip = node.commitId
+        tips.set(node.branch, node.seq)
+      }
+      branches.set(node.branch, row)
+    }
+    const headNode = nodes.find((node) => node.commitId === head)
+    return {
+      root,
+      head,
+      branch: headNode?.branch ?? '',
+      nodes: nodes.length,
+      nativeNodes: nodes.filter((node) => kindOf(node) === 'native').length,
+      branches: [...branches.values()].sort((a, b) => a.branch.localeCompare(b.branch)),
+    }
+  }
+
+  async treeManifest(location: string, commitId: string) {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    return this.deps.service.manifest(root, commitId)
+  }
+
+  async treeFile(location: string, commitId: string, path: string, maxBytes?: number) {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    return this.deps.service.file(root, commitId, path, maxBytes)
+  }
+
+  async treeDiff(location: string, from: string, to: string) {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    return this.deps.service.diff(root, from, to)
+  }
+
+  async treeMergePlan(location: string, ours: string, theirs: string) {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    return this.deps.service.mergePlan(root, ours, theirs)
+  }
+
+  /**
+   * Apply a merge and bind the new node to the conversation that asked for it,
+   * so the node tree opens the same chat instead of borrowing another node's.
+   */
+  async treeMergeApply(input: {
+    location: string
+    sessionId: string
+    ours: string
+    theirs: string
+    message?: string
+    conflictPolicy?: 'abort' | 'markers'
+  }) {
+    const root = await this.rootOf(input.location)
+    this.assertUsable(root)
+    const snapshot = await this.deps.feed.sessionSnapshot?.(input.sessionId)
+    const conversation = encodeConversation({
+      sessionId: input.sessionId,
+      title: snapshot?.title ?? '',
+      createdAt: snapshot?.createdAt ?? Date.now(),
+      workspaceRoot: root,
+      messages: snapshot?.messages ?? [],
+      blocks: snapshot?.blocks ?? [],
+    })
+    const result = await this.deps.service.mergeApply({
+      root,
+      ours: input.ours,
+      theirs: input.theirs,
+      ...(input.message ? { message: input.message } : {}),
+      ...(input.conflictPolicy ? { conflictPolicy: input.conflictPolicy } : {}),
+      conversation,
+    })
+    if (result.applied && result.commitId) {
+      await bindNode(this.deps.configDir, root, result.commitId, input.sessionId)
+    }
+    return { root, ...result }
+  }
+
+  async treeIncrement(location: string, commitId: string, ref?: string) {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    const result = await this.deps.service.increment(root, commitId, ref)
+    return { root, ...result }
   }
 
   async restore(input: {

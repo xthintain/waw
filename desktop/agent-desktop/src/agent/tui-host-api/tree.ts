@@ -13,8 +13,15 @@ import type {
   TuiTimelineRestore,
   TuiTimelineSnapshot,
   TuiTreeBootstrap,
+  TuiTreeDiff,
+  TuiTreeFile,
+  TuiTreeIncrement,
   TuiTreeInit,
+  TuiTreeManifest,
+  TuiTreeMergeApply,
+  TuiTreeMergePlan,
   TuiTreeRepair,
+  TuiTreeStatus,
   TuiVerifyReport,
 } from '../tui-types'
 import { getTuiHostBase, post, timeoutSignal } from '../tui-host-transport'
@@ -140,6 +147,105 @@ export async function tuiTreeRepair(body: {
   nodeCount?: number
 }): Promise<TuiTreeRepair> {
   return post<TuiTreeRepair>('/tree/repair', body)
+}
+
+/** HEAD, branch and per-branch node counts for the workbench header. */
+export async function tuiTreeStatus(location: string): Promise<TuiTreeStatus> {
+  return getTreeRead<TuiTreeStatus>('/tree/status', { location })
+}
+
+/** The files a node holds, with sizes. A Git pointer node materializes lazily. */
+export async function tuiTreeManifest(location: string, node: string): Promise<TuiTreeManifest> {
+  return getTreeRead<TuiTreeManifest>('/tree/manifest', { location, node })
+}
+
+/** One file's text at a node; the diff drawer reads both sides this way. */
+export async function tuiTreeFile(
+  location: string,
+  node: string,
+  path: string,
+  maxBytes?: number,
+): Promise<TuiTreeFile> {
+  return getTreeRead<TuiTreeFile>('/tree/file', {
+    location,
+    node,
+    path,
+    ...(maxBytes ? { maxBytes: String(maxBytes) } : {}),
+  })
+}
+
+/** Per-path line counts between two nodes. */
+export async function tuiTreeDiff(
+  location: string,
+  from: string,
+  to: string,
+): Promise<TuiTreeDiff> {
+  return getTreeRead<TuiTreeDiff>('/tree/diff', { location, from, to })
+}
+
+/** What merging `theirs` into `ours` would do; writes nothing. */
+export async function tuiTreeMergePlan(
+  location: string,
+  ours: string,
+  theirs: string,
+): Promise<TuiTreeMergePlan> {
+  return post<TuiTreeMergePlan>('/tree/merge/plan', { location, ours, theirs })
+}
+
+/**
+ * Merge `theirs` into `ours` and snapshot the result.
+ *
+ * `abort` (default) refuses when any path conflicts; `markers` writes the
+ * conflict markers into the working tree and creates no node.
+ */
+export async function tuiTreeMergeApply(body: {
+  location: string
+  sessionId: string
+  ours: string
+  theirs: string
+  message?: string
+  conflictPolicy?: 'abort' | 'markers'
+}): Promise<TuiTreeMergeApply> {
+  return post<TuiTreeMergeApply>('/tree/merge/apply', body)
+}
+
+/** Import Git commits made after a Git pointer node. */
+export async function tuiTreeIncrement(
+  location: string,
+  commitId: string,
+  ref?: string,
+): Promise<TuiTreeIncrement> {
+  return post<TuiTreeIncrement>('/tree/increment', {
+    location,
+    commitId,
+    ...(ref ? { ref } : {}),
+  })
+}
+
+/**
+ * A read that still queues behind bdy-core's process-wide lock. A refused
+ * connection means the host is gone; a timeout means it is busy.
+ */
+async function getTreeRead<T extends { ok: boolean; available?: boolean; message?: string }>(
+  path: string,
+  query: Record<string, string>,
+): Promise<T> {
+  const search = new URLSearchParams(query).toString()
+  try {
+    const res = await fetch(`${base()}${path}?${search}`, {
+      cache: 'no-store',
+      signal: timeoutSignal(READ_TIMEOUT_MS),
+    })
+    const data = (await res.json().catch(() => ({}))) as Partial<T>
+    return { ...data, ok: data.ok ?? res.ok, available: data.available ?? true } as T
+  } catch (error) {
+    const timeout = isTimeout(error)
+    return {
+      ok: false,
+      available: timeout,
+      message: timeout ? '读取节点内容超时' : '宿主未连接',
+    } as T
+  }
 }
 
 /**

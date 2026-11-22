@@ -116,6 +116,14 @@ export interface ToolContext {
   bypassShellBlacklist?: boolean
   /** User approved this tool name via HITL — skip the tool blacklist. */
   bypassToolBlacklist?: boolean
+  /**
+   * The user answered THIS tool's own confirmation prompt.
+   *
+   * Separate from `bypassToolBlacklist`: overriding a configured blacklist is
+   * not the same yes as "restart the host", and a tool that requires the latter
+   * must not treat the former as one.
+   */
+  confirmApproved?: boolean
 }
 
 /** Tool handler: parse args, run, return an MCP result. */

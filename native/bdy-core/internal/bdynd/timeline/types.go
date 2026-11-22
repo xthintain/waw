@@ -79,6 +79,10 @@ type NodeMeta struct {
 	ManifestOID   string
 	FormatVersion uint64
 	Kind          string
+	// MergeSources lists the additional parents of a merge node. The primary
+	// parent stays in ParentID; these nodes are only reachable through the
+	// merge edge and keep the single-parent walk (restore, branch lanes) valid.
+	MergeSources []string
 }
 
 const (

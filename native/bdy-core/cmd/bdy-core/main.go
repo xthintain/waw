@@ -126,6 +126,9 @@ type nodeInfo struct {
 	ManifestOID   string `json:"manifestOid,omitempty"`
 	FormatVersion uint64 `json:"formatVersion,omitempty"`
 	Kind          string `json:"kind,omitempty"`
+	// MergeSources are the extra parents of a merge node; empty for every
+	// ordinary node, so existing clients keep the single-parent shape.
+	MergeSources []string `json:"mergeSources,omitempty"`
 }
 
 type timelineStatusParams struct {
@@ -395,6 +398,96 @@ func (c *core) handle(ctx context.Context, req request) response {
 		unlock := c.lock()
 		defer unlock()
 		out, err := c.listNodes(p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.manifest":
+		var p manifestParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.treeManifest(p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.file":
+		var p fileParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.treeFile(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.diff":
+		var p diffParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.treeDiff(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.merge.plan":
+		var p mergePlanParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.mergePlan(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.merge.apply":
+		var p mergeApplyParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.mergeApply(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.increment":
+		var p incrementParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.incrementTree(ctx, p)
 		if err != nil {
 			return fail(ctx, resp, err)
 		}

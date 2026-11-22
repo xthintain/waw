@@ -177,6 +177,7 @@ func metaToInfo(n timeline.NodeMeta) nodeInfo {
 		ManifestOID:   n.ManifestOID,
 		FormatVersion: n.FormatVersion,
 		Kind:          n.Kind,
+		MergeSources:  n.MergeSources,
 	}
 }
 
@@ -194,6 +195,9 @@ func (c *core) listNodes(root string) (listResult, error) {
 	}
 	nodes, err := store.ListAllNodes()
 	if err != nil {
+		return listResult{}, err
+	}
+	if err := store.DB.AttachMergeSources(nodes); err != nil {
 		return listResult{}, err
 	}
 	out := make([]nodeInfo, 0, len(nodes))

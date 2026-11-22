@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
 import { localRootFor } from '../session-workspace.js'
-import type { BdyNetdiskPort, DesktopToolPorts } from './types.js'
+import type { BdyNetdiskPort, DesktopToolPorts, HostRestartPort, TreePort } from './types.js'
 import type { AgentEvent } from '../../feed/events.js'
 import { createReportService } from '../../report/service.js'
 import { createSuggestService } from '../../suggest/service.js'
@@ -28,6 +28,10 @@ export function createDesktopToolPorts(input: {
   surfaces?: { report?: boolean; suggest?: boolean }
   /** The host's bdy-core view, when it has one. See `DesktopToolPorts.bdy`. */
   bdy?: BdyNetdiskPort
+  /** The host's engineering-tree view. See `DesktopToolPorts.tree`. */
+  tree?: TreePort
+  /** The self-restart control. See `DesktopToolPorts.hostRestart`. */
+  hostRestart?: HostRestartPort
   /** Archive lookup from the host's meta cache. See `DesktopToolPorts.archivedSessions`. */
   archivedSessions?: () => Set<string>
 }): DesktopToolPorts {
@@ -89,6 +93,9 @@ export function createDesktopToolPorts(input: {
     ...(report ? { report } : {}),
     ...(suggest ? { suggest } : {}),
     ...(input.bdy ? { bdy: input.bdy } : {}),
+    ...(input.tree ? { tree: input.tree } : {}),
+    ...(input.hostRestart ? { hostRestart: input.hostRestart } : {}),
+    ...(input.onEvent ? { emit: (event) => input.onEvent?.(event) } : {}),
     ...(input.archivedSessions ? { archivedSessions: input.archivedSessions } : {}),
     models: {
       list: () => {

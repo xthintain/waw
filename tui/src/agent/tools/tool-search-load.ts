@@ -116,18 +116,30 @@ export function createToolSearchHandler(hub: PluginHub, onDemand?: OnDemandCatal
     const q = String(args.q ?? '').trim()
     if (!q) return { ...text('q is required'), isError: true }
     const limit = searchLimit(args.limit)
+    let hubHits: Array<{ name: string; brief: string; serverName: string }> = []
+    let hubError = ''
     try {
       // Hub first: it is the older catalogue and its order is use-ranked.
-      const hits = hub.search(q, limit)
-      const remaining = Math.max(0, limit - hits.length)
+      hubHits = hub.search(q, limit)
+    } catch (err) {
+      hubError = err instanceof Error ? err.message : String(err)
+    }
+    // A broken hub is exactly when the built-in extensions matter most
+    // (`host::restart` is how a bad plugin ecosystem gets replaced), so the
+    // builtin catalogue still answers. Without one there is nothing to report.
+    if (hubError && !onDemand) {
+      return { ...text(`tool::search failed: ${hubError}`), isError: true }
+    }
+    try {
+      const remaining = Math.max(0, limit - hubHits.length)
       const builtin = onDemand && remaining > 0 ? onDemand.onDemandBriefs(q, remaining) : []
       return text(
         JSON.stringify(
           {
             query: q,
-            count: hits.length + builtin.length,
+            count: hubHits.length + builtin.length,
             hits: [
-              ...hits.map((h) => ({
+              ...hubHits.map((h) => ({
                 name: h.name,
                 brief: h.brief,
                 source: 'plugin',
@@ -135,6 +147,7 @@ export function createToolSearchHandler(hub: PluginHub, onDemand?: OnDemandCatal
               })),
               ...builtin.map((h) => ({ name: h.name, brief: h.brief, source: 'builtin' })),
             ],
+            ...(hubError ? { hubError } : {}),
             hint: '用 tool::load 加载其中某个工具后，才能 function-call 调用它。',
           },
           null,

@@ -96,9 +96,14 @@
  * Default listen: 127.0.0.1:5191 (WAW_TUI_HOST_PORT).
  */
 import { appendFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHostSession } from './session.js'
+import {
+  buildRestartReport,
+  createHostRestartController,
+  resumeRestartWake,
+} from './host-restart.js'
 import { EventHub, type HostFrame } from './event-hub.js'
 import { BodyTooLargeError, applyCors, isAllowedOrigin, readJson, sendJson } from './http-io.js'
 import { handleRemoteRoutes } from './remote-routes.js'
@@ -125,6 +130,7 @@ import { handleNetdiskRoutes } from './bdy/bdy-netdisk-routes.js'
 import { TimelineService } from './bdy/bdy-timeline.js'
 import { BdyService } from './bdy/bdy-service.js'
 import { bdyNetdiskPort } from './bdy/bdy-netdisk-port.js'
+import { bdyTreePort } from './bdy/bdy-tree-port.js'
 import { bdyCoreFor } from './bdy/bdy-core.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
@@ -178,6 +184,9 @@ const bdyCore = bdyCoreFor(configDir)
 const bdyService = new BdyService(bdyCore)
 const session = createHostSession(undefined, {
   bdy: bdyNetdiskPort(bdyService),
+  // The tree pack is added to the tool surface per conversation: only a local
+  // project that carries `.bdynd` advertises it.
+  tree: bdyTreePort({ service: bdyService, configDir }),
   // Archived conversations live in the meta cache; `session::search_context`
   // asks rather than guessing (it used to report `archived: false` always).
   archivedSessions: () => {
@@ -191,6 +200,32 @@ const session = createHostSession(undefined, {
       return new Set<string>()
     }
   },
+  // The controller cannot exist before the session (it reads the session's run
+  // and task state), and the session cannot exist without the port — the port's
+  // methods are the only thing handed over eagerly, so the forward reference
+  // below is safe: nothing calls it during construction.
+  hostRestart: {
+    restart: (input) => restartControl.restart(input),
+  },
+})
+/**
+ * `host::restart`. The plugin system is assembled at boot, so reloading it
+ * means replacing this process: the controller refuses while other work is in
+ * flight, arms a detached supervisor and exits. The replacement claims the
+ * intent and answers the tool call this process died inside (host-restart.ts).
+ */
+const restartControl = createHostRestartController({
+  configDir,
+  port: PORT,
+  instance: INSTANCE,
+  pid: process.pid,
+  entry: process.argv[1] ? resolve(process.argv[1]) : '',
+  liveRuns: async () => (await session.feed.liveRuns?.()) ?? [],
+  runningTasks: () =>
+    (session.feed.moduleApi<TaskRegistry>('tasks')?.list() ?? [])
+      .filter((task) => task.status === 'running')
+      .map((task) => task.command),
+  shutdown: () => shutdown('host::restart', 0),
 })
 /**
  * Project timeline: snapshots of a project's files paired with the
@@ -662,7 +697,31 @@ void session.ready.then(async () => {
   server.listen(PORT, HOST, () => {
     void hydrateBridgePassphrase(configDir)
     process.stderr.write(`[tui-host] listening http://${HOST}:${PORT}\n`)
-    void resumeInterruptedPlans(repaired)
+    // A host started by the restart supervisor answers the tool call the old
+    // process died inside BEFORE anything else touches that conversation. A
+    // plan resume in the same session would start a second run; it is skipped
+    // by `feed.resume` while the wake's run is live, and the wake runs first.
+    void resumeRestartWake({
+      configDir,
+      port: PORT,
+      instance: INSTANCE,
+      pid: process.pid,
+      wakeAfterRestart: (input) =>
+        session.feed.wakeAfterRestart?.(input) ?? Promise.resolve('nothing'),
+      describe: (intent, elapsedMs) =>
+        buildRestartReport({
+          intent,
+          instance: INSTANCE,
+          pid: process.pid,
+          elapsedMs,
+          pluginFiles: session.pluginFiles(),
+          servers: session.feed.pluginServers?.() ?? [],
+          toolCount: (session.feed.toolInventory?.() ?? []).filter((entry) => entry.kind === 'tool')
+            .length,
+        }),
+    })
+      .catch(() => false)
+      .then(() => resumeInterruptedPlans(repaired))
   })
 })
 

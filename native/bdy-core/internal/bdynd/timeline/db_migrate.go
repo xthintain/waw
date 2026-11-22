@@ -26,6 +26,11 @@ func (db *DB) migrate() error {
 	if err := db.ensureNodeKindColumn(); err != nil {
 		return err
 	}
+	// Merge edges live in their own table so every existing node SELECT keeps
+	// its column list; only list/branch-index paths join them in.
+	if err := db.ensureNodeMergesTable(); err != nil {
+		return err
+	}
 	if version < 2 {
 		if err := db.migrateV2(); err != nil {
 			return err
@@ -136,6 +141,17 @@ func (db *DB) ensureNodeGitColumns() error {
 func (db *DB) ensureNodeKindColumn() error {
 	if _, err := db.sql.Exec(`ALTER TABLE nodes ADD COLUMN kind TEXT NOT NULL DEFAULT ''`); err != nil && !isDuplicateColumn(err) {
 		return fmt.Errorf("migrate node kind: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) ensureNodeMergesTable() error {
+	if _, err := db.sql.Exec(
+		`CREATE TABLE IF NOT EXISTS node_merges (
+			node_id TEXT PRIMARY KEY,
+			sources TEXT NOT NULL DEFAULT '[]'
+		)`); err != nil {
+		return fmt.Errorf("migrate node merges: %w", err)
 	}
 	return nil
 }

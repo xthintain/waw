@@ -190,6 +190,71 @@ func gitCommitMeta(root, sha string) (author, subject string, unix int64, err er
 }
 
 func appendGitPointerNode(ctx context.Context, r Repo, store *timeline.Store, rec *gitRev) (bool, error) {
+	return appendGitPointerNodeFrom(ctx, r, store, rec, "")
+}
+
+// ImportGitCommitsAfter imports only commits reachable from ref but not from
+// sinceSHA, in parent-before-child order. This is the timeline's "节点增量":
+// the anchor node itself is not moved; new commits become children of it.
+// A commit whose Git parent was never imported (the walk starts at the anchor)
+// attaches to fallbackParentID instead of becoming a new root.
+func ImportGitCommitsAfter(ctx context.Context, r Repo, store *timeline.Store, sinceSHA, ref, fallbackParentID string) (int, []timeline.NodeMeta, error) {
+	if store == nil {
+		return 0, nil, fmt.Errorf("timeline store is required")
+	}
+	sinceSHA = strings.TrimSpace(sinceSHA)
+	if sinceSHA == "" {
+		return 0, nil, fmt.Errorf("anchor commit has no git sha")
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		ref = GitCurrentBranch(r.Root)
+	}
+	if ref == "" {
+		ref = DefaultBranch
+	}
+	listing, err := gitOutput(r.Root, "rev-list", "--parents", "--reverse", "--topo-order", sinceSHA+".."+ref)
+	if err != nil {
+		return 0, nil, fmt.Errorf("rev-list %s..%s: %w", sinceSHA, ref, err)
+	}
+	imported := 0
+	nodes := make([]timeline.NodeMeta, 0)
+	tipSHA := ""
+	for _, line := range strings.Split(listing, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		sha := fields[0]
+		tipSHA = sha
+		author, subject, unix, err := gitCommitMeta(r.Root, sha)
+		if err != nil {
+			return imported, nodes, err
+		}
+		rec := &gitRev{SHA: sha, Parents: append([]string{}, fields[1:]...), Branch: ref, Author: author, Subject: subject, TimeMs: unix * 1000}
+		created, err := appendGitPointerNodeFrom(ctx, r, store, rec, fallbackParentID)
+		if err != nil {
+			return imported, nodes, err
+		}
+		if !created {
+			continue
+		}
+		imported++
+		node, err := store.DB.NodeByGitSHA(sha)
+		if err == nil && node.GitSHA != "" {
+			nodes = append(nodes, node)
+		}
+	}
+	if tipSHA != "" {
+		node, err := store.DB.NodeByGitSHA(tipSHA)
+		if err == nil && node.GitSHA != "" {
+			_ = store.UpdateRef(ctx, "git/"+ref, node.CommitID)
+		}
+	}
+	return imported, nodes, nil
+}
+
+func appendGitPointerNodeFrom(ctx context.Context, r Repo, store *timeline.Store, rec *gitRev, fallbackParentID string) (bool, error) {
 	existing, err := store.DB.NodeByGitSHA(rec.SHA)
 	if err != nil {
 		return false, err
@@ -216,7 +281,11 @@ func appendGitPointerNode(ctx context.Context, r Repo, store *timeline.Store, re
 		}
 		if parent.GitSHA != "" {
 			parentID = parent.CommitID
+		} else if fallbackParentID != "" {
+			parentID = fallbackParentID
 		}
+	} else if fallbackParentID != "" {
+		parentID = fallbackParentID
 	}
 	parentSHA := ""
 	if len(rec.Parents) > 0 {

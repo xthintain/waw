@@ -66,7 +66,7 @@ waw
 以下为 **120×30 窗口下的真实渲染**（由 `tui/test/render-real.tsx` 的 `mountInWindow()` 实测，非手绘）：
 
 ```
- ◔ 08:10:03 │ ◕ 00:00:00 │ ◆ desktop-vscode ● │ ◇ gpt-4o-mini │ ◎ off │ ≡ 128k ░░░░░░░░░░ │ ↓ @85%               ○ idle
+ ◔ 08:10:03 │ ◕ 00:00:00 │ ◆ desktop-vscode ● │ ◇ gpt-4o-mini │ ◎ off │ ≡ 24k/128k ▓░░░░░░░░░ │ ↓ @85%               ○ idle
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
 │                                                                                                                      │
@@ -246,6 +246,19 @@ spawn 任意进程**的插件路由，所以它**只接受 loopback**；`id` 必
 | 被拒绝的操作（删 config 声明、对 UI 行按管理键） | 注册表下方 amber 提示，不是静默 no-op                                                                                                                                                                                                                                |
 
 > **shell 的 fail-fast 语义（设计如此，不是丢错误）**：`shell::exec` 的 pwsh 前导设了 `$ErrorActionPreference = 'Stop'`，所以**第一个出错的 cmdlet 就中止脚本**，后面的语句不会执行（退出码非 0，错误本身照常展示）。多步命令要"出错继续"，自己写 `-ErrorAction Continue`。
+
+## 宿主自重启（`host::restart`）
+
+插件系统在进程启动时装配（插件文件、MCP 子进程、工具目录都挂在它上面），所以「重新加载插件系统」等于**换一个宿主进程**，不能原地重建。模型经内置工具 `host::restart` 发起（按需包：先 `tool::search` 再 `tool::load`；hub 目录本身坏掉时 search 仍返回内置包命中），链路如下：
+
+1. **确认**：第一次调用只返回 `__waw_tool_confirm_required__` 标记，runner 弹出 HITL（`tool_approval`，提示文案在 `agent/tools/desktop/host.ts`）。这不是普通黑名单审批：`confirmOnly` 的调用在 HITL 关闭 / 无人值守 / `toolApproval=allow` 时**拒绝执行**，绝不静默重发。批准后的重入带 `confirmApproved`（不是 `bypassToolBlacklist`——覆盖黑名单不等于同意重启）。
+2. **前置拒绝**（都返回可读原因给模型，宿主继续运行）：没有会话可唤醒；还有别的会话在跑；还有后台任务在跑（重启会丢它们的输出）；30s 冷却内重复请求；已有未处理的重启意图。
+3. **意图与监督进程**：写 `<configDir>/host-restart.json`（会话 id、requestId、原因、端口、旧 pid/instance、时间），再写监督配置并启动一个 detached `node -e` 监督进程（不依赖 bundle 里的额外脚本）。监督进程等旧 pid 退出**且**端口释放（各 60s 上限）后，用同一 `execPath` / `execArgv` / 入口 / cwd / env 重新拉起宿主；启动失败则清掉意图并如实回报，宿主不退出。
+4. **退出**：约 200ms 后走既有 `shutdown()`（会话落盘 → bdy-core → SSE/端口）。若 8s 宽限内没有退出，撤销重启并回报。
+5. **唤醒**：新宿主在 `listen` 后、`resumeInterruptedPlans` **之前**领取意图（rename 即锁，`host-restart.claimed.json`）。它从会话历史里找到旧进程留下的未回填 `tool_call`（`feed/restart-wake.ts` 的 `findDanglingToolCall`），把重启报告作为该调用的 `role:tool` 结果写回，替换掉 boot repair 留下的「此工具未记录结果」错误卡，然后以 `suppressUserTurn` 续跑同一轮——用户消息不会重复。没有悬挂调用时报告落成 meta 块并以系统提示开一轮。
+6. **报告与冷却**：报告含新实例/pid、耗时、插件文件（加载/停用/失败）、工具服务器在线数、当前工具数、重启原因与失败清单；完成后写 `host-restart-last.json`（冷却依据），过程日志在 `<configDir>/host-restart.log`。超过 10 分钟的意图视为上一轮没回来，直接丢弃。
+
+桌面侧不需要额外协议：宿主 `/health` 的 `instance` 变化即触发既有的 `host_restarted`（清空 live run、重读正文）。CLI 与 stdio 宿主不注入 `HostRestartPort`，因此不注册该工具。
 
 ## 工作方法与内置技能书
 
@@ -669,16 +682,23 @@ web 工程树一致。
   统一 503 `{available:false}`，桌面隐藏入口，不弹错误。
 - **路由**（`host/bdy/bdy-routes.ts`，**只接受 loopback**——回溯会改用户文件）：
 
-| 端点                                                               | 用途                                                              |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `GET /tree/nodes?location=`                                        | 节点列表 + `checkoutId`（HEAD 指向的节点）                        |
-| `POST /tree/init {location}`                                       | 建 `.bdynd/`、git init/导入历史、装 hook；重复调用是幂等的 resume |
-| `POST /tree/bootstrap {location,projectId?,title?}`                | 打开的自动引导：init → 无 native 节点时建空会话并拍首个快照       |
-| `POST /tree/snapshot {location,sessionId,message,parentId?}`       | 存一个节点；**不带 `parentId` 时按当前分支的 HEAD 选父**          |
-| `POST /tree/restore {location,commitId,projectId?}`                | 文件与对话一起回到该节点                                          |
-| `GET /tree/branches/pending?location=`                             | 未消费的 Git 建分支事件（branch/sha/nodeId/currentBranch），只读  |
-| `POST /tree/branches/consume {location,projectId?}`                | 同步消费建分支事件：追加分叉节点、绑定/新建空会话，返回 forks     |
-| `POST /tree/repair {location,projectId?,stage,message,nodeCount?}` | 起一个标题为「工程树自动修复」的会话，提示词由宿主拼装            |
+| 端点                                                                               | 用途                                                                         |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `GET /tree/nodes?location=`                                                        | 节点列表 + `checkoutId`（HEAD 指向的节点）                                   |
+| `POST /tree/init {location}`                                                       | 建 `.bdynd/`、git init/导入历史、装 hook；重复调用是幂等的 resume            |
+| `POST /tree/bootstrap {location,projectId?,title?}`                                | 打开的自动引导：init → 无 native 节点时建空会话并拍首个快照                  |
+| `POST /tree/snapshot {location,sessionId,message,parentId?}`                       | 存一个节点；**不带 `parentId` 时按当前分支的 HEAD 选父**                     |
+| `POST /tree/restore {location,commitId,projectId?}`                                | 文件与对话一起回到该节点                                                     |
+| `GET /tree/branches/pending?location=`                                             | 未消费的 Git 建分支事件（branch/sha/nodeId/currentBranch），只读             |
+| `POST /tree/branches/consume {location,projectId?}`                                | 同步消费建分支事件：追加分叉节点、绑定/新建空会话，返回 forks                |
+| `POST /tree/repair {location,projectId?,stage,message,nodeCount?}`                 | 起一个标题为「工程树自动修复」的会话，提示词由宿主拼装                       |
+| `GET /tree/status?location=`                                                       | HEAD、当前分支、节点/原生节点计数、逐分支 tip                                |
+| `GET /tree/manifest?location=&node=`                                               | 节点的文件清单（Git 指针节点按需物化一次）                                   |
+| `GET /tree/file?location=&node=&path=&maxBytes=`                                   | 单文件文本；二进制/超限用 `binary`/`truncated` 标记                          |
+| `GET /tree/diff?location=&from=&to=`                                               | 两节点逐文件状态与行数（不返回补丁文本）                                     |
+| `POST /tree/merge/plan {location,ours,theirs}`                                     | 只读预演：关系（same/fast_forward/contained/diverged/unrelated）、基点、冲突 |
+| `POST /tree/merge/apply {location,sessionId,ours,theirs,message?,conflictPolicy?}` | 合并并快照；`abort` 默认，`markers` 只写冲突标记、不建节点                   |
+| `POST /tree/increment {location,commitId,ref?}`                                    | 从 Git 指针节点起导入后继 commit；幂等                                       |
 
 - **`tree.init` 现在也由自动引导调用**：桌面打开 / 创建项目、或把本地项目切为工程树时走
   `/tree/bootstrap`——init 幂等（保留 `projectId`、remote 与默认分支，不重写身份），时间线还没有
@@ -714,8 +734,22 @@ web 工程树一致。
 - **崩溃恢复**：`.bdynd/tui-restore-saga.json` 记 `prepared → conversation_committed →
 native_committed`；宿主启动时扫有 journal 的项目，补完或把两侧一起回滚（备份在
   `<configDir>/sessions/<id>.jsonl.tui-restore-backup`）。
+- **三路合并**：`merge.plan` 以 ParentID + `mergeSources` 的最近共同祖先为 base，逐路径判定
+  「两边相同 / 只有一边变 / 文本合并 / 冲突」；文本走 `git merge-file -p --diff3`，二进制按 NUL
+  字节识别。`merge.apply` 先确认工作区与 ours 清单一致（有未快照改动直接拒绝，不先写文件），
+  再一次性写出一份新 manifest 并生成**双亲节点**（主父 `ParentID`，另一父写进 `mergeSources`，
+  同时进 node 块 meta 与 SQLite `node_merges`，分支索引/网盘拉取都会带上它）。默认 `abort`：
+  有冲突就返回 `applied:false`，不碰工作区。`markers` 只把冲突标记写进工作区、返回
+  `markers:true`，**不建节点**，桌面据此显示「冲突 N」。合并节点在缓存/索引里仍是单亲可达，
+  `restore` 与分支 lane 不需要理解多亲。
+- **模型工具 `cmd::tree::*`**：`status / list / search / review / compare / add_node / increment /
+checkout_node / merge`（`tui/src/agent/tools/desktop/tree.ts`）。它们不是按需包：宿主在会话
+  绑定的工作区存在 `.bdynd/config.json` 时逐轮广告，普通项目完全不出现；远端工作区没有对应
+  handler，也自动不广告。写操作成功后发 `tree_changed {root,nodeId?,reason}`，桌面节点树据此
+  `loadTree(force)`，不需要轮询。
 - **副作用**：首次快照在项目里建 `.bdynd/`；回溯是**整组替换**（快照之后新建的文件会消失），
-  不做合并。默认项目没有独立目录、仓库根自身都会被拒绝（同 web 的原地恢复保护）。
+  需要保留两边改动时用上面的三路合并。默认项目没有独立目录、仓库根自身都会被拒绝（同 web 的
+  原地恢复保护）。
 
 ## 网盘认证（设置 → 百度网盘）
 
@@ -931,14 +965,14 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 | 宿主    | 注册 | `tools[]` | 缺席                                                                             |
 | ------- | ---- | --------- | -------------------------------------------------------------------------------- |
 | CLI     | 100  | 37        | `ui::present` `ui::report` `ui::suggest` `cmd::task` `misc::remote_agent_daemon` |
-| desktop | 105  | 41        | —                                                                                |
+| desktop | 106  | 41        | —                                                                                |
 
 两个宿主都启用**按需广告**（`ToolDisclosure`）：常驻核心是执行/文件/HITL/工作区/网络/search+load/skill/
 plan/goal/subagent/memory/会话上下文检索 `session::search_context`/标题；其余包（spec/workflow/bdy/sandbox/
 plugin/code/scheduler）只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给
 brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期
 （`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置
-工具默认按需。**五个宿主表面工具**列在 `desktop-tool-names.ts` 的 `HOST_SURFACE_TOOLS`，注册断言会跳过它们。
+工具默认按需。**六个宿主表面工具**列在 `desktop-tool-names.ts` 的 `HOST_SURFACE_TOOLS`，注册断言会跳过它们。
 
 系统提示的规则按**表面**注入而不是按 mode（`system-prompt.ts` 的 `surfacesOf`）：没有任务注册表的宿主拿到
 「把等待留在一次 shell 调用里」而不是「挂后台用 `cmd::task`」；`TASK_CHAIN_ROUTER_RULES` 同样按
@@ -1019,7 +1053,7 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
 
 ## 已知边界（v1）
 
-- 内置工具面：CLI 注册 100 个（= 共享包的 105 减去 5 个宿主表面工具），其中 37 个常驻在 `tools[]`，
+- 内置工具面：CLI 注册 100 个（= 共享包的 106 减去 6 个宿主表面工具），其中 37 个常驻在 `tools[]`，
   其余走 `tool::search` → `tool::load`。`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书
   （`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。npm 市场安装与从 claude mcpServers /
   codex TOML 的**导入器**（`origin: 'import'`）已有客户端入口，但没有独立的 npm registry 搜索。

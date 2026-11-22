@@ -166,6 +166,18 @@ export type AgentEvent = SessionScoped &
      */
     | { type: 'design_tree_updated'; tree: DesignTree | null }
     /**
+     * A tool changed a project's engineering tree (snapshot, checkout, merge,
+     * increment). A client that shows the node tree refetches on this instead of
+     * polling; `root` is the project the change landed in, which may differ
+     * from the session's own workspace when it is bound elsewhere.
+     */
+    | {
+        type: 'tree_changed'
+        root: string
+        nodeId?: string
+        reason: 'snapshot' | 'checkout' | 'merge' | 'increment'
+      }
+    /**
      * A report block in the desktop's right pane changed.
      *
      * TUI-only for now: the web agent has no report pane, so there is no

@@ -9,7 +9,7 @@ import { appendStreamText, appendStreamThinking, takeStream } from './stream-sto
 import { estimateTokens } from '../lib/token-estimate'
 import { parseEditNote } from '../lib/file-edits'
 import { stepFromPhase, stepFromTool } from '../lib/run-steps'
-import { notifyPluginsUpdated } from './host-events'
+import { notifyPluginsUpdated, notifyTreeChanged } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { clearWorkflowRunCards, requestWorkflowRunsRefresh } from './workflow-run-cards'
 import { applyTaskUpdate } from './task-store'
@@ -311,6 +311,16 @@ export function dispatchTuiAgentEvent(
     case 'goal_iteration': {
       // The pursuit loop continues inside the same requestId; the assistant
       // bubble stays streaming, exactly as on the web agent.
+      return
+    }
+    case 'tree_changed': {
+      // A tool wrote the timeline (snapshot, checkout, merge, Git import).
+      // The workbench owns the refetch; no dispatch state is involved.
+      notifyTreeChanged({
+        root: event.root,
+        ...(event.nodeId ? { nodeId: event.nodeId } : {}),
+        reason: event.reason,
+      })
       return
     }
     case 'plugins_updated': {

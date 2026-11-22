@@ -1,3 +1,5 @@
+import { TREE_TOOL_NAMES } from './tree.js'
+
 /**
  * Which desktop built-ins ride in `tools[]` every turn, and which wait for
  * `tool::search` + `tool::load`.
@@ -101,6 +103,7 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
 ] as const
 
 const ALWAYS = new Set<string>(ALWAYS_ADVERTISED_DESKTOP_TOOLS)
+const TREE_TOOLS = new Set<string>(TREE_TOOL_NAMES)
 
 /**
  * Does this registered name have to be admitted by `tool::load` before it is
@@ -111,5 +114,9 @@ const ALWAYS = new Set<string>(ALWAYS_ADVERTISED_DESKTOP_TOOLS)
  * know this policy exists.
  */
 export function isOnDemandDesktopTool(name: string): boolean {
+  // The engineering-tree pack is conditional, not on-demand: the composition
+  // advertises it per conversation by checking `.bdynd`, so it must never
+  // require a `tool::load` round first.
+  if (TREE_TOOLS.has(name)) return false
   return !ALWAYS.has(name)
 }

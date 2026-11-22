@@ -14,13 +14,16 @@ const NodeMetaPath = ".bdynd/meta/node"
 type nodeMetaPayload struct {
 	Message string `json:"message,omitempty"`
 	Kind    string `json:"kind,omitempty"`
+	// MergeSources travels in the node block so a merge edge survives a pull
+	// on another machine; the local SQLite index alone would lose it.
+	MergeSources []string `json:"mergeSources,omitempty"`
 }
 
 func nodeMetaOp(n NodeMeta) (DeltaOp, bool) {
-	if n.Message == "" && n.Kind == "" {
+	if n.Message == "" && n.Kind == "" && len(n.MergeSources) == 0 {
 		return DeltaOp{}, false
 	}
-	payload, err := json.Marshal(nodeMetaPayload{Message: n.Message, Kind: n.Kind})
+	payload, err := json.Marshal(nodeMetaPayload{Message: n.Message, Kind: n.Kind, MergeSources: n.MergeSources})
 	if err != nil {
 		return DeltaOp{}, false
 	}
@@ -48,6 +51,7 @@ func NodeMetaFromOps(ops []DeltaOp) (NodeMeta, error) {
 		}
 		out.Message = meta.Message
 		out.Kind = meta.Kind
+		out.MergeSources = append([]string(nil), meta.MergeSources...)
 		break
 	}
 	return out, nil

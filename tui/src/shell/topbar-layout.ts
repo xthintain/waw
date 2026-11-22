@@ -21,7 +21,7 @@
 import { strWidth } from '../lib/ea-width.js'
 import { glyph } from '../theme.js'
 import { fitFromLeft } from '../lib/fit-left.js'
-import { shortModel } from '../lib/format.js'
+import { fmtCount, pct, shortModel } from '../lib/format.js'
 import { menus } from './menu.js'
 import type { AppState } from '../ui-state/reducer.js'
 import type { AgentState } from '../ui-state/model.js'
@@ -64,6 +64,22 @@ const LEFT_ORDER: CellKey[] = ['clock', 'runtime', 'branch']
 const GAUGE_CELLS = 10
 
 /**
+ * `used/cap` plus the fill gauge — the number says how much, the bar says how
+ * close to the ceiling at a glance.
+ *
+ * A configured `contextTokens` is the denominator; without one the chip still
+ * reports what is IN use (quoted from the docs: “缺省只显示用量”), because the
+ * interesting fact at rest is the conversation's size, not the window's.
+ */
+function ctxCellText(m: AppState['metrics']): string {
+  const used = Number.isFinite(m.ctxUsed) ? Math.max(0, m.ctxUsed) : 0
+  const cap = Number.isFinite(m.ctxCap) ? Math.max(0, m.ctxCap) : 0
+  const filled = cap > 0 ? Math.round((pct(used, cap) / 100) * GAUGE_CELLS) : 0
+  const bar = `${'▓'.repeat(filled)}${'░'.repeat(GAUGE_CELLS - filled)}`
+  return cap > 0 ? `≡ ${fmtCount(used)}/${fmtCount(cap)} ${bar}` : `≡ ${fmtCount(used)} ${bar}`
+}
+
+/**
  * Below this the header row is gone entirely — the last thinning step. A clock
  * alone on a 25-column terminal is not information, it is debris, and the body
  * needs every row it can get.
@@ -85,7 +101,7 @@ function cellText(key: CellKey, s: AppState): string {
     case 'reasoning':
       return `${glyph.reason} ${m.reasoning}`
     case 'ctx':
-      return `≡ ${(m.ctxCap / 1000).toFixed(0)}k ${'░'.repeat(GAUGE_CELLS)}`
+      return ctxCellText(m)
     case 'compact':
       return `↓ @${m.compactAt}%`
     case 'mm':

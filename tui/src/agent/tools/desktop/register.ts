@@ -3,6 +3,7 @@ import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import type { OnDemandCatalog } from '../tool-search-load.js'
 import { DESKTOP_TOOL_NAMES, HOST_SURFACE_TOOLS } from '../desktop-tool-names.js'
 import { registerDesktopMiscTools } from './misc.js'
+import { registerDesktopHostTools } from './host.js'
 import { registerDesktopFsTools } from './fs.js'
 import { registerDesktopShellTools } from './shell.js'
 import { registerDesktopWebTools } from './web.js'
@@ -13,6 +14,7 @@ import { registerDesktopPluginTools } from './plugin.js'
 import { registerDesktopSkillTools } from './skill.js'
 import { registerDesktopSandboxTools } from './sandbox.js'
 import { registerDesktopBdyTools } from './bdy.js'
+import { registerDesktopTreeTools } from './tree.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
@@ -47,6 +49,9 @@ export function registerDesktopBuiltinTools(
   // The netdisk tools answer honestly without a port (`bdy::*` stays in the
   // catalogue); only a host that owns a bdy-core child can actually run them.
   registerDesktopBdyTools(registry, ports.bdy)
+  // The tree pack is registered only where the host can serve it; the surface
+  // gate still decides per conversation whether a node-tree project sees it.
+  if (ports.tree) registerDesktopTreeTools(registry, ports, ports.tree)
   registerDesktopBrowserUiLlmTools(registry, ports)
   // The two drawable surfaces are registered ONLY where their port exists:
   // `ui::report` writes blocks a pane renders and `ui::suggest` draws chips under
@@ -54,6 +59,9 @@ export function registerDesktopBuiltinTools(
   // tool is then absent from the catalogue instead of failing on first use.
   if (ports.report) registerDesktopReportTools(registry, ports.report)
   if (ports.suggest) registerDesktopSuggestTools(registry, ports.suggest)
+  // Only a host that can replace its own process offers the restart tool; the
+  // terminal and the stdio host have no supervisor behind them.
+  if (ports.hostRestart) registerDesktopHostTools(registry, ports.hostRestart)
 
   // The assertion is about the CORE pack: every name that is not a host surface
   // must be registered, so a renamed tool or a dropped registrar fails loudly at

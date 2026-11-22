@@ -1087,3 +1087,833 @@
     animation: none;
   }
 }
+
+/* ---------- 工作台：分支条、搜索、图与详情 ----------
+   新增面都在 .nodetree-* 命名下；颜色取 base.css 的公开变量。 */
+
+.nodetree-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 45%, var(--surface));
+}
+
+.nodetree-full .nodetree-subbar {
+  padding-inline: 0;
+  background: transparent;
+}
+
+.nodetree-chips {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.nodetree-bchip {
+  display: inline-flex;
+  max-width: 14em;
+  height: 24px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.nodetree-bchip:hover {
+  background: var(--hover);
+}
+
+.nodetree-bchip[data-on] {
+  background: var(--active);
+  color: var(--ink);
+}
+
+.nodetree-bchip i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.nodetree-bchip[data-on] i {
+  background: var(--accent);
+}
+
+.nodetree-bchip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nodetree-bchip em {
+  color: var(--faint);
+  font-size: 10px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.nodetree-conflict-chip {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+  font-size: 10.5px;
+}
+
+.nodetree-search {
+  display: flex;
+  min-width: 150px;
+  max-width: 260px;
+  flex: 1 1 150px;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--faint);
+}
+
+.nodetree-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.nodetree-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.nodetree-search input::placeholder {
+  color: var(--faint);
+}
+
+.nodetree-search kbd,
+.nodetree-hits {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  line-height: 14px;
+  padding: 0 4px;
+}
+
+.nodetree-hits {
+  border: 0;
+  background: none;
+  white-space: nowrap;
+}
+
+.nodetree-graph-pane {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.nodetree-row.dim {
+  opacity: 0.34;
+}
+
+.nodetree-message mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warn) 22%, var(--surface));
+  color: inherit;
+}
+
+.nodetree-dot.merge {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px var(--surface),
+    inset 0 0 0 2px var(--surface);
+}
+
+.nodetree-edge.merge {
+  stroke: color-mix(in srgb, var(--muted) 70%, var(--border));
+  stroke-width: 1.4;
+  stroke-dasharray: 4 3;
+}
+
+/* 详情：标题与事实固定，正文滚动，动作贴底。 */
+.nodetree-detail {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.nodetree-detail > * {
+  flex: none;
+}
+
+.nodetree-detail-head {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.nodetree-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nodetree-detail-title h3 {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-merge-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.nodetree-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 9px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.nodetree-facts dt {
+  display: inline-flex;
+  align-items: center;
+  color: var(--faint);
+  line-height: 1;
+}
+
+.nodetree-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-detail-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px 12px;
+  overflow: auto;
+}
+
+.nodetree-section {
+  display: grid;
+  gap: 5px;
+}
+
+.nodetree-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.nodetree-sec-head h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.nodetree-stat {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nodetree-stat .plus,
+.nodetree-sheet-summary .plus,
+.nodetree-plus {
+  color: var(--ok);
+}
+
+.nodetree-stat .minus,
+.nodetree-sheet-summary .minus {
+  color: var(--danger);
+}
+
+.nodetree-stat.conflict,
+.nodetree-sheet-summary .conflict {
+  color: var(--danger);
+}
+
+.nodetree-muted {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.nodetree-error-inline {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.nodetree-files {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  list-style: none;
+}
+
+.nodetree-files > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.nodetree-file {
+  display: flex;
+  width: 100%;
+  height: 28px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.nodetree-file:not(.static):hover {
+  background: var(--hover);
+}
+
+.nodetree-file.open {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.nodetree-file.conflict .nodetree-path {
+  color: var(--danger);
+}
+
+.nodetree-st {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.nodetree-st.a {
+  color: var(--ok);
+}
+
+.nodetree-st.m {
+  color: var(--warn);
+}
+
+.nodetree-st.d {
+  color: var(--danger);
+}
+
+.nodetree-path {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-num {
+  flex: none;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.nodetree-conv {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.nodetree-conv-id {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.nodetree-merge-parents {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nodetree-merge-from {
+  display: flex;
+  width: 100%;
+  height: 28px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+}
+
+.nodetree-merge-from:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.nodetree-merge-from-seq {
+  flex: none;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.nodetree-merge-from-msg {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-detail .nodetree-actions {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* diff 抽屉 */
+.nodetree-drawer {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.nodetree-drawer-head {
+  display: flex;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.nodetree-drawer-path {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-drawer-close {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+
+.nodetree-drawer-close:hover {
+  background: var(--hover);
+}
+
+.nodetree-drawer-note {
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.nodetree-drawer-note.error {
+  color: var(--danger);
+}
+
+.nodetree-drawer-body {
+  max-height: 200px;
+  margin: 0;
+  padding: 4px 0;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.nodetree-dl {
+  display: grid;
+  grid-template-columns: 12px 1fr;
+  gap: 4px;
+  padding: 0 8px;
+  white-space: pre;
+}
+
+.nodetree-dl-sign {
+  color: var(--faint);
+}
+
+.nodetree-dl.add {
+  background: color-mix(in srgb, var(--ok) 9%, var(--surface));
+  color: var(--ok);
+}
+
+.nodetree-dl.delete {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+}
+
+.nodetree-dl.hunk {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  color: var(--faint);
+}
+
+.nodetree-dl.note {
+  color: var(--faint);
+}
+
+/* 对比条与合并预演 */
+.nodetree-compare-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.nodetree-full .nodetree-compare-bar {
+  padding-inline: 0;
+  background: transparent;
+}
+
+.nodetree-compare-pair {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+}
+
+.nodetree-compare-pair b {
+  color: var(--ink);
+}
+
+.nodetree-compare-stat {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.nodetree-compare-close {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+
+.nodetree-compare-close:hover {
+  background: var(--hover);
+}
+
+.nodetree-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgb(16 22 30 / 0.3);
+}
+
+.nodetree-sheet {
+  display: flex;
+  width: min(520px, 100%);
+  max-height: min(640px, 88vh);
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 24px 70px rgb(16 22 30 / 0.22);
+}
+
+.nodetree-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 16px 10px;
+}
+
+.nodetree-sheet-head h2 {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-rel {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.nodetree-rel.contained,
+.nodetree-rel.same {
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  color: var(--ok);
+}
+
+.nodetree-rel.fast_forward {
+  background: color-mix(in srgb, var(--muted) 12%, var(--surface));
+  color: var(--muted);
+}
+
+.nodetree-rel.unrelated {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+
+.nodetree-sheet-close {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+
+.nodetree-sheet-close:hover {
+  background: var(--hover);
+}
+
+.nodetree-sheet-body {
+  min-height: 0;
+  padding: 0 16px 4px;
+  overflow: auto;
+}
+
+.nodetree-chain {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.nodetree-chain-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.nodetree-chain-tag {
+  width: 28px;
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.nodetree-chain-id {
+  flex: none;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+}
+
+.nodetree-chain-br {
+  flex: none;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.nodetree-chain-msg {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-sheet-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 5px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+}
+
+.nodetree-conflicts {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--danger) 25%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 3%, var(--surface));
+  list-style: none;
+}
+
+.nodetree-conflicts li {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+}
+
+.nodetree-conflicts li + li {
+  border-top: 1px solid color-mix(in srgb, var(--danger) 14%, var(--border));
+}
+
+.nodetree-conflict-reason {
+  flex: none;
+  margin-left: auto;
+  color: var(--danger);
+  font-size: 10px;
+}
+
+.nodetree-sheet-note {
+  margin: 8px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.nodetree-sheet-note.error {
+  color: var(--danger);
+}
+
+.nodetree-sheet-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 14px 16px 16px;
+}
+
+.nodetree-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.nodetree-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.nodetree-btn.primary {
+  margin-left: auto;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.nodetree-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, #000);
+}
+
+.nodetree-btn.primary:disabled {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--faint);
+}
+
+.nodetree-btn.ghost {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+@media (max-width: 700px) {
+  .nodetree-search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+}

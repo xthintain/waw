@@ -245,3 +245,128 @@ describe('tree bootstrap and branch routes', () => {
     expect(missing.status).toBe(400)
   })
 })
+
+describe('node content and merge routes', () => {
+  const contentTimeline = () =>
+    timeline({
+      treeStatus: async (location: string) => ({
+        root: `/projects/${location}`,
+        head: 'c1',
+        branch: 'main',
+        nodes: 2,
+        nativeNodes: 2,
+        branches: [{ branch: 'main', nodes: 2, tip: 'c1' }],
+      }),
+      treeManifest: async (_location: string, node: string) => ({
+        commitId: node,
+        message: 'snapshot',
+        manifestOid: 'm1',
+        files: [{ path: 'a.txt', oid: 'o1', sha256: 's1', size: 3 }],
+        totalBytes: 3,
+      }),
+      treeFile: async (_location: string, node: string, path: string) => ({
+        commitId: node,
+        path,
+        oid: 'o1',
+        size: 3,
+        text: 'one',
+      }),
+      treeDiff: async (_location: string, from: string, to: string) => ({
+        from,
+        to,
+        files: [{ path: 'a.txt', status: 'modified' as const, additions: 1, deletions: 1 }],
+        additions: 1,
+        deletions: 1,
+        added: 0,
+        modified: 1,
+        deleted: 0,
+      }),
+      treeMergePlan: async (_location: string, ours: string, theirs: string) => ({
+        ours,
+        theirs,
+        baseId: 'c0',
+        relation: 'diverged' as const,
+        files: [],
+        conflicts: 0,
+        additions: 0,
+        deletions: 0,
+      }),
+      treeMergeApply: async (input: { ours: string; conflictPolicy?: string }) => ({
+        root: '/projects/eng/demo',
+        applied: true,
+        commitId: 'm2',
+        parentId: input.ours,
+        branch: 'main',
+        seq: 3,
+        relation: 'diverged' as const,
+        conflicts: 0,
+        filesChanged: 1,
+        ...(input.conflictPolicy === 'markers' ? { markers: true, applied: false } : {}),
+      }),
+      treeIncrement: async (_location: string, commitId: string) => ({
+        root: '/projects/eng/demo',
+        imported: 2,
+        branch: 'main',
+        head: commitId,
+        nodes: [],
+      }),
+    } as Partial<TreeRouteTimeline>)
+
+  it('reads status, manifest, file and diff', async () => {
+    const base = await harness({ timeline: contentTimeline() })
+    const status = await (await fetch(`${base}/tree/status?location=eng/demo`)).json()
+    expect(status).toMatchObject({ ok: true, head: 'c1', nodes: 2 })
+
+    const manifest = (await (
+      await fetch(`${base}/tree/manifest?location=eng/demo&node=c1`)
+    ).json()) as { files: Array<{ path: string; size: number }> }
+    expect(manifest.files[0]).toMatchObject({ path: 'a.txt', size: 3 })
+
+    const file = await (
+      await fetch(`${base}/tree/file?location=eng/demo&node=c1&path=a.txt`)
+    ).json()
+    expect(file).toMatchObject({ ok: true, text: 'one' })
+
+    const diff = await (await fetch(`${base}/tree/diff?location=eng/demo&from=c0&to=c1`)).json()
+    expect(diff).toMatchObject({ ok: true, additions: 1, deletions: 1 })
+  })
+
+  it('rejects manifest/file/diff requests missing their keys', async () => {
+    const base = await harness({ timeline: contentTimeline() })
+    expect((await fetch(`${base}/tree/manifest?location=eng/demo`)).status).toBe(400)
+    expect((await fetch(`${base}/tree/file?location=eng/demo&node=c1`)).status).toBe(400)
+    expect((await fetch(`${base}/tree/diff?location=eng/demo&from=c0`)).status).toBe(400)
+  })
+
+  it('plans and applies a merge, carrying the conflict policy', async () => {
+    const base = await harness({ timeline: contentTimeline() })
+    const planRes = await post(base, '/tree/merge/plan', {
+      location: 'eng/demo',
+      ours: 'c1',
+      theirs: 'c2',
+    })
+    expect(planRes.status).toBe(200)
+    expect(await planRes.json()).toMatchObject({ ok: true, relation: 'diverged', baseId: 'c0' })
+
+    const markers = await (
+      await post(base, '/tree/merge/apply', {
+        location: 'eng/demo',
+        sessionId: 's1',
+        ours: 'c1',
+        theirs: 'c2',
+        conflictPolicy: 'markers',
+      })
+    ).json()
+    expect(markers).toMatchObject({ ok: true, applied: false, markers: true })
+
+    const missing = await post(base, '/tree/merge/apply', { ours: 'c1', theirs: 'c2' })
+    expect(missing.status).toBe(400)
+  })
+
+  it('imports Git commits after an anchor', async () => {
+    const base = await harness({ timeline: contentTimeline() })
+    const res = await post(base, '/tree/increment', { location: 'eng/demo', commitId: 'git:abc' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, imported: 2, branch: 'main' })
+  })
+})

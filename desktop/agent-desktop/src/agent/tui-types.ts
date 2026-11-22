@@ -195,6 +195,16 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'suggestions'; suggestion: TuiSuggestion | null }
   | { type: 'goal_iteration'; iteration: number }
   | { type: 'plugins_updated'; ts: number; reason?: string }
+  /**
+   * A node-tree tool wrote the timeline. `root` is the project it landed in;
+   * the workbench refetches the list rather than guessing what changed.
+   */
+  | {
+      type: 'tree_changed'
+      root: string
+      nodeId?: string
+      reason: 'snapshot' | 'checkout' | 'merge' | 'increment'
+    }
   | {
       type: 'workflow_run_updated'
       runId: string
@@ -478,6 +488,111 @@ export type TuiTimelineNode = {
   gitSha?: string
   /** Parent node on a DIFFERENT branch: this node starts a line of its own. */
   forkedFrom?: { id: string; branch: string }
+  /** Extra parents of a merge node; the primary parent stays in `parentId`. */
+  mergeSources?: string[]
+}
+
+/** One path in a node diff or a merge preview. */
+export type TuiTreeChangeFile = {
+  path: string
+  status: 'added' | 'modified' | 'deleted' | 'conflict'
+  additions?: number
+  deletions?: number
+  /** Why the path could not be merged automatically. */
+  conflict?: 'content' | 'binary' | 'delete_modify'
+}
+
+export type TuiTreeStatus = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root: string
+  head: string
+  branch: string
+  nodes: number
+  nativeNodes: number
+  branches: Array<{ branch: string; nodes: number; tip: string }>
+}
+
+export type TuiTreeManifest = {
+  ok: boolean
+  available?: boolean
+  /** Failure text; a successful node's own message is below. */
+  error?: string
+  message?: string
+  commitId: string
+  manifestOid: string
+  files: Array<{ path: string; oid: string; sha256: string; size: number; mode?: number }>
+  totalBytes: number
+}
+
+export type TuiTreeFile = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  commitId: string
+  path: string
+  oid: string
+  size: number
+  binary?: boolean
+  truncated?: boolean
+  text?: string
+}
+
+export type TuiTreeDiff = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  from: string
+  to: string
+  files: TuiTreeChangeFile[]
+  additions: number
+  deletions: number
+  added: number
+  modified: number
+  deleted: number
+}
+
+export type TuiTreeMergePlan = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  ours: string
+  theirs: string
+  baseId?: string
+  relation: 'same' | 'fast_forward' | 'contained' | 'diverged' | 'unrelated'
+  files: TuiTreeChangeFile[]
+  conflicts: number
+  additions: number
+  deletions: number
+}
+
+export type TuiTreeMergeApply = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  applied: boolean
+  commitId?: string
+  parentId?: string
+  branch?: string
+  seq?: number
+  relation?: TuiTreeMergePlan['relation']
+  conflicts?: number
+  conflictPaths?: string[]
+  filesChanged?: number
+  markers?: boolean
+}
+
+export type TuiTreeIncrement = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  imported: number
+  branch: string
+  head?: string
+  nodes?: TuiTimelineNode[]
 }
 
 /** The host's answer to every timeline call: the list travels back with it. */

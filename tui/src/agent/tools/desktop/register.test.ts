@@ -6,7 +6,10 @@ import { DESKTOP_TOOL_NAMES } from '../desktop-tool-names.js'
 describe('desktop tool registration', () => {
   it('registers every authoritative desktop tool name exactly once', () => {
     const cfg = loadConfig()
-    const c = createComposition(cfg, { mode: 'desktop' })
+    // `host::restart` belongs to the HTTP host, which supplies the port. Without
+    // one the tool is absent by design (a terminal has no process to replace).
+    const hostRestart = { restart: async () => ({ ok: false as const, reason: 'test' }) }
+    const c = createComposition(cfg, { mode: 'desktop', hostRestart })
     const names = c.registry
       .list()
       .map((t) => t.name)
@@ -52,7 +55,13 @@ describe('desktop tool registration', () => {
     }
     // And the surfaces a terminal does not have are ABSENT, not merely refusing:
     // a registered tool that can only say "no surface" costs a turn every time.
-    for (const surfaceOnly of ['ui::present', 'ui::report', 'ui::suggest', 'cmd::task']) {
+    for (const surfaceOnly of [
+      'ui::present',
+      'ui::report',
+      'ui::suggest',
+      'cmd::task',
+      'host::restart',
+    ]) {
       expect(names.has(surfaceOnly), surfaceOnly).toBe(false)
     }
   })

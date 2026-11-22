@@ -1,5 +1,5 @@
 import type { DesignNode, DesignTree } from '@waw/shared-types'
-import type { TuiTimelineNode } from './agent/tui-types'
+import type { TuiTimelineNode, TuiTreeMergePlan } from './agent/tui-types'
 import { deriveSyncVitals, type SyncVitals } from './lib/tree-vitals-status'
 import type { Project, Session, Step } from './types'
 
@@ -96,7 +96,90 @@ export const DEMO_TREE_NODES: TuiTimelineNode[] = [
     sessionId: null,
     gitSha: 'd4f2c33a4b5e6f70',
   },
+  {
+    id: 'demo-n6',
+    parentId: 'demo-n5',
+    branch: 'main',
+    seq: 4,
+    message: '合并 feature/settings → main',
+    timeMs: now - 4 * 60_000,
+    kind: 'native',
+    restorable: true,
+    sessionId: null,
+    mergeSources: ['demo-n4'],
+  },
 ]
+
+/** Per-node demo changes, so the workbench sections have real geometry. */
+export const DEMO_TREE_CHANGES: Record<
+  string,
+  {
+    files: Array<{
+      path: string
+      status: 'added' | 'modified' | 'deleted'
+      additions?: number
+      deletions?: number
+    }>
+    additions: number
+    deletions: number
+  }
+> = {
+  'demo-n4': {
+    files: [
+      { path: 'web/src/pages/settings/Appearance.tsx', status: 'added', additions: 42 },
+      {
+        path: 'web/src/pages/settings/Account.tsx',
+        status: 'modified',
+        additions: 18,
+        deletions: 9,
+      },
+      { path: 'web/src/pages/settings/index.tsx', status: 'modified', additions: 6, deletions: 2 },
+    ],
+    additions: 66,
+    deletions: 11,
+  },
+  'demo-n5': {
+    files: [
+      { path: 'web/src/pages/settings/index.tsx', status: 'modified', additions: 9, deletions: 3 },
+      { path: 'web/src/lib/settings.ts', status: 'modified', additions: 4, deletions: 1 },
+    ],
+    additions: 13,
+    deletions: 4,
+  },
+  'demo-n6': {
+    files: [
+      { path: 'web/src/pages/settings/Appearance.tsx', status: 'added', additions: 42 },
+      {
+        path: 'web/src/pages/settings/Account.tsx',
+        status: 'modified',
+        additions: 18,
+        deletions: 9,
+      },
+      { path: 'web/src/pages/settings/index.tsx', status: 'modified', additions: 14, deletions: 4 },
+      { path: 'web/src/lib/settings.ts', status: 'modified', additions: 4, deletions: 1 },
+    ],
+    additions: 78,
+    deletions: 14,
+  },
+}
+
+/** What merging the settings branch into the demo HEAD would do. */
+export const DEMO_TREE_MERGE_PLAN: TuiTreeMergePlan = {
+  ok: true,
+  ours: 'demo-n5',
+  theirs: 'demo-n4',
+  baseId: 'demo-n1',
+  relation: 'diverged',
+  files: [
+    { path: 'web/src/pages/settings/Appearance.tsx', status: 'added', additions: 42 },
+    { path: 'web/src/pages/settings/Account.tsx', status: 'modified', additions: 18, deletions: 9 },
+    { path: 'web/src/pages/settings/index.tsx', status: 'modified', additions: 12, deletions: 6 },
+    { path: 'web/src/lib/settings.ts', status: 'modified', additions: 4, deletions: 1 },
+  ],
+  conflicts: 0,
+  additions: 76,
+  deletions: 16,
+}
 
 /**
  * Demo netdisk reading for the vitals rail: a three-deep queue whose oldest

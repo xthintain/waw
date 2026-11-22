@@ -95,6 +95,30 @@ describe('nodeTreeLayout', () => {
     expect(layout.rows.every((row) => row.lane < 2)).toBe(true)
   })
 
+  it('draws a merge source as a dashed second-parent edge and marks the node', () => {
+    const layout = nodeTreeLayout(
+      [
+        node({ id: 'base', timeMs: 1 }),
+        node({ id: 'ours', parentId: 'base', timeMs: 2 }),
+        node({ id: 'theirs', parentId: 'base', branch: 'feature', timeMs: 3 }),
+        node({
+          id: 'merge',
+          parentId: 'ours',
+          timeMs: 4,
+          kind: 'merge',
+          mergeSources: ['theirs'],
+        }),
+      ],
+      'merge',
+      { maxLanes: 4 },
+    )
+    const mergeEdges = layout.edges.filter((edge) => edge.kind === 'merge')
+    expect(mergeEdges).toHaveLength(1)
+    expect(mergeEdges[0]).toMatchObject({ from: 'theirs', to: 'merge' })
+    expect(layout.rows.find((row) => row.node.id === 'merge')?.isMerge).toBe(true)
+    expect(layout.rows.find((row) => row.node.id === 'ours')?.isMerge).toBe(false)
+  })
+
   it('survives a parent that is missing from the list', () => {
     const layout = nodeTreeLayout([node({ id: 'orphan', parentId: 'gone' })], '', { maxLanes: 4 })
     expect(layout.rows[0]?.lane).toBe(0)

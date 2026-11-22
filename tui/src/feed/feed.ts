@@ -50,7 +50,7 @@ import { resolveLlm, type LlmProvider } from '../agent/llm.js'
 import { configureGuidanceStore } from '../agent/tool-guidance-store.js'
 import { readProviders } from '../config/provider-choices.js'
 import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
-import type { BdyNetdiskPort } from '../agent/desktop-ports/types.js'
+import type { BdyNetdiskPort, HostRestartPort, TreePort } from '../agent/desktop-ports/types.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import { ensureBuiltinSkillBooks } from '../plugin-hub/skill-book/seed.js'
@@ -71,6 +71,10 @@ export function kernelFeed(
      * has no opinion about it, and the CLI passes nothing (it has no child).
      */
     bdy?: BdyNetdiskPort
+    /** The host's engineering-tree view; forwarded to the composition. */
+    tree?: TreePort
+    /** The host's self-restart control; forwarded to the composition. */
+    hostRestart?: HostRestartPort
     /** Archive lookup from the host's meta cache (see `DesktopToolPorts`). */
     archivedSessions?: () => Set<string>
   } = {},
@@ -488,6 +492,8 @@ export function kernelFeed(
     mode: opts.mode ?? 'cli',
     reasoningEffort: () => effort,
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
+    ...(opts.tree ? { tree: opts.tree } : {}),
+    ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
     ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),
     // The status is passed through VERBATIM — no translating `idle` into `boot`.
     // The row is what the registry draws, and the lifecycle word is only read by

@@ -45,6 +45,38 @@ func TestFlushNodeEmbedsMessageAndKind(t *testing.T) {
 	}
 }
 
+func TestFlushNodeEmbedsMergeSources(t *testing.T) {
+	store, _ := newTestStore(t)
+	node := NodeMeta{
+		CommitID:     "merge:abc123",
+		ParentID:     "sha256:ours",
+		Branch:       "main",
+		Seq:          3,
+		Message:      "merge feature",
+		Kind:         NodeKindNative,
+		MergeSources: []string{"sha256:theirs"},
+	}
+	blockID, err := store.FlushNode(context.Background(), node, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(store.Layout.PendingDir(), blockID+".block"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ops, _, err := decodeNodeBlock(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := NodeMetaFromOps(ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.MergeSources) != 1 || meta.MergeSources[0] != "sha256:theirs" {
+		t.Fatalf("merge sources = %v", meta.MergeSources)
+	}
+}
+
 func TestNodeMetaFromOpsLegacyBlockHasNoMessage(t *testing.T) {
 	ops := []DeltaOp{{Op: OpUpsert, Path: "a.txt", ObjectID: "sha256:1"}}
 	meta, err := NodeMetaFromOps(ops)

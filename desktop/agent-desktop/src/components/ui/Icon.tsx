@@ -33,6 +33,9 @@ export type IconName =
   | 'close'
   | 'check'
   | 'reject'
+  | 'search'
+  | 'compare'
+  | 'merge'
 
 const DOT = (cx: number, cy: number, r = 1.15): ReactNode => (
   <circle cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
@@ -183,6 +186,27 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   close: <path d="M4 4l8 8M12 4l-8 8" />,
+  search: (
+    <>
+      <circle cx="7" cy="7" r="4.2" />
+      <path d="m10.2 10.2 3 3" />
+    </>
+  ),
+  compare: (
+    <>
+      <path d="M3 5h10M3 11h10" />
+      <path d="m5 2.8-2 2.2 2 2.2M11 8.8l2 2.2-2 2.2" />
+    </>
+  ),
+  merge: (
+    <>
+      <path d="M4 4.8v6.4" />
+      <path d="M12 4.8v2.1a2.6 2.6 0 0 1-2.6 2.6H5.8" />
+      {DOT(4, 3.3)}
+      {DOT(4, 12.7)}
+      {DOT(12, 3.3)}
+    </>
+  ),
   check: (
     <>
       <path d="M3.2 8.4 6.4 11.6 12.8 4.8" />

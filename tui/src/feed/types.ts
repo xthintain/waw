@@ -135,6 +135,26 @@ export interface RunOptions {
 /** What `feed.resume()` did — a stopped turn continued, a question re-asked, or nothing to do. */
 export type ResumeOutcome = 'started' | 'awaiting_hitl' | 'nothing'
 
+/** What `feed.wakeAfterRestart()` did. */
+export type RestartWakeOutcome = 'started' | 'nothing'
+
+/**
+ * The result of a host restart, handed back to the conversation that asked.
+ *
+ * The model's tool call does not survive the process, so this is delivered by
+ * the REPLACEMENT host: it becomes the `role:tool` result of the call that was
+ * in flight, and the run continues from there.
+ */
+export interface RestartWakeInput {
+  sessionId: string
+  /** What the model reads as the tool result. */
+  result: string
+  /** From the old host's request to this process listening. */
+  elapsedMs: number
+  /** The new host's instance id. */
+  instance: string
+}
+
 /** What `feed.regenerate()` did — a fresh run started, or there was no user turn. */
 export type RegenerateOutcome = 'started' | 'nothing'
 
@@ -480,6 +500,16 @@ export interface Feed {
    * `'nothing'` means there is no stopped turn to continue — not an error.
    */
   resume?(sessionId?: string): Promise<ResumeOutcome>
+  /**
+   * Finish a turn a host restart interrupted, with the restart report as the
+   * result of the tool call that was running.
+   *
+   * Unlike `resume`, this knows the tool call that never returned: it appends a
+   * matching `role:tool` message, settles the visible tool block, and continues
+   * the turn without adding another user message. `'nothing'` means there is no
+   * unfinished turn to wake (already finished, or the conversation is gone).
+   */
+  wakeAfterRestart?(input: RestartWakeInput): Promise<RestartWakeOutcome>
   /**
    * Drop the last assistant turn and run the user turn that produced it again.
    *

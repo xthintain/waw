@@ -1,0 +1,1857 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>工程树工作台</title>
+    <style>
+/* Node-tree workbench prototype: layout, graph, detail and merge sheet. */
+      :root {
+        --ink: #1c212b;
+        --muted: #5c6572;
+        --faint: #8a929e;
+        --paper: #f5f6f8;
+        --surface: #fff;
+        --rail: #fbfbfc;
+        --rule: #e4e8ee;
+        --rule-soft: #eef1f5;
+        --accent: #2c5f97;
+        --accent-soft: #eaf1f9;
+        --ok: #22724e;
+        --err: #b42318;
+        --warn: #a15c00;
+        --line: #b7c1ce;
+        --lane-main: #2c5f97;
+        --lane-feat: #0f766e;
+        --lane-fix: #a15c00;
+        --mono: 'Cascadia Mono', 'JetBrains Mono', 'Noto Sans Mono', monospace;
+        font-family: 'Noto Sans CJK SC', 'Segoe UI', system-ui, sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      .app {
+        height: 100%;
+        display: grid;
+        grid-template-columns: 236px minmax(0, 1fr);
+      }
+
+      /* —— 左侧导航：页面的入口位置 —— */
+      .rail {
+        background: var(--rail);
+        border-right: 1px solid var(--rule);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        padding: 14px 10px 12px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 2px 8px 16px;
+      }
+      .brand-mark {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: var(--ink);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+      .brand-name {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .nav {
+        display: grid;
+        gap: 2px;
+      }
+      .nav button {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        height: 32px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .nav button:hover {
+        background: #f0f2f5;
+        color: var(--ink);
+      }
+      .nav button.on {
+        background: #eceff4;
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .nav svg {
+        flex: none;
+      }
+      .rail-sec {
+        margin: 20px 9px 7px;
+        color: var(--faint);
+        font-size: 11px;
+        letter-spacing: 0.04em;
+      }
+      .projects {
+        display: grid;
+        gap: 1px;
+        min-height: 0;
+        overflow: auto;
+      }
+      .project {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 34px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+        text-align: left;
+      }
+      .project:hover {
+        background: #f1f3f6;
+      }
+      .project.on {
+        color: var(--ink);
+        background: #eef1f5;
+      }
+      .project .pname {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12.5px;
+      }
+      .project .pstate {
+        color: var(--faint);
+        font-size: 11px;
+        font-family: var(--mono);
+      }
+      .rail-foot {
+        margin-top: auto;
+        padding: 12px 8px 0;
+        border-top: 1px solid var(--rule-soft);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--faint);
+        font-size: 11.5px;
+      }
+      .avatar {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: #dfe5ec;
+        color: var(--muted);
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        font-weight: 600;
+      }
+
+      /* —— 工作区 —— */
+      .work {
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface);
+      }
+      .topbar {
+        height: 54px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 16px 0 18px;
+        border-bottom: 1px solid var(--rule);
+      }
+      .crumb {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+      }
+      .crumb strong {
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+      .crumb span {
+        color: var(--faint);
+        font-size: 12px;
+      }
+      .head-state {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        color: var(--muted);
+        font-size: 11.5px;
+        font-family: var(--mono);
+        white-space: nowrap;
+      }
+      .head-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: 'Noto Sans CJK SC', sans-serif;
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .top-actions {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .icon-btn {
+        width: 30px;
+        height: 30px;
+        display: grid;
+        place-items: center;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .icon-btn:hover {
+        background: #f0f2f5;
+        color: var(--ink);
+      }
+      .icon-btn.on {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .sync-ring {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 8px 0 6px;
+        border-radius: 8px;
+        color: var(--muted);
+        font-size: 11.5px;
+        font-family: var(--mono);
+      }
+      .conflict-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        background: #fdecea;
+        color: var(--err);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+
+      .subbar {
+        height: 46px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px 0 18px;
+        border-bottom: 1px solid var(--rule-soft);
+      }
+      .branch-chips {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .bchip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .bchip:hover {
+        background: #f2f4f7;
+      }
+      .bchip.on {
+        background: #eef1f5;
+        color: var(--ink);
+      }
+      .bchip i {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--lane-main);
+      }
+      .bchip[data-branch='feat/merge'] i {
+        background: var(--lane-feat);
+      }
+      .bchip[data-branch='fix/sync'] i {
+        background: var(--lane-fix);
+      }
+      .bchip em {
+        color: var(--faint);
+        font-style: normal;
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .search {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 268px;
+        height: 30px;
+        padding: 0 9px;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: #fbfcfd;
+        color: var(--faint);
+      }
+      .search:focus-within {
+        border-color: #b9cbe0;
+        background: #fff;
+        box-shadow: 0 0 0 3px rgb(44 95 151 / 0.08);
+      }
+      .search input {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
+        font-size: 12.5px;
+      }
+      .search input::placeholder {
+        color: var(--faint);
+      }
+      .search kbd {
+        padding: 1px 5px;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        background: #fff;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+      .hit-count {
+        display: none;
+        color: var(--faint);
+        font-size: 11.5px;
+        font-family: var(--mono);
+        white-space: nowrap;
+      }
+      .hit-count.on {
+        display: inline;
+      }
+
+      /* —— 图与详情 —— */
+      .body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+      }
+      .graph-pane {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        overflow: auto;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+      }
+      .graph {
+        position: relative;
+        flex: 1 0 auto;
+        padding: 10px 0 40px;
+        min-height: 100%;
+      }
+      .edges {
+        position: absolute;
+        top: 10px;
+        left: 0;
+        pointer-events: none;
+      }
+      .rows {
+        position: relative;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .row {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 34px;
+        display: flex;
+        align-items: center;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        text-align: left;
+        color: var(--ink);
+      }
+      .row:hover {
+        background: #f7f9fb;
+      }
+      .row.selected {
+        background: #eef4fa;
+        box-shadow: inset 2px 0 0 var(--accent);
+      }
+      .row.dim {
+        opacity: 0.34;
+      }
+      .row.hidden {
+        display: none;
+      }
+      .dot {
+        position: absolute;
+        width: 9px;
+        height: 9px;
+        margin-left: -4.5px;
+        border-radius: 50%;
+        background: var(--surface);
+        border: 2px solid var(--lane-main);
+        box-shadow: 0 0 0 2px var(--surface);
+        z-index: 1;
+      }
+      .dot.feat {
+        border-color: var(--lane-feat);
+      }
+      .dot.fix {
+        border-color: var(--lane-fix);
+      }
+      .dot.head {
+        background: var(--lane-main);
+        box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px rgb(44 95 151 / 0.18);
+      }
+      .dot.merge {
+        width: 13px;
+        height: 13px;
+        margin-left: -6.5px;
+        margin-top: -2px;
+        background: var(--surface);
+        border: 2px solid var(--accent);
+        box-shadow: 0 0 0 2px var(--surface), inset 0 0 0 2px var(--surface),
+          inset 0 0 0 3.5px var(--accent);
+      }
+      .row-label {
+        flex: 1;
+        display: flex;
+        align-items: baseline;
+        gap: 9px;
+        min-width: 0;
+        padding-right: 16px;
+      }
+      .row-meta {
+        margin-left: auto;
+        flex: none;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        white-space: nowrap;
+      }
+      .seq {
+        flex: none;
+        width: 34px;
+        text-align: right;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .msg {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      .msg mark {
+        padding: 0 1px;
+        border-radius: 2px;
+        background: #f7e6a8;
+        color: inherit;
+      }
+      .fork-chip {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: #f0f3f6;
+        color: var(--muted);
+        font-size: 10.5px;
+        font-family: var(--mono);
+      }
+      .head-chip {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 10.5px;
+        font-weight: 600;
+      }
+      .merge-chip {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: #edf3f9;
+        color: var(--accent);
+        font-size: 10.5px;
+      }
+      .graph-empty {
+        padding: 60px 20px;
+        text-align: center;
+        color: var(--faint);
+        font-size: 13px;
+      }
+/* Detail rail, diff drawer and compare bar. */
+      .detail {
+        width: 396px;
+        flex: none;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border-left: 1px solid var(--rule);
+        background: var(--rail);
+      }
+      .detail-head {
+        padding: 18px 20px 12px;
+        border-bottom: 1px solid var(--rule-soft);
+      }
+      .detail-title {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .detail-title .seq {
+        width: auto;
+        text-align: left;
+        font-size: 11.5px;
+      }
+      .detail-title h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.45;
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: 16px 1fr;
+        gap: 6px 10px;
+        margin: 12px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .facts dt {
+        display: flex;
+        align-items: center;
+        color: var(--faint);
+      }
+      .facts dd {
+        margin: 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .facts .mono {
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+      .detail-scroll {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 4px 20px 18px;
+      }
+      .sec-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 16px 0 8px;
+      }
+      .sec-head h3 {
+        margin: 0;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--muted);
+        letter-spacing: 0.03em;
+      }
+      .sec-head .stat {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 11px;
+        font-family: var(--mono);
+      }
+      .plus {
+        color: var(--ok);
+      }
+      .minus {
+        color: var(--err);
+      }
+      .files {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        border: 1px solid var(--rule-soft);
+        border-radius: 9px;
+        background: var(--surface);
+        overflow: hidden;
+      }
+      .file {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 31px;
+        padding: 0 10px;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        text-align: left;
+      }
+      .file + .file {
+        border-top: 1px solid var(--rule-soft);
+      }
+      .file:hover {
+        background: #f7f9fb;
+      }
+      .file .st {
+        flex: none;
+        width: 14px;
+        text-align: center;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-weight: 700;
+      }
+      .st.m {
+        color: var(--warn);
+      }
+      .st.a {
+        color: var(--ok);
+      }
+      .st.d {
+        color: var(--err);
+      }
+      .file .path {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--mono);
+        font-size: 11.5px;
+      }
+      .file .num {
+        flex: none;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .file.conflict .path {
+        color: var(--err);
+      }
+      .conv {
+        border: 1px solid var(--rule-soft);
+        border-radius: 9px;
+        background: var(--surface);
+        padding: 10px 12px;
+      }
+      .conv-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--faint);
+        font-size: 11px;
+      }
+      .conv p {
+        margin: 7px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.55;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .merge-from {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--rule-soft);
+        border-radius: 9px;
+        background: var(--surface);
+        cursor: pointer;
+        text-align: left;
+      }
+      .merge-from:hover {
+        border-color: #d6dee8;
+      }
+      .merge-from .mf-id {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+      .merge-from .mf-msg {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+      }
+      .detail-actions {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        padding: 10px 14px;
+        border-top: 1px solid var(--rule-soft);
+        background: var(--rail);
+      }
+      .act {
+        width: 32px;
+        height: 32px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+      .act:hover {
+        background: #edf0f4;
+        color: var(--ink);
+      }
+      .act.primary {
+        background: var(--accent);
+        color: #fff;
+      }
+      .act.primary:hover {
+        background: #244e7c;
+      }
+      .act:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .detail-empty {
+        padding: 40px 20px;
+        color: var(--faint);
+        font-size: 12.5px;
+        text-align: center;
+      }
+
+      /* diff 抽屉 */
+      .diff-drawer {
+        margin-top: 8px;
+        border: 1px solid var(--rule-soft);
+        border-radius: 9px;
+        background: #fff;
+        overflow: hidden;
+      }
+      .diff-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        padding: 0 8px 0 10px;
+        border-bottom: 1px solid var(--rule-soft);
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .diff-head .grow {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .diff-body {
+        margin: 0;
+        padding: 6px 0;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        line-height: 1.65;
+        overflow: auto;
+        max-height: 210px;
+      }
+      .dl {
+        display: grid;
+        grid-template-columns: 18px 1fr;
+        padding: 0 10px;
+        white-space: pre;
+      }
+      .dl .sign {
+        color: var(--faint);
+      }
+      .dl.add {
+        background: #eef7f1;
+        color: #145c3a;
+      }
+      .dl.del {
+        background: #fdf0ef;
+        color: #8f1f16;
+      }
+      .dl.hunk {
+        color: var(--faint);
+        padding-top: 2px;
+        padding-bottom: 2px;
+      }
+      .dl.conf {
+        background: #fff4e5;
+        color: #7a4300;
+      }
+
+      /* 对比条 */
+      .compare-bar {
+        position: sticky;
+        bottom: 0;
+        z-index: 3;
+        flex: none;
+        display: none;
+        align-items: center;
+        gap: 12px;
+        height: 46px;
+        padding: 0 16px;
+        border-top: 1px solid var(--rule);
+        background: #fbfcfd;
+      }
+      .compare-bar.on {
+        display: flex;
+        margin-top: -46px;
+      }
+      .compare-pair {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .compare-pair b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .compare-stat {
+        color: var(--faint);
+        font-size: 11.5px;
+        font-family: var(--mono);
+      }
+/* Merge preview sheet. */
+      /* —— 合并预演 —— */
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgb(16 22 30 / 0.3);
+      }
+      .backdrop.on {
+        display: flex;
+      }
+      .sheet {
+        width: 520px;
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: 0 24px 70px rgb(16 22 30 / 0.22);
+        overflow: hidden;
+      }
+      .sheet-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 16px 18px 12px;
+      }
+      .rel {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .rel.contained {
+        background: #eef3f0;
+        color: var(--ok);
+      }
+      .rel.ff {
+        background: #f2f0fb;
+        color: #5b4bb7;
+      }
+      .sheet-head h2 {
+        margin: 0;
+        flex: 1;
+        font-size: 14px;
+        font-weight: 600;
+        font-family: var(--mono);
+      }
+      .sheet-body {
+        padding: 0 18px 4px;
+      }
+      .chain {
+        display: grid;
+        gap: 6px;
+        padding: 10px 12px;
+        border: 1px solid var(--rule-soft);
+        border-radius: 10px;
+        background: #fbfcfd;
+      }
+      .chain-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .chain-row .tag {
+        width: 52px;
+        color: var(--faint);
+        font-size: 10.5px;
+      }
+      .chain-row .id {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--ink);
+      }
+      .chain-row .br {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .chain-msg {
+        margin-left: auto;
+        max-width: 200px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--faint);
+        font-size: 11px;
+      }
+      .chain-row.base .id,
+      .chain-row.source .id,
+      .chain-row.target .id {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .chain-row.base .id::before,
+      .chain-row.source .id::before,
+      .chain-row.target .id::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        border: 1.5px solid var(--lane-main);
+      }
+      .chain-row.source .id::before {
+        border-color: var(--lane-fix);
+      }
+      .summary {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 12px 0 6px;
+        color: var(--muted);
+        font-size: 12px;
+        font-family: var(--mono);
+      }
+      .summary .conflict {
+        color: var(--err);
+      }
+      .conflicts {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        border: 1px solid #f3d7d4;
+        border-radius: 9px;
+        background: #fffafa;
+        overflow: hidden;
+      }
+      .conflicts li {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        height: 30px;
+        padding: 0 10px;
+        font-size: 11.5px;
+      }
+      .conflicts li + li {
+        border-top: 1px solid #f7e5e3;
+      }
+      .conflicts .reason {
+        margin-left: auto;
+        color: var(--err);
+        font-size: 10.5px;
+      }
+      .sheet-foot {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 16px 18px 18px;
+      }
+      .btn {
+        height: 32px;
+        padding: 0 14px;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--ink);
+        font-size: 12.5px;
+        cursor: pointer;
+      }
+      .btn:hover {
+        background: #f6f8fa;
+      }
+      .btn.primary {
+        margin-left: auto;
+        border-color: var(--accent);
+        background: var(--accent);
+        color: #fff;
+      }
+      .btn.primary:hover {
+        background: #244e7c;
+      }
+      .btn.primary:disabled {
+        border-color: #c9d3de;
+        background: #c9d3de;
+        cursor: default;
+      }
+      .btn.ghost {
+        border-color: transparent;
+        background: transparent;
+        color: var(--muted);
+      }
+      .sheet-note {
+        margin: 8px 0 0;
+        color: var(--faint);
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+
+      @media (max-width: 1180px) {
+        .app {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .rail {
+          display: none;
+        }
+        .detail {
+          width: 350px;
+        }
+      }
+      @media (max-width: 900px) {
+        .detail {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="rail">
+        <div class="brand">
+          <span class="brand-mark">W</span>
+          <span class="brand-name">web-agent</span>
+        </div>
+        <nav class="nav" aria-label="工作区">
+          <button type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 3.5h11v9h-11z" rx="1.5" /><path d="M2.5 6h11" /></svg>
+            对话
+          </button>
+          <button type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 3.5h4v4h-4zM9.5 3.5h4v4h-4zM6 9.5h4v3H6z" /><path d="M4.5 7.5v2h7v-2" /></svg>
+            工作流
+          </button>
+          <button type="button" class="on">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 3v10M4 5h4a3 3 0 0 1 0 6H4" /><circle cx="12" cy="3.5" r="1.4" /><circle cx="12" cy="12.5" r="1.4" /></svg>
+            工程树
+          </button>
+          <button type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h6l2 2v9H4z" /><path d="M6 8h4M6 10.5h3" /></svg>
+            技能
+          </button>
+          <button type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" /></svg>
+            设置
+          </button>
+        </nav>
+        <div class="rail-sec">项目</div>
+        <div class="projects">
+          <button class="project on" type="button"><span class="pname">web-agent</span><span class="pstate">18</span></button>
+          <button class="project" type="button"><span class="pname">sync-service</span><span class="pstate">7</span></button>
+          <button class="project" type="button"><span class="pname">design-docs</span><span class="pstate">4</span></button>
+        </div>
+        <div class="rail-foot"><span class="avatar">X</span><span>本地工作区</span></div>
+      </aside>
+
+      <main class="work">
+        <header class="topbar">
+          <div class="crumb"><strong>web-agent</strong><span>/</span><span>工程树</span></div>
+          <div class="head-state">
+            <span class="head-pill" id="head-pill">HEAD #18</span>
+            <span id="head-branch">main</span>
+            <span id="head-sha">a1b2c3d</span>
+          </div>
+          <div class="top-actions">
+            <span id="conflict-slot"></span>
+            <span class="sync-ring" title="待同步 12">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.4" stroke-dasharray="26 34" transform="rotate(-90 8 8)" /></svg>
+              12
+            </span>
+            <button class="icon-btn" type="button" title="作为副面板" aria-label="作为副面板">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M10 3v10" /></svg>
+            </button>
+            <button class="icon-btn on" type="button" title="全屏" aria-label="全屏">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="subbar">
+          <div class="branch-chips" id="branch-chips"></div>
+          <label class="search">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.2" /><path d="m10.2 10.2 3 3" /></svg>
+            <input id="search" type="text" placeholder="搜索节点" aria-label="搜索节点" autocomplete="off" />
+            <kbd>/</kbd>
+          </label>
+          <span class="hit-count" id="hit-count"></span>
+        </div>
+
+        <div class="body">
+          <div class="graph-pane" id="graph-pane">
+            <div class="graph" id="graph">
+              <svg class="edges" id="edges" aria-hidden="true"></svg>
+              <ul class="rows" id="rows" role="tree" aria-label="节点时间线"></ul>
+            </div>
+            <div class="compare-bar" id="compare-bar">
+              <div class="compare-pair" id="compare-pair"></div>
+              <div class="compare-stat" id="compare-stat"></div>
+              <button class="icon-btn" type="button" id="compare-close" title="退出对比" aria-label="退出对比" style="margin-left: auto">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+              </button>
+            </div>
+          </div>
+          <aside class="detail" id="detail" aria-label="节点详情"></aside>
+        </div>
+      </main>
+    </div>
+
+    <div class="backdrop" id="backdrop">
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" id="sheet"></div>
+    </div>
+
+    <script>
+/* Node-tree workbench prototype: lanes, search, compare and merge states. */
+      const ROW = 34
+      const LANE = 24
+      const GUTTER = LANE * 3 + 18
+
+      const NODES = [
+        { id: 'n1', seq: 1, msg: '工程树初始化 · 首次快照', branch: 'main', parent: '', time: '11-18 09:12' },
+        { id: 'n2', seq: 2, msg: '接入 bdy-core RPC', branch: 'main', parent: 'n1', time: '11-18 11:40' },
+        { id: 'n3', seq: 3, msg: '会话恢复与 restore saga', branch: 'main', parent: 'n2', time: '11-18 15:08' },
+        { id: 'n4', seq: 4, msg: 'Git 分支 feat/merge 从 3f2a1b9 分叉', branch: 'feat/merge', parent: 'n3', time: '11-19 10:02' },
+        { id: 'n5', seq: 5, msg: '合并工具骨架', branch: 'feat/merge', parent: 'n4', time: '11-19 10:44' },
+        { id: 'n6', seq: 6, msg: '冲突检测与基点查找', branch: 'feat/merge', parent: 'n5', time: '11-19 14:21' },
+        { id: 'n7', seq: 7, msg: 'Git 分支 fix/sync 从 3f2a1b9 分叉', branch: 'fix/sync', parent: 'n3', time: '11-19 16:05' },
+        { id: 'n8', seq: 8, msg: '同步队列审计', branch: 'fix/sync', parent: 'n7', time: '11-19 17:32' },
+        { id: 'n9', seq: 9, msg: '合并预演接口', branch: 'main', parent: 'n3', time: '11-20 09:26' },
+        { id: 'n10', seq: 10, msg: '统一错误结构', branch: 'main', parent: 'n9', time: '11-20 11:14' },
+        { id: 'n11', seq: 11, msg: '节点树工作台布局', branch: 'main', parent: 'n10', time: '11-20 15:47' },
+        { id: 'n12', seq: 12, msg: '重构合并逻辑', branch: 'feat/merge', parent: 'n6', time: '11-20 16:58' },
+        { id: 'n13', seq: 13, msg: '合并预演面板', branch: 'main', parent: 'n11', time: '11-20 18:22' },
+        { id: 'n14', seq: 14, msg: '节点搜索与过滤', branch: 'main', parent: 'n13', time: '11-21 09:35' },
+        { id: 'n15', seq: 15, msg: '同步失败重试退避', branch: 'fix/sync', parent: 'n8', time: '11-21 10:48' },
+        { id: 'n16', seq: 16, msg: '整理合并工具', branch: 'feat/merge', parent: 'n12', time: '11-21 11:20' },
+        { id: 'n17', seq: 17, msg: '冲突清单结构化', branch: 'main', parent: 'n14', time: '11-21 13:06' },
+        { id: 'n18', seq: 18, msg: '合并 feat/merge → main', branch: 'main', parent: 'n17', mergeSources: ['n16'], time: '11-21 14:12', kind: 'merge', gitSha: 'a1b2c3d' },
+        { id: 'n19', seq: 19, msg: '同步并发锁', branch: 'fix/sync', parent: 'n15', time: '11-21 15:30' },
+      ]
+
+      const CHANGES = {
+        n18: { stat: [34, 12], files: [
+          { s: 'M', p: 'src/lib/merge.ts', a: 28, d: 9 },
+          { s: 'A', p: 'src/lib/merge.test.ts', a: 62, d: 0 },
+          { s: 'M', p: 'desktop/agent-desktop/src/lib/node-tree-layout.ts', a: 21, d: 6 },
+          { s: 'D', p: 'src/lib/merge-legacy.ts', a: 0, d: 118 },
+        ] },
+        n16: { stat: [19, 4], files: [
+          { s: 'M', p: 'src/lib/merge.ts', a: 15, d: 4 },
+          { s: 'M', p: 'tui/src/agent/tools/desktop/tree.ts', a: 4, d: 0 },
+        ] },
+        n15: { stat: [18, 6], files: [
+          { s: 'M', p: 'src/host/sync-retry.ts', a: 16, d: 6 },
+          { s: 'A', p: 'src/host/sync-retry.test.ts', a: 24, d: 0 },
+        ] },
+        n19: { stat: [41, 18], files: [
+          { s: 'M', p: 'src/host/sync.ts', a: 28, d: 12, conflict: true },
+          { s: 'M', p: 'src/host/sync-retry.ts', a: 9, d: 3, conflict: true },
+          { s: 'A', p: 'src/host/sync-lock.ts', a: 18, d: 0 },
+        ] },
+        n14: { stat: [12, 2], files: [
+          { s: 'M', p: 'web/src/lib/tree-search.ts', a: 8, d: 2 },
+          { s: 'M', p: 'web/src/components/engineering-tree/TreeSearchBar.tsx', a: 4, d: 0 },
+        ] },
+        n12: { stat: [23, 8], files: [
+          { s: 'M', p: 'src/lib/merge.ts', a: 18, d: 8 },
+          { s: 'A', p: 'src/lib/merge-base.ts', a: 21, d: 0 },
+        ] },
+        n6: { stat: [31, 3], files: [
+          { s: 'M', p: 'src/lib/merge.ts', a: 22, d: 3 },
+          { s: 'A', p: 'src/lib/conflict.ts', a: 27, d: 0 },
+        ] },
+      }
+
+      const MERGE_FILES = {
+        n15: [
+          { s: 'M', p: 'src/host/sync.ts', a: 16, d: 6 },
+          { s: 'M', p: 'src/host/sync-retry.ts', a: 19, d: 6 },
+          { s: 'A', p: 'src/host/sync-retry.test.ts', a: 30, d: 0 },
+        ],
+        n19: [
+          { s: 'M', p: 'src/host/sync.ts', a: 28, d: 12, conflict: true },
+          { s: 'M', p: 'src/host/sync-retry.ts', a: 9, d: 3, conflict: true },
+          { s: 'A', p: 'src/host/sync-lock.ts', a: 18, d: 0 },
+          { s: 'M', p: 'docs/tui.md', a: 6, d: 2 },
+        ],
+      }
+
+      const CONVERSATIONS = {
+        n18: { turns: 8, last: '把 feat/merge 的冲突检测收口到 merge.ts，节点树布局只保留双亲边。' },
+        n16: { turns: 5, last: '清理合并工具里重复的 base 查找，补上冲突文件的测试。' },
+        n15: { turns: 6, last: '重试改成指数退避，失败时把审计信息写进 sync_audit。' },
+        n19: { turns: 4, last: '给同步加进程内锁，避免两个 run 同时写同一个 queue。' },
+        n14: { turns: 3, last: '搜索沿用 web 的模糊匹配，命中行高亮，其余降透明度。' },
+      }
+
+      const state = {
+        selected: 'n18',
+        query: '',
+        compareFrom: null,
+        compareTo: null,
+        conflict: null,
+        head: 'n18',
+      }
+
+      const byId = new Map(NODES.map((n) => [n.id, n]))
+      const laneOfBranch = { main: 0, 'feat/merge': 1, 'fix/sync': 2 }
+      const laneClass = (branch) => (branch === 'feat/merge' ? 'feat' : branch === 'fix/sync' ? 'fix' : '')
+      const $ = (id) => document.getElementById(id)
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+      function fold(s) {
+        return String(s).toLowerCase().replace(/\s+/g, '')
+      }
+      function fuzzy(haystack, query) {
+        const q = fold(query)
+        if (!q) return false
+        const h = fold(haystack)
+        if (h.includes(q)) return true
+        let i = 0
+        for (const ch of h) {
+          if (ch === q[i]) {
+            i += 1
+            if (i === q.length) return true
+          }
+        }
+        return false
+      }
+      function searchText(n) {
+        return [n.msg, n.branch, '#' + n.seq, n.id].join(' ')
+      }
+      function matches(n) {
+        return state.query.trim() ? fuzzy(searchText(n), state.query) : true
+      }
+      function highlight(text) {
+        const q = state.query.trim()
+        if (!q) return esc(text)
+        const idx = text.toLowerCase().indexOf(q.toLowerCase())
+        if (idx < 0) return esc(text)
+        return esc(text.slice(0, idx)) + '<mark>' + esc(text.slice(idx, idx + q.length)) + '</mark>' + esc(text.slice(idx + q.length))
+      }
+
+      function ancestors(id) {
+        const seen = new Set()
+        const walk = (nid) => {
+          if (!nid || seen.has(nid)) return
+          seen.add(nid)
+          const n = byId.get(nid)
+          if (!n) return
+          walk(n.parent)
+          for (const m of n.mergeSources || []) walk(m)
+        }
+        walk(id)
+        return seen
+      }
+      function baseOf(a, b) {
+        const A = ancestors(a)
+        let best = null
+        for (const id of ancestors(b)) {
+          if (!A.has(id)) continue
+          const n = byId.get(id)
+          if (n && (!best || n.seq > best.seq)) best = n
+        }
+        return best
+      }
+      function relation(from, into) {
+        if (ancestors(into).has(from)) return 'contained'
+        if (ancestors(from).has(into)) return 'ff'
+        return 'merge'
+      }
+      function changesOf(id) {
+        return CHANGES[id] || { stat: [4, 1], files: [{ s: 'M', p: 'src/host/sync.ts', a: 4, d: 1 }] }
+      }
+      function filesForMerge(id) {
+        return MERGE_FILES[id] || changesOf(id).files.map((f) => ({ ...f }))
+      }
+
+      function renderChips() {
+        const counts = {}
+        for (const n of NODES) counts[n.branch] = (counts[n.branch] || 0) + 1
+        $('branch-chips').innerHTML = Object.entries(counts)
+          .map(
+            ([branch, count]) =>
+              `<button class="bchip${branch === 'main' ? ' on' : ''}" data-branch="${esc(branch)}" type="button"><i></i>${esc(branch)}<em>${count}</em></button>`,
+          )
+          .join('')
+        $('branch-chips').querySelectorAll('.bchip').forEach((el) => {
+          el.addEventListener('click', () => {
+            $('branch-chips').querySelectorAll('.bchip').forEach((x) => x.classList.toggle('on', x === el))
+            const branch = el.dataset.branch
+            const latest = [...NODES].filter((n) => n.branch === branch).sort((a, b) => b.seq - a.seq)[0]
+            if (latest) select(latest.id)
+          })
+        })
+      }
+
+      function renderGraph() {
+        const rows = [...NODES].sort((a, b) => b.seq - a.seq)
+        const idx = new Map(rows.map((n, i) => [n.id, i]))
+        const visible = rows.filter(matches)
+        const height = rows.length * ROW + 8
+        const width = GUTTER
+        $('edges').setAttribute('width', String(width))
+        $('edges').setAttribute('height', String(height))
+        $('edges').innerHTML = ''
+        const ns = 'http://www.w3.org/2000/svg'
+        const svg = $('edges')
+        const addEdge = (from, to, kind) => {
+          if (!byId.has(from) || !byId.has(to)) return
+          const a = byId.get(from)
+          const b = byId.get(to)
+          const x1 = (laneOfBranch[a.branch] ?? 0) * LANE + LANE / 2
+          const x2 = (laneOfBranch[b.branch] ?? 0) * LANE + LANE / 2
+          const y1 = (idx.get(a.id) ?? 0) * ROW + ROW / 2
+          const y2 = (idx.get(b.id) ?? 0) * ROW + ROW / 2
+          const p = document.createElementNS(ns, 'path')
+          p.setAttribute('d', `M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`)
+          p.setAttribute('fill', 'none')
+          p.setAttribute('stroke', kind === 'merge' ? '#7f8b9b' : '#b6c0cc')
+          p.setAttribute('stroke-width', kind === 'merge' ? '1.6' : '1.3')
+          if (kind === 'merge') p.setAttribute('stroke-dasharray', '4 3')
+          svg.appendChild(p)
+        }
+        for (const n of NODES) {
+          if (n.parent) addEdge(n.parent, n.id, byId.get(n.parent)?.branch !== n.branch ? 'fork' : 'line')
+          for (const m of n.mergeSources || []) addEdge(m, n.id, 'merge')
+        }
+        const dimming = Boolean(state.query.trim())
+        $('rows').style.height = height + 'px'
+        $('rows').innerHTML = rows
+          .map((n) => {
+            const isHidden = dimming && !visible.includes(n)
+            const lane = laneOfBranch[n.branch] ?? 0
+            const x = lane * LANE + LANE / 2
+            const cls = [
+              'row',
+              state.selected === n.id ? 'selected' : '',
+              isHidden ? 'dim' : '',
+            ].join(' ')
+            const isFork = n.parent && byId.get(n.parent)?.branch !== n.branch
+            const isHead = state.head === n.id
+            return `<li><button type="button" role="treeitem" aria-selected="${state.selected === n.id}" class="${cls}" data-id="${n.id}" style="top:${(idx.get(n.id) ?? 0) * ROW}px">
+              <span class="dot ${laneClass(n.branch)} ${isHead ? 'head' : ''} ${n.kind === 'merge' ? 'merge' : ''}" style="left:${x}px"></span>
+              <span class="row-label" style="margin-left:${GUTTER}px">
+                <span class="seq">#${n.seq}</span>
+                <span class="msg">${highlight(n.msg)}</span>
+                ${n.kind === 'merge' ? '<span class="merge-chip">合并</span>' : ''}
+                ${isFork ? `<span class="fork-chip">${esc(n.branch)}</span>` : ''}
+                ${isHead ? '<span class="head-chip">当前</span>' : ''}
+                <span class="row-meta">${esc(n.time)}</span>
+              </span>
+            </button></li>`
+          })
+          .join('')
+        $('rows').querySelectorAll('.row').forEach((el) => {
+          el.addEventListener('click', () => onRowClick(el.dataset.id))
+        })
+        const hits = visible.length
+        const total = rows.length
+        const count = $('hit-count')
+        if (state.query.trim()) {
+          count.textContent = `${hits} / ${total}`
+          count.classList.add('on')
+        } else {
+          count.classList.remove('on')
+        }
+        if (hits === 0 && state.query.trim()) {
+          $('rows').insertAdjacentHTML('beforeend', '<li class="graph-empty">没有匹配的节点</li>')
+        }
+      }
+
+      function icon(name) {
+        const paths = {
+          focus: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10 3v10"/>',
+          restore: '<path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M3 2.8V5.4h2.6"/>',
+          checkout: '<path d="M4 3v7a3 3 0 0 0 3 3h5"/><path d="m9.5 10.5 2.5 2.5-2.5 2.5"/>',
+          fork: '<circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="6" r="1.6"/><path d="M4 5.6v4.8M5.6 4h4.8"/>',
+          compare: '<path d="M3 5h10M3 11h10"/><path d="m5 2.8-2 2.2 2 2.2M11 8.8l2 2.2-2 2.2"/>',
+          merge: '<circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="8" r="1.5"/><path d="M4 5v6M5.5 4.2 10.6 7M5.5 11.8 10.6 9"/>',
+          close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+          chat: '<path d="M3 3.5h10v7H8l-3 2.5v-2.5H3z"/>',
+          clock: '<circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.4"/>',
+          branch: '<circle cx="4.5" cy="3.5" r="1.4"/><circle cx="4.5" cy="12.5" r="1.4"/><circle cx="11.5" cy="6" r="1.4"/><path d="M4.5 4.9v6.2M5.9 3.8h3a2 2 0 0 1 2 2v.2"/>',
+          git: '<circle cx="4" cy="3.5" r="1.4"/><circle cx="4" cy="12.5" r="1.4"/><circle cx="12" cy="3.5" r="1.4"/><path d="M4 4.9v6.2M5.4 3.5h5.2"/>',
+          back: '<path d="m9.5 3.5-4.5 4.5 4.5 4.5"/>',
+        }
+        return `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ''}</svg>`
+      }
+
+      function renderDetail() {
+        const el = $('detail')
+        if (state.compareFrom) {
+          renderCompareDetail(el)
+          return
+        }
+        const n = byId.get(state.selected)
+        if (!n) {
+          el.innerHTML = '<div class="detail-empty">选中一个节点</div>'
+          return
+        }
+        const ch = changesOf(n.id)
+        const conv = CONVERSATIONS[n.id]
+        const isHead = state.head === n.id
+        const mergeSource = (n.mergeSources || [])[0]
+        el.innerHTML = `
+          <div class="detail-head">
+            <div class="detail-title"><span class="seq">#${n.seq}</span><h2>${esc(n.msg)}</h2>${n.kind === 'merge' ? '<span class="merge-chip" style="align-self:center">合并</span>' : ''}</div>
+            <dl class="facts">
+              <dt>${icon('branch')}</dt><dd>${esc(n.branch)}</dd>
+              <dt>${icon('clock')}</dt><dd>${esc(n.time)}</dd>
+              ${n.gitSha ? `<dt>${icon('git')}</dt><dd class="mono">${esc(n.gitSha)}</dd>` : ''}
+              <dt>${icon('chat')}</dt><dd>${conv ? conv.turns + ' 轮' : '没有绑定对话'}</dd>
+            </dl>
+          </div>
+          <div class="detail-scroll">
+            <div class="sec-head"><h3>变更</h3><span class="stat">${ch.files.length} 文件 <b class="plus">+${ch.stat[0]}</b> <b class="minus">−${ch.stat[1]}</b></span></div>
+            <ul class="files">${ch.files
+              .map(
+                (f, i) =>
+                  `<li><button class="file${f.conflict ? ' conflict' : ''}" type="button" data-file="${i}">
+                    <span class="st ${f.s.toLowerCase()}">${f.s}</span>
+                    <span class="path">${esc(f.p)}</span>
+                    <span class="num">${f.a ? '+' + f.a : ''}${f.a && f.d ? ' ' : ''}${f.d ? '−' + f.d : ''}</span>
+                  </button></li>`,
+              )
+              .join('')}</ul>
+            <div id="diff-slot"></div>
+            <div class="sec-head"><h3>对话</h3><span class="stat">${conv ? conv.turns + ' 轮' : '—'}</span></div>
+            <div class="conv">
+              <div class="conv-meta">${icon('chat')}<span>${esc(n.id)}</span></div>
+              <p>${esc(conv ? conv.last : '这个节点没有绑定对话。')}</p>
+            </div>
+            ${
+              mergeSource
+                ? `<div class="sec-head"><h3>合并自</h3></div>
+                   <button class="merge-from" type="button" data-jump="${mergeSource}">
+                     <span class="mf-id">#${byId.get(mergeSource)?.seq ?? '?'}</span>
+                     <span class="mf-msg">${esc(byId.get(mergeSource)?.msg || '')}</span>
+                     ${icon('back')}
+                   </button>`
+                : ''
+            }
+            ${
+              state.conflict && state.conflict.target === n.id
+                ? `<div class="sec-head"><h3>冲突</h3><span class="stat conflict" style="color:var(--err)">${state.conflict.files.length} 文件</span></div>
+                   <ul class="files">${state.conflict.files
+                     .map(
+                       (f) =>
+                         `<li><span class="file conflict" style="cursor:default"><span class="st m">!</span><span class="path">${esc(f.p)}</span><span class="num">冲突</span></span></li>`,
+                     )
+                     .join('')}</ul>`
+                : ''
+            }
+          </div>
+          <div class="detail-actions">
+            ${
+              isHead
+                ? `<button class="act primary" type="button" title="进入专注" aria-label="进入专注">${icon('focus')}</button>`
+                : `<button class="act" type="button" title="回溯并进入" aria-label="回溯并进入">${icon('restore')}</button>
+                   <button class="act" type="button" title="切换文件" aria-label="切换文件">${icon('checkout')}</button>
+                   <button class="act" type="button" title="从此节点分叉" aria-label="从此节点分叉">${icon('fork')}</button>
+                   <button class="act" type="button" title="合并到当前节点" aria-label="合并到当前节点" data-merge="${n.id}">${icon('merge')}</button>`
+            }
+            <button class="act" type="button" title="对比" aria-label="对比" data-compare="${n.id}">${icon('compare')}</button>
+          </div>`
+        el.querySelectorAll('[data-file]').forEach((b) => {
+          b.addEventListener('click', () => toggleDiff(n.id, Number(b.dataset.file)))
+        })
+        const jump = el.querySelector('[data-jump]')
+        if (jump) jump.addEventListener('click', () => select(jump.dataset.jump))
+        const cmp = el.querySelector('[data-compare]')
+        if (cmp) cmp.addEventListener('click', () => startCompare(cmp.dataset.compare))
+        const mg = el.querySelector('[data-merge]')
+        if (mg) mg.addEventListener('click', () => openMerge(mg.dataset.merge))
+      }
+
+      function diffLines(f) {
+        const head = [`@@ -12,7 +12,9 @@ ${f.p}`]
+        if (f.conflict) {
+          return [
+            ...head,
+            ' context  export function run(queue: Queue) {',
+            '<<<<<<< HEAD',
+            '-  const lock = queue.lock',
+            '+  const lock = acquire(queue)',
+            '=======',
+            '+  const lock = queue.lock ?? locks.get(queue.id)',
+            '>>>>>>> fix/sync',
+            ' context    const item = queue.shift()',
+          ]
+        }
+        return [
+          ...head,
+          ' context  export function run(queue: Queue) {',
+          f.d ? `-  ${'const base = pickBase(a, b)'.slice(0, 40)}` : ' context    const base = pickBase(a, b)',
+          '+  const base = commonAncestor(a, b)',
+          '+  if (!base) return { ok: false, reason: "no-base" }',
+          ' context    const files = diff(base, a, b)',
+          ' context    return apply(files)',
+        ]
+      }
+
+      function toggleDiff(nodeId, fileIndex) {
+        const slot = $('diff-slot')
+        if (!slot) return
+        if (slot.dataset.open === String(fileIndex)) {
+          slot.innerHTML = ''
+          slot.dataset.open = ''
+          return
+        }
+        const f = changesOf(nodeId).files[fileIndex]
+        slot.dataset.open = String(fileIndex)
+        slot.innerHTML = `<div class="diff-drawer">
+          <div class="diff-head"><span class="grow">${esc(f.p)}</span><button class="act" style="width:24px;height:24px" type="button" data-diff-close aria-label="收起">${icon('close')}</button></div>
+          <pre class="diff-body">${diffLines(f)
+            .map((line) => {
+              const cls = line.startsWith('<<<<<<<') || line.startsWith('=======') || line.startsWith('>>>>>>>') ? 'conf' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''
+              const sign = line.startsWith('+') ? '+' : line.startsWith('-') ? '−' : ''
+              return `<div class="dl ${cls}"><span class="sign">${sign}</span><span>${esc(line.replace(/^[+-] ?/, ''))}</span></div>`
+            })
+            .join('')}</pre>
+        </div>`
+        slot.querySelector('[data-diff-close]').addEventListener('click', () => {
+          slot.innerHTML = ''
+          slot.dataset.open = ''
+        })
+      }
+
+      function compareFiles(aId, bId) {
+        const map = new Map()
+        const list = bId ? [...changesOf(aId).files, ...changesOf(bId).files] : changesOf(aId).files
+        for (const f of list) {
+          const prev = map.get(f.p)
+          map.set(f.p, { ...f, a: (prev?.a || 0) + f.a, d: (prev?.d || 0) + f.d })
+        }
+        return [...map.values()]
+      }
+
+      function renderCompareDetail(el) {
+        const a = byId.get(state.compareFrom)
+        const b = byId.get(state.compareTo)
+        if (!a) return
+        const files = compareFiles(a.id, b?.id)
+        const add = files.reduce((s, f) => s + f.a, 0)
+        const del = files.reduce((s, f) => s + f.d, 0)
+        el.innerHTML = `
+          <div class="detail-head">
+            <div class="detail-title"><span class="seq">对比</span><h2>${b ? `#${a.seq} → #${b.seq}` : `#${a.seq} → ?`}</h2></div>
+            <dl class="facts">
+              <dt>${icon('compare')}</dt><dd>${files.length} 文件</dd>
+              <dt>${icon('git')}</dt><dd><span class="plus">+${add}</span> <span class="minus">−${del}</span></dd>
+            </dl>
+          </div>
+          <div class="detail-scroll">
+            <div class="sec-head"><h3>文件</h3><span class="stat">${files.length}</span></div>
+            <ul class="files">${files
+              .map(
+                (f) =>
+                  `<li><span class="file"><span class="st ${f.s.toLowerCase()}">${f.s}</span><span class="path">${esc(f.p)}</span><span class="num">+${f.a} −${f.d}</span></span></li>`,
+              )
+              .join('')}</ul>
+          </div>`
+      }
+
+      function startCompare(from) {
+        state.compareFrom = from
+        state.compareTo = state.head === from ? null : state.head
+        renderCompareBar()
+        renderDetail()
+      }
+      function stopCompare() {
+        state.compareFrom = null
+        state.compareTo = null
+        renderCompareBar()
+        renderDetail()
+      }
+      function renderCompareBar() {
+        const bar = $('compare-bar')
+        if (!state.compareFrom) {
+          bar.classList.remove('on')
+          return
+        }
+        const a = byId.get(state.compareFrom)
+        const b = byId.get(state.compareTo)
+        const files = compareFiles(a.id, b?.id)
+        const add = files.reduce((s, f) => s + f.a, 0)
+        const del = files.reduce((s, f) => s + f.d, 0)
+        bar.classList.add('on')
+        $('compare-pair').innerHTML = `<b>#${a.seq}</b><span>→</span><b>${b ? '#' + b.seq : '?'}</b>`
+        $('compare-stat').textContent = `${files.length} 文件 · +${add} −${del}`
+      }
+
+      function onRowClick(id) {
+        if (state.compareFrom) {
+          state.compareTo = id
+          renderCompareBar()
+          renderDetail()
+          return
+        }
+        select(id)
+      }
+      function select(id) {
+        state.selected = id
+        renderGraph()
+        renderDetail()
+      }
+
+      function openMerge(from) {
+        const into = state.head
+        const rel = relation(from, into)
+        const base = baseOf(from, into)
+        const source = byId.get(from)
+        const target = byId.get(into)
+        const files = rel === 'contained' ? [] : filesForMerge(from)
+        const conflicts = files.filter((f) => f.conflict)
+        const relLabel = rel === 'contained' ? '已包含' : rel === 'ff' ? '快进' : '三路合并'
+        const relClass = rel === 'contained' ? 'contained' : rel === 'ff' ? 'ff' : ''
+        $('sheet').innerHTML = `
+          <div class="sheet-head">
+            <span class="rel ${relClass}">${relLabel}</span>
+            <h2>#${source.seq} → #${target.seq}</h2>
+            <button class="icon-btn" type="button" data-sheet-close aria-label="关闭">${icon('close')}</button>
+          </div>
+          <div class="sheet-body">
+            <div class="chain">
+              <div class="chain-row base"><span class="tag">基点</span><span class="id">#${base?.seq ?? '—'}</span><span class="br">${esc(base?.branch || '')}</span><span class="chain-msg">${esc(base?.msg || '没有共同基点')}</span></div>
+              <div class="chain-row source"><span class="tag">源</span><span class="id">#${source.seq}</span><span class="br">${esc(source.branch)}</span><span class="chain-msg">${esc(source.msg)}</span></div>
+              <div class="chain-row target"><span class="tag">目标</span><span class="id">#${target.seq}</span><span class="br">${esc(target.branch)} · 当前</span></div>
+            </div>
+            ${
+              rel === 'contained'
+                ? '<p class="sheet-note">目标节点已经包含这个节点的改动。</p>'
+                : `<div class="summary">${files.length} 文件 <span class="plus">+${files.reduce((s, f) => s + f.a, 0)}</span> <span class="minus">−${files.reduce((s, f) => s + f.d, 0)}</span>${conflicts.length ? `<span class="conflict">· ${conflicts.length} 冲突</span>` : ''}</div>
+                   ${
+                     conflicts.length
+                       ? `<ul class="conflicts">${conflicts
+                           .map(
+                             (f) =>
+                               `<li><span class="st m">!</span><span class="path" style="font-family:var(--mono);font-size:11px">${esc(f.p)}</span><span class="reason">两边都修改</span></li>`,
+                           )
+                           .join('')}</ul>`
+                       : `<ul class="files">${files
+                           .slice(0, 4)
+                           .map(
+                             (f) =>
+                               `<li><span class="file"><span class="st ${f.s.toLowerCase()}">${f.s}</span><span class="path">${esc(f.p)}</span><span class="num">+${f.a} −${f.d}</span></span></li>`,
+                           )
+                           .join('')}</ul>`
+                   }`
+            }
+          </div>
+          <div class="sheet-foot">
+            ${
+              rel === 'contained'
+                ? '<button class="btn primary" type="button" data-sheet-close>关闭</button>'
+                : `<button class="btn ghost" type="button" data-sheet-close>取消</button>
+                   ${conflicts.length ? '<button class="btn" type="button" data-markers>写入冲突标记</button>' : ''}
+                   <button class="btn primary" type="button" data-apply ${conflicts.length ? 'disabled' : ''}>合并</button>`
+            }
+          </div>`
+        $('backdrop').classList.add('on')
+        $('sheet').querySelectorAll('[data-sheet-close]').forEach((b) => b.addEventListener('click', closeSheet))
+        const apply = $('sheet').querySelector('[data-apply]')
+        if (apply) apply.addEventListener('click', () => applyMerge(from, into))
+        const markers = $('sheet').querySelector('[data-markers]')
+        if (markers) markers.addEventListener('click', () => writeMarkers(from, into, conflicts))
+      }
+
+      function closeSheet() {
+        $('backdrop').classList.remove('on')
+      }
+      function applyMerge(from, into) {
+        const source = byId.get(from)
+        const target = byId.get(into)
+        const seq = Math.max(...NODES.map((n) => n.seq)) + 1
+        const id = 'n' + seq
+        const node = {
+          id,
+          seq,
+          msg: `合并 ${source.branch} → ${target.branch}`,
+          branch: target.branch,
+          parent: into,
+          mergeSources: [from],
+          time: '11-21 23:52',
+          kind: 'merge',
+        }
+        NODES.push(node)
+        byId.set(id, node)
+        state.head = id
+        state.selected = id
+        const files = [...filesForMerge(from)]
+        CHANGES[id] = {
+          stat: [files.reduce((s, f) => s + f.a, 0), files.reduce((s, f) => s + f.d, 0)],
+          files,
+        }
+        CONVERSATIONS[id] = {
+          turns: 1,
+          last: `合并 ${source.branch} 到 ${target.branch}，${files.length} 个文件自动合并。`,
+        }
+        closeSheet()
+        renderHead()
+        renderGraph()
+        renderDetail()
+      }
+      function writeMarkers(from, into, conflicts) {
+        state.conflict = { target: into, files: conflicts }
+        state.selected = into
+        closeSheet()
+        renderHead()
+        renderGraph()
+        renderDetail()
+      }
+
+      function renderHead() {
+        const head = byId.get(state.head)
+        $('head-pill').textContent = `HEAD #${head.seq}`
+        $('head-branch').textContent = head.branch
+        const slot = $('conflict-slot')
+        slot.innerHTML = state.conflict ? `<span class="conflict-chip">冲突 ${state.conflict.files.length}</span>` : ''
+      }
+
+      function bindSearch() {
+        const input = $('search')
+        input.addEventListener('input', () => {
+          state.query = input.value
+          renderGraph()
+        })
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            const hits = [...NODES].sort((a, b) => b.seq - a.seq).filter(matches)
+            if (!hits.length) return
+            const cur = hits.findIndex((n) => n.id === state.selected)
+            const next = hits[(cur + (e.shiftKey ? hits.length - 1 : 1)) % hits.length]
+            select(next.id)
+          }
+          if (e.key === 'Escape') {
+            input.value = ''
+            state.query = ''
+            renderGraph()
+          }
+        })
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.target instanceof HTMLInputElement) return
+        if (e.key === '/') {
+          e.preventDefault()
+          $('search').focus()
+        }
+        if (e.key === 'Escape') {
+          if ($('backdrop').classList.contains('on')) closeSheet()
+          else if (state.compareFrom) stopCompare()
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const rows = [...NODES].sort((a, b) => b.seq - a.seq)
+          const i = rows.findIndex((n) => n.id === state.selected)
+          const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]
+          if (next) {
+            e.preventDefault()
+            select(next.id)
+          }
+        }
+      })
+      $('backdrop').addEventListener('click', (e) => {
+        if (e.target === $('backdrop')) closeSheet()
+      })
+      $('compare-close').addEventListener('click', stopCompare)
+
+      renderChips()
+      renderHead()
+      renderGraph()
+      renderDetail()
+      bindSearch()
+    </script>
+  </body>
+</html>

@@ -20,11 +20,13 @@ export type NodeTreeSourceNode = {
   seq: number
   message: string
   timeMs: number
-  kind: 'native' | 'git'
+  kind: 'native' | 'git' | 'merge'
   restorable: boolean
   sessionId: string | null
   gitSha?: string
   forkedFrom?: { id: string; branch: string }
+  /** Extra parents: this node is a merge of the primary parent and these. */
+  mergeSources?: string[]
 }
 
 export type NodeTreeRow<T extends NodeTreeSourceNode = NodeTreeSourceNode> = {
@@ -33,6 +35,8 @@ export type NodeTreeRow<T extends NodeTreeSourceNode = NodeTreeSourceNode> = {
   isHead: boolean
   /** Starts a line of its own: its parent sits on another branch. */
   isFork: boolean
+  /** Has more than one parent; drawn as a double ring. */
+  isMerge: boolean
   /** The row's vertical slot, 0 = newest. */
   index: number
 }
@@ -42,7 +46,7 @@ export type NodeTreeEdge = {
   to: string
   fromLane: number
   toLane: number
-  kind: 'line' | 'fork'
+  kind: 'line' | 'fork' | 'merge'
 }
 
 export type NodeTreeLayoutResult<T extends NodeTreeSourceNode = NodeTreeSourceNode> = {
@@ -106,22 +110,34 @@ export function nodeTreeLayout<T extends NodeTreeSourceNode>(
       lane: laneOf.get(node.id) ?? 0,
       isHead: node.id === checkoutId,
       isFork: Boolean(node.forkedFrom) || Boolean(parent && parent.branch !== node.branch),
+      isMerge: Boolean(node.mergeSources?.length) || node.kind === 'merge',
       index,
     }
   })
 
-  const edges: NodeTreeEdge[] = chronological
-    .filter((node) => node.parentId && byId.has(node.parentId))
-    .map((node) => {
-      const parent = byId.get(node.parentId!)!
-      return {
+  const edges: NodeTreeEdge[] = []
+  for (const node of chronological) {
+    if (node.parentId && byId.has(node.parentId)) {
+      const parent = byId.get(node.parentId)!
+      edges.push({
         from: parent.id,
         to: node.id,
         fromLane: laneOf.get(parent.id) ?? 0,
         toLane: laneOf.get(node.id) ?? 0,
-        kind: parent.branch !== node.branch ? ('fork' as const) : ('line' as const),
-      }
-    })
+        kind: parent.branch !== node.branch ? 'fork' : 'line',
+      })
+    }
+    for (const sourceId of node.mergeSources ?? []) {
+      if (!byId.has(sourceId)) continue
+      edges.push({
+        from: sourceId,
+        to: node.id,
+        fromLane: laneOf.get(sourceId) ?? 0,
+        toLane: laneOf.get(node.id) ?? 0,
+        kind: 'merge',
+      })
+    }
+  }
 
   const distinctBranches = new Set(nodes.map((node) => node.branch)).size
   return {

@@ -26,6 +26,10 @@ import { canonicalRoot } from '../local/session-scope.js'
 
 import { createSessionState, stateFor, type SessionState } from './session-state.js'
 
+import { findDanglingToolCall } from './restart-wake.js'
+
+import type { StreamBlock } from '../ui-state/model.js'
+
 import { compactNote, estimateMessageTokens } from '../agent/context.js'
 
 import { compressContextExtractively, isSummaryMessage } from '../agent/context-summary.js'
@@ -46,6 +50,7 @@ export function sessionApi(
   | 'compact'
   | 'compactOutcome'
   | 'resume'
+  | 'wakeAfterRestart'
   | 'runState'
   | 'liveRuns'
   | 'regenerate'
@@ -413,6 +418,67 @@ export function sessionApi(
         return 'started'
       }
       return 'nothing'
+    },
+    async wakeAfterRestart(input) {
+      let state = ctx.states.get(input.sessionId)
+      if (!state) {
+        // Never opened in this process (the normal case after a restart): read
+        // the stored conversation so the wake has the turn it must finish.
+        await ctx.api.session?.(input.sessionId)
+        state = ctx.states.get(input.sessionId)
+      }
+      if (!state) return 'nothing'
+      if (state.controller) return 'nothing'
+      // No unfinished turn means nothing to wake. Starting a run anyway would
+      // answer a question nobody asked.
+      if (!state.checkpoint) return 'nothing'
+
+      const requestId = state.checkpoint.requestId || undefined
+      const dangling = findDanglingToolCall(state.history)
+      if (dangling) {
+        // The tool call the old process never returned: its result is the
+        // report, and settling it is what lets the run continue at all.
+        state.history.push({ role: 'tool', tool_call_id: dangling.id, content: input.result })
+        const block: StreamBlock = {
+          kind: 'tool',
+          name: dangling.name ?? 'host::restart',
+          status: 'done',
+          durationMs: input.elapsedMs,
+          output: input.result,
+        }
+        // Boot repair already turned the dead process's open tool card into an
+        // error ("this tool recorded no result"). That card describes the SAME
+        // call; leaving both would show the model's restart twice, once failed.
+        let priorIndex = -1
+        for (let i = state.blocks.length - 1; i >= 0; i -= 1) {
+          const candidate = state.blocks[i]!
+          if (
+            candidate.kind === 'tool' &&
+            candidate.status === 'err' &&
+            candidate.name === block.name
+          ) {
+            priorIndex = i
+            break
+          }
+        }
+        if (priorIndex >= 0) state.blocks[priorIndex] = block
+        else state.blocks.push(block)
+        ctx.emit({ type: 'block', block }, state.id, requestId)
+      } else {
+        // The host went down before the assistant turn was committed. There is
+        // no call to answer, so the report becomes a transcript note and the
+        // run starts with a system prompt instead.
+        const block: StreamBlock = { kind: 'meta', text: input.result }
+        state.blocks.push(block)
+        ctx.emit({ type: 'block', block }, state.id, requestId)
+      }
+      state.checkpoint = null
+      state.historyVersion += 1
+      ctx.api.run('[系统] TUI 宿主已重启', {
+        sessionId: state.id,
+        ...(dangling ? { suppressUserTurn: true } : {}),
+      })
+      return 'started'
     },
     async runState(sessionId) {
       const id = sessionId ?? ctx.activeId ?? undefined

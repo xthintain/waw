@@ -106,6 +106,26 @@ describe('tool::search — find external tools', () => {
     expect(r.isError).toBe(true)
     expect(textOf(r)).toMatch(/catalogue exploded/)
   })
+
+  it('still reaches built-in extensions when the hub is broken', async () => {
+    // `host::restart` is how a broken plugin ecosystem gets replaced; the
+    // discovery step must not depend on the broken half to find it.
+    const hub = fakeHub({
+      search: vi.fn(() => {
+        throw new Error('catalogue exploded')
+      }),
+    })
+    const onDemand = {
+      onDemandBriefs: () => [{ name: 'host::restart', brief: '重启宿主并重载插件系统' }],
+      onDemandDefinitions: () => [],
+      hasRegistered: () => true,
+    } as unknown as Parameters<typeof createToolSearchHandler>[1]
+    const r = await createToolSearchHandler(hub, onDemand)({ q: 'restart' }, ctx())
+    expect(r.isError).toBeFalsy()
+    const body = jsonOf(r)
+    expect(body.hits[0].name).toBe('host::restart')
+    expect(body.hubError).toMatch(/catalogue exploded/)
+  })
 })
 
 describe('tool::load — admit external tools to the run', () => {

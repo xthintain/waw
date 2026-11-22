@@ -513,13 +513,25 @@ async function* runAgentInner(
             : runDeps.toolApproval
               ? runDeps.toolApproval.run({ tool: tc.tool, args: tc.args, callId: tc.callId })
               : 'detect'
+          // A confirmation-required call is never re-issued without an answer.
+          // The ordinary approval path treats "HITL is off" as "run it anyway",
+          // which is right for a user-configured blacklist; an operation that
+          // only exists behind a human yes must instead fail closed.
+          const mustConfirm = approval?.confirmOnly === true
+          const noConfirmChannel =
+            mustConfirm && (policy === 'allow' || runDeps.hitl?.required() === false)
           const skipPrompt =
             approval !== null &&
+            !mustConfirm &&
             (policy === 'allow' || (policy === 'detect' && runDeps.hitl?.required() === false))
           const needsPrompt =
             policy === 'ask' || (approval !== null && !skipPrompt && policy !== 'allow')
           if (policy === 'deny') {
             result = deniedApprovalResult(approval?.denyText ?? `已按策略拒绝执行工具 ${tc.tool}`)
+          } else if (noConfirmChannel) {
+            result = deniedApprovalResult(
+              `工具 ${tc.tool} 需要用户确认，但当前没有可用的确认通道（HITL 已关闭或无人值守运行），已取消。`,
+            )
           } else if (skipPrompt) {
             // With the HITL module OFF there is no gate — but the tool has
             // already come back saying "approval required", so simply skipping

@@ -26,6 +26,10 @@ func (s *Store) BuildBranchIndex(ref, projectID string) (BranchIndex, error) {
 	if err != nil {
 		return BranchIndex{}, err
 	}
+	merges, err := s.DB.AllMergeSources()
+	if err != nil {
+		return BranchIndex{}, err
+	}
 	entries := make([]BranchIndexEntry, 0, len(nodes))
 	for _, n := range nodes {
 		entry := BranchIndexEntry{
@@ -40,6 +44,7 @@ func (s *Store) BuildBranchIndex(ref, projectID string) (BranchIndex, error) {
 			GitParentSHA: n.GitParentSHA,
 			ManifestOID:  n.ManifestOID,
 			Kind:         n.Kind,
+			MergeSources: merges[n.CommitID],
 		}
 		if meta, err := s.DB.Block("node-" + n.CommitID); err == nil {
 			entry.BlockSHA256 = meta.SHA256

@@ -14,12 +14,16 @@ import {
   type NodeTreeRow,
   type NodeTreeSourceNode,
 } from '../../lib/node-tree-layout'
+import { highlightParts } from '../../lib/node-tree-search'
 
 type CanvasProps<T extends NodeTreeSourceNode> = {
   rows: NodeTreeRow<T>[]
   edges: NodeTreeEdge[]
   laneCount: number
   selectedId: string | null
+  /** Active search; rows outside `visibleIds` dim instead of disappearing. */
+  query?: string
+  visibleIds?: Set<string>
   /** Width of the lane gutter: every row starts after it. */
   onSelect: (nodeId: string) => void
   onActivate: (row: NodeTreeRow<T>) => void
@@ -30,9 +34,12 @@ export function NodeTreeCanvas<T extends NodeTreeSourceNode>({
   edges,
   laneCount,
   selectedId,
+  query = '',
+  visibleIds,
   onSelect,
   onActivate,
 }: CanvasProps<T>) {
+  const searching = Boolean(query.trim())
   const gutter = Math.max(1, laneCount) * NODE_TREE_LANE_WIDTH + 10
   const height = Math.max(NODE_TREE_ROW_HEIGHT, rows.length * NODE_TREE_ROW_HEIGHT)
   const rowIndex = new Map(rows.map((row) => [row.node.id, row.index]))
@@ -64,7 +71,7 @@ export function NodeTreeCanvas<T extends NodeTreeSourceNode>({
               return (
                 <path
                   key={`${edge.from}-${edge.to}`}
-                  className={edge.kind === 'fork' ? 'nodetree-edge fork' : 'nodetree-edge'}
+                  className={`nodetree-edge ${edge.kind}`}
                   d={`M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`}
                 />
               )
@@ -84,6 +91,7 @@ export function NodeTreeCanvas<T extends NodeTreeSourceNode>({
                       'nodetree-row',
                       selectedId === row.node.id ? 'selected' : '',
                       row.isHead ? 'head' : '',
+                      searching && visibleIds && !visibleIds.has(row.node.id) ? 'dim' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
@@ -101,6 +109,7 @@ export function NodeTreeCanvas<T extends NodeTreeSourceNode>({
                         'nodetree-dot',
                         row.isHead ? 'head' : '',
                         row.isFork ? 'fork' : '',
+                        row.isMerge ? 'merge' : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
@@ -111,8 +120,13 @@ export function NodeTreeCanvas<T extends NodeTreeSourceNode>({
                     <span className="nodetree-label">
                       <span className="nodetree-seq">#{row.node.seq}</span>
                       <span className="nodetree-message" title={row.node.message}>
-                        {row.node.message}
+                        {searching
+                          ? highlightParts(row.node.message, query).map((part, index) =>
+                              part.hit ? <mark key={index}>{part.text}</mark> : part.text,
+                            )
+                          : row.node.message}
                       </span>
+                      {row.isMerge ? <span className="nodetree-merge-tag">合并</span> : null}
                       {row.isFork ? (
                         <span className="nodetree-branch" title={`分支 ${row.node.branch}`}>
                           {row.node.branch}

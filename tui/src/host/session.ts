@@ -22,7 +22,7 @@ import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
 import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
 import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
-import type { BdyNetdiskPort } from '../agent/desktop-ports/types.js'
+import type { BdyNetdiskPort, HostRestartPort, TreePort } from '../agent/desktop-ports/types.js'
 import { existingDesktopPluginDirs } from './desktop-plugins.js'
 
 export type HostSession = {
@@ -69,6 +69,13 @@ export function createHostSession(
      * netdisk tools, the timeline and the settings routes.
      */
     bdy?: BdyNetdiskPort
+    /** The host's engineering-tree view, for `cmd::tree::*`. */
+    tree?: TreePort
+    /**
+     * The host's self-restart control, for `host::restart`. Only the HTTP host
+     * passes one: it is the process a detached supervisor can replace.
+     */
+    hostRestart?: HostRestartPort
     /**
      * Archive lookup over the host's meta cache. Optional so an embedding that
      * has no cache (and therefore no archive state) simply gets an empty set.
@@ -84,6 +91,8 @@ export function createHostSession(
   const feed = kernelFeed(cfg, {
     mode: 'desktop',
     ...(ports.bdy ? { bdy: ports.bdy } : {}),
+    ...(ports.tree ? { tree: ports.tree } : {}),
+    ...(ports.hostRestart ? { hostRestart: ports.hostRestart } : {}),
     ...(ports.archivedSessions ? { archivedSessions: ports.archivedSessions } : {}),
   })
   let pluginControl: PluginControl | null = null

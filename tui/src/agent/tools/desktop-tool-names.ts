@@ -124,6 +124,7 @@ export const DESKTOP_TOOL_NAMES = [
   'misc::echo',
   'misc::now',
   'misc::remote_agent_daemon',
+  'host::restart',
 ] as const
 
 export type DesktopToolName = (typeof DESKTOP_TOOL_NAMES)[number]
@@ -148,4 +149,7 @@ export const HOST_SURFACE_TOOLS = new Set<string>([
   'ui::suggest',
   'cmd::task',
   'misc::remote_agent_daemon',
+  // Restarting needs a supervisor that can bring the process back; only the
+  // HTTP host has one.
+  'host::restart',
 ])

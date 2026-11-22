@@ -3,6 +3,7 @@ package timeline
 import (
 	"context"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -52,7 +53,7 @@ func TestGitAnchorFromOpsAcceptsLegacyNodeBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if anchor != (NodeMeta{}) {
+	if !reflect.DeepEqual(anchor, NodeMeta{}) {
 		t.Fatalf("legacy node unexpectedly has anchor: %+v", anchor)
 	}
 }

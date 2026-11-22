@@ -38,6 +38,7 @@ type BranchIndexEntry struct {
 	GitParentSHA string `json:"gitParentSha,omitempty"`
 	ManifestOID  string `json:"manifestOid,omitempty"`
 	Kind         string `json:"kind,omitempty"`
+	MergeSources []string `json:"mergeSources,omitempty"`
 	BlockSHA256  string `json:"blockSha256,omitempty"`
 	BlockSize    int64  `json:"blockSize,omitempty"`
 }

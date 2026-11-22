@@ -18,6 +18,7 @@ import { ModuleRegistry } from '../core/registry.js'
 import { createConnectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
+import { toolConfirmRequiredResult } from './approval.js'
 import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
 import type { RunnerDeps } from './runner.js'
 import type { RunParams } from './types.js'
@@ -27,6 +28,8 @@ import type {
   ContinuationDecision,
   ContinuationInput,
   RunEndInput,
+  ToolApprovalDecision,
+  ToolApprovalInput,
   TurnEndInput,
 } from './pipelines.js'
 
@@ -264,6 +267,132 @@ describe('runAgent', () => {
     const asstIdx = messages.findIndex((m) => m === assistantMsg)
     expect(asstIdx).toBeGreaterThanOrEqual(0)
     expect(toolIdx).toBeGreaterThan(asstIdx)
+  })
+
+  describe('confirmation-only tools', () => {
+    const confirmSetup = () => {
+      const registry = new ToolRegistry()
+      const ran: string[] = []
+      registry.upsert(
+        {
+          name: 'test::confirm',
+          description: 'confirm',
+          inputSchema: { type: 'object', properties: {} },
+        },
+        async (_args, ctx) => {
+          if (!ctx.confirmApproved) {
+            return toolConfirmRequiredResult('test::confirm', 'Restart the host?')
+          }
+          ran.push('ran')
+          return { content: [{ type: 'text', text: 'restarted' }] }
+        },
+      )
+      const surface = new RunToolSurface(registry)
+      const deps: RunnerDeps = {
+        ...buildDeps(),
+        executor: new ToolExecutor(registry, surface),
+      }
+      return { deps, ran }
+    }
+
+    /** One tool call, then a plain answer so the run can finish. */
+    const callingLlm = (): LlmProvider => {
+      let turns = 0
+      return {
+        async *stream() {
+          turns += 1
+          if (turns === 1) {
+            yield {
+              type: 'tool_call',
+              tool: 'test::confirm',
+              args: { description: '确认重启' },
+              callId: 'confirm-1',
+            } as const
+            return
+          }
+          yield { type: 'text', text: 'finished' } as const
+        },
+      }
+    }
+
+    const params = (
+      messages: Parameters<typeof runAgent>[0]['messages'],
+      onHtl: () => Promise<string>,
+    ) =>
+      ({
+        prompt: 'do it',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl,
+      }) as const
+
+    const toolResultText = (messages: Parameters<typeof runAgent>[0]['messages']): string => {
+      const tool = [...messages].reverse().find((m) => m.role === 'tool')
+      return tool && tool.role === 'tool' ? tool.content : ''
+    }
+
+    it('asks with the tool’s own prompt and runs only after a yes', async () => {
+      const { deps, ran } = confirmSetup()
+      deps.llm = callingLlm()
+      const messages: Parameters<typeof runAgent>[0]['messages'] = []
+      const prompts: string[] = []
+      const events = await collect(
+        params(messages, async () => {
+          prompts.push('asked')
+          return 'y'
+        }),
+        deps,
+      )
+      expect(prompts).toEqual(['asked'])
+      const hitl = events.find((e) => e.type === 'hitl')
+      expect(hitl?.type === 'hitl' ? hitl.kind : '').toBe('tool_approval')
+      expect(hitl?.type === 'hitl' ? hitl.prompt : '').toBe('Restart the host?')
+      expect(ran).toEqual(['ran'])
+      expect(toolResultText(messages)).toBe('restarted')
+    })
+
+    it('reports the decline without running the tool', async () => {
+      const { deps, ran } = confirmSetup()
+      deps.llm = callingLlm()
+      const messages: Parameters<typeof runAgent>[0]['messages'] = []
+      await collect(
+        params(messages, async () => 'no'),
+        deps,
+      )
+      expect(ran).toEqual([])
+      expect(toolResultText(messages)).toContain('declined')
+    })
+
+    it('fails closed when the HITL gate is off', async () => {
+      const { deps, ran } = confirmSetup()
+      deps.llm = callingLlm()
+      deps.hitl = { required: () => false, enabled: () => false }
+      const messages: Parameters<typeof runAgent>[0]['messages'] = []
+      const events = await collect(
+        params(messages, async () => 'y'),
+        deps,
+      )
+      // No prompt was shown, so a yes could not have been given.
+      expect(events.some((e) => e.type === 'hitl')).toBe(false)
+      expect(ran).toEqual([])
+      expect(toolResultText(messages)).toContain('没有可用的确认通道')
+    })
+
+    it('is not auto-approved by a run-level allow policy', async () => {
+      const { deps, ran } = confirmSetup()
+      deps.llm = callingLlm()
+      deps.toolApproval = createChain<ToolApprovalInput, ToolApprovalDecision>(() => 'allow')
+      const messages: Parameters<typeof runAgent>[0]['messages'] = []
+      const events = await collect(
+        params(messages, async () => 'y'),
+        deps,
+      )
+      expect(events.some((e) => e.type === 'hitl')).toBe(false)
+      expect(ran).toEqual([])
+      expect(toolResultText(messages)).toContain('没有可用的确认通道')
+    })
   })
 
   it('rejects a tool call that omits description and does not run it', async () => {

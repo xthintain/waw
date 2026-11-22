@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   TOOL_APPROVAL_REQUIRED,
+  TOOL_CONFIRM_REQUIRED,
   detectToolApproval,
   deniedApprovalResult,
+  isToolConfirmRequiredPayload,
   parseHtlAnswer,
+  toolConfirmRequiredResult,
 } from './approval.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 
@@ -32,6 +35,30 @@ describe('detectToolApproval', () => {
     expect(req!.hitl.kind).toBe('tool_approval')
     expect(req!.retryCtx.bypassToolBlacklist).toBe(true)
     expect(req!.denyText).toContain('shell::exec')
+  })
+
+  it('builds a confirm-only request that carries its own prompt', () => {
+    const result = toolConfirmRequiredResult('host::restart', 'Restart the host?')
+    const payload = JSON.parse((result.content[0] as { text: string }).text) as unknown
+    expect(isToolConfirmRequiredPayload(payload)).toBe(true)
+
+    const req = detectToolApproval('call-3', payload)
+    expect(req).not.toBeNull()
+    expect(req!.confirmOnly).toBe(true)
+    expect(req!.hitl.kind).toBe('tool_approval')
+    expect(req!.hitl.prompt).toBe('Restart the host?')
+    // The explicit yes, never the blacklist override: an approved blacklist
+    // entry must not satisfy a tool whose contract is "a human said yes".
+    expect(req!.retryCtx).toEqual({ confirmApproved: true })
+    expect(req!.denyText).toContain('host::restart')
+  })
+
+  it('marks the confirm payload with its own key', () => {
+    const payload = JSON.parse(
+      (toolConfirmRequiredResult('host::restart', 'yes?').content[0] as { text: string }).text,
+    ) as Record<string, unknown>
+    expect(payload[TOOL_CONFIRM_REQUIRED]).toBe(true)
+    expect(payload[TOOL_APPROVAL_REQUIRED]).toBeUndefined()
   })
 
   it('returns null for a non-marker result', () => {

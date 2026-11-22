@@ -22,6 +22,109 @@ export type BdyNode = {
   gitSha?: string
   manifestOid?: string
   kind?: string
+  /** Extra parents of a merge node; the primary parent stays `parentId`. */
+  mergeSources?: string[]
+}
+
+export type BdyManifestFile = {
+  path: string
+  oid: string
+  sha256: string
+  size: number
+  mode?: number
+}
+
+export type BdyManifest = {
+  commitId: string
+  message?: string
+  manifestOid: string
+  files: BdyManifestFile[]
+  totalBytes: number
+}
+
+export type BdyFile = {
+  commitId: string
+  path: string
+  oid: string
+  size: number
+  binary?: boolean
+  truncated?: boolean
+  text?: string
+}
+
+export type BdyDiffFile = {
+  path: string
+  status: 'added' | 'modified' | 'deleted'
+  additions?: number
+  deletions?: number
+  fromOid?: string
+  toOid?: string
+}
+
+export type BdyDiff = {
+  from: string
+  to: string
+  files: BdyDiffFile[]
+  additions: number
+  deletions: number
+  added: number
+  modified: number
+  deleted: number
+}
+
+export type BdyMergeFile = {
+  path: string
+  status: 'added' | 'modified' | 'deleted' | 'conflict'
+  ours?: string
+  theirs?: string
+  conflict?: 'content' | 'binary' | 'delete_modify'
+  additions?: number
+  deletions?: number
+}
+
+export type BdyMergePlan = {
+  ours: string
+  theirs: string
+  baseId?: string
+  relation: 'same' | 'fast_forward' | 'contained' | 'diverged' | 'unrelated'
+  files: BdyMergeFile[]
+  conflicts: number
+  additions: number
+  deletions: number
+}
+
+export type BdyMergeResult = {
+  applied: boolean
+  commitId?: string
+  parentId?: string
+  branch?: string
+  seq?: number
+  message?: string
+  relation: BdyMergePlan['relation']
+  conflicts: number
+  conflictPaths?: string[]
+  filesChanged: number
+  markers?: boolean
+  sync?: {
+    state: string
+    reason?: string
+    pending: number
+    message?: string
+  }
+}
+
+export type BdyIncrement = {
+  imported: number
+  nodes?: BdyNode[]
+  branch: string
+  head?: string
+}
+
+export type BdySwitch = {
+  commitId: string
+  worktreePath?: string
+  kind?: string
+  conversation?: unknown
 }
 
 export type BdySnapshot = {
@@ -299,6 +402,65 @@ export class BdyService {
         conversation: input.conversation,
       },
       { timeoutMs: MUTATE_TIMEOUT_MS },
+    )
+  }
+
+  async manifest(root: string, commitId: string): Promise<BdyManifest> {
+    return this.core.call<BdyManifest>(
+      'tree.manifest',
+      { root, commitId },
+      { timeoutMs: LIST_TIMEOUT_MS },
+    )
+  }
+
+  async file(root: string, commitId: string, path: string, maxBytes?: number): Promise<BdyFile> {
+    return this.core.call<BdyFile>(
+      'tree.file',
+      { root, commitId, path, ...(maxBytes ? { maxBytes } : {}) },
+      { timeoutMs: LIST_TIMEOUT_MS },
+    )
+  }
+
+  async diff(root: string, from: string, to: string): Promise<BdyDiff> {
+    return this.core.call<BdyDiff>('tree.diff', { root, from, to }, { timeoutMs: LIST_TIMEOUT_MS })
+  }
+
+  async mergePlan(root: string, ours: string, theirs: string): Promise<BdyMergePlan> {
+    return this.core.call<BdyMergePlan>(
+      'tree.merge.plan',
+      { root, ours, theirs },
+      { timeoutMs: MUTATE_TIMEOUT_MS },
+    )
+  }
+
+  async mergeApply(input: {
+    root: string
+    ours: string
+    theirs: string
+    message?: string
+    conflictPolicy?: 'abort' | 'markers'
+    conversation?: unknown
+  }): Promise<BdyMergeResult> {
+    return this.core.call<BdyMergeResult>('tree.merge.apply', input, {
+      timeoutMs: MUTATE_TIMEOUT_MS,
+    })
+  }
+
+  async increment(root: string, commitId: string, ref?: string): Promise<BdyIncrement> {
+    return this.core.call<BdyIncrement>(
+      'tree.increment',
+      { root, commitId, ...(ref ? { ref } : {}) },
+      { timeoutMs: MUTATE_TIMEOUT_MS },
+    )
+  }
+
+  async switchNode(root: string, commitId: string): Promise<BdySwitch> {
+    return this.core.call<BdySwitch>(
+      'tree.switch',
+      { root, commitId },
+      {
+        timeoutMs: MUTATE_TIMEOUT_MS,
+      },
     )
   }
 

@@ -8,9 +8,10 @@ import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
-import type { BdyNetdiskPort } from './desktop-ports/types.js'
+import type { BdyNetdiskPort, HostRestartPort, TreePort } from './desktop-ports/types.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { isOnDemandDesktopTool } from './tools/desktop/on-demand-policy.js'
+import { TREE_TOOL_NAMES } from './tools/desktop/tree.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { parallelPromptSection } from '../feed/parallel/prompt.js'
 import { resolveShellTarget } from './shell-target.js'
@@ -329,6 +330,10 @@ export function createComposition(
      * passes nothing still gets the tools — they answer that they are unwired.
      */
     bdy?: BdyNetdiskPort
+    /** The host's engineering-tree view, for `cmd::tree::*`. */
+    tree?: TreePort
+    /** The host's self-restart control, for `host::restart`. */
+    hostRestart?: HostRestartPort
     /** Archive lookup from the host's meta cache (see `DesktopToolPorts`). */
     archivedSessions?: () => Set<string>
   } = {},
@@ -760,6 +765,8 @@ export function createComposition(
     ...(tasks ? { tasks } : {}),
     ...(mode === 'desktop' ? {} : { surfaces: { report: false, suggest: false } }),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
+    ...(opts.tree ? { tree: opts.tree } : {}),
+    ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
     ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),
   })
   registerDesktopBuiltinTools(registry, ports, surface)
@@ -876,13 +883,30 @@ export function createComposition(
    * tools it is forbidden to call. The handlers re-check caller identity anyway,
    * so a resumed history cannot smuggle one in.
    */
+  /**
+   * The engineering-tree pack is offered only where the conversation's project
+   * has a `.bdynd`. Asked per advertise, because a session can switch projects:
+   * the pack must appear when it becomes usable and disappear when it does not.
+   */
+  const treePackFor = (sessionId?: string): boolean => {
+    if (!opts.tree) return false
+    try {
+      return opts.tree.isNodeTree(boundRootFor(sessionId, config.workspaceRoot))
+    } catch {
+      return false
+    }
+  }
+  const treeToolNames = new Set<string>(TREE_TOOL_NAMES)
+  const offered = (name: string, sessionId?: string): boolean => {
+    if (treeToolNames.has(name) && !treePackFor(sessionId)) return false
+    return remotelyAvailable(name, sessionId)
+  }
+
   const toolsForRun = (
     parallel: unknown,
     sessionId?: string,
   ): ReturnType<typeof surface.toOpenAiTools> => {
-    const all = surface
-      .toOpenAiTools()
-      .filter((tool) => remotelyAvailable(tool.function.name, sessionId))
+    const all = surface.toOpenAiTools().filter((tool) => offered(tool.function.name, sessionId))
     if (parallel) return all
     return all.filter((tool) => !tool.function.name.startsWith('parallel::'))
   }
@@ -890,7 +914,7 @@ export function createComposition(
   const toolSchemaTokens = (sessionId?: string): number =>
     estimateTokens(
       JSON.stringify(
-        surface.toOpenAiTools().filter((tool) => remotelyAvailable(tool.function.name, sessionId)),
+        surface.toOpenAiTools().filter((tool) => offered(tool.function.name, sessionId)),
       ),
     )
 

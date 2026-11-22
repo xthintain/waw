@@ -313,6 +313,7 @@ func entryFromBlock(info timeline.NodeBlockInfo, data []byte) timeline.BranchInd
 		entry.GitSHA = meta.GitSHA
 		entry.GitParentSHA = meta.GitParentSHA
 		entry.ManifestOID = meta.ManifestOID
+		entry.MergeSources = meta.MergeSources
 	}
 	return entry
 }
@@ -357,6 +358,7 @@ func importPullEntries(
 			GitParentSHA: entry.GitParentSHA,
 			ManifestOID:  entry.ManifestOID,
 			Kind:         entry.Kind,
+			MergeSources: entry.MergeSources,
 		}
 		if meta, err := timeline.NodeMetaFromOps(info.Ops); err == nil {
 			if meta.Message != "" {
@@ -364,6 +366,9 @@ func importPullEntries(
 			}
 			if meta.Kind != "" {
 				node.Kind = meta.Kind
+			}
+			if len(meta.MergeSources) > 0 {
+				node.MergeSources = meta.MergeSources
 			}
 			if meta.GitSHA != "" {
 				node.GitSHA = meta.GitSHA

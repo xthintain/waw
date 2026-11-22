@@ -2,6 +2,7 @@ package timeline
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,14 +147,125 @@ func (db *DB) BlockState(id string) (BlockState, error) {
 }
 
 func (db *DB) RecordNode(n NodeMeta, blockID string) error {
-	_, err := db.stmtRecordNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind)
-	return err
+	if _, err := db.stmtRecordNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind); err != nil {
+		return err
+	}
+	return db.recordMergeSources(n.CommitID, n.MergeSources)
 }
 
 // ImportNode inserts a node only if this machine does not know it yet.
 func (db *DB) ImportNode(n NodeMeta, blockID string) error {
-	_, err := db.stmtImportNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind)
+	res, err := db.stmtImportNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind)
+	if err != nil {
+		return err
+	}
+	// Local metadata stays authoritative: a node this machine already knows is
+	// not updated, and neither are its merge sources.
+	if inserted, err := res.RowsAffected(); err != nil || inserted == 0 {
+		return err
+	}
+	return db.recordMergeSources(n.CommitID, n.MergeSources)
+}
+
+// recordMergeSources replaces the merge sources of one node. An empty list
+// deletes any row so a re-recorded node cannot keep a stale merge edge.
+func (db *DB) recordMergeSources(nodeID string, sources []string) error {
+	sources = cleanMergeSources(sources)
+	if len(sources) == 0 {
+		_, err := db.sql.Exec(`DELETE FROM node_merges WHERE node_id=?`, nodeID)
+		return err
+	}
+	raw, err := json.Marshal(sources)
+	if err != nil {
+		return err
+	}
+	_, err = db.sql.Exec(
+		`INSERT INTO node_merges (node_id, sources) VALUES (?, ?)
+		 ON CONFLICT(node_id) DO UPDATE SET sources=excluded.sources`,
+		nodeID, string(raw))
 	return err
+}
+
+// MergeSources returns the extra parents recorded for a node.
+func (db *DB) MergeSources(nodeID string) ([]string, error) {
+	var raw string
+	err := db.sql.QueryRow(`SELECT sources FROM node_merges WHERE node_id=?`, nodeID).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var sources []string
+	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+		return nil, fmt.Errorf("decode merge sources for %s: %w", nodeID, err)
+	}
+	return cleanMergeSources(sources), nil
+}
+
+// AllMergeSources loads the merge edge table once for list/branch-index paths.
+func (db *DB) AllMergeSources() (map[string][]string, error) {
+	rows, err := db.sql.Query(`SELECT node_id, sources FROM node_merges`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][]string)
+	for rows.Next() {
+		var (
+			nodeID string
+			raw    string
+		)
+		if err := rows.Scan(&nodeID, &raw); err != nil {
+			return nil, err
+		}
+		var sources []string
+		if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+			return nil, fmt.Errorf("decode merge sources for %s: %w", nodeID, err)
+		}
+		if cleaned := cleanMergeSources(sources); len(cleaned) > 0 {
+			out[nodeID] = cleaned
+		}
+	}
+	return out, rows.Err()
+}
+
+// AttachMergeSources fills MergeSources on a list of nodes in one query.
+func (db *DB) AttachMergeSources(nodes []NodeMeta) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	all, err := db.AllMergeSources()
+	if err != nil {
+		return err
+	}
+	for i := range nodes {
+		nodes[i].MergeSources = all[nodes[i].CommitID]
+	}
+	return nil
+}
+
+// cleanMergeSources drops empty and duplicate parents, preserving order.
+func cleanMergeSources(sources []string) []string {
+	if len(sources) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(sources))
+	out := make([]string, 0, len(sources))
+	for _, source := range sources {
+		if source == "" {
+			continue
+		}
+		if _, ok := seen[source]; ok {
+			continue
+		}
+		seen[source] = struct{}{}
+		out = append(out, source)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 func (db *DB) UpdateRef(name, nodeID string, nowMs int64) error {
 	_, err := db.stmtUpdateRef.Exec(name, nodeID, nowMs)
