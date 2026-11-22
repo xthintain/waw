@@ -61,6 +61,9 @@ export default tseslint.config(
       // 不排除会导致 pnpm lint 内存耗尽/长时间挂起）
       '**/data/**',
       '**/generated/**',
+      // 壁纸插件的单文件浏览器 bundle（scripts/build-wallpaper-dropin.mjs 的产物，
+      // 已由 .gitignore 忽略；不是源码，套用规则只会报 no-var/no-undef）
+      'desktop/agent-desktop/dist-dropin/**',
       '**/.waw/**',
       '**/.bdynd/**',
       // Agent worktrees / local Claude state live inside the repo; they are
