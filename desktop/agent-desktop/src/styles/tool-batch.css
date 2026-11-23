@@ -6,6 +6,11 @@
   gap: 10px;
 }
 
+/* 正文卡之后紧跟工具栏时，.response 的 gap 已经给了间距，别再叠加。 */
+.response-body + .tools {
+  margin-top: 0;
+}
+
 .tool-batch {
   max-width: 100%;
   overflow: hidden;

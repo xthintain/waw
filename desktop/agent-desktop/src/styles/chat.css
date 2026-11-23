@@ -589,7 +589,7 @@
   opacity: 0.92;
 }
 
-.response[data-streaming='1'] .response-body-rail {
+.response-body[data-live='1'] .response-body-rail {
   background: linear-gradient(180deg, #5b9be0 0%, #2c5f97 50%, #3a7bc8 100%);
   background-size: 100% 200%;
   animation: response-rail-flow 1.6s ease-in-out infinite;
@@ -606,7 +606,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .response[data-streaming='1'] .response-body-rail {
+  .response-body[data-live='1'] .response-body-rail {
     animation: none;
   }
 }

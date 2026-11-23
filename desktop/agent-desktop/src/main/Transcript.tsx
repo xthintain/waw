@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { useStickToBottom } from '../lib/use-stick-to-bottom'
 import { parseTaskNotice } from '../lib/task-notice'
+import { appendText } from '../lib/message-segments'
 import { getStreamSnapshot, subscribeStream, type StreamSnapshot } from '../agent/stream-store'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, useDesktop } from '../store'
@@ -118,8 +119,7 @@ export function Transcript() {
   const streamedLast =
     running && last?.role === 'assistant' && (liveActive || last.text || last.thinking?.length)
       ? {
-          ...last,
-          text: last.text + live.text,
+          ...appendText(last, live.text),
           thinking: [...(last.thinking ?? []), ...live.thinking],
         }
       : last

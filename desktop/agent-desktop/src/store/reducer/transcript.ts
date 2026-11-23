@@ -12,6 +12,12 @@ import {
 } from '../session-mutations'
 import { estimateTokens } from '../../lib/token-estimate'
 import { mergeChanges } from '../../lib/file-edits'
+import {
+  appendText,
+  setChangesMarker,
+  setText,
+  stripCompactNotes,
+} from '../../lib/message-segments'
 import { noteStreamOutput } from '../usage'
 import { sessionOwnsRun } from '../state'
 import { withHistorySurfaces, withPrependedSurfaces } from '../surfaces'
@@ -159,7 +165,7 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
           bodyLoaded: true,
           messages: [
             ...session.messages.slice(0, lastUser + 1),
-            { id: action.id, role: 'assistant', text: '', tools: [], thinking: [] },
+            { id: action.id, role: 'assistant', text: '', tools: [], thinking: [], segments: [] },
           ],
         }
       })
@@ -169,7 +175,7 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
         bodyLoaded: true,
         messages: [
           ...session.messages,
-          { id: action.id, role: 'assistant', text: '', tools: [], thinking: [] },
+          { id: action.id, role: 'assistant', text: '', tools: [], thinking: [], segments: [] },
         ],
       }))
     case 'assistant-text': {
@@ -180,7 +186,7 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
       const delta = Math.max(0, action.text.length - prevText.length)
       return noteStreamOutput(
         updateSession(state, action.sessionId, (session) =>
-          patchAssistant(session, (message) => ({ ...message, text: action.text })),
+          patchAssistant(session, (message) => setText(message, action.text)),
         ),
         action.sessionId,
         delta,
@@ -192,10 +198,7 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
     case 'assistant-text-append':
       return noteStreamOutput(
         updateSession(state, action.sessionId, (session) =>
-          ensureAssistant(finishThinking(session), (message) => ({
-            ...message,
-            text: message.text + action.text,
-          })),
+          ensureAssistant(finishThinking(session), (message) => appendText(message, action.text)),
         ),
         action.sessionId,
         action.text.length,
@@ -208,11 +211,10 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
       return noteStreamOutput(
         updateSession(state, action.sessionId, (session) =>
           ensureAssistant(session, (message) => {
-            const text = message.text + action.text
-            const thinking = action.thinking.length
-              ? [...(message.thinking ?? []), ...action.thinking]
-              : message.thinking
-            return { ...message, text, thinking }
+            const withThinking = action.thinking.length
+              ? { ...message, thinking: [...(message.thinking ?? []), ...action.thinking] }
+              : message
+            return appendText(withThinking, action.text)
           }),
         ),
         action.sessionId,
@@ -225,15 +227,11 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
       const line = `\n（提示）${action.text}\n`
       return noteStreamOutput(
         updateSession(state, action.sessionId, (session) =>
-          ensureAssistant(finishThinking(session), (message) => {
+          ensureAssistant(finishThinking(session), (message) =>
             // Drop earlier compact tips in this bubble so a multi-turn run
             // never stacks "已压缩 3 条…" lines on top of each other.
-            const stripped = message.text.replace(
-              /(?:\n)?（提示）(?:已压缩|已达 90%)[^\n]*\n?/g,
-              '',
-            )
-            return { ...message, text: stripped + line }
-          }),
+            appendText(stripCompactNotes(message), line),
+          ),
         ),
         action.sessionId,
         line.length,
@@ -244,10 +242,12 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
       // Its own turn's card: the host emits one tally per run, right before
       // the closing prose. Merging by path keeps a replay from doubling rows.
       return updateSession(state, action.sessionId, (session) =>
-        ensureAssistant(finishThinking(session), (message) => ({
-          ...message,
-          changes: mergeChanges(message.changes, action.files),
-        })),
+        ensureAssistant(finishThinking(session), (message) =>
+          setChangesMarker({
+            ...message,
+            changes: mergeChanges(message.changes, action.files),
+          }),
+        ),
       )
     case 'thinking-append':
       return noteStreamOutput(

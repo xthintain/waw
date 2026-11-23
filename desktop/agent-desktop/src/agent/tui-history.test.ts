@@ -4,6 +4,7 @@
  * survive the run→done merge.
  */
 import { describe, expect, it } from 'vitest'
+import { responseGroups } from '../lib/response-segments'
 import { messagesFromTuiBlocks } from './tui-history'
 
 describe('messagesFromTuiBlocks — reasoning beat', () => {
@@ -75,6 +76,78 @@ describe('messagesFromTuiBlocks — apply-patch diffs', () => {
       },
     ])
     expect(messages[0]?.tools[0]).toMatchObject({ diff: PATCH, diffTruncated: true })
+  })
+})
+
+describe('messagesFromTuiBlocks — timeline', () => {
+  it('keeps body text and the tools that follow it in arrival order', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'user', text: '开始' },
+      { kind: 'text', text: 'A' },
+      { kind: 'tool', name: 'shell::exec', status: 'run', note: 'pnpm test' },
+      { kind: 'tool', name: 'shell::exec', status: 'done', output: 'ok' },
+      { kind: 'text', text: 'B' },
+      { kind: 'tool', name: 'fs::read_file', status: 'done', intent: '读文件', output: 'x' },
+      { kind: 'text', text: 'C' },
+    ])
+    const assistant = messages.find((m) => m.role === 'assistant')
+    expect(assistant?.text).toBe('ABC')
+    expect(assistant?.tools).toHaveLength(2)
+    expect(assistant?.segments).toEqual([
+      { kind: 'text', text: 'A' },
+      { kind: 'tool', id: assistant?.tools[0]?.id },
+      { kind: 'text', text: 'B' },
+      { kind: 'tool', id: assistant?.tools[1]?.id },
+      { kind: 'text', text: 'C' },
+    ])
+    expect(assistant ? responseGroups(assistant).map((group) => group.kind) : []).toEqual([
+      'text',
+      'tools',
+      'text',
+      'tools',
+      'text',
+    ])
+  })
+
+  it('records one tool segment for a run/done pair', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'text', text: '先读文件。' },
+      { kind: 'tool', name: 'fs::read_file', status: 'run', note: 'x.ts' },
+      { kind: 'tool', name: 'fs::read_file', status: 'done', output: 'ok' },
+    ])
+    const assistant = messages[0]
+    expect(assistant?.segments).toEqual([
+      { kind: 'text', text: '先读文件。' },
+      { kind: 'tool', id: assistant?.tools[0]?.id },
+    ])
+  })
+
+  it('puts the change card where the tally arrived, not at the end', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'text', text: 'A' },
+      {
+        kind: 'meta',
+        metaKind: 'file-edits',
+        text: '改动文件：\n  src/a.ts  +1 -0',
+        files: [{ path: 'src/a.ts', added: 1, removed: 0 }],
+      },
+      { kind: 'text', text: 'B' },
+    ])
+    const assistant = messages[0]
+    expect(assistant?.segments?.map((segment) => segment.kind)).toEqual(['text', 'changes', 'text'])
+  })
+
+  it('keeps a compaction tip after the final prose', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'text', text: '完成。' },
+      { kind: 'meta', metaKind: 'compaction', text: '已压缩上下文 · 412 条较早消息 → 摘要' },
+    ])
+    const assistant = messages[0]
+    expect(assistant?.text).toContain('完成。')
+    expect(assistant?.text?.indexOf('完成。')).toBeLessThan(
+      assistant?.text?.indexOf('已压缩上下文') ?? -1,
+    )
+    expect(assistant?.segments?.every((segment) => segment.kind === 'text')).toBe(true)
   })
 })
 

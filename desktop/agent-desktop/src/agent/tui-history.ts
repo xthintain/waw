@@ -1,6 +1,7 @@
 import type { ChatMessage, ToolCard, ThinkingPart } from '../types'
 import { isSwitchNote } from './meta-notes'
 import { mergeChanges, parseEditNote } from '../lib/file-edits'
+import { appendText, appendTool, setChangesMarker } from '../lib/message-segments'
 import type { TuiStreamBlock } from './tui-types'
 
 /** Map TUI session blocks → desktop chat messages for /resume（对齐 web 块语义）。 */
@@ -16,10 +17,21 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
         text: '',
         tools: [],
         thinking: [],
+        segments: [],
       }
       out.push(assistant)
     }
     return assistant
+  }
+
+  /**
+   * 时间线 helper 返回新消息对象；消息在 `out` 里始终是最后一条（只有 user
+   * 块会重置 assistant），所以换掉末尾引用即可。
+   */
+  const updateAssistant = (next: ChatMessage): ChatMessage => {
+    assistant = next
+    out[out.length - 1] = next
+    return next
   }
 
   const finishThinking = () => {
@@ -58,7 +70,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
       }
       case 'text': {
         finishThinking()
-        ensureAssistant().text += block.text
+        updateAssistant(appendText(ensureAssistant(), block.text))
         break
       }
       case 'thinking': {
@@ -90,10 +102,13 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
         if (changes?.length) {
           const msg = ensureAssistant()
           msg.changes = mergeChanges(msg.changes, changes)
+          updateAssistant(setChangesMarker(msg))
           break
         }
         if (block.err || !isSwitchNote(block.text)) {
-          ensureAssistant().text += `\n（${block.err ? '错误' : '提示'}）${block.text}\n`
+          updateAssistant(
+            appendText(ensureAssistant(), `\n（${block.err ? '错误' : '提示'}）${block.text}\n`),
+          )
         }
         break
       }
@@ -138,6 +153,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           ...(beat ?? {}),
         }
         msg.tools = [...msg.tools, tool]
+        updateAssistant(appendTool(msg, tool.id))
         break
       }
       default:

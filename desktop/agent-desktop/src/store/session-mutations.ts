@@ -1,5 +1,6 @@
 // reducer 的纯会话变更：定位/更新、补全示例数据、错误与中断注记。
 import { emptySession, makeProject } from '../fixtures'
+import { appendText } from '../lib/message-segments'
 import type { AppState, Session } from '../types'
 
 export function updateSession(
@@ -90,7 +91,14 @@ export function ensureAssistant(
     ...session,
     messages: [
       ...session.messages,
-      update({ id: crypto.randomUUID(), role: 'assistant', text: '', tools: [], thinking: [] }),
+      update({
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: '',
+        tools: [],
+        thinking: [],
+        segments: [],
+      }),
     ],
   }
 }
@@ -108,9 +116,7 @@ export function appendErrorNote(state: AppState, sessionId: string, message: str
   if (!text) return state
   return updateSession(state, sessionId, (session) =>
     patchAssistant(session, (assistant) =>
-      assistant.text.includes(text)
-        ? assistant
-        : { ...assistant, text: `${assistant.text}\n\n**[错误]** ${text}` },
+      assistant.text.includes(text) ? assistant : appendText(assistant, `\n\n**[错误]** ${text}`),
     ),
   )
 }
@@ -127,7 +133,7 @@ export function appendInterruptNote(state: AppState, sessionId: string, reason: 
     patchAssistant(session, (assistant) =>
       /已中断|run interrupted/.test(assistant.text)
         ? assistant
-        : { ...assistant, text: `${assistant.text}\n\n*[已中断 · ${reason}]*` },
+        : appendText(assistant, `\n\n*[已中断 · ${reason}]*`),
     ),
   )
 }

@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import type { ChatMessage } from '../types'
+import { responseGroups } from '../lib/response-segments'
 import { UiSlot } from '../plugin/UiSlot'
 import { MarkdownBody } from './MarkdownBody'
 import { FileChangesCard } from './FileChangesCard'
@@ -11,6 +12,9 @@ import { ToolBatchList } from './ToolBatch'
  * once per token while streaming). Historical messages keep the same object and
  * `streaming=false`, so their markdown/tool trees must not be rebuilt just
  * because the list around them re-rendered.
+ *
+ * 正文 / 工具 / 改动按 `message.segments` 的到达顺序渲染：连续工具一栏，正文
+ * 出现即断开。没有时间线的旧消息由 `responseGroups` 退回固定顺序。
  */
 export const ResponseCard = memo(function ResponseCard({
   message,
@@ -20,10 +24,8 @@ export const ResponseCard = memo(function ResponseCard({
   streaming?: boolean
 }) {
   const hasThinking = (message.thinking?.length ?? 0) > 0
-  const hasTools = message.tools.length > 0
-  const hasChanges = (message.changes?.length ?? 0) > 0
-  const hasText = Boolean(message.text)
-  if (!hasThinking && !hasTools && !hasChanges && !hasText) {
+  const groups = responseGroups(message)
+  if (!hasThinking && groups.length === 0) {
     if (streaming) {
       return (
         <UiSlot id="response">
@@ -41,6 +43,9 @@ export const ResponseCard = memo(function ResponseCard({
     }
     return null
   }
+  const lastIndex = groups.length - 1
+  // 工具在跑、正文已经提交时，光标仍留在最下面：沿用原来的空正文尾巴。
+  const caretAfterGroups = Boolean(streaming) && groups[lastIndex]?.kind !== 'text'
   return (
     <UiSlot id="response">
       <article className="response" data-streaming={streaming ? '1' : undefined}>
@@ -51,32 +56,48 @@ export const ResponseCard = memo(function ResponseCard({
             </UiSlot>
           </UiSlot>
         ) : null}
-        {hasTools ? (
-          <UiSlot id="response.tools">
-            <ToolBatchList tools={message.tools} />
-          </UiSlot>
-        ) : null}
-        {hasChanges ? (
-          <UiSlot id="response.changes">
-            <FileChangesCard changes={message.changes ?? []} />
-          </UiSlot>
-        ) : null}
-        {hasText || streaming ? (
-          <UiSlot id="response.body">
-            <div className="response-body" data-empty={!hasText ? '1' : undefined}>
-              <div className="response-body-rail" aria-hidden />
-              <div className="response-body-main">
-                {hasText ? (
+        {groups.map((group, index) => {
+          if (group.kind === 'tools') {
+            return (
+              <UiSlot key={group.key} id="response.tools">
+                <ToolBatchList tools={group.tools} />
+              </UiSlot>
+            )
+          }
+          if (group.kind === 'changes') {
+            return (
+              <UiSlot key={group.key} id="response.changes">
+                <FileChangesCard changes={message.changes ?? []} />
+              </UiSlot>
+            )
+          }
+          // Only the newest prose run can still be growing; earlier runs are
+          // settled and must render their mermaid/blocks immediately.
+          const live = Boolean(streaming) && index === lastIndex
+          return (
+            <UiSlot key={group.key} id="response.body">
+              <div className="response-body" data-live={live ? '1' : undefined}>
+                <div className="response-body-rail" aria-hidden />
+                <div className="response-body-main">
                   <UiSlot id="response.markdown">
-                    <MarkdownBody text={message.text} streaming={streaming} />
+                    <MarkdownBody text={group.text} streaming={live} />
                   </UiSlot>
-                ) : null}
-                {streaming ? (
-                  <span className="stream-caret" aria-hidden>
-                    ▋
-                  </span>
-                ) : null}
+                  {live ? (
+                    <span className="stream-caret" aria-hidden>
+                      ▋
+                    </span>
+                  ) : null}
+                </div>
               </div>
+            </UiSlot>
+          )
+        })}
+        {caretAfterGroups ? (
+          <UiSlot id="response.body">
+            <div className="response-body" data-empty="1">
+              <span className="stream-caret" aria-hidden>
+                ▋
+              </span>
             </div>
           </UiSlot>
         ) : null}

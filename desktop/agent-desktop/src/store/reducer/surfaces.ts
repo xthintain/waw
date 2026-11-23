@@ -7,6 +7,7 @@ import {
   patchAssistant,
   updateSession,
 } from '../session-mutations'
+import { appendTool, ensureToolSegment } from '../../lib/message-segments'
 import { noteSurface, surfaceOfTool } from '../surfaces'
 import { withUsage } from '../state'
 
@@ -50,10 +51,9 @@ export function reduceSurfaces(state: AppState, action: SurfacesAction): AppStat
           // transcript can still end on the user's turn when the first tool
           // result arrives, and the card had nowhere to land (it vanished and
           // only reappeared after a reload).
-          const withTool = ensureAssistant(finishThinking(session), (message) => ({
-            ...message,
-            tools: [...message.tools, action.tool],
-          }))
+          const withTool = ensureAssistant(finishThinking(session), (message) =>
+            appendTool({ ...message, tools: [...message.tools, action.tool] }, action.tool.id),
+          )
           return {
             ...withTool,
             ...noteSurface(session, surfaceOfTool(action.tool)),
@@ -114,48 +114,60 @@ export function reduceSurfaces(state: AppState, action: SurfacesAction): AppStat
         )
         const next =
           known || !action.name
-            ? patchAssistant(session, (message) => ({
-                ...message,
-                tools: message.tools.map((tool) =>
-                  tool.id === action.id
-                    ? {
-                        ...tool,
+            ? patchAssistant(session, (message) =>
+                ensureToolSegment(
+                  {
+                    ...message,
+                    tools: message.tools.map((tool) =>
+                      tool.id === action.id
+                        ? {
+                            ...tool,
+                            status: action.status ?? 'done',
+                            result: action.result,
+                            ...(action.description ? { description: action.description } : {}),
+                            ...(action.args !== undefined ? { args: action.args } : {}),
+                            ...(action.hooks?.length ? { hooks: action.hooks } : {}),
+                            ...(action.durationMs !== undefined
+                              ? { durationMs: action.durationMs }
+                              : {}),
+                            ...(action.diff ? { diff: action.diff } : {}),
+                            ...(action.diffTruncated ? { diffTruncated: true } : {}),
+                            ...(action.taskId || tool.taskId
+                              ? { taskId: action.taskId ?? tool.taskId }
+                              : {}),
+                          }
+                        : tool,
+                    ),
+                  },
+                  action.id,
+                ),
+              )
+            : ensureAssistant(session, (message) =>
+                appendTool(
+                  {
+                    ...message,
+                    tools: [
+                      ...message.tools,
+                      {
+                        id: action.id,
+                        name: action.name!,
+                        description: action.description ?? '',
                         status: action.status ?? 'done',
+                        args: action.args ?? '',
                         result: action.result,
-                        ...(action.description ? { description: action.description } : {}),
-                        ...(action.args !== undefined ? { args: action.args } : {}),
                         ...(action.hooks?.length ? { hooks: action.hooks } : {}),
                         ...(action.durationMs !== undefined
                           ? { durationMs: action.durationMs }
                           : {}),
                         ...(action.diff ? { diff: action.diff } : {}),
                         ...(action.diffTruncated ? { diffTruncated: true } : {}),
-                        ...(action.taskId || tool.taskId
-                          ? { taskId: action.taskId ?? tool.taskId }
-                          : {}),
-                      }
-                    : tool,
-                ),
-              }))
-            : ensureAssistant(session, (message) => ({
-                ...message,
-                tools: [
-                  ...message.tools,
-                  {
-                    id: action.id,
-                    name: action.name!,
-                    description: action.description ?? '',
-                    status: action.status ?? 'done',
-                    args: action.args ?? '',
-                    result: action.result,
-                    ...(action.hooks?.length ? { hooks: action.hooks } : {}),
-                    ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
-                    ...(action.diff ? { diff: action.diff } : {}),
-                    ...(action.diffTruncated ? { diffTruncated: true } : {}),
-                    ...(action.taskId ? { taskId: action.taskId } : {}),
+                        ...(action.taskId ? { taskId: action.taskId } : {}),
+                      },
+                    ],
                   },
-                ],
-              }))
+                  action.id,
+                ),
+              )
         const slot =
           next.slot && next.slot.key === action.id ? { ...next.slot, running: false } : next.slot
         // A call that finished as an apply-patch was already a console card
