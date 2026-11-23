@@ -124,9 +124,11 @@ func (db *DB) NativeNodeByGitSHA(sha string) (NodeMeta, error) {
 }
 
 // GitNodeByGitSHA returns the Git pointer node for a commit, ignoring native
-// snapshots anchored to the same SHA.
+// snapshots anchored to the same SHA. Rows written before the kind column
+// existed carry an empty kind; their pointer nodes are recognisable by the
+// `git:<sha>` node id and still match.
 func (db *DB) GitNodeByGitSHA(sha string) (NodeMeta, error) {
-	row := db.sql.QueryRow(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind FROM nodes WHERE git_sha=? AND kind = ? LIMIT 1`, sha, NodeKindGitCommit)
+	row := db.sql.QueryRow(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind FROM nodes WHERE git_sha=? AND (kind=? OR (kind='' AND node_id LIKE 'git:%')) LIMIT 1`, sha, NodeKindGitCommit)
 	n, err := scanNode(row)
 	if err == sql.ErrNoRows {
 		return NodeMeta{}, nil

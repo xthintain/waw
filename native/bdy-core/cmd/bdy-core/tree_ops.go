@@ -64,7 +64,7 @@ func (c *core) consumeGitEvents(ctx context.Context, r bdynd.Repo, store *timeli
 			if _, exists := known[event.SHA]; exists {
 				continue
 			}
-			node, err := store.DB.NodeByGitSHA(event.SHA)
+			node, err := store.DB.GitNodeByGitSHA(event.SHA)
 			if err != nil {
 				return err
 			}

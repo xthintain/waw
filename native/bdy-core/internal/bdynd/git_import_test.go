@@ -2,6 +2,7 @@ package bdynd
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"baiduyunStorage/internal/bdynd/timeline"
@@ -44,6 +45,54 @@ func TestImportLocalGitHistoryWalksAllLocalBranches(t *testing.T) {
 		if node.Kind != timeline.NodeKindGitCommit || node.ManifestOID != "" {
 			t.Fatalf("expected git pointer: %+v", node)
 		}
+	}
+}
+
+func TestImportLocalGitHistoryRefsThePointerNodeWhenASnapshotSharesTheSHA(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "--initial-branch=main")
+	runGit(t, root, "config", "user.name", "Test User")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	writeGitFileAndCommit(t, root, "a.txt", "one", "first")
+	out, err := gitOutput(root, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.TrimSpace(out)
+
+	r, err := Init(root, InitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newGitTimelineStore(t, r)
+	// A native snapshot taken at the same commit: it has no kind of its own and
+	// must never receive the branch ref.
+	native := timeline.NodeMeta{
+		CommitID: "sha256:native-at-" + sha, Branch: "main", Seq: 1,
+		TimestampMs: 500, GitSHA: sha,
+	}
+	if err := store.DB.RecordNode(native, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportLocalGitHistory(context.Background(), r, store); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := store.DB.RefsAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mainNode string
+	for _, ref := range refs {
+		if ref.Name == "git/main" {
+			mainNode = ref.NodeID
+		}
+	}
+	if want := gitTimelineNodeID(sha); mainNode != want {
+		t.Fatalf("git/main points at %q, want %q", mainNode, want)
+	}
+	pointer, err := store.DB.GitNodeByGitSHA(sha)
+	if err != nil || pointer.CommitID != gitTimelineNodeID(sha) {
+		t.Fatalf("pointer node = %#v err=%v", pointer, err)
 	}
 }
 

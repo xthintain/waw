@@ -125,7 +125,7 @@ func ImportLocalGitHistory(ctx context.Context, r Repo, store *timeline.Store) (
 		}
 	}
 	for _, tip := range tips {
-		node, err := store.DB.NodeByGitSHA(tip.SHA)
+		node, err := store.DB.GitNodeByGitSHA(tip.SHA)
 		if err != nil || node.GitSHA == "" {
 			continue
 		}
@@ -253,7 +253,7 @@ func SyncGitHistory(ctx context.Context, r Repo, store *timeline.Store) (int, er
 		remaining = next
 	}
 	for _, tip := range tips {
-		node, err := store.DB.NodeByGitSHA(tip.SHA)
+		node, err := store.DB.GitNodeByGitSHA(tip.SHA)
 		if err != nil || node.GitSHA == "" {
 			continue
 		}
@@ -402,13 +402,13 @@ func ImportGitCommitsAfter(ctx context.Context, r Repo, store *timeline.Store, s
 			continue
 		}
 		imported++
-		node, err := store.DB.NodeByGitSHA(sha)
+		node, err := store.DB.GitNodeByGitSHA(sha)
 		if err == nil && node.GitSHA != "" {
 			nodes = append(nodes, node)
 		}
 	}
 	if tipSHA != "" {
-		node, err := store.DB.NodeByGitSHA(tipSHA)
+		node, err := store.DB.GitNodeByGitSHA(tipSHA)
 		if err == nil && node.GitSHA != "" {
 			_ = store.UpdateRef(ctx, "git/"+ref, node.CommitID)
 		}
@@ -417,7 +417,7 @@ func ImportGitCommitsAfter(ctx context.Context, r Repo, store *timeline.Store, s
 }
 
 func appendGitPointerNodeFrom(ctx context.Context, r Repo, store *timeline.Store, rec *gitRev, fallbackParentID string) (bool, error) {
-	existing, err := store.DB.NodeByGitSHA(rec.SHA)
+	existing, err := store.DB.GitNodeByGitSHA(rec.SHA)
 	if err != nil {
 		return false, err
 	}
@@ -437,7 +437,7 @@ func appendGitPointerNodeFrom(ctx context.Context, r Repo, store *timeline.Store
 	}
 	parentID := ""
 	if len(rec.Parents) > 0 && rec.Parents[0] != "" {
-		parent, err := store.DB.NodeByGitSHA(rec.Parents[0])
+		parent, err := store.DB.GitNodeByGitSHA(rec.Parents[0])
 		if err != nil {
 			return false, err
 		}
