@@ -59,10 +59,16 @@ function runGit(
   })
 }
 
-function storeDirFor(worktree: string, override?: string): string {
+/**
+ * The private store's directory. A session gets its own so two conversations
+ * in one project never write each other's index: the shared store would make
+ * the second run's baseline an index the first run had already advanced.
+ */
+function storeDirFor(worktree: string, override?: string, sessionId?: string): string {
   const base =
     override?.trim() || process.env.WAW_SNAPSHOT_DIR?.trim() || join(homedir(), '.waw', 'snapshots')
-  const key = createHash('sha1').update(worktree).digest('hex').slice(0, 16)
+  const scope = sessionId?.trim() ? `${worktree}\0${sessionId.trim()}` : worktree
+  const key = createHash('sha1').update(scope).digest('hex').slice(0, 16)
   return join(base, `git-${key}`)
 }
 
@@ -97,6 +103,7 @@ export class LocalGitSnapshot {
     private readonly signal?: AbortSignal,
     /** Where the private GIT_DIR lives; defaults to `<home>/.waw/snapshots`. */
     private readonly storeBase?: string,
+    private readonly sessionId?: string,
   ) {}
 
   async begin(): Promise<void> {
@@ -113,7 +120,7 @@ export class LocalGitSnapshot {
       this.worktree,
       (await this.git(['rev-parse', '--git-common-dir'])).trim(),
     )
-    this.store = storeDirFor(this.worktree, this.storeBase)
+    this.store = storeDirFor(this.worktree, this.storeBase, this.sessionId)
     await this.prepareStore()
     this.treeA = await this.capture()
   }

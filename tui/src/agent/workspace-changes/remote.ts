@@ -28,8 +28,10 @@ export interface RemoteShell {
 const SNAPSHOT_ROOT = '"${WAW_SNAPSHOT_DIR:-${HOME:-.}/.waw/snapshots}"'
 const EXEC_TIMEOUT_MS = 60_000
 
-function keyFor(root: string): string {
-  return createHash('sha1').update(root).digest('hex').slice(0, 16)
+/** One store per session, so two runs in a project keep separate baselines. */
+function keyFor(root: string, sessionId?: string): string {
+  const scope = sessionId?.trim() ? `${root}\0${sessionId.trim()}` : root
+  return createHash('sha1').update(scope).digest('hex').slice(0, 16)
 }
 
 async function run(
@@ -135,8 +137,9 @@ export class RemoteGitSnapshot {
   constructor(
     private readonly shell: RemoteShell,
     private readonly root: string,
+    sessionId?: string,
   ) {
-    this.key = keyFor(root)
+    this.key = keyFor(root, sessionId)
   }
 
   async begin(): Promise<void> {
@@ -335,8 +338,9 @@ export class RemoteManifestSnapshot {
   constructor(
     private readonly shell: RemoteShell,
     private readonly root: string,
+    sessionId?: string,
   ) {
-    this.key = keyFor(root)
+    this.key = keyFor(root, sessionId)
   }
 
   async begin(): Promise<void> {

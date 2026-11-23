@@ -218,6 +218,29 @@ describe('a git workspace', () => {
     await writeFile(wal, 'wal-again')
     expect(await second.end()).toEqual([])
   })
+
+  it('keeps one store per session so staggered runs have separate baselines', async () => {
+    const dir = await gitRepo()
+    const store = await tempDir('waw-store-')
+    const first = new LocalGitSnapshot(dir, undefined, store, 's1')
+    await first.begin()
+    await writeFile(join(dir, 'one.txt'), 'one\n')
+    const second = new LocalGitSnapshot(dir, undefined, store, 's2')
+    await second.begin()
+    await writeFile(join(dir, 'two.txt'), 'two\n')
+
+    // Each run measures from its own baseline: the first sees both files, the
+    // second only the file written after it began.
+    expect((await first.end()).map((row) => row.path)).toEqual(['one.txt', 'two.txt'])
+    expect((await second.end()).map((row) => row.path)).toEqual(['two.txt'])
+
+    // A later run of the same conversation reuses its store instead of adding
+    // another index beside it.
+    const again = new LocalGitSnapshot(dir, undefined, store, 's1')
+    await again.begin()
+    const stores = (await readdir(store)).filter((name) => name.startsWith('git-'))
+    expect(stores).toHaveLength(2)
+  })
 })
 
 describe('row cap', () => {

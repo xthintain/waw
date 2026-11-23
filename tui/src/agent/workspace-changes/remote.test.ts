@@ -66,6 +66,18 @@ afterEach(async () => {
 })
 
 describe('remote git snapshot', () => {
+  it('keeps a separate store per session', async () => {
+    const dir = await gitRepo()
+    const store = await tempDir('waw-rstore-')
+    const shell = shShell(store)
+    await new RemoteGitSnapshot(shell, dir, 's1').begin()
+    await new RemoteGitSnapshot(shell, dir, 's2').begin()
+    await new RemoteManifestSnapshot(shell, dir, 's1').begin()
+    const entries = await readdir(store)
+    expect(entries.filter((name) => name.startsWith('git-'))).toHaveLength(2)
+    expect(entries.filter((name) => name.startsWith('manifest-'))).toHaveLength(1)
+  })
+
   it('reports what a shell command changed', async () => {
     const dir = await gitRepo()
     const shell = shShell(await tempDir('waw-rstore-'))

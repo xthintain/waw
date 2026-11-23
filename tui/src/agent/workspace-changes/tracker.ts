@@ -93,8 +93,8 @@ export interface WorkspaceChangeOptions {
 }
 
 export function createWorkspaceChanges(options: WorkspaceChangeOptions): WorkspaceChangePort {
-  const { root, signal } = options
-  const workspace = getSessionWorkspace(options.sessionId)
+  const { root, signal, sessionId } = options
+  const workspace = getSessionWorkspace(sessionId)
 
   let backend: Backend
   if (workspace?.kind === 'remote') {
@@ -102,13 +102,13 @@ export function createWorkspaceChanges(options: WorkspaceChangeOptions): Workspa
       options.shell ?? (remoteToolRouting.workspacePort(options.sessionId) as RemoteShell | null)
     backend = shell
       ? new FirstAvailable([
-          new RemoteGitSnapshot(shell, workspace.root),
-          new RemoteManifestSnapshot(shell, workspace.root),
+          new RemoteGitSnapshot(shell, workspace.root, sessionId),
+          new RemoteManifestSnapshot(shell, workspace.root, sessionId),
         ])
       : new FirstAvailable([])
   } else {
     backend = new FirstAvailable([
-      new LocalGitSnapshot(root, signal),
+      new LocalGitSnapshot(root, signal, undefined, sessionId),
       new LocalManifestBackend(root, signal),
     ])
   }
