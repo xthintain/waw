@@ -22,16 +22,23 @@ function clip(text: string | undefined, max = NOTE_MAX): string | undefined {
   return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed
 }
 
-function mapSubState(status: DesignRunSubProgress['status']): DesignExecutionNodeState {
+function mapSubState(
+  status: DesignRunSubProgress['status'],
+  cancelled: boolean,
+): DesignExecutionNodeState {
   switch (status) {
     case 'running':
-      return 'running'
+      return cancelled ? 'waiting' : 'running'
     case 'completed':
       return 'implemented'
     case 'failed':
       return 'failed'
     case 'skipped':
-      return 'blocked'
+      // A cancelled run settles its in-flight rows to `skipped` so the task
+      // panel has nothing spinning. For the tree those units did not fail and
+      // were not dependency-blocked — the user stopped the run — so they go back
+      // to `waiting` and `statusForEntry` turns them into `pending`.
+      return cancelled ? 'waiting' : 'blocked'
     default:
       return 'waiting'
   }
@@ -47,6 +54,7 @@ function mapEntry(
   entry: DesignExecutionEntry,
   row: DesignRunSubProgress | undefined,
   verdict: TuiAgentDagUnitResult | undefined,
+  cancelled: boolean,
 ): DesignExecutionEntry {
   if (verdict) {
     const note =
@@ -71,7 +79,7 @@ function mapEntry(
   if (!row) return entry
   return {
     ...entry,
-    state: mapSubState(row.status),
+    state: mapSubState(row.status, cancelled),
     ...(typeof row.attempts === 'number' ? { attempts: row.attempts } : {}),
     ...(row.startedAt ? { startedAt: row.startedAt } : {}),
     ...(row.endedAt ? { endedAt: row.endedAt } : {}),
@@ -123,8 +131,9 @@ export function applyRunToExecution(base: DesignExecution, run: DesignRunSummary
   const integration = (run.subProgress ?? []).find((row) => row.role === 'integration')
   const result = readAgentDagResult(run.outputs)
   const verdicts = verdictsById(result?.units)
+  const cancelled = run.status === 'cancelled'
   const entries = base.entries.map((entry) =>
-    mapEntry(entry, rows.get(entry.nodeId), verdicts.get(entry.nodeId)),
+    mapEntry(entry, rows.get(entry.nodeId), verdicts.get(entry.nodeId), cancelled),
   )
   const status: DesignExecution['status'] =
     run.status === 'completed'

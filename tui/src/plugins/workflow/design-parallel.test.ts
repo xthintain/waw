@@ -130,4 +130,48 @@ describe('design-parallel template', () => {
     expect(result.integration?.status).toBe('skipped')
     expect(done.subProgress?.find((row) => row.id === '__integration')?.status).toBe('skipped')
   })
+
+  it('settles in-flight unit rows when the run is cancelled', async () => {
+    // Units that never answer on their own: the only way out is the abort, which
+    // is exactly the window where a `running` row used to outlive the run.
+    const runs = harness(
+      (_input, signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ ok: false, error: 'aborted' }), {
+            once: true,
+          })
+        }),
+    )
+    const submitted = await runs.startFromTemplate(DESIGN_PARALLEL_TEMPLATE_ID, {
+      sessionId: 's1',
+      fills: fills([
+        { id: 'a', title: 'A', prompt: 'u-a' },
+        { id: 'b', title: 'B', prompt: 'u-b' },
+      ]),
+      resources: { notify: 'none' },
+    })
+    const deadline = Date.now() + 2000
+    while (!runs.get(submitted.id)?.subProgress?.some((row) => row.status === 'running')) {
+      if (Date.now() > deadline) throw new Error('units never started')
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(runs.cancel(submitted.id)).toBe(true)
+    const done = await waitForRun(runs, submitted.id)
+
+    expect(done.status).toBe('cancelled')
+    expect(done.progressBasis).toBe('subnodes')
+    expect(done.subProgress?.map((row) => [row.id, row.status])).toEqual([
+      ['a', 'skipped'],
+      ['b', 'skipped'],
+    ])
+    for (const row of done.subProgress ?? []) {
+      expect(row.endedAt).toBeTruthy()
+      expect(row.error).toContain('取消')
+    }
+    // Nothing remains live on a run that is already over.
+    expect(done.subProgress?.some((row) => row.status === 'running')).toBe(false)
+    // `done` counts every terminal row by contract (a failed run with zero
+    // implemented units already reports 2/2); settlement must keep that shape.
+    expect(done.progress).toEqual({ done: 2, total: 2 })
+  })
 })

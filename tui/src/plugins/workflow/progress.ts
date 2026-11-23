@@ -54,6 +54,50 @@ export function computeProgress(nodes: NodeProgress[]): { done: number; total: n
   return { done: nodes.filter((n) => TERMINAL.has(n.status)).length, total: nodes.length }
 }
 
+/** Sub-progress counts units; integration is shown but never a denominator. */
+export function countSubProgress(subProgress: readonly SubProgressRow[]): {
+  done: number
+  total: number
+} {
+  const units = subProgress.filter((row) => row.role !== 'integration')
+  const counted = units.length > 0 ? units : subProgress
+  return {
+    done: counted.filter((row) => TERMINAL.has(row.status)).length,
+    total: counted.length,
+  }
+}
+
+/** The part of a progress row that settlement touches. */
+export interface SettleableRow {
+  status: NodeRunStatus
+  endedAt?: string
+  error?: string
+}
+
+/**
+ * Close out rows an interrupted run left unfinished.
+ *
+ * A node reports `running` when it starts and only replaces that row on its next
+ * report; a run that stops mid-flight never gets there. `pending` rows will
+ * never start now either. Returns whether anything changed.
+ */
+export function settleRows(rows: readonly SettleableRow[], at: string, message: string): boolean {
+  let changed = false
+  for (const row of rows) {
+    if (row.status === 'running') {
+      row.status = 'skipped'
+      row.endedAt ??= at
+      row.error ??= message
+      changed = true
+    } else if (row.status === 'pending') {
+      row.status = 'skipped'
+      row.endedAt ??= at
+      changed = true
+    }
+  }
+  return changed
+}
+
 function snapshot(nodes: NodeProgress[], currentNodeId?: string): ProgressSnapshot {
   return {
     nodes,
@@ -73,16 +117,11 @@ export function withSubProgress(
   subProgress: readonly SubProgressRow[],
 ): ProgressSnapshot {
   if (subProgress.length === 0) return snapshot
-  const units = subProgress.filter((row) => row.role !== 'integration')
-  const counted = units.length > 0 ? units : subProgress
   return {
     ...snapshot,
     subProgress: [...subProgress],
     progressBasis: 'subnodes',
-    progress: {
-      done: counted.filter((row) => TERMINAL.has(row.status)).length,
-      total: counted.length,
-    },
+    progress: countSubProgress(subProgress),
   }
 }
 

@@ -165,5 +165,32 @@ describe('applyRunToExecution', () => {
     )
     expect(mapped.status).toBe('cancelled')
     expect(mapped.phase).toBeUndefined()
+    // A cancelled run never leaves an entry live: the node goes back to pending,
+    // ready for `run` again.
+    expect(mapped.entries[0]).toMatchObject({ state: 'waiting', attempts: 1 })
+  })
+
+  it('returns rows a cancel settled to skipped to waiting, not blocked', () => {
+    const mapped = applyRunToExecution(
+      base,
+      summary({
+        status: 'cancelled',
+        endedAt: STARTED,
+        subProgress: [
+          unit('c1', 'skipped', {
+            attempts: 1,
+            startedAt: STARTED,
+            endedAt: STARTED,
+            error: '运行已取消',
+          }),
+          unit('c2', 'skipped', { endedAt: STARTED }),
+        ],
+      }),
+    )
+    expect(mapped.status).toBe('cancelled')
+    expect(mapped.entries.map((entry) => entry.state)).toEqual(['waiting', 'waiting'])
+    // The stop reason stays on the entry as history, but `statusForEntry` only
+    // writes notes for awaiting/blocked nodes, so the tree rows stay note-free.
+    expect(mapped.entries[0]?.note).toBe('运行已取消')
   })
 })

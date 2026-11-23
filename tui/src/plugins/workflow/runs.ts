@@ -15,7 +15,10 @@ import { randomUUID } from 'node:crypto'
 import type { BundledNested, CallToolResult } from '../../plugin/bundled.js'
 import { executeWorkflowGraph } from './execute-graph.js'
 import {
+  computeProgress,
+  countSubProgress,
   createInitialProgress,
+  settleRows,
   type NodeProgress,
   type ProgressBasis,
   type ProgressSnapshot,
@@ -182,6 +185,7 @@ export class WorkflowRuns {
             {
               status: 'failed',
               error: `run timed out after ${resources.timeoutSec}s`,
+              settleReason: '运行超时，已中止',
             },
             notify,
           )
@@ -300,6 +304,10 @@ export class WorkflowRuns {
   private recordProgress(runId: string, snapshot: ProgressSnapshot): void {
     const run = this.runs.get(runId)
     if (!run) return
+    // A node that outlived the run (its sibling failed, or a stop raced it) must
+    // not rewrite the stored snapshot: the terminal settlement is the last word,
+    // and a late `running` row would put a spinner back on a finished task.
+    if (isTerminal(run.status)) return
     const wasQueued = run.status === 'queued'
     run.nodes = snapshot.nodes
     run.progress = snapshot.progress
@@ -325,15 +333,33 @@ export class WorkflowRuns {
       status: 'completed' | 'failed' | 'cancelled'
       outputs?: Record<string, unknown>
       error?: string
+      /** How to label rows interrupted by a timeout, when this is one. */
+      settleReason?: string
     },
     notify: 'none' | 'wake',
   ): void {
     const run = this.runs.get(runId)
     if (!run) return
     run.status = result.status
-    run.endedAt = new Date().toISOString()
+    const endedAt = new Date().toISOString()
+    run.endedAt = endedAt
     if (result.outputs) run.outputs = result.outputs
     if (result.error) run.error = result.error
+
+    // Only a run that ends on purpose or on an error can leave work mid-flight.
+    // Settle HERE, not in the executor: rows must reach observers together with
+    // the terminal status, or a frame with `skipped` rows on a still-"running"
+    // run makes the design tree read them as dependency-blocked for one write.
+    if (result.status !== 'completed') {
+      const reason =
+        result.settleReason ?? (result.status === 'cancelled' ? '运行已取消' : '运行已中止')
+      settleRows(run.nodes ?? [], endedAt, reason)
+      if (run.subProgress) settleRows(run.subProgress, endedAt, reason)
+      run.progress =
+        run.progressBasis === 'subnodes' && run.subProgress && run.subProgress.length > 0
+          ? countSubProgress(run.subProgress)
+          : computeProgress(run.nodes ?? [])
+    }
 
     // A cancelled run is a user decision; waking the model to report it would
     // be noise. Completed and failed runs are exactly what the caller asked to
