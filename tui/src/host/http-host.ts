@@ -187,7 +187,13 @@ const session = createHostSession(undefined, {
   bdy: bdyNetdiskPort(bdyService),
   // The tree pack is added to the tool surface per conversation: only a local
   // project that carries `.bdynd` advertises it.
-  tree: bdyTreePort({ service: bdyService, configDir }),
+  tree: bdyTreePort({
+    service: bdyService,
+    configDir,
+    // Bound after the TimelineService exists (same forward reference as
+    // `hostRestart`); nothing calls it during construction.
+    assertNoLiveRuns: (root, exceptSessionId) => timeline.assertNoLiveRuns(root, exceptSessionId),
+  }),
   // Archived conversations live in the meta cache; `session::search_context`
   // asks rather than guessing (it used to report `archived: false` always).
   archivedSessions: () => {

@@ -19,6 +19,7 @@ import type {
   TreePortNode,
 } from '../../desktop-ports/types.js'
 import type { ToolContext } from '../../types.js'
+import { toolConfirmRequiredResult } from '../../approval.js'
 import { jsonResult, textResult } from '../_result.js'
 
 const NAME = {
@@ -34,6 +35,13 @@ const NAME = {
 } as const
 
 export const TREE_TOOL_NAMES = Object.values(NAME)
+
+/** Shown in the HITL dialog before the working tree is rewritten. */
+export const TREE_CHECKOUT_CONFIRM_PROMPT =
+  'Switch the engineering tree to this node? Every tracked file in the workspace ' +
+  'is rewritten to that snapshot and HEAD moves there; uncommitted edits that ' +
+  'are not in the snapshot are lost. Another conversation running in this ' +
+  'project must be stopped first.'
 
 type TreeDef = {
   name: string
@@ -340,7 +348,12 @@ export function registerDesktopTreeTools(
             case NAME.checkout: {
               const nodeId = String(args.nodeId ?? '').trim()
               if (!nodeId) return textResult('nodeId is required', true)
-              const result = await tree.checkout(root, nodeId)
+              // Rewriting the whole worktree is destructive; the first call only
+              // asks, and the approved re-entry carries `confirmApproved`.
+              if (!ctx.confirmApproved) {
+                return toolConfirmRequiredResult(NAME.checkout, TREE_CHECKOUT_CONFIRM_PROMPT)
+              }
+              const result = await tree.checkout(root, nodeId, sessionId(ctx))
               emitTree(ctx, { root, nodeId: result.commitId, reason: 'checkout' })
               return jsonResult({
                 commitId: result.commitId,

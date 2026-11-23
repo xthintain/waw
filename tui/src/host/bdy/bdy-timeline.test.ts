@@ -396,6 +396,30 @@ describe('TimelineService.restore', () => {
   })
 })
 
+describe('TimelineService.assertNoLiveRuns', () => {
+  it('refuses for another live conversation but ignores the caller', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    let otherLive = true
+    const { feed } = fakeFeed({
+      sessions: async () => [
+        { id: SESSION, title: 'a', createdAt: 1, updatedAt: 1, workspaceRoot: root },
+        { id: OTHER_SESSION, title: 'b', createdAt: 1, updatedAt: 1, workspaceRoot: root },
+      ],
+      runState: async (id?: string) => ({
+        live: id === OTHER_SESSION && otherLive,
+        status: 'running' as const,
+      }),
+    })
+    const { service } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    await expect(timeline.assertNoLiveRuns(root, SESSION)).rejects.toBeInstanceOf(TimelineConflict)
+    otherLive = false
+    await expect(timeline.assertNoLiveRuns(root, SESSION)).resolves.toBeUndefined()
+  })
+})
+
 describe('TimelineService.initProject', () => {
   it('resolves the project location before asking bdy-core to mount the tree', async () => {
     const configDir = await tempRoot()

@@ -35,7 +35,15 @@ function kindOf(kind: string | undefined, id: string): 'native' | 'git' {
   return 'native'
 }
 
-export function bdyTreePort(input: { service: BdyService; configDir: string }): TreePort {
+export function bdyTreePort(input: {
+  service: BdyService
+  configDir: string
+  /**
+   * Resolves whether another conversation is running in `root`. The
+   * composition root binds it after `TimelineService` exists.
+   */
+  assertNoLiveRuns?: (root: string, exceptSessionId?: string) => Promise<void>
+}): TreePort {
   const { service, configDir } = input
 
   const snapshotConversation = async (sessionId: string, root: string): Promise<unknown> => {
@@ -146,7 +154,14 @@ export function bdyTreePort(input: { service: BdyService; configDir: string }): 
       }
     },
 
-    async checkout(root: string, commitId: string): Promise<TreePortCheckout> {
+    async checkout(
+      root: string,
+      commitId: string,
+      callerSessionId?: string,
+    ): Promise<TreePortCheckout> {
+      // Rewriting the worktree while another turn writes into it would mix
+      // the two. The caller's own run is the exception: this is its change.
+      await input.assertNoLiveRuns?.(root, callerSessionId)
       const result = await service.switchNode(root, commitId)
       return {
         commitId: result.commitId,

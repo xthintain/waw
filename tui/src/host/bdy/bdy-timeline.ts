@@ -884,8 +884,13 @@ export class TimelineService {
     setSessionWorkspace(sessionId, localWorkspace(root))
   }
 
-  /** A running turn writes files and the transcript; a restore would race both. */
-  private async assertNoLiveRuns(root: string): Promise<void> {
+  /**
+   * A running turn writes files and the transcript; a restore or a checkout
+   * would race both. `exceptSessionId` lets the operation that a live
+   * conversation itself asked for through — its own writes are what it is
+   * switching away from, not a concurrent writer.
+   */
+  async assertNoLiveRuns(root: string, exceptSessionId?: string): Promise<void> {
     const feed = this.requireFeed()
     const candidates = new Set<string>()
     for (const row of (await feed.sessions?.()) ?? []) {
@@ -894,10 +899,11 @@ export class TimelineService {
     for (const id of Object.values(await bindingsForRoot(this.deps.configDir, root))) {
       candidates.add(id)
     }
+    if (exceptSessionId) candidates.delete(exceptSessionId)
     for (const id of candidates) {
       const view = await feed.runState?.(id)
       if (view?.live) {
-        throw new TimelineConflict('这个项目里有会话正在运行，先停止再回溯')
+        throw new TimelineConflict('这个项目里有会话正在运行，先停止再操作')
       }
     }
   }

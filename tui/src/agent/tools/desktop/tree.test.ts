@@ -157,6 +157,26 @@ describe('cmd::tree tools', () => {
     )
   })
 
+  it('asks before checkout and passes the caller session only after approval', async () => {
+    const checkout = vi.fn(async (_root: string, commitId: string) => ({
+      commitId,
+      kind: 'native' as const,
+    }))
+    const { call } = setup({ checkout })
+    const first = await call('cmd::tree::checkout_node', { nodeId: 'n2' })
+    expect(checkout).not.toHaveBeenCalled()
+    expect(first.text).toContain('__waw_tool_confirm_required__')
+    expect(first.text).toContain('cmd::tree::checkout_node')
+
+    const approved = await call(
+      'cmd::tree::checkout_node',
+      { nodeId: 'n2' },
+      { ...context('s1'), confirmApproved: true },
+    )
+    expect(approved.isError).toBe(false)
+    expect(checkout).toHaveBeenCalledWith('/tmp/tree', 'n2', 's1')
+  })
+
   it('plans a merge by default and only applies with mode=apply', async () => {
     const { call, emit } = setup()
     const plan = await call('cmd::tree::merge', { theirs: 'n2' })

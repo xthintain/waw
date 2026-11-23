@@ -53,7 +53,8 @@ export interface TreePort {
   file(root: string, commitId: string, path: string, maxBytes?: number): Promise<TreePortFile>
   snapshot(input: TreePortSnapshotInput): Promise<TreePortSnapshot>
   increment(root: string, commitId: string, ref?: string): Promise<TreePortIncrement>
-  checkout(root: string, commitId: string): Promise<TreePortCheckout>
+  /** `sessionId` is the caller: a live run of another conversation blocks it. */
+  checkout(root: string, commitId: string, sessionId?: string): Promise<TreePortCheckout>
   mergePlan(root: string, ours: string, theirs: string): Promise<TreePortMergePlan>
   mergeApply(input: TreePortMergeInput): Promise<TreePortMergeResult>
 }
