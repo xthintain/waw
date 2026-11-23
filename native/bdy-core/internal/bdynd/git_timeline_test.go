@@ -30,12 +30,12 @@ func TestConsumeGitCommitEventsCreatesIdempotentTimelineNodes(t *testing.T) {
 	}
 
 	store := newGitTimelineStore(t, r)
-	consumed, err := ConsumeGitCommitEvents(context.Background(), r, store)
+	nodes, err := ConsumeGitCommitEvents(context.Background(), r, store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if consumed != 2 {
-		t.Fatalf("consumed = %d, want 2", consumed)
+	if len(nodes) != 2 {
+		t.Fatalf("consumed = %d, want 2", len(nodes))
 	}
 	first, err := store.DB.NodeByGitSHA(events[0].SHA)
 	if err != nil {
@@ -64,12 +64,12 @@ func TestConsumeGitCommitEventsCreatesIdempotentTimelineNodes(t *testing.T) {
 		t.Fatalf("second node block = %q, err = %v", blockID, err)
 	}
 
-	consumed, err = ConsumeGitCommitEvents(context.Background(), r, store)
+	nodes, err = ConsumeGitCommitEvents(context.Background(), r, store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if consumed != 0 {
-		t.Fatalf("repeat consumed = %d, want 0", consumed)
+	if len(nodes) != 0 {
+		t.Fatalf("repeat consumed = %d, want 0", len(nodes))
 	}
 	count, err := store.DB.NodeCount()
 	if err != nil {

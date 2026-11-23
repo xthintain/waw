@@ -167,6 +167,109 @@ func TestPostCommitHookRecordsEveryMergeParent(t *testing.T) {
 	}
 }
 
+func TestConsumeGitCommitEventsLeavesAHalfWrittenLineForLater(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "--initial-branch=main")
+	runGit(t, root, "config", "user.name", "Test User")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	r, err := Init(root, InitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGitFileAndCommit(t, root, "a.txt", "one", "first")
+	store := newGitTimelineStore(t, r)
+	if nodes, err := ConsumeGitCommitEvents(context.Background(), r, store); err != nil || len(nodes) != 1 {
+		t.Fatalf("first consume nodes=%d err=%v", len(nodes), err)
+	}
+
+	const sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	appendRaw := func(text string) {
+		t.Helper()
+		f, err := os.OpenFile(r.GitEventsPath(), os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendRaw(sha + "\t\tmain\t1")
+	if nodes, err := ConsumeGitCommitEvents(context.Background(), r, store); err != nil || len(nodes) != 0 {
+		t.Fatalf("half line must not be consumed: nodes=%d err=%v", len(nodes), err)
+	}
+	appendRaw("\n")
+	nodes, err := ConsumeGitCommitEvents(context.Background(), r, store)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("completed line nodes=%d err=%v", len(nodes), err)
+	}
+	if nodes[0].CommitID != gitTimelineNodeID(sha) {
+		t.Fatalf("node = %+v", nodes[0])
+	}
+}
+
+func TestConsumeGitCommitEventsSkipsMalformedLinesAndAdvances(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "--initial-branch=main")
+	runGit(t, root, "config", "user.name", "Test User")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	r, err := Init(root, InitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.GitEventsPath(), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := newGitTimelineStore(t, r)
+	nodes, err := ConsumeGitCommitEvents(context.Background(), r, store)
+	if err != nil || len(nodes) != 0 {
+		t.Fatalf("malformed line nodes=%d err=%v", len(nodes), err)
+	}
+	info, err := os.Stat(r.GitEventsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offset := readGitEventsOffset(r); offset != info.Size() {
+		t.Fatalf("offset=%d want %d", offset, info.Size())
+	}
+}
+
+func TestConsumeGitCommitEventsReplaysWhenTheOffsetIsPastTheEnd(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "--initial-branch=main")
+	runGit(t, root, "config", "user.name", "Test User")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	r, err := Init(root, InitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGitFileAndCommit(t, root, "a.txt", "one", "first")
+	store := newGitTimelineStore(t, r)
+	if _, err := ConsumeGitCommitEvents(context.Background(), r, store); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.GitEventsOffsetPath(), []byte("999999"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := ConsumeGitCommitEvents(context.Background(), r, store)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("replayed nodes=%d err=%v", len(nodes), err)
+	}
+	info, err := os.Stat(r.GitEventsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offset := readGitEventsOffset(r); offset != info.Size() {
+		t.Fatalf("offset=%d want %d", offset, info.Size())
+	}
+	count, err := store.DB.NodeCount()
+	if err != nil || count != 1 {
+		t.Fatalf("node count=%d err=%v", count, err)
+	}
+}
+
 func mustGitOutput(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	out, err := gitOutput(root, args...)

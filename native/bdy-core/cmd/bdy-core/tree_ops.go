@@ -41,38 +41,12 @@ func (c *core) ensureRepo(root string) (*bdynd.Repo, error) {
 // consumeGitEvents imports real external Git commits before a tree operation
 // reads or writes the local timeline. It is local-only and idempotent.
 func (c *core) consumeGitEvents(ctx context.Context, r bdynd.Repo, store *timeline.Store) error {
-	existing, err := store.ListAllNodes()
+	nodes, err := bdynd.ConsumeGitCommitEvents(ctx, r, store)
 	if err != nil {
 		return err
 	}
-	known := map[string]struct{}{}
-	for _, node := range existing {
-		if node.GitSHA != "" {
-			known[node.GitSHA] = struct{}{}
-		}
-	}
-	consumed, err := bdynd.ConsumeGitCommitEvents(ctx, r, store)
-	if err != nil {
-		return err
-	}
-	if consumed > 0 {
-		events, err := bdynd.ReadGitCommitEvents(r)
-		if err != nil {
-			return err
-		}
-		for _, event := range events {
-			if _, exists := known[event.SHA]; exists {
-				continue
-			}
-			node, err := store.DB.GitNodeByGitSHA(event.SHA)
-			if err != nil {
-				return err
-			}
-			if node.GitSHA == "" {
-				continue
-			}
-			c.enqueueNodeSync(ctx, r, store, node, "git/"+node.Branch)
-		}
+	for _, node := range nodes {
+		c.enqueueNodeSync(ctx, r, store, node, "git/"+node.Branch)
 	}
 	// Git branch creation is recorded by the reference-transaction hook and
 	// turned into a fork node here, so every later tree op sees it.

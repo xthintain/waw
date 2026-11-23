@@ -1,15 +1,20 @@
 package bdynd
 
 import (
-	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const gitEventsFileName = "git-events.tsv"
+const (
+	gitEventsFileName       = "git-events.tsv"
+	gitEventsOffsetFileName = "git-events.offset"
+)
 
 // GitCommitEvent is emitted by the local post-commit hook. Fields are limited
 // to Git-safe identifiers so the hook never needs JSON escaping or a running
@@ -31,6 +36,13 @@ func (e GitCommitEvent) ParentSHAs() []string {
 
 func (r Repo) GitEventsPath() string {
 	return filepath.Join(r.Dir, gitEventsFileName)
+}
+
+// GitEventsOffsetPath is the byte offset of the first unconsumed event line.
+// The hook only appends, so the queue is never rewritten and the offset is
+// enough to make every consume O(new events) instead of O(history).
+func (r Repo) GitEventsOffsetPath() string {
+	return filepath.Join(r.Dir, gitEventsOffsetFileName)
 }
 
 // InstallGitHooks installs bdynd's own Git hooks for real repositories:
@@ -180,27 +192,101 @@ func excludeBdyndFromGit(root string) error {
 	return err
 }
 
+// ReadGitCommitEvents reads the whole queue from the start. Consumers that
+// track progress use readGitCommitEventLinesFrom instead.
 func ReadGitCommitEvents(r Repo) ([]GitCommitEvent, error) {
-	f, err := os.Open(r.GitEventsPath())
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	lines, _, err := readGitCommitEventLinesFrom(r, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	var out []GitCommitEvent
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		parts := strings.Split(scanner.Text(), "\t")
-		if len(parts) != 4 || strings.TrimSpace(parts[0]) == "" {
+	out := make([]GitCommitEvent, 0, len(lines))
+	for _, line := range lines {
+		if line.event.SHA == "" {
 			continue
 		}
-		var ms int64
-		_, _ = fmt.Sscan(parts[3], &ms)
-		out = append(out, GitCommitEvent{SHA: parts[0], ParentSHA: parts[1], Branch: parts[2], TimeMs: ms})
+		out = append(out, line.event)
 	}
-	return out, scanner.Err()
+	return out, nil
+}
+
+// gitCommitEventLine couples a parsed event with the offset just past its
+// newline, so the consumer can advance only after the event was handled.
+type gitCommitEventLine struct {
+	event GitCommitEvent
+	end   int64
+}
+
+// readGitCommitEventLinesFrom parses complete lines at or after offset. A line
+// still being appended by the hook is not returned (no trailing newline yet),
+// and an offset past the end of the file replays from the start — consumption
+// is idempotent, so a truncated or replaced queue is safe.
+func readGitCommitEventLinesFrom(r Repo, offset int64) ([]gitCommitEventLine, int64, error) {
+	f, err := os.Open(r.GitEventsPath())
+	if os.IsNotExist(err) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, offset, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, offset, err
+	}
+	if offset < 0 || offset > info.Size() {
+		offset = 0
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, offset, err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, offset, err
+	}
+	var out []gitCommitEventLine
+	cursor := 0
+	for {
+		nl := bytes.IndexByte(data[cursor:], '\n')
+		if nl < 0 {
+			break
+		}
+		raw := string(data[cursor : cursor+nl])
+		cursor += nl + 1
+		// Malformed lines stay in the stream with an empty SHA so the consumer
+		// can move past them instead of retrying them forever.
+		event, _ := parseGitCommitEventLine(raw)
+		out = append(out, gitCommitEventLine{event: event, end: offset + int64(cursor)})
+	}
+	return out, offset, nil
+}
+
+func parseGitCommitEventLine(line string) (GitCommitEvent, bool) {
+	parts := strings.Split(line, "\t")
+	if len(parts) != 4 || strings.TrimSpace(parts[0]) == "" {
+		return GitCommitEvent{}, false
+	}
+	var ms int64
+	_, _ = fmt.Sscan(parts[3], &ms)
+	return GitCommitEvent{SHA: parts[0], ParentSHA: parts[1], Branch: parts[2], TimeMs: ms}, true
+}
+
+// readGitEventsOffset returns the stored offset; a missing or corrupt file
+// means "consume from the start", which is safe because node creation is
+// idempotent.
+func readGitEventsOffset(r Repo) int64 {
+	data, err := os.ReadFile(r.GitEventsOffsetPath())
+	if err != nil {
+		return 0
+	}
+	offset, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil || offset < 0 {
+		return 0
+	}
+	return offset
+}
+
+func writeGitEventsOffset(r Repo, offset int64) error {
+	return os.WriteFile(r.GitEventsOffsetPath(), []byte(strconv.FormatInt(offset, 10)), 0o644)
 }
 
 func AppendGitCommitEvent(r Repo, event GitCommitEvent) error {

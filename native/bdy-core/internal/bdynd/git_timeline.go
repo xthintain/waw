@@ -11,25 +11,40 @@ import (
 const gitTimelineFormatVersion uint64 = 1
 
 // ConsumeGitCommitEvents converts hook-recorded real Git commits into local
-// pointer nodes. File manifests are not captured here; backupOnce owns files.
-func ConsumeGitCommitEvents(ctx context.Context, r Repo, store *timeline.Store) (int, error) {
+// pointer nodes and returns the pointer node for every event it read. File
+// manifests are not captured here; backupOnce owns files.
+//
+// The queue is append-only, so consumption resumes from the stored byte
+// offset: each handled event advances it, and an error leaves it before the
+// event that failed, to be retried on the next call.
+func ConsumeGitCommitEvents(ctx context.Context, r Repo, store *timeline.Store) ([]timeline.NodeMeta, error) {
 	if store == nil {
-		return 0, fmt.Errorf("timeline store is required")
+		return nil, fmt.Errorf("timeline store is required")
 	}
-	events, err := ReadGitCommitEvents(r)
+	offset := readGitEventsOffset(r)
+	lines, start, err := readGitCommitEventLinesFrom(r, offset)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	consumed := 0
-	for _, event := range events {
+	if start != offset {
+		if err := writeGitEventsOffset(r, start); err != nil {
+			return nil, err
+		}
+	}
+	nodes := make([]timeline.NodeMeta, 0, len(lines))
+	for _, line := range lines {
+		event := line.event
 		if event.SHA == "" {
+			if err := writeGitEventsOffset(r, line.end); err != nil {
+				return nodes, err
+			}
 			continue
 		}
 		author, subject, err := gitCommitAuthorAndSubject(r.Root, event.SHA)
 		if err != nil {
 			author, subject = "", event.SHA
 		}
-		created, err := appendGitPointerNode(ctx, r, store, &gitRev{
+		_, err = appendGitPointerNode(ctx, r, store, &gitRev{
 			SHA:     event.SHA,
 			Parents: event.ParentSHAs(),
 			Branch:  strings.TrimSpace(event.Branch),
@@ -38,13 +53,16 @@ func ConsumeGitCommitEvents(ctx context.Context, r Repo, store *timeline.Store) 
 			TimeMs:  event.TimeMs,
 		})
 		if err != nil {
-			return consumed, err
+			return nodes, err
 		}
-		if created {
-			consumed++
+		if node, err := store.DB.GitNodeByGitSHA(event.SHA); err == nil && node.GitSHA != "" {
+			nodes = append(nodes, node)
+		}
+		if err := writeGitEventsOffset(r, line.end); err != nil {
+			return nodes, err
 		}
 	}
-	return consumed, nil
+	return nodes, nil
 }
 
 func gitTimelineNodeID(sha string) string { return "git:" + sha }
