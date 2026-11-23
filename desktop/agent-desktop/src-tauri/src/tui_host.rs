@@ -413,11 +413,62 @@ fn spawn_host(root: Option<&Path>) -> std::io::Result<Child> {
   finish_command(command)
 }
 
-fn store(app: &AppHandle, handle: HostHandle) {
-  if let Some(state) = app.try_state::<TuiHostState>() {
-    if let Ok(mut slot) = state.handle.lock() {
-      *slot = Some(handle);
-    }
+enum StoreOutcome {
+  Stored,
+  /// The slot already held a handle; it was replaced and must be terminated.
+  Replaced(HostHandle),
+  /// `only_if_empty` was set and the slot was occupied; the caller keeps it.
+  Occupied(HostHandle),
+  /// The app is quitting; the handle was not stored and must be terminated.
+  Quit(HostHandle),
+}
+
+/// Decide whether a handle may take the slot. The quit check and the write
+/// happen under the same lock `stop()` takes, so a store that races a quit is
+/// either taken by `stop` or refused here — never written after it.
+fn store_locked(
+  slot: &mut Option<HostHandle>,
+  handle: HostHandle,
+  quitting: bool,
+  only_if_empty: bool,
+) -> StoreOutcome {
+  if quitting {
+    return StoreOutcome::Quit(handle);
+  }
+  if only_if_empty && slot.is_some() {
+    return StoreOutcome::Occupied(handle);
+  }
+  match slot.replace(handle) {
+    Some(previous) => StoreOutcome::Replaced(previous),
+    None => StoreOutcome::Stored,
+  }
+}
+
+fn store(app: &AppHandle, handle: HostHandle, only_if_empty: bool) -> StoreOutcome {
+  let Some(state) = app.try_state::<TuiHostState>() else {
+    return StoreOutcome::Quit(handle);
+  };
+  let Ok(mut slot) = state.handle.lock() else {
+    return StoreOutcome::Quit(handle);
+  };
+  let quitting = QUITTING.load(Ordering::SeqCst);
+  store_locked(&mut slot, handle, quitting, only_if_empty)
+}
+
+/// Store a handle, then terminate whatever must not stay alive: the handle a
+/// newer child replaced, or the child itself when the app is quitting.
+fn keep_or_terminate(app: &AppHandle, handle: HostHandle) {
+  match store(app, handle, false) {
+    StoreOutcome::Stored => {}
+    StoreOutcome::Replaced(previous) => terminate_handle(previous),
+    StoreOutcome::Occupied(handle) | StoreOutcome::Quit(handle) => terminate_handle(handle),
+  }
+}
+
+fn terminate_handle(handle: HostHandle) {
+  match handle {
+    HostHandle::Child(child) => terminate_child(child),
+    HostHandle::Pid(pid) => terminate_pid(pid),
   }
 }
 
@@ -452,9 +503,19 @@ fn adopt(app: &AppHandle) -> bool {
       health.pid, health.protocol
     ));
   }
-  note(&format!("adopted running host pid {}", health.pid));
-  store(app, HostHandle::Pid(health.pid));
-  true
+  match store(app, HostHandle::Pid(health.pid), true) {
+    StoreOutcome::Stored => {
+      note(&format!("adopted running host pid {}", health.pid));
+      true
+    }
+    StoreOutcome::Quit(handle) => {
+      // `stop` already ran and saw an empty slot; this host is the one it
+      // would have owned, so do not leave it behind.
+      terminate_handle(handle);
+      false
+    }
+    StoreOutcome::Replaced(_) | StoreOutcome::Occupied(_) => false,
+  }
 }
 
 /** Spawn the host if needed and wait until it answers on its port (bounded). */
@@ -468,6 +529,14 @@ pub fn ensure_running(app: &AppHandle) {
     return;
   }
   let _guard = StartGuard(&state);
+
+  if QUITTING.load(Ordering::SeqCst) {
+    return;
+  }
+  // A handle left by a previous slow start must not keep the slot forever:
+  // drop it first if it has already exited, then let `adopt` decide atomically
+  // whether the slot is really occupied.
+  reap_exited(app);
 
   if listening() {
     adopt(app);
@@ -492,8 +561,12 @@ pub fn ensure_running(app: &AppHandle) {
 
   let deadline = Instant::now() + START_TIMEOUT;
   while Instant::now() < deadline {
+    if QUITTING.load(Ordering::SeqCst) {
+      terminate_child(child);
+      return;
+    }
     if listening() {
-      store(app, HostHandle::Child(child));
+      keep_or_terminate(app, HostHandle::Child(child));
       return;
     }
     // A missing tsx/Node exits immediately; don't make the caller wait the
@@ -507,7 +580,7 @@ pub fn ensure_running(app: &AppHandle) {
   note(&format!("did not answer within {START_TIMEOUT:?}"));
   // Still alive but slow: keep the handle so quitting the app reaps it.
   if child.try_wait().ok().flatten().is_none() {
-    store(app, HostHandle::Child(child));
+    keep_or_terminate(app, HostHandle::Child(child));
   }
 }
 
@@ -526,11 +599,17 @@ impl Drop for StartGuard<'_> {
 pub fn restart(app: &AppHandle) {
   note("restart requested by the frontend");
   stop(app);
+  if QUITTING.load(Ordering::SeqCst) {
+    return;
+  }
   let handle = app.clone();
   std::thread::spawn(move || {
     // A frontend retry or the single-instance callback may hold the start
     // token; a lost `begin_start` must not be the reason no host comes back.
     for _ in 0..3 {
+      if QUITTING.load(Ordering::SeqCst) {
+        return;
+      }
       ensure_running(&handle);
       if listening() {
         note("host answers again after restart");
@@ -601,6 +680,9 @@ pub fn watch_host(app: AppHandle) {
         // supervisor, so the shell does not own the process that answers now.
         // Adopt it: quitting the app must still stop the host, and a second
         // restart must go through `stop` rather than race it.
+        if QUITTING.load(Ordering::SeqCst) {
+          return;
+        }
         if !owns_host(&app)
           && last_adopt
             .map(|at: Instant| at.elapsed() >= WATCH_RETRY)
@@ -620,6 +702,9 @@ pub fn watch_host(app: AppHandle) {
         .unwrap_or(false)
       {
         continue;
+      }
+      if QUITTING.load(Ordering::SeqCst) {
+        return;
       }
       last_attempt = Some(Instant::now());
       note("host is not listening; starting it again");
@@ -893,5 +978,37 @@ mod tests {
       }
       assert!(exited, "pid {pid} still alive");
     }
+  }
+
+  #[test]
+  fn store_locked_refuses_a_handle_after_quit() {
+    let mut slot = None;
+    let outcome = store_locked(&mut slot, HostHandle::Pid(7), true, false);
+    assert!(matches!(outcome, StoreOutcome::Quit(HostHandle::Pid(7))));
+    assert!(slot.is_none(), "a store after stop must not repopulate the slot");
+  }
+
+  #[test]
+  fn store_locked_keeps_an_owned_handle_when_asked() {
+    let mut slot = Some(HostHandle::Pid(1));
+    let outcome = store_locked(&mut slot, HostHandle::Pid(2), false, true);
+    assert!(matches!(outcome, StoreOutcome::Occupied(HostHandle::Pid(2))));
+    assert!(matches!(slot, Some(HostHandle::Pid(1))));
+  }
+
+  #[test]
+  fn store_locked_replaces_and_returns_the_previous_handle() {
+    let mut slot = Some(HostHandle::Pid(1));
+    let outcome = store_locked(&mut slot, HostHandle::Pid(2), false, false);
+    assert!(matches!(outcome, StoreOutcome::Replaced(HostHandle::Pid(1))));
+    assert!(matches!(slot, Some(HostHandle::Pid(2))));
+  }
+
+  #[test]
+  fn store_locked_fills_an_empty_slot() {
+    let mut slot = None;
+    let outcome = store_locked(&mut slot, HostHandle::Pid(3), false, true);
+    assert!(matches!(outcome, StoreOutcome::Stored));
+    assert!(matches!(slot, Some(HostHandle::Pid(3))));
   }
 }
