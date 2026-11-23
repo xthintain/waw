@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 )
 
 // UploadResume is provider-neutral data owned by the Baidu client. Callers
@@ -35,13 +34,42 @@ func (c Client) UploadFileResumable(
 	if resume.ChunkSize == 0 {
 		resume.ChunkSize = c.uploadChunkSize(ctx, info.Size())
 	}
+	err = c.uploadResumable(ctx, localPath, remotePath, info.Size(), resume, checkpoint)
+	if !staleUploadSession(err) {
+		return err
+	}
+	// The provider rejected the session itself (parameter error / missing
+	// parts). The persisted uploadid can never be completed, so discard it and
+	// run one clean precreate -> locate -> parts -> create cycle instead of
+	// leaving every future retry on the same dead session.
+	c.logUpload(ctx, "upload.session.reset", map[string]any{"remotePath": remotePath, "error": err})
+	resume = UploadResume{ChunkSize: resume.ChunkSize}
+	if checkpoint != nil {
+		if checkpointErr := checkpoint(resume); checkpointErr != nil {
+			return checkpointErr
+		}
+	}
+	return c.uploadResumable(ctx, localPath, remotePath, info.Size(), resume, checkpoint)
+}
+
+func (c Client) uploadResumable(
+	ctx context.Context,
+	localPath, remotePath string,
+	size int64,
+	resume UploadResume,
+	checkpoint func(UploadResume) error,
+) error {
 	blocks, wholeMD5, err := fileBlockMD5s(localPath, resume.ChunkSize)
 	if err != nil {
 		return err
 	}
 	if resume.UploadID == "" && len(resume.RequestedPart) == 0 {
-		c.logUpload(ctx, "upload.precreate.start", map[string]any{"remotePath": remotePath, "size": info.Size(), "parts": len(blocks), "resumable": true})
-		pre, err := c.precreate(ctx, remotePath, info.Size(), blocks, wholeMD5)
+		sliceMD5, err := SliceMD5(localPath)
+		if err != nil {
+			return err
+		}
+		c.logUpload(ctx, "upload.precreate.start", map[string]any{"remotePath": remotePath, "size": size, "parts": len(blocks), "resumable": true})
+		pre, err := c.precreate(ctx, remotePath, size, blocks, wholeMD5, sliceMD5)
 		if err != nil {
 			c.logUpload(ctx, "upload.precreate.fail", map[string]any{"remotePath": remotePath, "error": err})
 			return err
@@ -54,7 +82,7 @@ func (c Client) UploadFileResumable(
 			if pre.UploadID == "" {
 				return fmt.Errorf("baidu precreate returned no uploadid for non-rapid upload")
 			}
-			return c.create(ctx, remotePath, info.Size(), blocks, pre.UploadID)
+			return c.create(ctx, remotePath, size, blocks, pre.UploadID)
 		}
 		if pre.UploadID == "" {
 			return fmt.Errorf("baidu precreate requested parts without uploadid")
@@ -74,7 +102,10 @@ func (c Client) UploadFileResumable(
 	for _, part := range resume.CompletedPart {
 		completed[part] = true
 	}
-	server := strings.TrimRight(c.pcs(), "/")
+	server, err := c.uploadServer(ctx, remotePath, resume.UploadID)
+	if err != nil {
+		return err
+	}
 	for _, part := range resume.RequestedPart {
 		if completed[part] {
 			continue
@@ -94,7 +125,7 @@ func (c Client) UploadFileResumable(
 		}
 	}
 	c.logUpload(ctx, "upload.create.start", map[string]any{"remotePath": remotePath, "hasUploadID": resume.UploadID != "", "resumable": true})
-	err = c.create(ctx, remotePath, info.Size(), blocks, resume.UploadID)
+	err = c.create(ctx, remotePath, size, blocks, resume.UploadID)
 	if err != nil {
 		c.logUpload(ctx, "upload.create.fail", map[string]any{"remotePath": remotePath, "error": err})
 		return err

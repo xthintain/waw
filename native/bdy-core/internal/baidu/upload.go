@@ -20,6 +20,9 @@ const (
 	memberChunkSize          = 16 * 1024 * 1024
 	superVIPChunkSize        = 32 * 1024 * 1024
 	defaultUploadConcurrency = 8
+	// SliceMD5Size is the span the provider hashes for `slice-md5`: the first
+	// 256 KB of the file, not the first upload block.
+	SliceMD5Size = 256 * 1024
 )
 
 func FileBlockMD5s(path string) ([]string, string, error) {
@@ -59,6 +62,23 @@ func fileBlockMD5s(path string, chunkSize int64) ([]string, string, error) {
 	return blocks, hex.EncodeToString(whole.Sum(nil)), nil
 }
 
+// SliceMD5 hashes the first 256 KB of a file, the value `precreate` expects for
+// its `slice-md5` parameter.
+func SliceMD5(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	buf := make([]byte, SliceMD5Size)
+	n, readErr := io.ReadFull(f, buf)
+	if readErr != nil && readErr != io.ErrUnexpectedEOF && readErr != io.EOF {
+		return "", readErr
+	}
+	sum := md5.Sum(buf[:n])
+	return hex.EncodeToString(sum[:]), nil
+}
+
 type precreateResponse struct {
 	Errno      int    `json:"errno"`
 	Path       string `json:"path"`
@@ -88,8 +108,12 @@ func (c Client) UploadFile(ctx context.Context, localPath, remotePath string) er
 	if err != nil {
 		return err
 	}
+	sliceMD5, err := SliceMD5(localPath)
+	if err != nil {
+		return err
+	}
 	c.logUpload(ctx, "upload.precreate.start", map[string]any{"remotePath": remotePath, "size": info.Size(), "parts": len(blocks)})
-	pre, err := c.precreate(ctx, remotePath, info.Size(), blocks, wholeMD5)
+	pre, err := c.precreate(ctx, remotePath, info.Size(), blocks, wholeMD5, sliceMD5)
 	if err != nil {
 		c.logUpload(ctx, "upload.precreate.fail", map[string]any{"remotePath": remotePath, "size": info.Size(), "error": err})
 		return err
@@ -112,7 +136,10 @@ func (c Client) UploadFile(ctx context.Context, localPath, remotePath string) er
 	if pre.UploadID == "" {
 		return fmt.Errorf("baidu precreate requested parts without uploadid")
 	}
-	server := strings.TrimRight(c.pcs(), "/")
+	server, err := c.uploadServer(ctx, remotePath, pre.UploadID)
+	if err != nil {
+		return err
+	}
 	if err := c.uploadParts(ctx, server, localPath, remotePath, pre.UploadID, pre.BlockList, chunkSize); err != nil {
 		return err
 	}
@@ -289,7 +316,7 @@ func (c Client) Mkdir(ctx context.Context, remotePath string) error {
 	return c.postForm(ctx, c.pan()+"/rest/2.0/xpan/file", q, form, &out)
 }
 
-func (c Client) precreate(ctx context.Context, remotePath string, size int64, blocks []string, contentMD5 string) (precreateResponse, error) {
+func (c Client) precreate(ctx context.Context, remotePath string, size int64, blocks []string, contentMD5, sliceMD5 string) (precreateResponse, error) {
 	raw, _ := json.Marshal(blocks)
 	q := url.Values{}
 	q.Set("method", "precreate")
@@ -301,8 +328,8 @@ func (c Client) precreate(ctx context.Context, remotePath string, size int64, bl
 	form.Set("rtype", "3")
 	form.Set("block_list", string(raw))
 	form.Set("content-md5", contentMD5)
-	if len(blocks) > 0 {
-		form.Set("slice-md5", blocks[0])
+	if sliceMD5 != "" {
+		form.Set("slice-md5", sliceMD5)
 	}
 	var out precreateResponse
 	err := c.postForm(ctx, c.pan()+"/rest/2.0/xpan/file", q, form, &out)

@@ -51,17 +51,29 @@ func TestUploadFileUploadsPartsConcurrently(t *testing.T) {
 	active := 0
 	maxActive := 0
 	uploads := 0
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	locateCalls := 0
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/rest/2.0/xpan/file":
 			switch r.URL.Query().Get("method") {
 			case "precreate":
-				_ = json.NewEncoder(w).Encode(precreateResponse{UploadID: "up", BlockList: []int{0, 1, 2}})
+				_ = json.NewEncoder(w).Encode(precreateResponse{UploadID: "up-parts-concurrent", BlockList: []int{0, 1, 2}})
 			case "create":
 				_ = json.NewEncoder(w).Encode(map[string]int{"errno": 0})
 			default:
 				t.Fatalf("unexpected xpan method %s", r.URL.Query().Get("method"))
 			}
+		case "/rest/2.0/pcs/file":
+			if r.URL.Query().Get("method") != "locateupload" {
+				t.Fatalf("unexpected pcs file method %s", r.URL.Query().Get("method"))
+			}
+			locateCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error_code": 0,
+				"expire":     60,
+				"servers":    []map[string]string{{"server": server.URL}},
+			})
 		case "/rest/2.0/pcs/superfile2":
 			mu.Lock()
 			active++
@@ -105,8 +117,79 @@ func TestUploadFileUploadsPartsConcurrently(t *testing.T) {
 	if uploads != 3 {
 		t.Fatalf("uploads=%d want 3", uploads)
 	}
+	if locateCalls != 1 {
+		t.Fatalf("locateupload calls=%d want 1", locateCalls)
+	}
 	if maxActive < 2 {
 		t.Fatalf("max active uploads=%d, expected concurrent uploads", maxActive)
+	}
+}
+
+func TestUploadFileUsesLocatedUploadHost(t *testing.T) {
+	t.Setenv("BDY_UPLOAD_CONCURRENCY", "1")
+	t.Setenv("BDY_UPLOAD_CHUNK_SIZE", "4M")
+	var server *httptest.Server
+	defaultParts := 0
+	locatedParts := 0
+	sliceMD5Seen := ""
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/2.0/xpan/file":
+			switch r.URL.Query().Get("method") {
+			case "precreate":
+				_ = r.ParseForm()
+				sliceMD5Seen = r.Form.Get("slice-md5")
+				_ = json.NewEncoder(w).Encode(precreateResponse{UploadID: "up-located-host", BlockList: []int{0, 1}})
+			case "create":
+				_ = json.NewEncoder(w).Encode(map[string]int{"errno": 0})
+			}
+		case "/rest/2.0/pcs/file":
+			if r.URL.Query().Get("method") != "locateupload" {
+				t.Fatalf("unexpected pcs file method %s", r.URL.Query().Get("method"))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error_code": 0,
+				"expire":     60,
+				"servers":    []map[string]string{{"server": server.URL + "/located"}},
+			})
+		case "/located/rest/2.0/pcs/superfile2":
+			locatedParts++
+			_ = r.ParseMultipartForm(ChunkSize + 1024)
+			_ = json.NewEncoder(w).Encode(uploadPartResponse{Errno: 0})
+		case "/rest/2.0/pcs/superfile2":
+			defaultParts++
+			_ = r.ParseMultipartForm(ChunkSize + 1024)
+			_ = json.NewEncoder(w).Encode(uploadPartResponse{Errno: 0})
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "located.bin")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(int64(ChunkSize * 2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL, PCSURL: server.URL}
+	if err := client.UploadFile(context.Background(), path, "/apps/baiduyunStorage/located.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if defaultParts != 0 || locatedParts != 2 {
+		t.Fatalf("default host parts=%d located host parts=%d, want 0/2", defaultParts, locatedParts)
+	}
+	wantSlice, err := SliceMD5(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sliceMD5Seen != wantSlice {
+		t.Fatalf("slice-md5=%q want %q", sliceMD5Seen, wantSlice)
 	}
 }
 
