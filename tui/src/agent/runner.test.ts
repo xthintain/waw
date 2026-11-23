@@ -1850,6 +1850,162 @@ describe('the edit tally', () => {
     expect(begins).toBe(1)
     expect(finishes).toBe(1)
   })
+
+  it('measures once, at the round that ends a resumed stream', async () => {
+    const { FileEditLedger } = await import('./file-edit-ledger.js')
+    const fileEdits = new FileEditLedger()
+    fileEdits.record('a.ts', 1, 0)
+    let finishes = 0
+    let calls = 0
+    const deps = {
+      ...buildDeps(),
+      fileEdits,
+      workspaceChanges: {
+        async begin() {},
+        async finish() {
+          finishes += 1
+          return [{ path: 'a.ts', added: 3, removed: 1 }]
+        },
+      },
+      llm: {
+        async *stream() {
+          calls += 1
+          if (calls === 1) {
+            yield { type: 'text' as const, text: '被截断的前半段' }
+            yield { type: 'finish' as const, end: 'eof' as const }
+            return
+          }
+          yield { type: 'text' as const, text: '最终回答' }
+          yield { type: 'finish' as const, end: 'done' as const, stopReason: 'stop' }
+        },
+      } satisfies LlmProvider,
+    }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    // The interrupted round must not measure (finish() is one-shot) and must
+    // not clear the ledger; the answer that really ends the run does both.
+    expect(finishes).toBe(1)
+    const metas = events.filter(
+      (e) => e.type === 'block' && e.block.kind === 'meta' && e.block.metaKind === 'file-edits',
+    )
+    expect(metas).toHaveLength(1)
+    const metaIndex = events.indexOf(metas[0]!)
+    const answerIndex = events.findIndex(
+      (e) => e.type === 'block' && e.block.kind === 'text' && e.block.text === '最终回答',
+    )
+    expect(metaIndex).toBeLessThan(answerIndex)
+    const firstHalf = events.findIndex(
+      (e) => e.type === 'block' && e.block.kind === 'text' && e.block.text === '被截断的前半段',
+    )
+    expect(firstHalf).toBeGreaterThan(-1)
+    expect(firstHalf).toBeLessThan(metaIndex)
+  })
+
+  it('keeps the tally for the round a continuation finally stops on', async () => {
+    const { FileEditLedger } = await import('./file-edit-ledger.js')
+    const fileEdits = new FileEditLedger()
+    fileEdits.record('b.ts', 2, 0)
+    let finishes = 0
+    let rounds = 0
+    let calls = 0
+    const deps = {
+      ...buildDeps(),
+      fileEdits,
+      workspaceChanges: {
+        async begin() {},
+        async finish() {
+          finishes += 1
+          return []
+        },
+      },
+      continuation: createChain<
+        ContinuationInput,
+        ContinuationDecision | Promise<ContinuationDecision>
+      >(() => {
+        rounds += 1
+        return rounds === 1 ? { continue: true, inject: 'KEEP GOING' } : { continue: false }
+      }),
+      llm: {
+        async *stream() {
+          calls += 1
+          yield { type: 'text' as const, text: calls === 1 ? '第一轮' : '收尾回答' }
+          yield { type: 'finish' as const, end: 'done' as const, stopReason: 'stop' }
+        },
+      } satisfies LlmProvider,
+    }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    expect(finishes).toBe(1)
+    const metas = events.filter(
+      (e) => e.type === 'block' && e.block.kind === 'meta' && e.block.metaKind === 'file-edits',
+    )
+    expect(metas).toHaveLength(1)
+    const metaIndex = events.indexOf(metas[0]!)
+    const answerIndex = events.findIndex(
+      (e) => e.type === 'block' && e.block.kind === 'text' && e.block.text === '收尾回答',
+    )
+    expect(metaIndex).toBeLessThan(answerIndex)
+  })
+
+  it('measures the max-rounds closing answer once, before it', async () => {
+    const { FileEditLedger } = await import('./file-edit-ledger.js')
+    const fileEdits = new FileEditLedger()
+    fileEdits.record('x.ts', 2, 0)
+    let finishes = 0
+    const deps = {
+      ...buildDeps(),
+      fileEdits,
+      workspaceChanges: {
+        async begin() {},
+        async finish() {
+          finishes += 1
+          return []
+        },
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        maxRounds: 1,
+      },
+      deps,
+    )
+    expect(finishes).toBe(1)
+    const metas = events.filter(
+      (e) => e.type === 'block' && e.block.kind === 'meta' && e.block.metaKind === 'file-edits',
+    )
+    expect(metas).toHaveLength(1)
+    const metaIndex = events.indexOf(metas[0]!)
+    const answerIndex = events.findIndex(
+      (e) =>
+        e.type === 'block' && e.block.kind === 'text' && e.block.text === 'echo complete (stub)',
+    )
+    expect(metaIndex).toBeGreaterThan(-1)
+    expect(metaIndex).toBeLessThan(answerIndex)
+  })
 })
 
 describe('the stream finish drives the end of a run', () => {

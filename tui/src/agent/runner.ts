@@ -156,6 +156,38 @@ async function* runAgentInner(
     yield { type: 'block', block: meta }
   }
 
+  /**
+   * The run's one file-edit tally. Only a round that actually ends the run
+   * calls it: a stream resume or a continuation round has not finished the
+   * work, and `finish()` is a one-shot measurement.
+   */
+  const finalizeEditTally = async (): Promise<StreamBlock | null> => {
+    const ledger = runDeps.fileEdits
+    if (!ledger) return null
+    // The workspace itself is the last word on what changed: it sees a shell
+    // command's output file, a script's writes, a formatter. Rows replace the
+    // per-call guesses for the same paths; nothing else is touched.
+    const measured = runDeps.workspaceChanges ? await runDeps.workspaceChanges.finish() : []
+    if (measured.length > 0) ledger.applySnapshot(measured)
+    const editNote = ledger.formatMeta()
+    if (!editNote) return null
+    const meta: StreamBlock = {
+      kind: 'meta',
+      metaKind: 'file-edits',
+      text: editNote,
+      // The same rows in a form a structured client can draw: `text` is the
+      // CLI's list, and parsing it back would re-break on paths with spaces.
+      files: ledger.entries().map(({ path, added, removed, unknown }) => ({
+        path,
+        added,
+        removed,
+        ...(unknown ? { unknown: true } : {}),
+      })),
+    }
+    ledger.clear()
+    return meta
+  }
+
   try {
     yield { type: 'state', state: 'run' }
     // The user block is owned by the frontend (rendered optimistically on
@@ -395,6 +427,16 @@ async function* runAgentInner(
                   : turn.finish
                     ? 'end_turn'
                     : 'no_tool_calls'
+
+      // The round's own text waits for its place: before the tools it called,
+      // or (on the round that ends the run) after the file-edit tally.
+      const terminalRound = calls.length === 0 && !continuation.continue && !continuation.inject
+      if (!terminalRound) {
+        for (const b of turn.held) {
+          blocks.push(b)
+          yield { type: 'block', block: b }
+        }
+      }
 
       for (const tc of calls) {
         toolCount++
@@ -646,7 +688,19 @@ async function* runAgentInner(
 
       // Stop only when the model produced nothing to execute, nothing was queued
       // mid-turn, and no stage asked for another turn.
-      if (calls.length === 0 && !continuation.continue && !continuation.inject) {
+      if (terminalRound) {
+        // The tally goes before the answer: measure once, here, where the run
+        // really ends. (A resume/continuation round keeps it for its successor.)
+        const editMeta = await finalizeEditTally()
+        if (editMeta) {
+          blocks.push(editMeta)
+          checkpoint(true)
+          yield { type: 'block', block: editMeta }
+        }
+        for (const b of turn.held) {
+          blocks.push(b)
+          yield { type: 'block', block: b }
+        }
         // A mechanism may have declined to continue a task that is still open.
         // Say so before closing: "plan still active, run ended" with no word
         // reads as a crash. Persisted like any other block, so a reload keeps it.
@@ -676,7 +730,7 @@ async function* runAgentInner(
         if (!params.signal.aborted) {
           messages.push({ role: 'user', content: SUBAGENT_CLOSING_PROMPT })
           checkpoint(true)
-          yield* llmTurn(
+          const closing = yield* llmTurn(
             runDeps,
             messages,
             { ...params, tools: () => [] },
@@ -686,6 +740,16 @@ async function* runAgentInner(
             checkpoint,
             pending,
           )
+          const editMeta = await finalizeEditTally()
+          if (editMeta) {
+            blocks.push(editMeta)
+            checkpoint(true)
+            yield { type: 'block', block: editMeta }
+          }
+          for (const b of closing.held) {
+            blocks.push(b)
+            yield { type: 'block', block: b }
+          }
         }
         break
       }

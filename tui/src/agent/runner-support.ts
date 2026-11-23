@@ -273,6 +273,11 @@ export async function* llmTurn(
       incompleteTool?: string
     }
     usage?: { promptTokens?: number; completionTokens?: number }
+    /**
+     * The turn's text blocks, held back so the caller can place them after the
+     * run's file-edit tally (which belongs before the final answer).
+     */
+    held: StreamBlock[]
   }
 > {
   const limit = deps.contextTokens
@@ -576,8 +581,9 @@ export async function* llmTurn(
     }
   }
 
-  // Final turn: one compacted-context notice (all rounds folded), then the
-  // file-edit tally, then the model's summary — never a tip per LLM round.
+  // One compacted-context notice (all rounds folded) — never a tip per LLM
+  // round. The file-edit tally is the runner's: only a round that actually
+  // ends the run may measure and clear it.
   if (calls.length === 0 && compactAcc.current) {
     const report = compactAcc.current
     compactAcc.current = null
@@ -588,37 +594,6 @@ export async function* llmTurn(
     }
     blocks.push(meta)
     yield { type: 'block', block: meta }
-  }
-  const ledger = deps.fileEdits
-  if (calls.length === 0 && ledger) {
-    // The workspace itself is the last word on what changed: it sees a shell
-    // command's output file, a script's writes, a formatter. Rows replace the
-    // per-call guesses for the same paths; nothing else is touched.
-    const measured = deps.workspaceChanges ? await deps.workspaceChanges.finish() : []
-    if (measured.length > 0) ledger.applySnapshot(measured)
-    const editNote = ledger.formatMeta()
-    if (editNote) {
-      const meta: StreamBlock = {
-        kind: 'meta',
-        metaKind: 'file-edits',
-        text: editNote,
-        // The same rows in a form a structured client can draw: `text` is the
-        // CLI's list, and parsing it back would re-break on paths with spaces.
-        files: ledger.entries().map(({ path, added, removed, unknown }) => ({
-          path,
-          added,
-          removed,
-          ...(unknown ? { unknown: true } : {}),
-        })),
-      }
-      blocks.push(meta)
-      yield { type: 'block', block: meta }
-      ledger.clear()
-    }
-  }
-  for (const b of held) {
-    blocks.push(b)
-    yield { type: 'block', block: b }
   }
 
   // A tool call still being written when the stream ended spoils the round: a
@@ -661,6 +636,7 @@ export async function* llmTurn(
     ...(thinkStart !== null ? { thinkingMs: Math.max(0, Date.now() - thinkStart) } : {}),
     ...(finishInfo ? { finish: finishInfo } : {}),
     ...(measuredUsage ? { usage: measuredUsage } : {}),
+    held,
   }
 }
 
