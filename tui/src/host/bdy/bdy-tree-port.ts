@@ -44,7 +44,7 @@ export function bdyTreePort(input: {
    */
   assertNoLiveRuns?: (root: string, exceptSessionId?: string) => Promise<void>
 }): TreePort {
-  const { service, configDir } = input
+  const { service, configDir, assertNoLiveRuns } = input
 
   const snapshotConversation = async (sessionId: string, root: string): Promise<unknown> => {
     const file = await loadSession(configDir, sessionId)
@@ -161,7 +161,7 @@ export function bdyTreePort(input: {
     ): Promise<TreePortCheckout> {
       // Rewriting the worktree while another turn writes into it would mix
       // the two. The caller's own run is the exception: this is its change.
-      await input.assertNoLiveRuns?.(root, callerSessionId)
+      await assertNoLiveRuns?.(root, callerSessionId)
       const result = await service.switchNode(root, commitId)
       return {
         commitId: result.commitId,
@@ -176,6 +176,8 @@ export function bdyTreePort(input: {
     },
 
     async mergeApply(input: TreePortMergeInput): Promise<TreePortMergeResult> {
+      // A merge writes the worktree; the caller's own run is the exception.
+      await assertNoLiveRuns?.(input.root, input.sessionId)
       const conversation = await snapshotConversation(input.sessionId, input.root)
       return service.mergeApply({
         root: input.root,

@@ -147,6 +147,19 @@ function fakeService(
       if (overrides.snapshotImpl) return overrides.snapshotImpl(input)
       return { commitId: 'c-new', seq: 3, branch: 'main', message: input.message, forked: false }
     },
+    mergeApply: async (input: { root: string; ours: string; theirs: string }) => {
+      calls.push('mergeApply')
+      return {
+        applied: true,
+        commitId: 'm1',
+        parentId: input.ours,
+        branch: 'main',
+        seq: 9,
+        relation: 'diverged',
+        conflicts: 0,
+        filesChanged: 1,
+      }
+    },
     restorePrepare: async (_root: string, commitId: string) => {
       calls.push('prepare')
       return {
@@ -417,6 +430,46 @@ describe('TimelineService.assertNoLiveRuns', () => {
     await expect(timeline.assertNoLiveRuns(root, SESSION)).rejects.toBeInstanceOf(TimelineConflict)
     otherLive = false
     await expect(timeline.assertNoLiveRuns(root, SESSION)).resolves.toBeUndefined()
+  })
+})
+
+describe('TimelineService.treeMergeApply', () => {
+  it('refuses while a conversation in the project is live and does not merge', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed({
+      sessions: async () => [
+        { id: OTHER_SESSION, title: 'b', createdAt: 1, updatedAt: 1, workspaceRoot: root },
+      ],
+      runState: async () => ({ live: true, status: 'running' as const }),
+    })
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+    await expect(
+      timeline.treeMergeApply({ location: root, sessionId: SESSION, ours: 'n1', theirs: 'n2' }),
+    ).rejects.toBeInstanceOf(TimelineConflict)
+    expect(calls).not.toContain('mergeApply')
+  })
+
+  it('refuses a transcript that is still being written', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed({
+      sessionSnapshot: async () => ({
+        running: true,
+        title: 'chat',
+        createdAt: 10,
+        workspaceRoot: root,
+        messages: [],
+        blocks: [],
+      }),
+    })
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+    await expect(
+      timeline.treeMergeApply({ location: root, sessionId: SESSION, ours: 'n1', theirs: 'n2' }),
+    ).rejects.toBeInstanceOf(TimelineConflict)
+    expect(calls).not.toContain('mergeApply')
   })
 })
 

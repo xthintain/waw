@@ -608,7 +608,13 @@ export class TimelineService {
   }) {
     const root = await this.rootOf(input.location)
     this.assertUsable(root)
+    // A merge writes the worktree; another turn writing into it would mix the
+    // two. (The tool path excludes its own caller before reaching this.)
+    await this.assertNoLiveRuns(root)
     const snapshot = await this.deps.feed.sessionSnapshot?.(input.sessionId)
+    if (snapshot?.running) {
+      throw new TimelineConflict('这个会话正在运行，等它结束再合并（合并要存一份完整的对话）')
+    }
     const conversation = encodeConversation({
       sessionId: input.sessionId,
       title: snapshot?.title ?? '',
