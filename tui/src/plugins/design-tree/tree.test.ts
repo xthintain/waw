@@ -4,7 +4,7 @@ import {
   addNode,
   closeGate,
   completeNode,
-  confirmNode,
+  confirmNodes,
   createDesignTree,
   deleteNode,
   moveNode,
@@ -109,7 +109,7 @@ describe('design tree rules', () => {
     expect(updated.ok && updated.tree.revision).toBe(4)
   })
 
-  it('lets the model ask for confirmation but never write done', () => {
+  it('lets the model park a finished node, then confirm it separately', () => {
     const { tree } = withNodes()
     const started = startNode(tree, { nodeId: 'c1', at: AT })
     if (!started.ok) throw new Error(started.error)
@@ -119,12 +119,53 @@ describe('design tree rules', () => {
     expect(nodeById(done.tree, 'c1')?.status).toBe('awaiting_confirmation')
     expect(nodeById(done.tree, 'c1')?.note).toBe('已加校验')
 
-    // Re-completing cannot skip the user; only confirmNode produces `done`.
+    // Re-completing cannot skip confirmation; only confirmNodes produces `done`.
     expect(completeNode(done.tree, { nodeId: 'c1', at: AT }).ok).toBe(false)
-    const confirmed = confirmNode(done.tree, { nodeId: 'c1', at: AT })
+    const confirmed = confirmNodes(done.tree, { nodeIds: ['c1'], at: AT })
     if (!confirmed.ok) throw new Error(confirmed.error)
     expect(nodeById(confirmed.tree, 'c1')?.status).toBe('done')
     expect(nodeById(confirmed.tree, 'c1')?.confirmedAt).toBe(AT)
+  })
+
+  it('confirms a batch atomically, bumps once, and treats done ids as no-ops', () => {
+    const { tree } = withNodes()
+    const second = addNode(tree, {
+      id: 'c2',
+      parentId: 'f1',
+      kind: 'capability',
+      title: '错误提示',
+      tag: '错误文案与位置',
+      at: AT,
+    })
+    if (!second.ok) throw new Error(second.error)
+    const awaiting: DesignTree = {
+      ...second.tree,
+      nodes: second.tree.nodes.map((node) =>
+        node.id === 'c1' || node.id === 'c2'
+          ? { ...node, status: 'awaiting_confirmation' as const }
+          : node,
+      ),
+    }
+    const before = awaiting.revision
+    const confirmed = confirmNodes(awaiting, { nodeIds: ['c1', 'c2', 'c1'], at: AT })
+    if (!confirmed.ok) throw new Error(confirmed.error)
+    expect(nodeById(confirmed.tree, 'c1')?.status).toBe('done')
+    expect(nodeById(confirmed.tree, 'c2')?.status).toBe('done')
+    expect(confirmed.tree.revision).toBe(before + 1)
+
+    // A replayed result does not rewrite or bump again.
+    const replay = confirmNodes(confirmed.tree, { nodeIds: ['c1', 'c2'], at: AT })
+    if (!replay.ok) throw new Error(replay.error)
+    expect(replay.tree.revision).toBe(confirmed.tree.revision)
+
+    // One unknown id rejects the whole batch; one wrong status names the node.
+    const missing = confirmNodes(confirmed.tree, { nodeIds: ['c1', 'missing'], at: AT })
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.error).toContain('missing')
+    const wrong = confirmNodes(tree, { nodeIds: ['c1'], at: AT })
+    expect(wrong.ok).toBe(false)
+    if (!wrong.ok) expect(wrong.error).toContain('当前 pending')
+    expect(confirmNodes(tree, { nodeIds: [], at: AT }).ok).toBe(false)
   })
 
   it('allows one in_progress branch and no new branch while one awaits confirmation', () => {
@@ -139,7 +180,7 @@ describe('design tree rules', () => {
     if (!awaiting.ok) throw new Error(awaiting.error)
     const other = startNode(awaiting.tree, { nodeId: 'f1', at: AT })
     expect(other.ok).toBe(false)
-    expect(other.ok ? '' : other.error).toContain('等用户确认')
+    expect(other.ok ? '' : other.error).toContain('等确认')
   })
 
   it('sends a rejected node back to work with the reason', () => {
@@ -162,7 +203,7 @@ describe('design tree rules', () => {
     if (!started.ok) throw new Error(started.error)
     const awaiting = completeNode(started.tree, { nodeId: 'c1', at: AT })
     if (!awaiting.ok) throw new Error(awaiting.error)
-    const confirmed = confirmNode(awaiting.tree, { nodeId: 'c1', at: AT })
+    const confirmed = confirmNodes(awaiting.tree, { nodeIds: ['c1'], at: AT })
     if (!confirmed.ok) throw new Error(confirmed.error)
     expect(nodeById(confirmed.tree, 'c1')?.status).toBe('done')
 
@@ -240,7 +281,7 @@ describe('design tree rules', () => {
       if (!started.ok) return current
       const awaiting = completeNode(started.tree, { nodeId: node.id, at: AT })
       if (!awaiting.ok) return current
-      const confirmed = confirmNode(awaiting.tree, { nodeId: node.id, at: AT })
+      const confirmed = confirmNodes(awaiting.tree, { nodeIds: [node.id], at: AT })
       return confirmed.ok ? confirmed.tree : current
     }, tree)
     expect(allDone.nodes.every((node) => node.status === 'done')).toBe(true)
@@ -312,7 +353,7 @@ describe('dependencies', () => {
     if (!started.ok) throw new Error(started.error)
     const awaiting = completeNode(started.tree, { nodeId: 'c1', at: AT })
     if (!awaiting.ok) throw new Error(awaiting.error)
-    const confirmed = confirmNode(awaiting.tree, { nodeId: 'c1', at: AT })
+    const confirmed = confirmNodes(awaiting.tree, { nodeIds: ['c1'], at: AT })
     if (!confirmed.ok) throw new Error(confirmed.error)
 
     const cleared = updateNode(confirmed.tree, { nodeId: 'c2', dependsOn: [], at: AT })

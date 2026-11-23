@@ -4,10 +4,11 @@
  * 一次设计——新项目，或对现有项目的整体性修改/更新——被表达成一棵树：
  * 项目 → 模块 → 功能 → 能力组件/功能描述。每个节点必须带 `tag`，它就是该
  * 节点的详细计划。规则只在这里写一遍：模型工具（`cmd::design::*`）、桌面
- * 宿主路由（`/design-tree/confirm|reject`）与验证都走同一套不变量。
+ * 宿主路由（`/design-tree/reject`）与验证都走同一套不变量。
  *
- * 与 todo 的差别：模型只能把节点推进到 `awaiting_confirmation`，`done` 只能由
- * 用户在面板确认（`confirmNode`）；同一棵树上同时至多一个 `in_progress`。
+ * 确认权在模型：`completeNode` 把节点推进到 `awaiting_confirmation`，模型自检
+ * 后用 `confirmNodes` 写成 `done`；用户仍可在面板打回（`rejectNode`）。同一棵
+ * 树上同时至多一个 `in_progress`。
  *
  * `revision` 只随节点内容/状态变化 +1。验证结论的写入不动 revision——否则
  * 「验证通过」本身就会让刚写下的 `verification.revision` 过期。
@@ -37,7 +38,8 @@ export const DESIGN_STATUSES: readonly DesignNodeStatus[] = [
 ]
 
 export type DesignMutation =
-  { ok: true; tree: DesignTree; deleted?: number } | { ok: false; error: string }
+  | { ok: true; tree: DesignTree; deleted?: number; confirmed?: number }
+  | { ok: false; error: string }
 
 export interface OpenDesignInput {
   id: string
@@ -417,7 +419,8 @@ export function startNode(tree: DesignTree, input: { nodeId: string; at: string 
   if (node.status === 'awaiting_confirmation') {
     return {
       ok: false,
-      error: '该节点已完成、等用户确认；要返工请让用户在面板打回，或先确认后再开新分支',
+      error:
+        '该节点已实现、等确认；用 cmd::design::confirm_node 确认，或让用户在副栏打回后继续修改',
     }
   }
   const current = inProgressNode(tree)
@@ -431,10 +434,10 @@ export function startNode(tree: DesignTree, input: { nodeId: string; at: string 
   if (awaiting.length > 0 && !awaiting.some((row) => row.id === node.id)) {
     return {
       ok: false,
-      error: `还有 ${awaiting.length} 个节点等用户确认（${awaiting
+      error: `还有 ${awaiting.length} 个节点等确认（${awaiting
         .slice(0, 3)
         .map((row) => row.title)
-        .join('、')}）；等确认后再开下一个分支`,
+        .join('、')}）；先 confirm_node 确认，或等用户打回后再开下一个分支`,
     }
   }
   const nodes = tree.nodes.map((row) =>
@@ -443,7 +446,7 @@ export function startNode(tree: DesignTree, input: { nodeId: string; at: string 
   return { ok: true, tree: { ...bump(tree, nodes, input.at), currentNodeId: node.id } }
 }
 
-/** The model can only ask for confirmation; `done` is the user's call. */
+/** The model parks a finished node here, then confirms it after its own check. */
 export function completeNode(
   tree: DesignTree,
   input: { nodeId: string; note?: string; at: string },
@@ -469,27 +472,45 @@ export function completeNode(
   return { ok: true, tree: { ...bump(tree, nodes, input.at), currentNodeId: node.id } }
 }
 
-/** User-only: the panel's confirm button. */
-export function confirmNode(
+/**
+ * Confirm the nodes the model finished (`awaiting_confirmation` → `done`).
+ *
+ * Every id is checked before anything is written, so a bad batch changes
+ * nothing. Already-done ids are accepted as no-ops: a parallel run's result can
+ * be confirmed again without having to filter out what another call already
+ * confirmed. The revision bumps once per batch, not once per node.
+ */
+export function confirmNodes(
   tree: DesignTree,
-  input: { nodeId: string; at: string },
+  input: { nodeIds: string[]; at: string },
 ): DesignMutation {
-  const node = nodeById(tree, input.nodeId)
-  if (!node) return { ok: false, error: `节点不存在：${input.nodeId}` }
-  if (node.status !== 'awaiting_confirmation') {
-    return { ok: false, error: `只有待确认节点能确认（当前 ${node.status}）` }
+  const ids = [...new Set(input.nodeIds.map((id) => id.trim()).filter(Boolean))]
+  if (ids.length === 0) return { ok: false, error: 'nodeIds 不能为空' }
+  const nodesById = new Map(tree.nodes.map((node) => [node.id, node]))
+  const missing = ids.filter((id) => !nodesById.has(id))
+  if (missing.length > 0) return { ok: false, error: `节点不存在：${missing.join('、')}` }
+  const invalid = ids
+    .map((id) => nodesById.get(id))
+    .filter(
+      (node): node is DesignNode =>
+        node !== undefined && node.status !== 'awaiting_confirmation' && node.status !== 'done',
+    )
+  if (invalid.length > 0) {
+    return {
+      ok: false,
+      error: `只有待确认节点能确认（${invalid
+        .map((node) => `${node.id} 当前 ${node.status}`)
+        .join('、')}）`,
+    }
   }
+  const pending = new Set(ids.filter((id) => nodesById.get(id)?.status === 'awaiting_confirmation'))
+  if (pending.size === 0) return { ok: true, tree, confirmed: 0 }
   const nodes = tree.nodes.map((row) =>
-    row.id === node.id
-      ? {
-          ...row,
-          status: 'done' as const,
-          confirmedAt: input.at,
-          updatedAt: input.at,
-        }
+    pending.has(row.id)
+      ? { ...row, status: 'done' as const, confirmedAt: input.at, updatedAt: input.at }
       : row,
   )
-  return { ok: true, tree: bump(tree, nodes, input.at) }
+  return { ok: true, tree: bump(tree, nodes, input.at), confirmed: pending.size }
 }
 
 /** User-only: send the node back to the model with an optional reason. */
@@ -647,7 +668,7 @@ export function closeGate(tree: DesignTree): string | null {
     (node) => node.status !== 'done' && node.status !== 'skipped',
   )
   if (unfinished.length > 0) {
-    return `还有 ${unfinished.length} 个节点未确认完成（如「${unfinished[0]?.title ?? ''}」）；逐个完成并由用户确认`
+    return `还有 ${unfinished.length} 个节点未确认完成（如「${unfinished[0]?.title ?? ''}」）；逐个完成并 confirm_node 确认`
   }
   const verification = tree.verification
   if (!verification) return '还没有做完整性验证（cmd::design::verify）'

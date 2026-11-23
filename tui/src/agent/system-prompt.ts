@@ -198,17 +198,17 @@ export const STAGE_METHOD_RULES = [
 ]
 
 /**
- * The design tree's rule. Desktop-only, because the tree is confirmed in a side
- * pane: a rule telling a terminal agent to ask for panel confirmation would be
- * an instruction it cannot carry out.
+ * The design tree's rule. Desktop-only: the tree is rendered and rejected in a
+ * side pane, so a terminal agent would have neither the display nor the reject
+ * channel this rule points at.
  */
 export const DESIGN_RULE = [
   '## 设计树（桌面副栏）',
   '- 用户要方案 / 架构 / 模块拆分，或对现有项目做整体性修改、更新（要动多个模块、需要逐项确认）时，先 cmd::design::open 建树，再按 module → feature → capability/description 用 add_node 建节点。',
   '- 每个节点的 tag 就是该节点的详细设计文档，按「概述 / 机制 / 策略 / 架构 / 边界 / 验收」分层；机制与策略每条先给一个可点名的设计决定，再写说明。用户靠副栏点开节点读设计，不要把整棵树或长计划贴进聊天。',
-  '- 手动逐分支模式：cmd::design::start_node → 按 tag 实现 → cmd::design::complete_node（附证据）。done 只能由用户在副栏「设计树」确认；确认前不要开下一个分支，被打回就继续改。',
+  '- 手动逐分支模式：cmd::design::start_node → 按 tag 实现 → cmd::design::complete_node（附证据）→ 自检后 cmd::design::confirm_node。确认前不要开下一个分支，被打回就继续改。',
   '- 节点先后关系用 add_node / update_node 的 depends_on（节点 id 列表）声明，不要写进 tag；自依赖、未知 id、成环、删除被外部依赖的子树都会被拒绝。',
-  '- 多个可执行叶子（capability / description）要并行落地时用 cmd::design::run：依赖未完成的节点停在 waiting，不派 agent；依赖完成即派发新 agent 把通路接上；全部实现后由一个集成 agent 接线并跑真实测试。运行期间不能改树（先 action="cancel"），已实现节点仍由用户逐个确认。',
+  '- 多个可执行叶子（capability / description）要并行落地时用 cmd::design::run：依赖未完成的节点停在 waiting，不派 agent；依赖完成即派发新 agent 把通路接上；全部实现后由一个集成 agent 接线并跑真实测试。运行期间不能改树（先 action="cancel"），已实现节点由模型用 confirm_node 确认（运行中也可确认）。',
   '- 本次设计（含整体性修改/更新）实现结束必须 cmd::design::verify：它阻塞对话、并发核对每个功能的描述是否真的实现。按返回的 issues 修完再 verify，通过且树未再变更后才 cmd::design::close status="done"。',
   '- 用户改主意或项目变化时先改树再改代码（update_node / add_node / delete_node / move_node）；改已确认节点的计划会退回 pending，必须重做并重新确认；已 close 的树用 close status="active" 重开，改完重新 verify。',
   '- 恢复会话或不确定位置时用 cmd::design::get；上下文里的 [系统·设计树快照] 是位置摘要，以副栏为准。',

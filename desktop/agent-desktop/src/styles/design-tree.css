@@ -580,6 +580,13 @@ button.design-issue:hover {
   font-size: 10.5px;
 }
 
+.design-awaiting-hint {
+  flex: none;
+  margin: 9px 12px 0;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+}
+
 .design-detail-actions {
   display: flex;
   flex: none;

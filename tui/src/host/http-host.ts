@@ -37,7 +37,6 @@
  *   POST /plan/todo              { op: add|update|delete, … }
  *   POST /plan/status            { status }
  *   GET  /design-tree            ?sessionId=
- *   POST /design-tree/confirm    { nodeId }
  *   POST /design-tree/reject     { nodeId, note? }
  *   GET  /modules
  *   POST /modules         { id, enabled }

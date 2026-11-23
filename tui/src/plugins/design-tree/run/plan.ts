@@ -3,10 +3,10 @@
  *
  * 执行单元只是 `capability` / `description` 叶子：`feature` / `module` 是设计
  * 分组，由集成 agent 与完整性验证收尾。`awaiting_confirmation` 的叶子不派
- * agent（已经实现过，等用户确认），但它的实现结果可以解锁下游、也可以参与
+ * agent（已经实现过，等确认），但它的实现结果可以解锁下游、也可以参与
  * 只跑集成与测试的重跑。
  *
- * 计划在启动时快照每个单元的 `dependsOn`：运行期间树被禁止修改，但用户确认
+ * 计划在启动时快照每个单元的 `dependsOn`：运行期间树被禁止修改，但模型确认
  * 节点仍会发生——快照让一次运行的判定不随确认动作漂移。
  */
 import type { DesignExecutionEntry, DesignNode, DesignTree } from '@waw/shared-types'

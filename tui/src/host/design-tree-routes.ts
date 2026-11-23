@@ -1,8 +1,9 @@
 /**
- * `/design-tree/*`：面板的读取 / 编辑 / 确认 / 打回路径。
+ * `/design-tree/*`：面板的读取 / 编辑 / 打回路径。
  *
- * 规则（谁能从 awaiting_confirmation 变成 done、改 tag 会把已确认节点退回
- * pending）只在 design-tree 的 service 里写一遍；这里只翻译 HTTP。模块关掉时
+ * 确认由模型工具 `cmd::design::confirm_node` 完成，不在 HTTP 面上；规则（改 tag
+ * 会把已确认节点退回 pending）只在 design-tree 的 service 里写一遍，这里只翻译
+ * HTTP。模块关掉时
  * 503，而不是假装没有树。响应带整棵树，客户端即使错过 `design_tree_updated`
  * 帧也能立刻收敛。
  */
@@ -53,7 +54,6 @@ export async function handleDesignTreeRoutes(
   if (
     path !== '/design-tree' &&
     path !== '/design-tree/update' &&
-    path !== '/design-tree/confirm' &&
     path !== '/design-tree/reject' &&
     path !== '/design-tree/run' &&
     path !== '/design-tree/run/cancel'
@@ -66,7 +66,7 @@ export async function handleDesignTreeRoutes(
     sendJson(res, 503, {
       ok: false,
       message:
-        'design-tree module is disabled; enable it in /modules to read or confirm design nodes',
+        'design-tree module is disabled; enable it in /modules to read, edit or reject design nodes',
     })
     return true
   }
@@ -157,15 +157,6 @@ export async function handleDesignTreeRoutes(
       )
       if (!result.ok) {
         fail(res, result.error ?? 'update failed', 409)
-        return true
-      }
-      sendJson(res, 200, { ok: true, tree: result.tree ?? null })
-      return true
-    }
-    if (path === '/design-tree/confirm') {
-      const result = await api.confirmNode(nodeId, sessionId)
-      if (!result.ok) {
-        fail(res, result.error ?? 'confirm failed', 409)
         return true
       }
       sendJson(res, 200, { ok: true, tree: result.tree ?? null })

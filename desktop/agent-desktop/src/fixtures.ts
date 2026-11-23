@@ -348,7 +348,10 @@ export const DEMO_DESIGN_TREE: DesignTree = {
         overview: '会话、设计树与流式输出合成一条可确认、可验证的实现链路。',
         mechanism: [
           ['分支推进', '一次只推进一个分支，currentNodeId 唯一，下一节点由模型选定。'],
-          ['用户确认', '模型最多把节点推到 awaiting_confirmation；done 只由副栏的确认产生。'],
+          [
+            '模型确认',
+            '模型把节点推到 awaiting_confirmation，自检后 confirm_node 置 done；副栏可打回。',
+          ],
           ['逐层下钻', '模块 → 功能 → 能力/描述，每层都带自己的分层设计文档。'],
         ],
         strategy: [
@@ -458,29 +461,33 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'capability',
       '完成确认',
       demoDesignDoc({
-        overview: '用户在副栏确认模型完成的节点，确认后节点变绿并计入进度。',
+        overview: '模型完成节点后自检并确认，确认后节点变绿并计入进度；用户可在副栏打回。',
         mechanism: [
           [
             '模型只推到待确认',
             'complete_node 写 awaiting_confirmation，并附 note 说明做了什么、证据在哪。',
           ],
-          ['用户决定', '确认写 done + confirmedAt；打回回到 in_progress，并把原因写进 note。'],
-          ['一次性解锁', '请求带 nodeId，只作用于该节点，不误伤并行会话。'],
+          [
+            '模型自检确认',
+            '按 tag 验收项核对后调用 confirm_node，把节点置 done 并写 confirmedAt；支持批量。',
+          ],
+          ['用户打回', '打回回到 in_progress，并把原因写进 note。'],
+          ['按 id 批量', '确认带 nodeIds，只作用于给定节点，不误伤其他分支。'],
         ],
         strategy: [
-          ['done 只由用户产生', '模型不能自证完成，避免把未验证的工作标记为已确认。'],
+          ['确认权在模型', '完成与自检由模型负责；用户保留打回，看到问题可直接退回。'],
           ['打回原因回喂', '模型下一轮能读到「为什么被打回」，而不是重新猜。'],
         ],
         architecture: [
-          ['宿主', 'POST /design-tree/confirm 与 /design-tree/reject。'],
-          ['桌面', 'tuiDesignTreeConfirm / tuiDesignTreeReject，返回整棵树后按 revision 收敛。'],
+          ['宿主', '模型工具 cmd::design::confirm_node；面板打回走 POST /design-tree/reject。'],
+          ['桌面', 'tuiDesignTreeReject，返回整棵树后按 revision 收敛。'],
         ],
         boundary: [
-          ['树已结束', 'status 不是 active 时确认与打回都不可用。'],
-          ['旧计划', '确认前改了计划，节点会退回 pending，确认按钮随之消失。'],
+          ['树已结束', 'status 不是 active 时打回不可用。'],
+          ['旧计划', '确认前改了计划，节点会退回 pending。'],
         ],
         acceptance: [
-          ['确认', '计数与颜色立即更新，模式坞角标减少。'],
+          ['确认', '模型确认后计数与颜色立即更新，模式坞角标减少。'],
           ['打回', '节点回到进行中并带原因，模型按原因继续。'],
         ],
       }),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignTree } from '@waw/shared-types'
 import { buildExecutionPlan, executionUnits } from './plan.js'
-import { addNode, completeNode, confirmNode, createDesignTree, startNode } from '../tree.js'
+import { addNode, completeNode, confirmNodes, createDesignTree, startNode } from '../tree.js'
 
 const AT = '2026-01-01T00:00:00.000Z'
 
@@ -35,7 +35,7 @@ function finish(tree: DesignTree, nodeId: string): DesignTree {
   if (!started.ok) throw new Error(started.error)
   const awaiting = completeNode(started.tree, { nodeId, at: AT })
   if (!awaiting.ok) throw new Error(awaiting.error)
-  const confirmed = confirmNode(awaiting.tree, { nodeId, at: AT })
+  const confirmed = confirmNodes(awaiting.tree, { nodeIds: [nodeId], at: AT })
   if (!confirmed.ok) throw new Error(confirmed.error)
   return confirmed.tree
 }

@@ -507,10 +507,10 @@ specs/<NNN>-<slug>/
   `design-snapshots/`（强杀 / 重开 / 换 workspace root 后回填），事件
   `design_tree_updated`，连接快照由 `host/session-state.ts` 补发。
 - **一次一个分支（手动模式）**：`start_node` 至多一个 `in_progress`；模型
-  `complete_node` 只能推进到 `awaiting_confirmation`，`done` 由用户在节点详细设计底部
-  确认（宿主路由 `POST /design-tree/confirm|reject`，与工具共用同一套 service）。
-  计划编辑走 `POST /design-tree/update`（`title` / `tag` / `dependsOn`），改已确认
-  或待确认节点的计划同样退回 `pending`。
+  `complete_node` 只能推进到 `awaiting_confirmation`，自检后用 `confirm_node`
+  置 `done`（可批量）。桌面只保留打回（宿主路由 `POST /design-tree/reject`，与工具
+  共用同一套 service）。计划编辑走 `POST /design-tree/update`（`title` / `tag` /
+  `dependsOn`），改已确认或待确认节点的计划同样退回 `pending`。
 - **依赖与并行实现**：节点用 `dependsOn`（节点 id 列表）声明先后关系，经
   `add_node` / `update_node` 写入，不是 tag 里的一段散文；自依赖、未知 id、成环会被
   拒绝，删除被外部节点依赖的子树也会被拒绝（错误里列出依赖者）。`cmd::design::run`

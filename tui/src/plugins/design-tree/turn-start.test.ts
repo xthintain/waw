@@ -47,6 +47,12 @@ function snapshotCount(input: TurnStartInput): number {
 }
 
 describe('designSnapshotText', () => {
+  it('tells the model to confirm a finished node itself', () => {
+    const text = designSnapshotText(tree(), 'fp')
+    expect(text).toContain('confirm_node')
+    expect(text).not.toContain('等用户在副栏确认')
+  })
+
   it('tells the model an interrupted verification still needs one', () => {
     const text = designSnapshotText(
       tree({

@@ -1,8 +1,7 @@
-// TUI host API — the design tree's read / confirm / reject routes.
+// TUI host API — the design tree's read / edit / reject routes.
 //
-// Confirmation is the user's half of the mechanism: the model can only move a
-// node to `awaiting_confirmation`, and these two calls are the only way it
-// becomes `done` or goes back to work.
+// Confirmation belongs to the model (`cmd::design::confirm_node`); the panel's
+// only node-status write is the reject call that sends a node back to work.
 import type { DesignTree } from '@waw/shared-types'
 import { getTuiHostBase, post } from '../tui-host-transport'
 
@@ -49,14 +48,6 @@ export async function tuiDesignTreeRunCancel(input: {
   sessionId: string
 }): Promise<TuiDesignTreeMutationResult> {
   const r = await post<{ tree?: DesignTree | null }>('/design-tree/run/cancel', input)
-  return { ok: r.ok, tree: r.tree, message: r.message }
-}
-
-export async function tuiDesignTreeConfirm(input: {
-  sessionId: string
-  nodeId: string
-}): Promise<TuiDesignTreeMutationResult> {
-  const r = await post<{ tree?: DesignTree | null }>('/design-tree/confirm', input)
   return { ok: r.ok, tree: r.tree, message: r.message }
 }
 

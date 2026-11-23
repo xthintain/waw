@@ -68,8 +68,8 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   'session::search_context',
   // Prompt-driven planning and dispatch.
   // The design tree is named by the system prompt's design rule, and its
-  // confirmation flow spans turns: a hidden `complete_node`/`verify` would turn
-  // those instructions into dead calls after a compaction.
+  // confirmation flow spans turns: a hidden `complete_node`/`confirm_node`/
+  // `verify` would turn those instructions into dead calls after a compaction.
   'cmd::design::open',
   'cmd::design::add_node',
   'cmd::design::update_node',
@@ -77,6 +77,7 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   'cmd::design::delete_node',
   'cmd::design::start_node',
   'cmd::design::complete_node',
+  'cmd::design::confirm_node',
   'cmd::design::run',
   'cmd::design::verify',
   'cmd::design::close',

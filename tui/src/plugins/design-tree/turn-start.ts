@@ -68,7 +68,7 @@ export function designSnapshotText(tree: DesignTree, fingerprint: string): strin
     }
   }
   lines.push(
-    '规则: 一次只推进当前分支；complete_node 后等用户在副栏「设计树」确认，不要继续下一个分支；收尾必须先 verify 通过再 close。整棵树在副栏，不要贴进聊天。',
+    '规则: 一次只推进当前分支；complete_node 后自检并 confirm_node 确认，再推进下一个分支；收尾必须先 verify 通过再 close。整棵树在副栏，不要贴进聊天。',
   )
   return lines.join('\n')
 }

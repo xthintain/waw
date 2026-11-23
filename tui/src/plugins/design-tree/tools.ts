@@ -1,9 +1,9 @@
 /**
  * 设计树的工具族：`cmd::design::*`。
  *
- * 这是机制而不是界面：树由模型维护，用户只在副栏确认。工具负责把模型的设计
- * 变成可展示、可确认、可验证的节点；规则全在 `tree.ts`，落盘与广播在
- * `service.ts`，宿主确认按钮走同一条 service。
+ * 这是机制而不是界面：树由模型维护，完成也由模型自检后确认；用户在副栏只
+ * 保留打回。工具负责把模型的设计变成可展示、可确认、可验证的节点；规则全在
+ * `tree.ts`，落盘与广播在 `service.ts`，宿主打回走同一条 service。
  *
  * `open` 的返回体前置方法书正文：模型第一次调用就拿到完整方法，不必先
  * `skill::read`（方法书仍可在设置里编辑，与 spec 的做法一致）。
@@ -22,6 +22,7 @@ export const DESIGN_TOOL_NAMES = [
   'cmd::design::delete_node',
   'cmd::design::start_node',
   'cmd::design::complete_node',
+  'cmd::design::confirm_node',
   'cmd::design::run',
   'cmd::design::verify',
   'cmd::design::close',
@@ -31,7 +32,7 @@ export const DESIGN_TOOL_NAMES = [
 const KIND_ENUM = ['module', 'feature', 'capability', 'description'] as const
 
 const DESIGN_HINT =
-  '整棵树在桌面右侧副栏「设计树」页签；不要把节点或 tag 贴进聊天。手动推进一次只开一个分支；要并发实现叶子用 cmd::design::run，依赖未完成的节点会阻塞等待。'
+  '整棵树在桌面右侧副栏「设计树」页签；不要把节点或 tag 贴进聊天。手动推进一次只开一个分支，complete_node 后自检并 confirm_node；要并发实现叶子用 cmd::design::run，依赖未完成的节点会阻塞等待。'
 
 function executionView(
   execution: DesignExecution | undefined,
@@ -145,7 +146,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::open',
         description:
-          '开一棵设计树：把一次设计——新项目，或对现有项目的整体性修改/更新——表达成「项目 → 模块 → 功能 → 能力组件/功能描述」的节点树，实时展示在桌面右侧副栏。每个节点必须带 tag（该节点的详细设计文档，按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层，机制与策略每条给出可点名的设计决定）。树与 todo 同机制但完成需用户确认，并按会话落盘（强杀 / 暂停后回来状态还在）。',
+          '开一棵设计树：把一次设计——新项目，或对现有项目的整体性修改/更新——表达成「项目 → 模块 → 功能 → 能力组件/功能描述」的节点树，实时展示在桌面右侧副栏。每个节点必须带 tag（该节点的详细设计文档，按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层，机制与策略每条给出可点名的设计决定）。树与 todo 同机制，完成由模型自检后确认，并按会话落盘（强杀 / 暂停后回来状态还在）。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -346,7 +347,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::complete_node',
         description:
-          '模型把当前节点标记为「待用户确认」（awaiting_confirmation），附 note 说明做了什么、证据在哪。模型不能直接把节点写成 done——done 只能由用户在副栏确认。',
+          '模型把当前节点标记为「待确认」（awaiting_confirmation），附 note 说明做了什么、证据在哪。随后必须自检并调用 confirm_node 确认，不要停在这里等用户；用户仍可在副栏打回。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -356,7 +357,7 @@ export function designTools(deps: {
           required: ['nodeId'],
         },
         usage:
-          '节点确实按 tag 实现并验证过之后调用；然后告诉用户「请在副栏确认」，不要继续做下一个分支。被用户打回时节点会回到 in_progress 并带打回原因。',
+          '节点确实按 tag 实现并验证过之后调用；接着调用 confirm_node 确认该节点，再继续下一个分支。被用户打回时节点会回到 in_progress 并带打回原因。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -370,6 +371,37 @@ export function designTools(deps: {
         )
         if (!result.ok) return fail(result.error ?? 'complete_node failed')
         return success(result)
+      },
+    ],
+    [
+      {
+        name: 'cmd::design::confirm_node',
+        description:
+          '模型确认自己已实现的节点：把「待确认」（awaiting_confirmation）置为 done，可一次确认多个。确认前先按节点 tag 的验收项自检实现与证据；并行实现结束后用它确认已实现的单元。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            nodeIds: {
+              type: 'array',
+              items: { type: 'string' },
+              minItems: 1,
+              description: '要确认的节点 id（可多个）',
+            },
+          },
+          required: ['nodeIds'],
+        },
+        usage:
+          'complete_node 之后调用：先核对实现符合 tag、改动真实接线、相关检查已跑；确认无误就确认，不要等用户点按钮。运行中也可确认。已 done 的 id 幂等忽略；failed / blocked 节点先修好、重新 complete_node 再确认。',
+        source: 'builtin',
+        category: 'cmd',
+      },
+      async (args, ctx) => {
+        const nodeIds = Array.isArray(args.nodeIds)
+          ? args.nodeIds.filter((id): id is string => typeof id === 'string')
+          : []
+        const result = await service.confirmNodes(nodeIds, ctx.sessionId)
+        if (!result.ok) return fail(result.error ?? 'confirm_node failed')
+        return success(result, { confirmed: result.confirmed ?? 0 })
       },
     ],
     [
@@ -402,7 +434,7 @@ export function designTools(deps: {
           required: [],
         },
         usage:
-          '设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的叶子；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；用户确认节点不受影响。',
+          '设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的叶子；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；confirm_node 不受影响。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -461,7 +493,7 @@ export function designTools(deps: {
           '阻塞式完整性验证：先跑结构检查（tag 为空、功能无子节点、同级重名、未完成节点），通过后启动并发工作流——每个 feature 一个只读 Agent，核对工作区里是否真的按 tag 实现；工作流进度实时显示在副栏。工具要等验证结束才返回。',
         inputSchema: { type: 'object', properties: {} },
         usage:
-          '本次设计（含对现有项目的整体性修改/更新）的实现全部完成、并经用户确认后调用。不通过就按返回的 issues 补实现或补描述，再 verify；验证通过且树未再变更才允许 close。',
+          '本次设计（含对现有项目的整体性修改/更新）的实现全部完成并确认后调用。不通过就按返回的 issues 补实现或补描述，再 verify；验证通过且树未再变更才允许 close。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -487,7 +519,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::close',
         description:
-          '结束设计树（status="done"）或重新打开（status="active"）。done 要求：所有节点已由用户确认完成（或 skipped），且完整性验证 passed、验证时的 revision 与当前树一致。',
+          '结束设计树（status="done"）或重新打开（status="active"）。done 要求：所有节点已确认完成（或 skipped），且完整性验证 passed、验证时的 revision 与当前树一致。',
         inputSchema: {
           type: 'object',
           properties: { status: { type: 'string', enum: ['active', 'done'] } },
@@ -513,7 +545,7 @@ export function designTools(deps: {
           '读当前设计树的位置：当前分支路径、当前节点全文 tag、待确认节点、nextUp、结构与验证状态。只回必要的部分，不返回整棵树。',
         inputSchema: { type: 'object', properties: {} },
         usage:
-          '上下文压缩、恢复会话或不确定下一步时调用；整棵树在副栏，不要要求用户贴树。每完成一个分支（用户确认后）用 nextUp 选下一个。',
+          '上下文压缩、恢复会话或不确定下一步时调用；整棵树在副栏，不要要求用户贴树。每完成并确认一个分支后用 nextUp 选下一个。',
         source: 'builtin',
         category: 'cmd',
       },

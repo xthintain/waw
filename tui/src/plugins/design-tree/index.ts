@@ -48,7 +48,7 @@ export const designTreePlugin: BundledPlugin = {
     api.modules.declare({
       id: 'design-tree',
       summary:
-        '设计树：模型把设计表达成节点树，副栏逐分支确认，收尾做阻塞式完整性验证（cmd::design::*）。关掉只是不再提供工具与注入；已有树文件保留。',
+        '设计树：模型把设计表达成节点树，逐分支实现并确认，副栏可打回，收尾做阻塞式完整性验证（cmd::design::*）。关掉只是不再提供工具与注入；已有树文件保留。',
       owns: { tools: [...DESIGN_TOOL_NAMES], pipelines: ['turnStart'] },
       api: service,
     })

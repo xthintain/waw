@@ -5,9 +5,9 @@
  * 节点自动滚到中间；点一行进入该节点的详细设计（概述 / 机制 / 策略 / 架构 /
  * 边界 / 验收），子设计可继续下钻，计划可就地编辑。
  *
- * `done` 只能由用户产生：模型把节点推到 `awaiting_confirmation`，这里的
- * 确认 / 打回走宿主 `/design-tree/*`。demo 没有宿主，同一套操作作用在本地
- * 副本上，交互仍然完整。
+ * 确认由模型产生：模型把节点推到 `awaiting_confirmation`，自检后调用
+ * `cmd::design::confirm_node` 写 `done`；这里只保留打回（宿主
+ * `/design-tree/reject`）。demo 没有宿主，打回作用在本地副本上，交互仍然完整。
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
@@ -33,7 +33,6 @@ import {
 import { getSidePaneVersion, sidePaneItems, subscribeSidePane } from '../agent/side-pane-store'
 import {
   isTuiHostConnected,
-  tuiDesignTreeConfirm,
   tuiDesignTreeReject,
   tuiDesignTreeRunCancel,
   tuiDesignTreeRunStart,
@@ -227,7 +226,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
     syncDesignTreeFromServer(sessionId, next)
   }
 
-  async function decide(node: DesignNode, decision: 'confirm' | 'reject'): Promise<void> {
+  async function reject(node: DesignNode): Promise<void> {
     if (!tree || busy) return
     setError(null)
     setBusy(node.id)
@@ -236,12 +235,6 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
         mutateDemo((next) => {
           const row = next.nodes.find((item) => item.id === node.id)
           if (!row) return
-          if (decision === 'confirm') {
-            row.status = 'done'
-            row.confirmedAt = nowIso()
-            row.updatedAt = nowIso()
-            return
-          }
           row.status = 'in_progress'
           row.note = '已打回：按新计划继续修改'
           row.updatedAt = nowIso()
@@ -254,10 +247,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
         setError('宿主未连接')
         return
       }
-      const result =
-        decision === 'confirm'
-          ? await tuiDesignTreeConfirm({ sessionId, nodeId: node.id })
-          : await tuiDesignTreeReject({ sessionId, nodeId: node.id })
+      const result = await tuiDesignTreeReject({ sessionId, nodeId: node.id })
       if (!result.ok) setError(result.message ?? '操作失败')
       else if (result.tree) syncDesignTreeFromServer(sessionId, result.tree)
     } finally {
@@ -434,8 +424,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
           }}
           onSave={() => void saveDoc(selected, draft, depsDraft)}
           onChild={openNode}
-          onConfirm={() => void decide(selected, 'confirm')}
-          onReject={() => void decide(selected, 'reject')}
+          onReject={() => void reject(selected)}
         />
       ) : (
         <>
@@ -595,7 +584,6 @@ function NodeDetail({
   onCancel,
   onSave,
   onChild,
-  onConfirm,
   onReject,
 }: {
   tree: DesignTree
@@ -616,7 +604,6 @@ function NodeDetail({
   onCancel: () => void
   onSave: () => void
   onChild: (nodeId: string) => void
-  onConfirm: () => void
   onReject: () => void
 }) {
   const sections = parseDesignDoc(node.tag)
@@ -788,24 +775,19 @@ function NodeDetail({
       </div>
 
       {waiting ? (
-        <div className="design-detail-actions">
-          <button
-            type="button"
-            className="design-action primary"
-            disabled={working || !canMutate}
-            onClick={onConfirm}
-          >
-            确认完成
-          </button>
-          <button
-            type="button"
-            className="design-action"
-            disabled={working || !canMutate}
-            onClick={onReject}
-          >
-            打回继续修改
-          </button>
-        </div>
+        <>
+          <p className="design-awaiting-hint">等待模型确认（自检后 confirm_node）</p>
+          <div className="design-detail-actions">
+            <button
+              type="button"
+              className="design-action"
+              disabled={working || !canMutate}
+              onClick={onReject}
+            >
+              打回继续修改
+            </button>
+          </div>
+        </>
       ) : null}
     </>
   )

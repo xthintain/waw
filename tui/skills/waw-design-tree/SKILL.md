@@ -1,6 +1,6 @@
 ---
 name: waw-design-tree
-description: 设计树方法：把新项目设计或对现有项目的整体性修改/更新拆成模块→功能→能力节点，逐分支或按 depends_on 并行实现并请用户在副栏确认，收尾做阻塞式完整性验证。
+description: 设计树方法：把新项目设计或对现有项目的整体性修改/更新拆成模块→功能→能力节点，逐分支或按 depends_on 并行实现并自行确认，收尾做阻塞式完整性验证。
 ---
 
 # 设计树：让用户看见你的完整设计
@@ -56,12 +56,12 @@ description: 设计树方法：把新项目设计或对现有项目的整体性�
 - 用 `cmd::design::get` 看 `nextUp`，`start_node` 把它设为当前分支（同时只有一个）。
 - 按该节点的 tag 实现；实现中发现计划要改，用 `update_node` 更新 tag，让副栏始终是最新计划。
 - 完成后 `complete_node`，`note` 写清做了什么和证据（file:line、命令、测试结果）。节点变琥珀色「待确认」。
-- **停下等用户在副栏确认**。不要自己开下一个分支，也不要把 done 写成已完成——done 只有用户能点。
-- 用户打回：节点回到进行中，`note` 里带打回原因；继续改，再 `complete_node`。
+- **自检后自己确认**：按 tag 的验收项核对实现与证据，再 `confirm_node`（可批量传 `nodeIds`）把节点置为 done。确认前不要开下一个分支，也不要等用户点按钮。
+- 用户打回：节点回到进行中，`note` 里带打回原因；继续改，再 `complete_node` → `confirm_node`。
 
 层级或兄弟数超过 5 时，副栏默认只展示当前分支（祖先路径 + 当前子树），整棵树仍然完整保存；用户可随时「看全部」。你也只需要聚焦当前分支，不要一次推进多处。
 
-模块和功能节点也要收口：一个 feature 的所有 capability/description 都确认后，对 feature 本身 `start_node → complete_node`（note 写「子项均已确认」，不用再改代码）；所有 feature 确认后，对 module 同样收口。`verify` 的结构检查把任何仍为 pending 的父节点算作未完成，跳过它们一定会失败。
+模块和功能节点也要收口：一个 feature 的所有 capability/description 都确认后，对 feature 本身 `start_node → complete_node → 自检 → confirm_node`（note 写「子项均已确认」，不用再改代码）；所有 feature 确认后，对 module 同样收口。`verify` 的结构检查把任何仍为 pending 的父节点算作未完成，跳过它们一定会失败。
 
 ## 依赖与并行实现
 
@@ -70,7 +70,7 @@ description: 设计树方法：把新项目设计或对现有项目的整体性�
   - 只派发 `capability` / `description` 叶子。依赖未完成的节点停在 blocking 等待，不占并发名额；依赖一完成就派发新 agent，把该节点 tag 落成真实代码。
   - 依赖实现失败时，下游（含传递依赖）直接 blocked，不再派发；与失败无关的分支照常跑完。单个节点失败会先重试一次。
   - 全部实现后进入集成阶段：一个集成 agent 跨节点接线（import / 路由 / 契约），并运行项目真实测试；`test_command` 可指定命令，未指定时由它按 `package.json` 判断。测试通过运行才算 `passed`。
-  - 运行期间不能改树：add/update/move/delete/start/complete/reject 都会被拒绝，要改先 `action="cancel"`。已实现节点变为待确认，仍由用户逐个确认；`confirm_node` 不受限制。
+  - 运行期间不能改树：add/update/move/delete/start/complete/reject 都会被拒绝，要改先 `action="cancel"`。已实现节点变为待确认，由模型用 `confirm_node` 确认（运行期间也可确认）。
   - `action="status"` 看进度，`action="run"` 启动，`max_concurrent` 默认 3（上限 6），`wait: true` 阻塞到终态并返回结论。
 - 并行 agent 在同一个工作区里写文件（没有 per-node worktree）：每个节点的「架构」必须写清自己的落点，跨节点文件冲突留给集成阶段兜底。
 
@@ -96,5 +96,5 @@ description: 设计树方法：把新项目设计或对现有项目的整体性�
 ## 与正文的分工
 
 - 树和 tag 在副栏，不要整棵贴进聊天；正文只给结论、证据与需要用户决定的事。
-- 确认是用户的操作：用一句话请他到副栏确认，不要用 ask_human 代替。
+- 确认是模型的操作：`complete_node` 后自检并 `confirm_node`，不要把确认推给用户；只有需要用户决策时才请他介入。
 - 树与 plan 是两套独立的记录：设计树表达「要建成什么」，plan 表达「本轮怎么推进」。不要互相复制节点。

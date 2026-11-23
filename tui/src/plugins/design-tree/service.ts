@@ -1,7 +1,7 @@
 /**
  * 设计树的读写门面：纯规则（tree.ts） + `.waw/design` 落盘 + 变更广播。
  *
- * 模型工具与桌面宿主路由（确认 / 打回）都通过它改树，所以「保存后谁会收到
+ * 模型工具与桌面宿主路由（打回）都通过它改树，所以「保存后谁会收到
  * design_tree_updated」只有一个答案。验证也在这里串起来：结构检查、启动
  * 工作流、写 running、等结果、写 passed/failed —— 每一步都经过同一把每会话
  * 串行锁，避免「确认」和「验证落盘」互相覆盖。
@@ -24,7 +24,7 @@ import {
   addNode,
   closeGate,
   completeNode,
-  confirmNode,
+  confirmNodes,
   createDesignTree,
   deleteNode,
   moveNode,
@@ -66,6 +66,7 @@ export interface DesignServiceResult {
   error?: string
   issues?: DesignIssue[]
   deleted?: number
+  confirmed?: number
 }
 
 export interface OpenDesignInput {
@@ -123,9 +124,9 @@ export interface DesignService {
     input: { nodeId: string; note?: string },
     sessionId?: string,
   ): Promise<DesignServiceResult>
-  /** User-only (panel). */
-  confirmNode(nodeId: string, sessionId?: string): Promise<DesignServiceResult>
-  /** User-only (panel). */
+  /** Model tool: confirm finished nodes; already-done ids are no-ops. */
+  confirmNodes(nodeIds: string[], sessionId?: string): Promise<DesignServiceResult>
+  /** User-only (panel): send a node back for more work. */
   rejectNode(nodeId: string, note?: string, sessionId?: string): Promise<DesignServiceResult>
   verify(sessionId?: string): Promise<DesignServiceResult>
   /** Parallel implementation of the executable leaves, with dependency blocking. */
@@ -261,13 +262,17 @@ export function createDesignService(
     const result = operation(snapshot)
     if (!result.ok) return { ok: false, error: result.error }
     const committed = await commit(result.tree, sessionId)
-    return result.deleted === undefined ? committed : { ...committed, deleted: result.deleted }
+    return {
+      ...committed,
+      ...(result.deleted === undefined ? {} : { deleted: result.deleted }),
+      ...(result.confirmed === undefined ? {} : { confirmed: result.confirmed }),
+    }
   }
 
   /**
    * The tree meaning of one run entry. `null` means "leave this node alone":
-   * done/skipped are terminal, and a user confirmation that lands mid-run must
-   * not be undone by the next progress write.
+   * done/skipped are terminal, and a confirmation that lands mid-run must not be
+   * undone by the next progress write.
    */
   const statusForEntry = (
     execution: DesignExecution,
@@ -420,11 +425,14 @@ export function createDesignService(
         ),
       ),
 
-    // Confirmation does not need the tree to be active: a finished design tree
-    // may still have a node the model marked complete just before closing.
-    confirmNode: (nodeId, sessionId) =>
+    // Confirmation does not need the tree to be active, and it is allowed while
+    // a run is live: statusForEntry leaves `done` alone, so a confirmation that
+    // lands mid-run is not undone by the next progress write.
+    confirmNodes: (nodeIds, sessionId) =>
       serialized(sessionId, () =>
-        mutate((tree) => confirmNode(tree, { nodeId, at: now() }), sessionId),
+        mutate((tree) => confirmNodes(tree, { nodeIds, at: now() }), sessionId, {
+          allowWhileRunning: true,
+        }),
       ),
 
     rejectNode: (nodeId, note, sessionId) =>
@@ -771,7 +779,7 @@ export function summaryForModel(tree: DesignTree | null): Record<string, unknown
       awaitingConfirmation: awaiting.map((node) => ({ id: node.id, title: node.title })),
       nextUp: next ? { id: next.id, title: next.title, kind: next.kind } : null,
       verification: tree.verification ?? null,
-      hint: '整棵树在桌面右侧副栏的「设计树」页签里，不要贴进聊天。一次只推进一个分支：start_node → 实现 → complete_node → 等用户在面板确认。收尾前必须 verify。',
+      hint: '整棵树在桌面右侧副栏的「设计树」页签里，不要贴进聊天。一次只推进一个分支：start_node → 实现 → complete_node → 自检后 confirm_node。收尾前必须 verify。',
     },
   }
 }

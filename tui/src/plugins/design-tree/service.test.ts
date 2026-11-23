@@ -101,7 +101,7 @@ describe('design service', () => {
       if (!started.ok) throw new Error(started.error)
       const done = await service.completeNode({ nodeId: id }, 's1')
       if (!done.ok) throw new Error(done.error)
-      const confirmed = await service.confirmNode(id, 's1')
+      const confirmed = await service.confirmNodes([id], 's1')
       if (!confirmed.ok) throw new Error(confirmed.error)
     }
 
@@ -128,7 +128,7 @@ describe('design service', () => {
     for (const id of [moduleId, featureId, capId]) {
       await service.startNode(id, 's1')
       await service.completeNode({ nodeId: id }, 's1')
-      await service.confirmNode(id, 's1')
+      await service.confirmNodes([id], 's1')
     }
     const updated = await service.updateNode({ nodeId: capId, tag: '改成先校验格式' }, 's1')
     expect(updated.ok).toBe(true)
@@ -156,7 +156,7 @@ describe('design service', () => {
     for (const id of [moduleId, featureId, capId]) {
       await service.startNode(id, 's1')
       await service.completeNode({ nodeId: id }, 's1')
-      await service.confirmNode(id, 's1')
+      await service.confirmNodes([id], 's1')
     }
     const tree = await readDesignTree(root, 's1')
     if (!tree) throw new Error('tree missing')
@@ -195,7 +195,7 @@ describe('design service', () => {
     for (const id of [moduleId, featureId, capId]) {
       await service.startNode(id, 's1')
       await service.completeNode({ nodeId: id }, 's1')
-      await service.confirmNode(id, 's1')
+      await service.confirmNodes([id], 's1')
     }
     const verified = await service.verify('s1')
     expect(verified.ok).toBe(true)
@@ -380,7 +380,7 @@ describe('design service execution', () => {
     for (const id of [moduleId, featureId, capId]) {
       await service.startNode(id, 's1')
       await service.completeNode({ nodeId: id }, 's1')
-      await service.confirmNode(id, 's1')
+      await service.confirmNodes([id], 's1')
     }
     const verification = service.verify('s1')
     await vi.waitFor(async () => {

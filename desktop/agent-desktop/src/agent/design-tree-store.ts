@@ -56,7 +56,7 @@ export function syncDesignTreeFromServer(
   emit()
 }
 
-/** Nodes the model finished but the user has not confirmed yet. */
+/** Nodes the model finished and has not confirmed yet. */
 export function designTreeAwaiting(sessionId?: string | null): number {
   const tree = sessionId ? cached.get(sessionId) : undefined
   if (!tree) return 0
