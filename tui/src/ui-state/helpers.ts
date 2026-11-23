@@ -351,7 +351,9 @@ export function runCommand(state: AppState, name: string, arg?: string): AppStat
       return {
         ...state,
         blocks: [],
-        agentState: 'idle',
+        // Clearing the viewport is not the end of an in-flight turn: keep the
+        // running state so the status bar and live edge do not claim it stopped.
+        agentState: state.agentState === 'run' ? 'run' : 'idle',
         runtimeMs: 0,
         turnStartedAt: null,
         thinkView: null,
