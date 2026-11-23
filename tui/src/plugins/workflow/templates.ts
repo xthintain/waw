@@ -26,6 +26,10 @@ export interface WorkflowTemplate {
   updatedAt: string
   /** Merged from the program's built-ins rather than read from a file. */
   builtin?: boolean
+  /** Only a mechanism may start this template (the design-tree button). */
+  trigger?: 'design-tree'
+  /** A built-in that a user file may not shadow or update. */
+  locked?: boolean
 }
 
 export interface TemplateCreateInput {
@@ -72,10 +76,14 @@ export class WorkflowTemplateStore {
 
   async get(id: string): Promise<WorkflowTemplate | null> {
     if (!isTemplateId(id)) return null
+    const builtin = this.builtinOf(id)
+    // A locked builtin is the program's own trigger surface: a same-named file
+    // must not be able to change the graph the design-tree button runs.
+    if (builtin?.locked) return { ...builtin }
     try {
       return parseTemplate(JSON.parse(await readFile(this.pathOf(id), 'utf8')))
     } catch {
-      return this.builtinOf(id)
+      return builtin
     }
   }
 
@@ -87,19 +95,17 @@ export class WorkflowTemplateStore {
       files = []
     }
     const out: WorkflowTemplate[] = []
-    const shadowed = new Set<string>()
     for (const file of files) {
       const id = file.replace(/\.json$/, '')
       const t = await this.get(id)
-      if (t) {
-        out.push(t)
-        shadowed.add(id)
-      }
+      if (t) out.push(t)
     }
     // A stored file shadows the built-in of the same id; deleting it restores
-    // the built-in without the store ever writing a seed back to disk.
+    // the built-in without the store ever writing a seed back to disk. `get`
+    // already returned a locked builtin, so it is present here.
+    const present = new Set(out.map((template) => template.id))
     for (const template of this.builtins) {
-      if (!shadowed.has(template.id)) out.push({ ...template })
+      if (!present.has(template.id)) out.push({ ...template })
     }
     return out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
   }
@@ -123,6 +129,9 @@ export class WorkflowTemplateStore {
   async update(id: string, patch: TemplateUpdateInput): Promise<WorkflowTemplate | null> {
     const existing = await this.get(id)
     if (!existing) return null
+    // Editing a locked builtin would turn the next design-tree run into an
+    // arbitrary graph while still claiming to be the program's trigger.
+    if (existing.locked) return null
     // Editing a built-in materialises it as a user file (a shadow). The stored
     // copy is a normal template from then on: the builtin flag is not persisted.
     const base = { ...existing }

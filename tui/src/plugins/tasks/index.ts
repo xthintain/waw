@@ -36,6 +36,9 @@ export const tasksPlugin: BundledPlugin = {
     // Every state change becomes an event, so a client renders the strip and the
     // panel from the stream rather than polling /tasks.
     const unsubscribe = tasks.subscribe((task) => {
+      // Workflow-owned tasks stay inside their run; surfacing them here would
+      // put a detached build from a parallel design unit into the main strip.
+      if (task.origin?.kind === 'workflow') return
       host.emit({ type: 'task_updated', task }, task.sessionId)
     })
 

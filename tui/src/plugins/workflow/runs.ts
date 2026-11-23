@@ -14,8 +14,16 @@
 import { randomUUID } from 'node:crypto'
 import type { BundledNested, CallToolResult } from '../../plugin/bundled.js'
 import { executeWorkflowGraph } from './execute-graph.js'
-import { createInitialProgress, type NodeProgress, type ProgressSnapshot } from './progress.js'
+import {
+  createInitialProgress,
+  type NodeProgress,
+  type ProgressBasis,
+  type ProgressSnapshot,
+  type SubProgressRow,
+} from './progress.js'
+import { applyFills, extractFillSlots } from './fill-slots.js'
 import { mergeResources, type WorkflowPrompt, type WorkflowResources } from './types.js'
+import type { WorkflowTemplate } from './templates.js'
 import { validateWorkflowPrompt } from './validate.js'
 
 export type WorkflowRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
@@ -39,6 +47,10 @@ export interface WorkflowRunSummary {
   /** Values from `Output` nodes, keyed by their `key`. */
   outputs?: Record<string, unknown>
   nodes?: NodeProgress[]
+  /** Internal rows reported by a node such as AgentDag. */
+  subProgress?: SubProgressRow[]
+  /** Whether `progress` counts graph nodes or sub-progress rows. */
+  progressBasis?: ProgressBasis
   currentNodeId?: string
   progress?: { done: number; total: number }
   /** `notify: 'wake'` was honoured (the task may have been queued, not started). */
@@ -67,6 +79,8 @@ export interface WorkflowRunDeps {
   ) => Promise<CallToolResult>
   /** Status changes, as the web runtime emits them. */
   emitStatus: (run: WorkflowRunSummary) => void
+  /** Template lookup for `startFromTemplate` (wired by the workflow plugin). */
+  getTemplate?: (id: string) => Promise<WorkflowTemplate | null>
   /**
    * Put a finished run's report in front of the model. The feed owns the run
    * slot: a busy conversation queues the text, an idle one starts a turn.
@@ -89,6 +103,8 @@ export class WorkflowRuns {
     string,
     { promise: Promise<WorkflowRunSummary>; resolve: (run: WorkflowRunSummary) => void }
   >()
+  /** Per-run observers (design-tree maps sub-progress without polling). */
+  private readonly observers = new Map<string, Set<(run: WorkflowRunSummary) => void>>()
 
   constructor(private readonly deps: WorkflowRunDeps) {}
 
@@ -191,6 +207,63 @@ export class WorkflowRuns {
     return submitted
   }
 
+  /**
+   * Start a run from a stored/built-in template, filling its input nodes.
+   *
+   * This is the only path that may start a `trigger` template. Unknown fill
+   * keys are refused for triggered templates: silently ignoring a typo would
+   * run an empty spec and turn a configuration mistake into N model calls.
+   */
+  async startFromTemplate(
+    templateId: string,
+    input: Omit<StartRunInput, 'prompt' | 'templateId'> & {
+      fills?: Record<string, unknown>
+    },
+  ): Promise<WorkflowRunSummary> {
+    const template = await this.deps.getTemplate?.(templateId)
+    if (!template) throw new Error(`workflow template not found: ${templateId}`)
+    const fills = input.fills ?? {}
+    if (template.trigger) {
+      const slots = new Set(extractFillSlots(template.prompt).map((slot) => slot.key))
+      const unknown = Object.keys(fills).filter((key) => !slots.has(key))
+      if (unknown.length > 0) {
+        throw new Error(`unknown template fills: ${unknown.join(', ')}`)
+      }
+    }
+    const prompt = applyFills(template.prompt, fills)
+    return this.start({
+      sessionId: input.sessionId,
+      ...(input.label ? { label: input.label } : {}),
+      ...(input.resources || template.resources
+        ? { resources: { ...template.resources, ...input.resources } }
+        : {}),
+      prompt,
+      templateId,
+    })
+  }
+
+  /**
+   * Observe one run's summary on every progress change.
+   *
+   * The design-tree adapter needs sub-progress before the run is terminal; the
+   * polling `/workflow/runs` endpoint exists for the panel, not for a server-side
+   * mapper. Returns an unsubscribe function.
+   */
+  watch(runId: string, listener: (run: WorkflowRunSummary) => void): () => void {
+    const run = this.runs.get(runId)
+    if (!run) throw new Error(`workflow run not found: ${runId}`)
+    const set = this.observers.get(runId) ?? new Set<(run: WorkflowRunSummary) => void>()
+    set.add(listener)
+    this.observers.set(runId, set)
+    listener({ ...run })
+    return () => {
+      const current = this.observers.get(runId)
+      if (!current) return
+      current.delete(listener)
+      if (current.size === 0) this.observers.delete(runId)
+    }
+  }
+
   /** Stop a live run. False when it was never live (or already finished). */
   cancel(runId: string): boolean {
     const abort = this.live.get(runId)
@@ -230,12 +303,20 @@ export class WorkflowRuns {
     const wasQueued = run.status === 'queued'
     run.nodes = snapshot.nodes
     run.progress = snapshot.progress
+    if (snapshot.subProgress && snapshot.subProgress.length > 0) {
+      run.subProgress = snapshot.subProgress
+      run.progressBasis = snapshot.progressBasis ?? 'subnodes'
+    } else {
+      delete run.subProgress
+      delete run.progressBasis
+    }
     if (snapshot.currentNodeId !== undefined) run.currentNodeId = snapshot.currentNodeId
     else delete run.currentNodeId
     if (wasQueued) run.status = 'running'
     // Node-level progress is not an event the contract carries (web polls
     // `getRun` for it); only the queued → running edge is worth emitting.
     if (wasQueued) this.emit(runId)
+    this.notify(runId)
   }
 
   private finish(
@@ -266,6 +347,7 @@ export class WorkflowRuns {
     }
 
     this.emit(runId)
+    this.notify(runId)
 
     const deferred = this.settled.get(runId)
     this.settled.delete(runId)
@@ -277,6 +359,13 @@ export class WorkflowRuns {
   private emit(runId: string): void {
     const run = this.runs.get(runId)
     if (run) this.deps.emitStatus(run)
+  }
+
+  private notify(runId: string): void {
+    const run = this.runs.get(runId)
+    const listeners = this.observers.get(runId)
+    if (!run || !listeners) return
+    for (const listener of listeners) listener({ ...run })
   }
 }
 

@@ -117,6 +117,7 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
           background: args.background === true,
           signal: ctx.signal,
           ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+          ...(ctx.origin ? { origin: ctx.origin } : {}),
           env,
         },
         runtime,

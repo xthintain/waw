@@ -2,7 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDesignService, type DesignNested, type DesignVerifier } from './service.js'
+import type { BundledNested } from '../../plugin/bundled.js'
+import { BUILTIN_TEMPLATES } from '../workflow/builtin-templates.js'
+import { WorkflowRuns } from '../workflow/runs.js'
+import { createDesignService, type DesignVerifier } from './service.js'
 import { nodeById } from './tree.js'
 import { readDesignTree, writeDesignTree } from './store.js'
 import { INTEGRATE_SYSTEM } from './run/prompt.js'
@@ -218,15 +221,15 @@ const integrationOk = {
 }
 const implementOk = { ok: true, text: '{"ok":true,"summary":"实现完成","files":["src/a.ts"]}' }
 
-const successNested: DesignNested = async (input) =>
+const successNested: BundledNested = async (input) =>
   input.system === INTEGRATE_SYSTEM ? integrationOk : implementOk
 
-function gatedNested(): { nested: DesignNested; release: () => void } {
+function gatedNested(): { nested: BundledNested; release: () => void } {
   let release: () => void = () => {}
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  const nested: DesignNested = async (input, signal) => {
+  const nested: BundledNested = async (input, signal) => {
     if (input.system === INTEGRATE_SYSTEM) return integrationOk
     await new Promise<void>((resolve) => {
       const done = (): void => {
@@ -241,6 +244,31 @@ function gatedNested(): { nested: DesignNested; release: () => void } {
   return { nested, release: () => release() }
 }
 
+/**
+ * The real registry, wired exactly as the workflow plugin wires it.
+ *
+ * The execution tests are integration tests on purpose: the design service now
+ * owns no scheduling, so a fake port would test a copy of AgentDag instead of
+ * the engine that actually runs the template.
+ */
+function createTestRuns(nested: BundledNested): WorkflowRuns {
+  return new WorkflowRuns({
+    nested,
+    callTool: async () => ({ content: [] }),
+    emitStatus: () => undefined,
+    getTemplate: async (id) => BUILTIN_TEMPLATES.find((template) => template.id === id) ?? null,
+    wake: () => ({ ok: true }),
+  })
+}
+
+function createTestService(
+  nested: BundledNested,
+  verifier?: DesignVerifier,
+): ReturnType<typeof createDesignService> {
+  const runs = createTestRuns(nested)
+  return createDesignService(root, undefined, verifier, () => runs)
+}
+
 async function waitForStatus(
   service: ReturnType<typeof createDesignService>,
   status: string,
@@ -253,7 +281,7 @@ async function waitForStatus(
 
 describe('design service execution', () => {
   it('waits for the whole run and maps implemented leaves to awaiting_confirmation', async () => {
-    const service = createDesignService(root, undefined, undefined, successNested)
+    const service = createTestService(successNested)
     const { capId } = await seeded(service)
     const result = await service.startExecution({ wait: true, testCommand: 'pnpm test' }, 's1')
     expect(result.ok).toBe(true)
@@ -264,9 +292,58 @@ describe('design service execution', () => {
     expect(tree?.currentNodeId).toBeUndefined()
   })
 
+  it('lets the model confirm a finished node while a run is live', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let implementations = 0
+    const nested: BundledNested = async (input, signal) => {
+      if (input.system === INTEGRATE_SYSTEM) return integrationOk
+      implementations += 1
+      // The first unit completes and becomes awaiting_confirmation while the
+      // second keeps the run alive. That is the state a model may confirm in.
+      if (implementations > 1) {
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            signal.removeEventListener('abort', done)
+            resolve()
+          }
+          signal.addEventListener('abort', done, { once: true })
+          void gate.then(done)
+        })
+      }
+      return implementOk
+    }
+    const service = createTestService(nested)
+    const { capId, featureId } = await seeded(service)
+    const second = await service.addNode(
+      { parentId: featureId, kind: 'capability', title: '错误提示', tag: '错误文案' },
+      's1',
+    )
+    expect(second.ok).toBe(true)
+    const started = await service.startExecution({ maxConcurrent: 1 }, 's1')
+    expect(started.ok).toBe(true)
+    await vi.waitFor(async () => {
+      const tree = await service.read('s1')
+      expect(tree?.execution?.status).toBe('running')
+      expect(tree ? nodeById(tree, capId)?.status : undefined).toBe('awaiting_confirmation')
+    })
+
+    const confirmed = await service.confirmNodes([capId], 's1')
+    expect(confirmed.ok).toBe(true)
+    const confirmedTree = confirmed.tree
+    expect(confirmedTree ? nodeById(confirmedTree, capId)?.status : undefined).toBe('done')
+
+    release()
+    await waitForStatus(service, 'passed')
+    const finished = await service.read('s1')
+    expect(finished ? nodeById(finished, capId)?.status : undefined).toBe('done')
+  })
+
   it('refuses design mutations while the run is live and allows them after cancel', async () => {
     const { nested, release } = gatedNested()
-    const service = createDesignService(root, undefined, undefined, nested)
+    const service = createTestService(nested)
     const { featureId, capId } = await seeded(service)
     const started = await service.startExecution({}, 's1')
     expect(started.ok).toBe(true)
@@ -308,7 +385,7 @@ describe('design service execution', () => {
   })
 
   it('reads an execution left running by a dead process as interrupted', async () => {
-    const service = createDesignService(root, undefined, undefined, successNested)
+    const service = createTestService(successNested)
     const { capId } = await seeded(service)
     const tree = await readDesignTree(root, 's1')
     if (!tree) throw new Error('tree missing')
@@ -334,17 +411,17 @@ describe('design service execution', () => {
     })
   })
 
-  it('refuses to start without a tree, a dispatcher or executable leaves', async () => {
+  it('refuses to start without a tree, a workflow module or executable leaves', async () => {
     const bare = createDesignService(root)
     expect((await bare.startExecution({}, 's1')).error).toContain('还没有设计树')
 
-    const noNested = createDesignService(root)
-    await seeded(noNested)
-    const refused = await noNested.startExecution({}, 's1')
+    const noWorkflow = createDesignService(root)
+    await seeded(noWorkflow)
+    const refused = await noWorkflow.startExecution({}, 's1')
     expect(refused.ok).toBe(false)
-    expect(refused.error).toContain('没有派发隔离子 agent')
+    expect(refused.error).toContain('workflow 模块未开启')
 
-    const empty = createDesignService(root, undefined, undefined, successNested)
+    const empty = createTestService(successNested)
     await empty.open({ title: '空树' }, 's2')
     const module = await empty.addNode({ kind: 'module', title: 'M', tag: 't' }, 's2')
     expect(module.ok).toBe(true)
@@ -354,7 +431,7 @@ describe('design service execution', () => {
   })
 
   it('refuses to start on a tree that is no longer active', async () => {
-    const service = createDesignService(root, undefined, undefined, successNested)
+    const service = createTestService(successNested)
     await seeded(service)
     const stored = await readDesignTree(root, 's1')
     if (!stored) throw new Error('tree missing')
@@ -375,7 +452,7 @@ describe('design service execution', () => {
         }),
       }),
     }
-    const service = createDesignService(root, undefined, verifier, successNested)
+    const service = createTestService(successNested, verifier)
     const { moduleId, featureId, capId } = await seeded(service)
     for (const id of [moduleId, featureId, capId]) {
       await service.startNode(id, 's1')

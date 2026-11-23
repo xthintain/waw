@@ -3,7 +3,7 @@
 // ToolDefinition/CallToolResult stay self-contained (the kernel forks from
 // agent-service), but pure wire leaves shared with the desktop shell come from
 // `@waw/shared-types` (see tui-wire.ts there).
-import type { TuiFileEdit } from '@waw/shared-types'
+import type { TuiFileEdit, TuiTaskOrigin } from '@waw/shared-types'
 import type { LlmMessage, LlmOpenAiTool, LlmStreamItem, LlmUserContent } from '@waw/llm-compat'
 import type { ActionQueue } from './action-queue.js'
 import type { ContextSummaryPort } from './context-summary.js'
@@ -124,6 +124,8 @@ export interface ToolContext {
   workspaceRoot: string
   /** Current run's session id (plan/goal/title scoping). */
   sessionId?: string
+  /** The mechanism run that owns this call (workflow units carry one). */
+  origin?: TuiTaskOrigin
   /** Present in a real run; absent in unit tests that call a handler directly. */
   toolSurface?: ToolSurfaceView
   /**
@@ -400,6 +402,8 @@ export interface RunParams {
   suppressUserTurn?: boolean
   /** The session this run belongs to; tools use it for session-scoped state. */
   sessionId?: string
+  /** The mechanism run that owns this turn (workflow unit / integration). */
+  origin?: TuiTaskOrigin
   signal: AbortSignal
   messages: LlmMessage[]
   /** Re-evaluated every LLM call so the surface gating stays current. */

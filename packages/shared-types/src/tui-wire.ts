@@ -106,11 +106,30 @@ export type TuiPresentRequest = {
 export type TuiTaskStatus = 'running' | 'done' | 'failed' | 'killed' | 'lost'
 export type TuiTaskWakeState = 'none' | 'pending' | 'queued' | 'woken' | 'skipped'
 
+/**
+ * Which mechanism owns a background task.
+ *
+ * Workflow-owned tasks are still real processes, but they belong to one run:
+ * they must not wake the parent conversation or appear in its task strip. The
+ * origin is carried from `BundledNestedInput` through `ToolContext` into
+ * `TaskRegistry.adopt`, so the suppression is decided where the task is
+ * created, not guessed later from its session id.
+ */
+export type TuiTaskOrigin = {
+  kind: 'workflow'
+  runId: string
+  role?: 'dag-unit' | 'dag-integration'
+  unitId?: string
+  nodeId?: string
+}
+
 export type TuiTaskSummary = {
   id: string
   kind: 'shell'
   /** 拥有该任务的会话；缺省表示无法被唤醒。 */
   sessionId?: string
+  /** The workflow run that owns this task, when it was started by one. */
+  origin?: TuiTaskOrigin
   command: string
   cwd: string
   pid?: number
@@ -241,6 +260,8 @@ export type DesignExecution = {
   status: 'running' | 'passed' | 'failed' | 'cancelled' | 'interrupted'
   /** `running` 时处于哪个阶段。 */
   phase?: 'implementing' | 'integrating' | 'testing'
+  /** The workflow run executing this implementation (for the task panel). */
+  workflowRunId?: string
   startedAt: string
   endedAt?: string
   maxConcurrent: number
@@ -272,4 +293,56 @@ export type DesignTree = {
   execution?: DesignExecution
   createdAt: string
   updatedAt: string
+}
+
+// ── AgentDag（工作流的动态单元图节点） ────────────────────────────────
+
+/** 一个实现单元。`prompt` 由调用方生成，工作流只负责调度。 */
+export type TuiAgentDagUnit = {
+  id: string
+  title?: string
+  prompt: string
+  /** 依赖的 unit id；依赖全部 implemented 后才派发。 */
+  dependsOn?: string[]
+  /** 默认 2；用尽后标 failed。 */
+  maxAttempts?: number
+  /** 默认 true：要求子 agent 最后一行给出 `{ok:boolean,...}`。 */
+  requireVerdict?: boolean
+}
+
+export type TuiAgentDagSpec = {
+  version: 1
+  /** 项目/目标/约束等公共上下文；集成阶段会带上。 */
+  context?: string
+  /** 默认 3，clamp 1..6。 */
+  maxConcurrent?: number
+  /**
+   * 明确允许空 units（只跑集成）。默认拒绝：空 spec 通常是填充写错，
+   * 不该悄悄变成一次集成调用。
+   */
+  allowEmpty?: boolean
+  units: TuiAgentDagUnit[]
+}
+
+export type TuiAgentDagUnitResult = {
+  id: string
+  title?: string
+  status: 'implemented' | 'failed' | 'blocked'
+  attempts: number
+  /** 子 agent 的完整 verdict（至少含 ok）。 */
+  verdict?: unknown
+  error?: string
+}
+
+export type TuiAgentDagIntegrationResult = {
+  status: 'completed' | 'failed' | 'skipped'
+  verdict?: unknown
+  error?: string
+}
+
+export type TuiAgentDagResult = {
+  ok: boolean
+  units: TuiAgentDagUnitResult[]
+  integration?: TuiAgentDagIntegrationResult
+  error?: string
 }

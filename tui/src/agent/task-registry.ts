@@ -18,6 +18,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type {
+  TuiTaskOrigin,
   TuiTaskOutput,
   TuiTaskStatus,
   TuiTaskSummary,
@@ -185,6 +186,7 @@ export class TaskRegistry {
     cwd: string
     sessionId?: string
     notify?: boolean
+    origin?: TuiTaskOrigin
     foregroundMs?: number
   }): Promise<TaskSummary> {
     await this.ready()
@@ -195,6 +197,7 @@ export class TaskRegistry {
       id: `task-${randomUUID().slice(0, 8)}`,
       kind: 'shell',
       sessionId: input.sessionId,
+      ...(input.origin ? { origin: input.origin } : {}),
       command: input.command,
       cwd: input.cwd,
       pid: job.pid,
@@ -203,7 +206,9 @@ export class TaskRegistry {
       detachedAt: new Date(at).toISOString(),
       exitCode: null,
       timedOut: false,
-      notify: input.notify !== false,
+      // A workflow-owned task is real work, but its completion belongs to the
+      // run, never to the conversation that happens to share its session id.
+      notify: input.notify !== false && input.origin?.kind !== 'workflow',
       wake: 'none',
       delivered: false,
       bytesOut: tail.totalOut,
@@ -248,9 +253,24 @@ export class TaskRegistry {
     return task
   }
 
-  list(sessionId?: string): TaskSummary[] {
+  /**
+   * Task rows for one conversation.
+   *
+   * A main run never sees workflow-owned rows: those belong to the run's own
+   * `cmd::task` scope. Passing the caller's `origin` narrows the view to that
+   * run instead, so a workflow unit can still inspect its own detached shell.
+   */
+  list(
+    sessionId?: string,
+    opts: { origin?: TuiTaskOrigin; includeWorkflow?: boolean } = {},
+  ): TaskSummary[] {
     const all = [...this.tasks.values()]
-    const rows = sessionId ? all.filter((t) => t.sessionId === sessionId) : all
+    const scoped = sessionId ? all.filter((t) => t.sessionId === sessionId) : all
+    const rows = opts.origin
+      ? scoped.filter((t) => t.origin?.runId === opts.origin!.runId)
+      : opts.includeWorkflow
+        ? scoped
+        : scoped.filter((t) => t.origin?.kind !== 'workflow')
     return rows.sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   }
 
@@ -389,7 +409,12 @@ export class TaskRegistry {
   }
 
   private scheduleWake(task: TaskSummary): void {
-    if (!task.notify || task.status === 'killed' || task.delivered) {
+    if (
+      !task.notify ||
+      task.origin?.kind === 'workflow' ||
+      task.status === 'killed' ||
+      task.delivered
+    ) {
       task.wake = 'none'
       void this.persist(task)
       return

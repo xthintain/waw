@@ -48,6 +48,13 @@ import type { LlmStreamItem } from '@waw/llm-compat'
 import { randomUUID } from 'node:crypto'
 import { runBundledPlugins } from '../plugins/runner.js'
 import type { BundledRuntime } from '../plugins/runner.js'
+
+/** Exact name or a trailing-`*` prefix pattern. */
+export function matchesToolPattern(name: string, patterns: readonly string[]): boolean {
+  return patterns.some((pattern) =>
+    pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern,
+  )
+}
 import { BUNDLED_PLUGINS } from '../plugins/index.js'
 import type { BundledNested, BundledPresent } from '../plugin/bundled.js'
 
@@ -606,6 +613,11 @@ export function createComposition(
       ]) {
         nested.disable(name)
       }
+      if (input.denyTools && input.denyTools.length > 0) {
+        for (const def of registry.list()) {
+          if (matchesToolPattern(def.name, input.denyTools)) nested.disable(def.name)
+        }
+      }
       const nestedExecutor = new ToolExecutor(
         registry,
         nested,
@@ -645,6 +657,7 @@ export function createComposition(
             // sessionId, so a synthetic id made a remote subagent unresolvable.
             // Events are consumed here, not emitted into that conversation.
             sessionId: input.sessionId ?? `subagent-${randomUUID()}`,
+            ...(input.origin ? { origin: input.origin } : {}),
             signal,
             messages: [],
             tools: () => nested.toOpenAiTools(),
@@ -755,6 +768,7 @@ export function createComposition(
         signal: callOpts?.signal ?? new AbortController().signal,
         workspaceRoot: boundRootFor(callOpts?.sessionId, config.workspaceRoot),
         ...(callOpts?.sessionId ? { sessionId: callOpts.sessionId } : {}),
+        ...(callOpts?.origin ? { origin: callOpts.origin } : {}),
         ...(callOpts?.bypassShellBlacklist ? { bypassShellBlacklist: true } : {}),
       }),
     // The runtime-level sink is the fallback for a call made outside a run; a

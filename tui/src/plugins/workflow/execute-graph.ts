@@ -20,11 +20,14 @@ import type { BundledNested, CallToolResult } from '../../plugin/bundled.js'
 import type { NodeExecContext } from './kinds.js'
 import { getNodeKind } from './kinds.js'
 import {
+  computeProgress,
   createInitialProgress,
   markNodeCompleted,
   markNodeFailed,
   markNodeRunning,
+  withSubProgress,
   type ProgressSnapshot,
+  type SubProgressRow,
 } from './progress.js'
 import {
   collectUpstreamIds,
@@ -63,11 +66,29 @@ export interface ExecuteGraphResult {
 export async function executeWorkflowGraph(input: ExecuteGraphInput): Promise<ExecuteGraphResult> {
   const outputs: NodeOutputs = new Map()
   const collected: Record<string, unknown> = {}
+  const subProgressByNode = new Map<string, SubProgressRow[]>()
   let nodes = createInitialProgress(input.order, input.prompt)
+
+  const allSubProgress = (): SubProgressRow[] => [...subProgressByNode.values()].flat()
 
   const emitProgress = (snapshot: ProgressSnapshot): void => {
     nodes = snapshot.nodes
-    input.onProgress?.(snapshot)
+    input.onProgress?.(withSubProgress(snapshot, allSubProgress()))
+  }
+
+  const reportSubProgress = (nodeId: string, rows: SubProgressRow[]): void => {
+    subProgressByNode.set(nodeId, rows)
+    const running = nodes.find((node) => node.status === 'running')
+    input.onProgress?.(
+      withSubProgress(
+        {
+          nodes,
+          ...(running ? { currentNodeId: running.id } : {}),
+          progress: computeProgress(nodes),
+        },
+        allSubProgress(),
+      ),
+    )
   }
 
   try {
@@ -93,11 +114,13 @@ export async function executeWorkflowGraph(input: ExecuteGraphInput): Promise<Ex
       const resolved = resolveNodeInputs((node.inputs ?? {}) as Record<string, unknown>, outputs)
       const ctx: NodeExecContext = {
         runId: input.runId,
+        nodeId,
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),
         signal: input.signal,
         network: input.network,
         nested: input.nested,
         callTool: input.callTool,
+        reportSubProgress: (rows) => reportSubProgress(nodeId, rows),
       }
       try {
         const outs = await kind.execute(resolved, ctx)
@@ -149,6 +172,13 @@ export async function executeWorkflowGraph(input: ExecuteGraphInput): Promise<Ex
     return { status: 'completed', outputs: collected }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    return { status: input.signal.aborted ? 'cancelled' : 'failed', error: message }
+    // Keep what was already collected: a failing Assert comes AFTER the Output
+    // nodes on purpose, so the report/result must still reach the task panel
+    // and the caller instead of disappearing with the error.
+    return {
+      status: input.signal.aborted ? 'cancelled' : 'failed',
+      error: message,
+      outputs: collected,
+    }
   }
 }

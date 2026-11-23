@@ -28,6 +28,7 @@
  */
 import type { CallToolResult, ToolDefinition, ToolHandler } from '../agent/types.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
+import type { TuiTaskOrigin } from '@waw/shared-types'
 import type { AgentEvent } from '../feed/events.js'
 import type { PresentItemWire, PresentRequestWire, PresentSink } from './present-contract.js'
 import type { PluginApi } from './api.js'
@@ -54,6 +55,8 @@ export interface BundledToolCallOptions {
    * the same command, which reads as a loop.
    */
   bypassShellBlacklist?: boolean
+  /** The workflow run this call belongs to, so its tasks stay silent. */
+  origin?: TuiTaskOrigin
 }
 
 /** The kernel tools a bundled plugin may add. */
@@ -117,6 +120,20 @@ export interface BundledNestedInput {
   /** A model to run the child on; the host may refuse one it cannot serve. */
   modelId?: string
   maxRounds?: number
+  /**
+   * The mechanism run that owns this child turn.
+   *
+   * It reaches every tool call the child makes, so a background shell task is
+   * recorded as workflow-owned and never wakes the parent conversation.
+   */
+  origin?: TuiTaskOrigin
+  /**
+   * Tool names (exact, or a `prefix*` pattern) this child must not see.
+   *
+   * Used by AgentDag to keep a workflow unit from starting another workflow,
+   * a design run, a scheduler or another subagent.
+   */
+  denyTools?: string[]
 }
 
 export interface BundledNestedResult {

@@ -15,6 +15,7 @@ import { resolveShellTarget, type ShellTarget } from '../shell-target.js'
 import type { TaskRegistry, TaskStatus } from '../task-registry.js'
 import { getParallelBridge } from '../parallel-bridge.js'
 import { RemoteShellJob, type RemoteJobPort } from '../remote/remote-job.js'
+import type { TuiTaskOrigin } from '@waw/shared-types'
 
 /** A command that never exits still has to hand back its startup output. */
 const WATCH_FOREGROUND_MS = 5_000
@@ -34,6 +35,8 @@ export interface ShellBudgetRequest {
   background?: boolean
   signal: AbortSignal
   sessionId?: string
+  /** The workflow run that owns this command, when it is a nested unit. */
+  origin?: TuiTaskOrigin
   /** Wake the session when it settles (default true). */
   notify?: boolean
   env?: Record<string, string>
@@ -239,6 +242,7 @@ async function adoptTask(
     command,
     cwd,
     ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+    ...(request.origin ? { origin: request.origin } : {}),
     ...(request.notify != null ? { notify: request.notify } : {}),
   })
   return {

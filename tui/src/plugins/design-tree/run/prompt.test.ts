@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignNode, DesignTree } from '@waw/shared-types'
-import {
-  IMPLEMENT_SYSTEM,
-  INTEGRATE_SYSTEM,
-  implementPrompt,
-  integrationPrompt,
-  parseIntegrationReport,
-  parseNodeReport,
-} from './prompt.js'
+import { IMPLEMENT_SYSTEM, INTEGRATE_SYSTEM, implementPrompt, integrationRules } from './prompt.js'
 
 const AT = '2026-01-01T00:00:00.000Z'
 
@@ -37,54 +30,6 @@ function tree(): DesignTree {
     updatedAt: AT,
   }
 }
-
-describe('parseNodeReport', () => {
-  it('accepts a bare JSON object and a fenced/chatty tail', () => {
-    expect(parseNodeReport('{"ok":true,"summary":"done"}')).toEqual({
-      ok: true,
-      summary: 'done',
-    })
-    expect(
-      parseNodeReport(
-        '说明一段\n```json\n{"ok":true,"files":["src/a.ts"],"tests":"vitest ok"}\n```',
-      ),
-    ).toEqual({ ok: true, files: ['src/a.ts'], tests: 'vitest ok' })
-  })
-
-  it('accepts the {text} shape a nested host may return', () => {
-    expect(parseNodeReport({ text: '{"ok":true,"summary":"x"}' })).toEqual({
-      ok: true,
-      summary: 'x',
-    })
-  })
-
-  it('fills a reason when the agent fails silently', () => {
-    expect(parseNodeReport('{"ok":false}')?.reason).toBe('实现 agent 报告失败但没给原因')
-  })
-
-  it('rejects text that is not a boolean-ok report', () => {
-    expect(parseNodeReport('看起来做完了')).toBeNull()
-    expect(parseNodeReport('{"summary":"没有 ok"}')).toBeNull()
-    expect(parseNodeReport('{"ok":"true"}')).toBeNull()
-    expect(parseNodeReport('')).toBeNull()
-  })
-})
-
-describe('parseIntegrationReport', () => {
-  it('reads the test verdict and clamps rounds', () => {
-    expect(
-      parseIntegrationReport('{"ok":true,"command":"pnpm test","summary":"绿","rounds":2}'),
-    ).toEqual({ ok: true, command: 'pnpm test', summary: '绿', rounds: 2 })
-    expect(parseIntegrationReport('{"ok":true,"rounds":0}')?.rounds).toBe(1)
-  })
-
-  it('keeps failure output for the execution record', () => {
-    expect(
-      parseIntegrationReport('{"ok":false,"reason":"测试失败","failures":"2 failing"}'),
-    ).toEqual({ ok: false, reason: '测试失败', failures: '2 failing' })
-    expect(parseIntegrationReport('{"ok":false}')?.reason).toBe('集成 agent 报告失败但没给原因')
-  })
-})
 
 describe('implementPrompt', () => {
   it('states the node, its ancestors and what closing it takes', () => {
@@ -139,31 +84,22 @@ describe('implementPrompt', () => {
   })
 })
 
-describe('integrationPrompt', () => {
-  it('lists every report and the explicit test command', () => {
-    const prompt = integrationPrompt({
+describe('integrationRules', () => {
+  it('leaves a reports placeholder and names the explicit test command', () => {
+    const prompt = integrationRules({
       tree: tree(),
-      reports: [
-        {
-          node: node({ id: 'c1', title: '表单校验' }),
-          summary: '新增 validate()',
-          files: ['src/form.ts', 'src/form.test.ts'],
-          tests: 'vitest form.test.ts 通过',
-        },
-      ],
       testCommand: 'pnpm --filter @waw/tui test',
     })
     expect(prompt).toContain('本次已实现的节点')
-    expect(prompt).toContain('- 表单校验（c1）')
-    expect(prompt).toContain('实现：新增 validate()')
-    expect(prompt).toContain('文件：src/form.ts、src/form.test.ts')
-    expect(prompt).toContain('实现时跑过：vitest form.test.ts 通过')
+    expect(prompt).toContain('{{reports}}')
     expect(prompt).toContain('真实测试命令：pnpm --filter @waw/tui test')
+    // The JSON contract stays at the very end, after the reports AgentDag adds.
+    expect(prompt.trimEnd().endsWith('"failures": "<关键失败输出>"}')).toBe(true)
   })
 
   it('asks the integrator to discover the command when none was given', () => {
-    const prompt = integrationPrompt({ tree: tree(), reports: [] })
-    expect(prompt).toContain('本次没有新实现')
+    const prompt = integrationRules({ tree: tree() })
+    expect(prompt).toContain('{{reports}}')
     expect(prompt).toContain('先判断项目的真实测试命令')
     expect(prompt).toContain('最多 3 轮')
   })

@@ -300,6 +300,16 @@ export async function handleWorkflowRoutes(
         sendJson(res, 404, { ok: false, message: `unknown workflow template: ${templateId}` })
         return true
       }
+      // Trigger templates are started by their own mechanism (currently the
+      // design tree's 「并行实现」). Accepting one here would run it without the
+      // fills it requires.
+      if (template.trigger) {
+        sendJson(res, 409, {
+          ok: false,
+          message: `模板「${template.name}」只能由设计树的「并行实现」启动`,
+        })
+        return true
+      }
       prompt = template.prompt
       // Merge, not replace: the client sending one override (`notify: 'none'`)
       // must not silently drop the template's timeout/concurrency. Body wins.

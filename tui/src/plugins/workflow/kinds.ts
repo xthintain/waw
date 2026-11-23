@@ -17,10 +17,14 @@
  */
 import type { BundledNested, CallToolResult } from '../../plugin/bundled.js'
 import type { IoType, WorkflowNodeDefinition } from './types.js'
+import type { SubProgressRow } from './progress.js'
+import { executeAgentDag } from './agent-dag/execute.js'
 
 /** What a node is given while it runs. */
 export interface NodeExecContext {
   runId: string
+  /** The graph node currently executing. */
+  nodeId: string
   /** The conversation the run is bound to (tool scoping), when there is one. */
   sessionId?: string
   /** Cancelled when the run is cancelled or times out. */
@@ -34,6 +38,8 @@ export interface NodeExecContext {
     args: Record<string, unknown>,
     signal: AbortSignal,
   ) => Promise<CallToolResult>
+  /** A node with internal work (AgentDag) reports its rows here. */
+  reportSubProgress?: (rows: SubProgressRow[]) => void
 }
 
 export type NodeExecutor = (
@@ -200,6 +206,31 @@ const AgentNode = defineNode({
   },
 })
 
+const AgentDagNode = defineNode({
+  def: {
+    class_type: 'AgentDag',
+    display_name: 'Agent DAG',
+    category: 'agent',
+    description:
+      '按 spec 里的依赖图并行派发隔离子 agent；每个单元可重试，失败向依赖下游传播 blocked，全部实现后才做集成。',
+    search_aliases: ['parallel', 'fan-out', 'dag', 'units'],
+    input_types: {
+      required: { spec: ['JSON', { tooltip: 'TuiAgentDagSpec：units / dependsOn / prompts' }] },
+      optional: {
+        system: ['STRING', { multiline: true }],
+        integration_prompt: ['STRING', { multiline: true }],
+        integration_system: ['STRING', { multiline: true }],
+        model_id: ['STRING'],
+        deny_tools: ['JSON', { default: [] }],
+      },
+    },
+    return_types: ['JSON', 'STRING', 'STRING'],
+    return_names: ['result', 'report', 'message'],
+    output_tooltips: ['结构化结果（ok / units / integration）', '逐单元报告', '失败原因'],
+  },
+  execute: (inputs, ctx) => executeAgentDag(inputs, ctx),
+})
+
 const ToolNode = defineNode({
   def: {
     class_type: 'Tool',
@@ -350,6 +381,30 @@ const SwitchNode = defineNode({
   execute: async (inputs) => [inputs.condition ? inputs.a : inputs.b],
 })
 
+const AssertNode = defineNode({
+  def: {
+    class_type: 'Assert',
+    display_name: 'Assert',
+    category: 'logic',
+    description: 'condition 为假时让整个 run 失败；after 只用于排先后（例如先让 Output 落盘）。',
+    input_types: {
+      required: { condition: ['BOOLEAN'] },
+      optional: {
+        message: ['STRING', { multiline: true }],
+        after: ['ANY'],
+      },
+    },
+    return_types: ['BOOLEAN'],
+    return_names: ['ok'],
+  },
+  execute: async (inputs) => {
+    if (!inputs.condition) {
+      throw new Error(asString(inputs.message).trim() || 'assertion failed')
+    }
+    return [true]
+  },
+})
+
 /* ------------------------------------------------------------------- utils */
 
 const Note = defineNode({
@@ -381,12 +436,14 @@ export const ALL_NODE_KINDS: readonly NodeKind[] = [
   InputFloat,
   InputBoolean,
   AgentNode,
+  AgentDagNode,
   ToolNode,
   OutputNode,
   TextCombine,
   TextTemplate,
   JsonGet,
   SwitchNode,
+  AssertNode,
   Note,
 ]
 

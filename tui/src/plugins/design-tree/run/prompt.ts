@@ -1,12 +1,12 @@
 /**
- * 并行实现的提示词与结果解析。
+ * 并行实现的提示词。
  *
  * 两个角色：实现 agent（每个叶子节点一个，隔离 run）与集成 agent（全部实现
  * 完成后一个）。两者都走 `nested`，所以没有人工通道、没有会话历史；它们能
  * 依赖的只有这里给出的计划文本与真实工作区。
  *
- * 提示词的最后一行是机器可读结论。解析按 `verification.ts` 的规则容错：找
- * 第一对花括号、要求 `ok` 是布尔；解析不出来就是失败，不当作通过。
+ * 提示词的最后一行是机器可读结论；容错解析（第一对花括号、`ok` 必须是布尔）
+ * 在 `workflow/agent-dag/verdict.ts`——调度归 AgentDag，设计层只给文本。
  */
 import type { DesignNode, DesignTree } from '@waw/shared-types'
 
@@ -27,93 +27,6 @@ export const INTEGRATE_SYSTEM = [
   '你没有人工确认通道；无法安全执行的命令写进报告。',
   '最后一行只输出严格 JSON，不要 Markdown 代码围栏、不要解释。',
 ].join('\n')
-
-export interface NodeReport {
-  ok: boolean
-  summary?: string
-  files?: string[]
-  tests?: string
-  reason?: string
-}
-
-export interface IntegrationReport {
-  ok: boolean
-  command?: string
-  summary?: string
-  rounds?: number
-  reason?: string
-  failures?: string
-}
-
-function rawText(raw: unknown): string {
-  if (typeof raw === 'string') return raw
-  if (raw && typeof raw === 'object' && 'text' in raw) {
-    return String((raw as { text?: unknown }).text ?? '')
-  }
-  return ''
-}
-
-/** Tolerant JSON extraction: the contract asks for a bare object on the last line. */
-function extractObject(raw: unknown): Record<string, unknown> | null {
-  const trimmed = rawText(raw).trim()
-  if (!trimmed) return null
-  const start = trimmed.indexOf('{')
-  const end = trimmed.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
-  try {
-    const parsed = JSON.parse(trimmed.slice(start, end + 1)) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
-function strings(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  const out = value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-  return out.length > 0 ? out : undefined
-}
-
-export function parseNodeReport(raw: unknown): NodeReport | null {
-  const parsed = extractObject(raw)
-  if (!parsed || typeof parsed.ok !== 'boolean') return null
-  const summary = typeof parsed.summary === 'string' ? parsed.summary : undefined
-  const files = strings(parsed.files)
-  const tests = typeof parsed.tests === 'string' ? parsed.tests : undefined
-  const reason = typeof parsed.reason === 'string' ? parsed.reason : undefined
-  return {
-    ok: parsed.ok,
-    ...(summary ? { summary } : {}),
-    ...(files ? { files } : {}),
-    ...(tests ? { tests } : {}),
-    ...(reason ? { reason } : {}),
-    ...(!parsed.ok && !reason ? { reason: '实现 agent 报告失败但没给原因' } : {}),
-  }
-}
-
-export function parseIntegrationReport(raw: unknown): IntegrationReport | null {
-  const parsed = extractObject(raw)
-  if (!parsed || typeof parsed.ok !== 'boolean') return null
-  const command = typeof parsed.command === 'string' ? parsed.command : undefined
-  const summary = typeof parsed.summary === 'string' ? parsed.summary : undefined
-  const reason = typeof parsed.reason === 'string' ? parsed.reason : undefined
-  const failures = typeof parsed.failures === 'string' ? parsed.failures : undefined
-  const rounds =
-    typeof parsed.rounds === 'number' && Number.isFinite(parsed.rounds)
-      ? Math.max(1, Math.trunc(parsed.rounds))
-      : undefined
-  return {
-    ok: parsed.ok,
-    ...(command ? { command } : {}),
-    ...(summary ? { summary } : {}),
-    ...(rounds ? { rounds } : {}),
-    ...(reason ? { reason } : {}),
-    ...(failures ? { failures } : {}),
-    ...(!parsed.ok && !reason && !failures ? { reason: '集成 agent 报告失败但没给原因' } : {}),
-  }
-}
 
 export interface ImplementationDependency {
   node: DesignNode
@@ -163,28 +76,16 @@ export function implementPrompt(input: {
   ].join('\n')
 }
 
-export function integrationPrompt(input: {
-  tree: DesignTree
-  reports: Array<{ node: DesignNode; summary?: string; files?: string[]; tests?: string }>
-  testCommand?: string
-}): string {
-  const { tree, reports, testCommand } = input
-  const reportLines = reports.map((report) =>
-    [
-      `- ${report.node.title}（${report.node.id}）`,
-      ...(report.summary ? [`  实现：${report.summary.replace(/\n/g, '\n  ')}`] : []),
-      ...(report.files?.length ? [`  文件：${report.files.join('、')}`] : []),
-      ...(report.tests ? [`  实现时跑过：${report.tests.replace(/\n/g, '\n  ')}`] : []),
-    ].join('\n'),
-  )
+export function integrationRules(input: { tree: DesignTree; testCommand?: string }): string {
+  const { tree, testCommand } = input
   return [
     `项目：${tree.title}`,
     ...(tree.objective ? [`目标：${tree.objective}`] : []),
     '工作区就是本会话绑定的项目；路径一律相对工作区。',
     '',
-    ...(reports.length > 0
-      ? ['本次已实现的节点：', ...reportLines, '']
-      : ['本次没有新实现，节点都已实现过；只做接线复核与测试。', '']),
+    '本次已实现的节点：',
+    '{{reports}}',
+    '',
     testCommand
       ? `真实测试命令：${testCommand}`
       : '先判断项目的真实测试命令（看 package.json / 构建脚本），不要跳过测试，也不要用假设代替运行。',

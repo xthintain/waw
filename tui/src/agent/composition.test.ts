@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createComposition } from './composition.js'
+import { createComposition, matchesToolPattern } from './composition.js'
 import type { AppConfig } from '../config/index.js'
 import { ModuleRegistry } from '../core/registry.js'
 import type { TreePort } from './desktop-ports/types.js'
@@ -247,5 +247,13 @@ describe('the extern switch, through the surface', () => {
     // Absent is not off: a bare composition keeps the catalogue reachable.
     const c = createComposition(cfg, { modules: new ModuleRegistry() })
     expect(c.connectors.extern.enabled()).toBe(true)
+  })
+
+  it('matches exact tool names and prefix wildcards for AgentDag deny lists', () => {
+    expect(matchesToolPattern('workflow::run', ['workflow::*'])).toBe(true)
+    expect(matchesToolPattern('workflow', ['workflow::*'])).toBe(false)
+    expect(matchesToolPattern('cmd::scheduler', ['cmd::scheduler'])).toBe(true)
+    expect(matchesToolPattern('cmd::scheduler::list', ['cmd::scheduler'])).toBe(false)
+    expect(matchesToolPattern('shell::exec', ['cmd::subagent', 'cmd::design::*'])).toBe(false)
   })
 })

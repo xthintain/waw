@@ -1,4 +1,5 @@
 import { boundRootFor } from './session-workspace.js'
+import type { TuiTaskOrigin } from '@waw/shared-types'
 import type { ToolContext, ToolSurfaceView } from './types.js'
 
 /**
@@ -18,6 +19,8 @@ export function buildToolContext(input: {
   runWorkspaceRoot: string
   surface?: ToolSurfaceView
   onSessionTitle?: (title: string) => void
+  /** The mechanism run that owns this call, when it is a nested workflow unit. */
+  origin?: TuiTaskOrigin
   /** Overridable so a caller that already numbered its request keeps it. */
   requestId?: string
 }): ToolContext {
@@ -26,6 +29,7 @@ export function buildToolContext(input: {
     signal: input.signal,
     workspaceRoot: boundRootFor(input.sessionId, input.runWorkspaceRoot),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
     ...(input.surface ? { toolSurface: input.surface } : {}),
     ...(input.onSessionTitle ? { onSessionTitle: input.onSessionTitle } : {}),
   }

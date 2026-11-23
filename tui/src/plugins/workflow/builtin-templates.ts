@@ -10,6 +10,7 @@
  * 它们只用只读工具，并且要求每条结论带 `file:line`。
  */
 import type { WorkflowPrompt, WorkflowResources } from './types.js'
+import { DESIGN_PARALLEL_TEMPLATE } from './design-parallel-template.js'
 
 export const EXPLORE_TEMPLATE_ID = 'explore'
 export const EXPLORE_QUICK_TEMPLATE_ID = 'explore-quick'
@@ -162,6 +163,10 @@ export interface BuiltinWorkflowTemplate {
   createdAt: string
   updatedAt: string
   builtin: true
+  /** Only the owning mechanism may start this template. */
+  trigger?: 'design-tree'
+  /** A user file may not shadow or update this builtin. */
+  locked?: boolean
 }
 
 export const BUILTIN_TEMPLATES: readonly BuiltinWorkflowTemplate[] = [
@@ -185,4 +190,5 @@ export const BUILTIN_TEMPLATES: readonly BuiltinWorkflowTemplate[] = [
     updatedAt: STAMP,
     builtin: true,
   },
+  DESIGN_PARALLEL_TEMPLATE,
 ]

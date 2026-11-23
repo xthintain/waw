@@ -37,6 +37,7 @@ export const workflowPlugin: BundledPlugin = {
     const templates = new WorkflowTemplateStore(host.paths.configDir)
     const runs = new WorkflowRuns({
       nested: host.nested,
+      getTemplate: (id) => templates.get(id),
       callTool: (name, args, opts) =>
         host.tools.call(name, args, {
           signal: opts.signal,

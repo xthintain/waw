@@ -67,6 +67,7 @@ type CallTool = (
     sessionId?: string
     signal?: AbortSignal
     requestId?: string
+    origin?: import('@waw/shared-types').TuiTaskOrigin
     bypassShellBlacklist?: boolean
   },
 ) => Promise<CallToolResult>
@@ -118,7 +119,9 @@ export function taskHandler(
       case 'start':
         return start(tasks, callTool, args, ctx)
       case 'list': {
-        const rows = tasks.list(ctx.sessionId)
+        const rows = tasks.list(ctx.sessionId, {
+          ...(ctx.origin ? { origin: ctx.origin } : {}),
+        })
         return jsonResult({
           action: 'list',
           count: rows.length,
@@ -205,6 +208,7 @@ async function start(
     },
     {
       ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+      ...(ctx.origin ? { origin: ctx.origin } : {}),
       signal: ctx.signal,
       requestId: ctx.requestId,
       ...(ctx.bypassShellBlacklist ? { bypassShellBlacklist: true } : {}),

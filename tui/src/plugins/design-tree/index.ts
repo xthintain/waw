@@ -18,6 +18,7 @@ import type { BundledPlugin } from '../../plugin/bundled.js'
 import { readSkillFile } from '../../plugin-hub/skill-book/read.js'
 import { registerTools } from '../register-tools.js'
 import { DESIGN_TOOL_NAMES, designTools } from './tools.js'
+import type { DesignRunPort } from './run/ports.js'
 import { createDesignService } from './service.js'
 import { createDesignSnapshotStore } from './snapshot.js'
 import { createDesignTurnStart } from './turn-start.js'
@@ -27,7 +28,7 @@ const DESIGN_SKILL_ID = 'waw-design-tree'
 
 /** The workflow module's declaration, read structurally (see file header). */
 interface WorkflowModuleApi {
-  runs: DesignWorkflowPort
+  runs: DesignWorkflowPort & DesignRunPort
 }
 
 export const designTreePlugin: BundledPlugin = {
@@ -42,7 +43,7 @@ export const designTreePlugin: BundledPlugin = {
         void snapshots.save(tree, sessionId).catch(() => {})
       },
       createWorkflowDesignVerifier(() => api.modules.get<WorkflowModuleApi>('workflow')?.runs),
-      host.nested,
+      () => api.modules.get<WorkflowModuleApi>('workflow')?.runs,
     )
 
     api.modules.declare({

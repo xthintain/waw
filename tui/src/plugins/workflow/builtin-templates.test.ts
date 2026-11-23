@@ -8,6 +8,7 @@ import {
   EXPLORE_QUICK_TEMPLATE_ID,
   EXPLORE_TEMPLATE_ID,
 } from './builtin-templates.js'
+import { DESIGN_PARALLEL_TEMPLATE_ID } from './design-parallel-template.js'
 import { WorkflowRuns, type WorkflowRunSummary } from './runs.js'
 import { WorkflowTemplateStore } from './templates.js'
 import type { WorkflowPrompt } from './types.js'
@@ -66,7 +67,7 @@ describe('builtin explore templates', () => {
     const store = new WorkflowTemplateStore(dir)
     const list = await store.list()
     expect(list.map((t) => t.id).sort()).toEqual(
-      [EXPLORE_TEMPLATE_ID, EXPLORE_QUICK_TEMPLATE_ID].sort(),
+      [EXPLORE_TEMPLATE_ID, EXPLORE_QUICK_TEMPLATE_ID, DESIGN_PARALLEL_TEMPLATE_ID].sort(),
     )
     expect(list.every((t) => t.builtin)).toBe(true)
     const files = existsSync(join(dir, 'workflows')) ? readdirSync(join(dir, 'workflows')) : []

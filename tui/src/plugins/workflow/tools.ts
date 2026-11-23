@@ -472,6 +472,15 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
       if (templateId) {
         const template = await templates.get(templateId)
         if (!template) return textResult(`template not found: ${templateId}`, true)
+        // A trigger template is a mechanism's entry point, not a general
+        // workflow: running it by hand would skip the design tree's fills and
+        // reject every unit.
+        if (template.trigger) {
+          return textResult(
+            `模板「${template.name}」只能由${template.trigger === 'design-tree' ? '设计树的「并行实现」' : '它的触发机制'}启动，不能手动运行`,
+            true,
+          )
+        }
         prompt = template.prompt
         resources = template.resources
       }

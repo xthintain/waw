@@ -6,7 +6,11 @@ import {
   tuiFetchWorkflowRuns,
   tuiFetchWorkflowTemplates,
 } from '../agent/tui-host-api'
-import type { TuiWorkflowRun, TuiWorkflowTemplate } from '../agent/tui-types'
+import type {
+  TuiWorkflowNodeProgress,
+  TuiWorkflowRun,
+  TuiWorkflowTemplate,
+} from '../agent/tui-types'
 import { WORKFLOW_STATUS_LABEL as STATUS_LABEL } from '../lib/workflow-format'
 import {
   getWorkflowRunsVersion,
@@ -32,6 +36,42 @@ function clock(value: string | undefined): string {
   if (!value) return ''
   const ms = Date.parse(value)
   return Number.isFinite(ms) ? new Date(ms).toLocaleTimeString() : value
+}
+
+const SUB_GLYPH: Record<TuiWorkflowNodeProgress['status'], string> = {
+  pending: '○',
+  running: '●',
+  completed: '✓',
+  failed: '✕',
+  skipped: '–',
+}
+
+/**
+ * The rows a single graph node reported about its own work.
+ *
+ * `design-parallel` is one AgentDag node plus five plumbing nodes; counting the
+ * outer graph would show "0/9" while seven units are being implemented. These
+ * rows are what the user asked to see, so they replace the node counter.
+ */
+function SubProgressList({ run }: { run: TuiWorkflowRun }) {
+  const rows = run.subProgress ?? []
+  if (rows.length === 0 || run.progressBasis !== 'subnodes') return null
+  return (
+    <ul className="task-units" aria-label="单元进度">
+      {rows.map((row) => (
+        <li key={row.id} className="task-unit" data-status={row.status}>
+          <span className="task-unit-glyph" aria-hidden="true">
+            {SUB_GLYPH[row.status]}
+          </span>
+          <span className="task-unit-label">{row.label || row.id}</span>
+          {row.attempts && row.attempts > 1 ? (
+            <span className="task-unit-attempts">第 {row.attempts} 次</span>
+          ) : null}
+          {row.error ? <span className="task-unit-error">{row.error}</span> : null}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /**
@@ -206,7 +246,7 @@ function TaskCard({
         <div className="task-progress-row">
           <div
             className="task-progress"
-            aria-label={`节点 ${progress.done}/${progress.total}`}
+            aria-label={`${run.progressBasis === 'subnodes' ? '单元' : '节点'} ${progress.done}/${progress.total}`}
             style={
               {
                 '--task-progress': `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
@@ -220,6 +260,7 @@ function TaskCard({
           </span>
         </div>
       ) : null}
+      <SubProgressList run={run} />
       {run.error ? <p className="task-error">{run.error}</p> : null}
       {run.wakeError ? (
         <p className="task-note">唤醒未送达：{run.wakeError}</p>

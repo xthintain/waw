@@ -991,6 +991,11 @@ export type TuiWorkflowNodeProgress = {
   startedAt?: string
   endedAt?: string
   error?: string
+  /** Set for rows a node reports about its own work (AgentDag units). */
+  parentId?: string
+  label?: string
+  role?: 'unit' | 'integration'
+  attempts?: number
 }
 
 /**
@@ -1014,6 +1019,13 @@ export type TuiWorkflowRun = {
   progress?: { done: number; total: number }
   /** Per-node status in topological order; what the in-chat card steps through. */
   nodes?: TuiWorkflowNodeProgress[]
+  /**
+   * Rows a single node reports about its own work (`AgentDag` units and the
+   * integration pass). When present, the task panel counts these instead of the
+   * outer graph nodes, which is what the user actually asked for.
+   */
+  subProgress?: TuiWorkflowNodeProgress[]
+  progressBasis?: 'graph' | 'subnodes'
   /** The run's report was handed to the session (possibly queued). */
   notified?: boolean
   /** Why the wake-up was refused; the run still finished. */
@@ -1031,6 +1043,10 @@ export type TuiWorkflowTemplate = {
   updatedAt: string
   /** Merged from the program's built-ins, not stored in the user's directory. */
   builtin?: boolean
+  /** Only the owning mechanism may start this template (design tree). */
+  trigger?: 'design-tree'
+  /** Built-in that user files may not shadow or edit. */
+  locked?: boolean
 }
 
 /**

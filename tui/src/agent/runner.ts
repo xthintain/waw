@@ -484,6 +484,7 @@ async function* runAgentInner(
 
         const ctx = buildToolContext({
           ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+          ...(params.origin ? { origin: params.origin } : {}),
           signal: params.signal,
           runWorkspaceRoot: runDeps.workspaceRoot,
           ...(runDeps.surface ? { surface: runDeps.surface } : {}),
