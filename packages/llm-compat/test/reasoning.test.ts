@@ -35,7 +35,7 @@ describe('inferReasoningDialect', () => {
     ).toBe('openai_chat_deepseek')
   })
 
-  it('LAN + DeepSeek 模型名 ≠ openai_chat_deepseek（走 sglang）', () => {
+  it('局域网直连走 sglang；回环网关走 openai_chat（不再吞掉 reasoning_effort）', () => {
     expect(
       inferReasoningDialect({
         wireFormat: 'openai_chat',
@@ -46,10 +46,53 @@ describe('inferReasoningDialect', () => {
     expect(
       inferReasoningDialect({
         wireFormat: 'openai_chat',
-        baseUrl: 'http://127.0.0.1:30000/v1',
+        baseUrl: 'http://127.0.0.1:3425',
+        model: 'group/stable',
+      }),
+    ).toBe('openai_chat')
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://localhost:4000/v1',
         model: 'deepseek-ai/DeepSeek-V3',
       }),
+    ).toBe('openai_chat')
+  })
+
+  it('显式方言优先于推断，且只在同族 wire 下生效', () => {
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://127.0.0.1:3425',
+        model: 'group/stable',
+        dialect: 'openai_chat_deepseek',
+      }),
+    ).toBe('openai_chat_deepseek')
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://127.0.0.1:8000/v1',
+        model: 'Qwen/Qwen3-8B',
+        dialect: 'openai_chat_sglang',
+      }),
     ).toBe('openai_chat_sglang')
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'o3-mini',
+        dialect: 'auto',
+      }),
+    ).toBe('openai_chat')
+    // 跨族取值被忽略：Anthropic 请求体不能写 OpenAI 字段。
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'anthropic_messages',
+        baseUrl: 'https://api.anthropic.com',
+        model: 'claude-sonnet-4',
+        dialect: 'openai_chat',
+      }),
+    ).toBe('anthropic_claude')
   })
 
   it('presetId=sglang|vllm 即使公网 host 也走自托管方言', () => {
@@ -137,6 +180,27 @@ describe('applyReasoningToBody dialects', () => {
     )
     expect(body.thinking).toEqual({ type: 'enabled' })
     expect(body.reasoning_effort).toBe('high')
+  })
+
+  it('回环网关 + 显式 DeepSeek 方言：low|high|max 如实下发', () => {
+    const ctx = {
+      wireFormat: 'openai_chat' as const,
+      baseUrl: 'http://127.0.0.1:3425',
+      model: 'group/stable',
+      dialect: 'openai_chat_deepseek' as const,
+    }
+    for (const [effort, wire] of [
+      ['low', 'low'],
+      ['medium', 'high'],
+      ['high', 'high'],
+      ['xhigh', 'max'],
+      ['max', 'max'],
+    ] as const) {
+      const body: Record<string, unknown> = {}
+      applyReasoningToBody(ctx, body, effort)
+      expect(body.thinking).toEqual({ type: 'enabled' })
+      expect(body.reasoning_effort).toBe(wire)
+    }
   })
 
   it('openai_chat_deepseek off → thinking.disabled', () => {

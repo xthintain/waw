@@ -60,6 +60,8 @@ export interface LlmProviderProfile {
   model: string
   wireFormat: LlmWireFormat
   authStrategy: LlmAuthStrategy
+  /** 显式推理方言（`ReasoningDialect | 'auto'`）；缺省按 wire + host 推断。 */
+  reasoningDialect?: string
   temperature: number
   websiteUrl?: string
   category?: string

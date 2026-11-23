@@ -52,12 +52,16 @@ waw
     "wireFormat": "openai_chat", // openai_chat | anthropic_messages | openai_responses
     "temperature": 0.7, // 可选
     "reasoningEffort": "medium", // off/low/medium/high，可选
+    // 推理方言：auto 按 wire + host 推断；显式值优先（同族 wire 内生效）
+    "reasoningDialect": "auto", // auto|openai_chat|openai_chat_deepseek|openai_chat_sglang|openai_responses|anthropic_claude|anthropic_deepseek|gemini_native|noop
     "contextTokens": 128000, // 可选：顶栏 ctx 计量分母（缺省只显示用量）
   },
 }
 ```
 
-或环境变量 `WAW_LLM_API_KEY` / `WAW_LLM_BASE_URL` / `WAW_LLM_MODEL` / `WAW_LLM_WIRE_FORMAT` / `WAW_LLM_TEMPERATURE` / `WAW_LLM_REASONING_EFFORT` / `WAW_LLM_CONTEXT_TOKENS`（逐项覆盖 config.json）。
+或环境变量 `WAW_LLM_API_KEY` / `WAW_LLM_BASE_URL` / `WAW_LLM_MODEL` / `WAW_LLM_WIRE_FORMAT` / `WAW_LLM_TEMPERATURE` / `WAW_LLM_REASONING_EFFORT` / `WAW_LLM_REASONING_DIALECT` / `WAW_LLM_CONTEXT_TOKENS`（逐项覆盖 config.json）。
+
+`reasoningEffort` 是档位（`off|none|minimal|low|medium|high|xhigh|max`），方言决定它落到 wire 的哪组字段：`openai_chat` 写 `reasoning_effort`；`openai_chat_deepseek` 写 `thinking` + `reasoning_effort: low|high|max`；`openai_chat_sglang` 只写 `chat_template_kwargs`（不发 `reasoning_effort`）。`auto` 的推断不再把**回环网关**（`127.0.0.1` / `localhost`，典型是 magpie 之类的聚合网关）当成 sglang——它按 `openai_chat` 下发，聚合网关自己决定怎么路由；局域网直连（私有 IP 或 `sglang|vllm` endpoint）仍走自托管方言。工作流 Agent 节点与子 agent 这类嵌套轮次不持有自己的 run，推理强度取**所属会话**的档位（会话未设置才回落到进程默认），方言沿用 `/llm` 推送下来的模型方言。
 
 ## 界面与操作
 

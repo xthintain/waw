@@ -5,7 +5,12 @@ import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { closeTruncatedJson } from './truncated-args'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
 import { httpErrorBodyText } from '../limits'
-import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
+import {
+  applyReasoningToBody,
+  isLocalOrPrivateLlmHost,
+  isSelfHostedChatPreset,
+  type ReasoningApplyContext,
+} from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import { inferToolChoice, prepareOpenAiTools, type LlmToolChoice } from '../tool-choice'
 import type {
@@ -41,6 +46,8 @@ export function buildOpenAiChatRequestBody(opts: {
   toolChoice?: LlmToolChoice
   presetId?: string
   baseUrl?: string
+  /** 模型上显式配置的推理方言；`auto`/缺省按 host 推断。 */
+  reasoningDialect?: string
   reasoningEffort?: LlmReasoningEffort
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -64,6 +71,7 @@ export function buildOpenAiChatRequestBody(opts: {
     baseUrl: opts.baseUrl,
     model: opts.model,
     presetId: opts.presetId,
+    dialect: opts.reasoningDialect as ReasoningApplyContext['dialect'],
   }
   applyReasoningToBody(reasoningCtx, body, opts.reasoningEffort)
   applySamplingToBody(reasoningCtx, body, {
@@ -96,6 +104,7 @@ export class OpenAiChatWire implements LlmWireAdapter {
       toolChoice: ctx.toolChoice,
       presetId: profile.presetId,
       baseUrl: profile.baseUrl,
+      reasoningDialect: profile.reasoningDialect,
       reasoningEffort: ctx.reasoningEffort,
     })
 

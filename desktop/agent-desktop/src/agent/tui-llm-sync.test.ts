@@ -25,6 +25,7 @@ const model: HostPushModel = {
   providerId: UUID,
   contextTokens: 128_000,
   compressThresholdTokens: 100_000,
+  reasoningDialect: 'auto',
 }
 
 const provider: HostPushProvider = {
@@ -122,7 +123,24 @@ describe('runTargetFor', () => {
       baseUrl: 'http://127.0.0.1:3425',
       wireFormat: 'anthropic_messages',
       reasoningEffort: 'low',
+      reasoningDialect: expect.any(String),
     })
+  })
+
+  it('pushes the model dialect so the host does not have to guess it', () => {
+    const patch = buildHostLlmPatch({
+      model: { ...model, reasoningDialect: 'openai_chat_deepseek' },
+      provider,
+      knownProviderIds: [],
+    })
+    expect(patch.reasoningDialect).toBe('openai_chat_deepseek')
+    const before = hostPushStamp({ model, provider, knownProviderIds: [] })
+    const after = hostPushStamp({
+      model: { ...model, reasoningDialect: 'openai_chat_deepseek' },
+      provider,
+      knownProviderIds: [],
+    })
+    expect(sameHostPush(before, after)).toBe(false)
   })
 
   it('prefers the conversation binding over the hub pointer and rewrites the alias wire', async () => {

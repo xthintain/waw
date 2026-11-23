@@ -962,6 +962,8 @@ export type TuiApplyLlmPatch = {
   contextTokens?: number
   /** Fraction of contextTokens that triggers auto-compact (0–1). */
   compactThreshold?: number
+  /** 模型上显式配的推理方言；`auto` = 宿主按 wire + host 推断。 */
+  reasoningDialect?: string
   persist?: boolean
 }
 
@@ -979,6 +981,8 @@ export type TuiRunTarget = {
   apiKey?: string
   wireFormat?: string
   reasoningEffort?: string
+  /** 这次运行使用的推理方言；省略由宿主沿用进程 cfg。 */
+  reasoningDialect?: string
 }
 
 export type TuiWorkflowRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'

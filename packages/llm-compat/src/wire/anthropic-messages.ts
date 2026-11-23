@@ -5,7 +5,7 @@ import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { closeTruncatedJson } from './truncated-args'
 import { captureSseResponse } from '../debug/sse-capture'
 import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
-import { applyReasoningToBody } from '../reasoning'
+import { applyReasoningToBody, type ReasoningApplyContext } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import {
   inferToolChoice,
@@ -54,6 +54,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       baseUrl: profile.baseUrl,
       model: profile.model,
       presetId: profile.presetId,
+      dialect: profile.reasoningDialect as ReasoningApplyContext['dialect'],
     }
     applyReasoningToBody(reasoningCtx, body, ctx.reasoningEffort)
     applySamplingToBody(reasoningCtx, body, {

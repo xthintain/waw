@@ -82,6 +82,32 @@ describe('run state over HTTP', () => {
     const idle = await fetch(`${quiet}/run-state?sessionId=s1`)
     expect(await idle.json()).toEqual({ ok: true })
   })
+
+  it('forwards the run target’s reasoning dialect with the effort', async () => {
+    const run = vi.fn()
+    const base = await harness({ run, isRunning: () => false })
+    expect(
+      await (
+        await fetch(`${base}/run`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            prompt: 'hi',
+            sessionId: 's1',
+            reasoningEffort: 'high',
+            reasoningDialect: 'openai_chat_deepseek',
+          }),
+        })
+      ).json(),
+    ).toMatchObject({ ok: true })
+    expect(run).toHaveBeenCalledWith(
+      'hi',
+      expect.objectContaining({
+        reasoningEffort: 'high',
+        reasoningDialect: 'openai_chat_deepseek',
+      }),
+    )
+  })
 })
 
 /**

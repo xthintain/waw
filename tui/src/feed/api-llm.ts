@@ -11,7 +11,7 @@ import {
   writeProviders,
 } from '../config/provider-choices.js'
 
-import { probeRemoteModels } from '@waw/llm-compat'
+import { parseReasoningDialect, probeRemoteModels } from '@waw/llm-compat'
 
 import { readLlmFileBlock } from '../config/index.js'
 
@@ -91,6 +91,10 @@ export function llmApi(
         ctx.runtime.compactThreshold = next
         notes.push(`compact@${Math.round(next * 100)}%`)
       }
+      if (patch.reasoningDialect !== undefined) {
+        ctx.cfg.llm.reasoningDialect = parseReasoningDialect(patch.reasoningDialect)
+        notes.push(`dialect (${ctx.cfg.llm.reasoningDialect})`)
+      }
       ctx.runtime.llm = resolveLlm(ctx.cfg, () => ctx.effort)
       if (patch.persist) {
         if (!resolved) return { ok: false, reason: 'no provider' }
@@ -103,6 +107,9 @@ export function llmApi(
           contextTokens: ctx.cfg.llm.contextTokens,
           autoCompact: ctx.cfg.llm.autoCompact,
           compactThreshold: ctx.cfg.llm.compactThreshold,
+          ...(ctx.cfg.llm.reasoningDialect
+            ? { reasoningDialect: ctx.cfg.llm.reasoningDialect }
+            : {}),
         }
         if (patch.apiKey !== undefined) llmPatch.apiKey = patch.apiKey
         else if (target.apiKey) llmPatch.apiKey = target.apiKey

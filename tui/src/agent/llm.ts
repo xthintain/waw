@@ -60,6 +60,7 @@ function profileFrom(cfg: AppConfig, wireFormat: LlmWireFormat): LlmProviderProf
     apiKey: cfg.llm.apiKey,
     model: cfg.llm.model,
     wireFormat,
+    ...(cfg.llm.reasoningDialect ? { reasoningDialect: cfg.llm.reasoningDialect } : {}),
     authStrategy: inferAuthStrategy({ wireFormat, baseUrl }),
     temperature: cfg.llm.temperature,
     createdAt: '',

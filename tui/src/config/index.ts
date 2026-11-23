@@ -2,8 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
-import { normalizeWireFormat, wireForModel } from '@waw/llm-compat'
+import type { LlmReasoningEffort, LlmWireFormat, ReasoningDialect } from '@waw/llm-compat'
+import { normalizeWireFormat, parseReasoningDialect, wireForModel } from '@waw/llm-compat'
 import { parsePluginServer } from '../plugin-hub/store.js'
 import type { PluginServer } from '../plugin-hub/types.js'
 import {
@@ -43,6 +43,11 @@ export interface AppConfig {
     wireFormat: LlmWireFormat
     temperature: number
     reasoningEffort: LlmReasoningEffort
+    /**
+     * 模型上显式配置的推理方言；`auto` 按 wire + host 推断。桌面把模型的
+     * 「推理方言」随 `/llm` 推下来，工作流嵌套跑用的是同一份 cfg。
+     */
+    reasoningDialect?: ReasoningDialect | 'auto'
     contextTokens: number
     /** Automatic context compaction (default true). */
     autoCompact?: boolean
@@ -134,6 +139,7 @@ interface LlmFileShape {
   wireFormat?: LlmWireFormat
   temperature?: number
   reasoningEffort?: LlmReasoningEffort
+  reasoningDialect?: string
   contextTokens?: number
   autoCompact?: boolean
   compactThreshold?: number
@@ -450,6 +456,9 @@ export function loadConfig(
       wireFormat,
       temperature: num(env.WAW_LLM_TEMPERATURE) ?? file.llm?.temperature ?? 0.7,
       reasoningEffort,
+      reasoningDialect: parseReasoningDialect(
+        env.WAW_LLM_REASONING_DIALECT?.trim() || file.llm?.reasoningDialect,
+      ),
       contextTokens: num(env.WAW_LLM_CONTEXT_TOKENS) ?? file.llm?.contextTokens ?? 128_000,
       autoCompact: file.llm?.autoCompact ?? true,
       compactThreshold: thresholdFraction(file.llm?.compactThreshold),

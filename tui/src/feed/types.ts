@@ -99,6 +99,8 @@ export interface RunOptions {
   apiKey?: string
   wireFormat?: LlmWireFormat
   reasoningEffort?: Reasoning
+  /** 这次请求要用哪个推理方言（模型上显式配的）；省略则沿用进程 cfg。 */
+  reasoningDialect?: string
   /**
    * The history already ends with the turn to answer, so the kernel must not
    * append the prompt as another user message (regenerate does this: it keeps
@@ -303,6 +305,8 @@ export interface Feed {
     contextTokens?: number
     /** Auto-compact high watermark as a fraction of contextTokens. */
     compactThreshold?: number
+    /** 模型上显式配的推理方言（`auto` = 按 wire + host 推断）。 */
+    reasoningDialect?: string
     persist?: boolean
   }): { ok: boolean; reason?: string }
   /**

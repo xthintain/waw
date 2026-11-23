@@ -224,6 +224,15 @@ function unreachableConnect(server: PluginServer): McpConnection {
 export interface RuntimeConfig {
   /** The provider the next run uses. Replaced by /config when the model changes. */
   llm: LlmProvider
+  /**
+   * The provider a NESTED turn uses (subagent, workflow Agent node).
+   *
+   * A nested turn has no run of its own to carry an effort tier, so it resolved
+   * `llm` above — whose live effort is the PROCESS default, not the
+   * conversation's. Every workflow node therefore ran at `off` even when the
+   * session was set to `high`. The owner resolves it per conversation instead.
+   */
+  llmForSession?: (sessionId?: string) => LlmProvider
   /** Context budget in tokens. */
   contextTokens: number
   /** Compact automatically when the context crosses the threshold. */
@@ -674,7 +683,7 @@ export function createComposition(
             onHtl: async () => 'no',
           },
           {
-            llm: opts.runtime?.llm ?? llm,
+            llm: opts.runtime?.llmForSession?.(input.sessionId) ?? opts.runtime?.llm ?? llm,
             executor: nestedExecutor,
             workspaceRoot,
             systemPrompt,

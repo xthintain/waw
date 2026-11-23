@@ -47,6 +47,7 @@ function readLlm(dir: string): {
   baseUrl?: string
   wireFormat?: string
   apiKey?: string
+  reasoningDialect?: string
   providers?: Row[]
 } {
   return JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).llm
@@ -279,6 +280,25 @@ describe('applyLlm persist matches the endpoint, not the active row', () => {
     expect(llm.model).toBe(ALIAS)
     expect(llm.baseUrl).toBe(CCS)
     expect(llm.apiKey).toBe('key-anthropic')
+  })
+
+  it('persists the pushed reasoning dialect so later runs keep it', () => {
+    const dir = writeCatalogue('magpie', [
+      {
+        id: 'magpie',
+        baseUrl: 'http://127.0.0.1:3425',
+        wireFormat: 'openai_chat',
+        model: 'group/stable',
+      },
+    ])
+    const feed = open(dir)
+    expect(feed.applyLlm?.({ reasoningDialect: 'openai_chat_deepseek', persist: true })).toEqual({
+      ok: true,
+    })
+    expect(readLlm(dir).reasoningDialect).toBe('openai_chat_deepseek')
+    // Unknown values are not written through; they become the inference default.
+    expect(feed.applyLlm?.({ reasoningDialect: 'bogus', persist: true })).toEqual({ ok: true })
+    expect(readLlm(dir).reasoningDialect).toBe('auto')
   })
 
   it('omits apiKey without clearing the target, and a switch keeps the target key', () => {

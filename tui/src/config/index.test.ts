@@ -81,6 +81,22 @@ describe('loadConfig', () => {
     expect(cfg.llm.model).toBe('env-model')
   })
 
+  it('reads the reasoning dialect from env or config.json, unknown values fall back to auto', () => {
+    const dir = join(tmpdir(), `tui-config-${Date.now()}`)
+    mkdirSync(dir, { recursive: true })
+    expect(loadConfig({}, dir).llm.reasoningDialect).toBe('auto')
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({ llm: { reasoningDialect: 'openai_chat_deepseek' } }),
+    )
+    expect(loadConfig({}, dir).llm.reasoningDialect).toBe('openai_chat_deepseek')
+    expect(
+      loadConfig({ WAW_LLM_REASONING_DIALECT: 'openai_chat_sglang' }, dir).llm.reasoningDialect,
+    ).toBe('openai_chat_sglang')
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ llm: { reasoningDialect: 'bogus' } }))
+    expect(loadConfig({}, dir).llm.reasoningDialect).toBe('auto')
+  })
+
   it('marks stub when no apiKey anywhere', () => {
     const dir = join(tmpdir(), `tui-config-${Date.now()}`)
     mkdirSync(dir, { recursive: true })

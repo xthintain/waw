@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
+import { parseReasoningDialect } from '@waw/llm-compat'
 import {
   deleteSessionFile,
   listSessions,
@@ -471,6 +472,11 @@ export function kernelFeed(
 
   const runtime: RuntimeConfig = {
     llm: resolveLlm(cfg, () => effort),
+    // Nested turns (workflow Agent nodes, subagents) carry no run of their own,
+    // so they ask for the provider of the conversation they belong to — its
+    // session tier first, then the process default.
+    llmForSession: (sessionId) =>
+      resolveLlm(cfg, () => (sessionId ? states.get(sessionId)?.reasoning : undefined) ?? effort),
     contextTokens: cfg.llm.contextTokens,
     autoCompact: cfg.llm.autoCompact ?? true,
     compactThreshold: cfg.llm.compactThreshold ?? 0.85,
@@ -561,6 +567,7 @@ export function kernelFeed(
       !opts.provider &&
       !opts.modelId &&
       !endpointOverride &&
+      !opts.reasoningDialect &&
       effortOverride === null
     )
       return undefined
@@ -588,6 +595,12 @@ export function kernelFeed(
     if (opts.baseUrl) llm.baseUrl = opts.baseUrl
     if (opts.apiKey !== undefined) llm.apiKey = opts.apiKey
     if (opts.wireFormat) llm.wireFormat = opts.wireFormat
+    if (opts.reasoningDialect) {
+      llm.reasoningDialect = parseReasoningDialect(
+        opts.reasoningDialect,
+        llm.reasoningDialect ?? 'auto',
+      )
+    }
     const scopedEffort = effortOverride ?? effort
     return {
       provider: resolveLlm({ ...cfg, llm }, () => scopedEffort),

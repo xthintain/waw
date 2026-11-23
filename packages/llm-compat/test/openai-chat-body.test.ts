@@ -119,6 +119,27 @@ describe('buildOpenAiChatRequestBody', () => {
     }
   })
 
+  it('回环网关不再被当成 sglang 吞掉 effort；显式方言决定字段形状', () => {
+    const plain = buildOpenAiChatRequestBody({
+      ...base,
+      model: 'group/stable',
+      baseUrl: 'http://127.0.0.1:3425',
+      reasoningEffort: 'high',
+    })
+    expect(plain.reasoning_effort).toBe('high')
+    expect(plain).not.toHaveProperty('chat_template_kwargs')
+
+    const deepseek = buildOpenAiChatRequestBody({
+      ...base,
+      model: 'group/stable',
+      baseUrl: 'http://127.0.0.1:3425',
+      reasoningEffort: 'max',
+      reasoningDialect: 'openai_chat_deepseek',
+    })
+    expect(deepseek.thinking).toEqual({ type: 'enabled' })
+    expect(deepseek.reasoning_effort).toBe('max')
+  })
+
   it('执行类用户句 → tool_choice required；自托管 vLLM 不发 strict', () => {
     const messages = [{ role: 'user' as const, content: '帮我跑一下 git status' }]
     const body = buildOpenAiChatRequestBody({

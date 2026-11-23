@@ -6,7 +6,7 @@ import { toReasoningEffort } from '../llm/reasoning'
 import { getSessionModel } from '../llm/session-models'
 import { getSessionReasoning } from '../llm/session-reasoning'
 import { activateModel, ensureHostModelInHub, getLlmHub, subscribeLlmHub } from '../llm/store'
-import type { DesktopProvider, ReasoningEffort } from '../llm/types'
+import type { DesktopProvider, ReasoningDialect, ReasoningEffort } from '../llm/types'
 import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
 import {
   isTuiHostConnected,
@@ -27,6 +27,8 @@ export type HostPushModel = {
   providerId: string
   contextTokens: number
   compressThresholdTokens: number
+  /** 模型的推理方言；`auto` 由宿主按 wire + host 推断。 */
+  reasoningDialect: ReasoningDialect
 }
 
 export type HostPushProvider = {
@@ -44,6 +46,7 @@ export type HostLlmPatch = {
   provider?: string
   contextTokens: number
   compactThreshold?: number
+  reasoningDialect?: string
   persist: true
 }
 
@@ -55,6 +58,7 @@ export type HostPushStamp = {
   wireFormat: string
   contextTokens: number
   compressThresholdTokens: number
+  reasoningDialect: string
   apiKey: string | undefined
 }
 
@@ -107,6 +111,7 @@ export function buildHostLlmPatch(input: {
     ...(known ? { provider: input.model.providerId } : {}),
     contextTokens: input.model.contextTokens,
     ...(compactThreshold !== undefined ? { compactThreshold } : {}),
+    reasoningDialect: input.model.reasoningDialect,
     persist: true,
   }
 }
@@ -124,6 +129,7 @@ export function hostPushStamp(input: {
     wireFormat: patch.wireFormat ?? '',
     contextTokens: input.model.contextTokens,
     compressThresholdTokens: input.model.compressThresholdTokens,
+    reasoningDialect: input.model.reasoningDialect,
     apiKey: patch.apiKey,
   }
 }
@@ -136,6 +142,7 @@ export function sameHostPush(a: HostPushStamp, b: HostPushStamp): boolean {
     a.wireFormat === b.wireFormat &&
     a.contextTokens === b.contextTokens &&
     a.compressThresholdTokens === b.compressThresholdTokens &&
+    a.reasoningDialect === b.reasoningDialect &&
     a.apiKey === b.apiKey
   )
 }
@@ -264,6 +271,7 @@ export function runTargetFor(sessionId: string): TuiRunTarget {
     ...(isPlaceholderApiKey(apiKey) ? {} : { apiKey: apiKey.trim() }),
     ...(wire ? { wireFormat: wire } : {}),
     reasoningEffort: reasoningForSession(sessionId),
+    reasoningDialect: model.reasoningDialect,
   }
 }
 

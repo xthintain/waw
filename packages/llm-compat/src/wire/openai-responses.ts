@@ -3,7 +3,7 @@ import { buildUpstreamUrl } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
 import { httpErrorBodyText } from '../limits'
-import { applyReasoningToBody } from '../reasoning'
+import { applyReasoningToBody, type ReasoningApplyContext } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
 import { buildResponsesBody } from './responses-request'
@@ -40,6 +40,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
       baseUrl: profile.baseUrl,
       model: profile.model,
       presetId: profile.presetId,
+      dialect: profile.reasoningDialect as ReasoningApplyContext['dialect'],
     }
     applyReasoningToBody(reasoningCtx, body, ctx.reasoningEffort)
     applySamplingToBody(reasoningCtx, body, {

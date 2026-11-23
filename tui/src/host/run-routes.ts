@@ -117,6 +117,7 @@ export async function handleRunRoutes(
       apiKey?: string
       wireFormat?: string
       reasoningEffort?: string
+      reasoningDialect?: string
       attachmentIds?: unknown
       /** The line the transcript shows when `prompt` is a slash expansion. */
       display?: string
@@ -155,6 +156,7 @@ export async function handleRunRoutes(
       ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
       ...(isWireFormat(body.wireFormat) ? { wireFormat: body.wireFormat } : {}),
       ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+      ...(body.reasoningDialect ? { reasoningDialect: body.reasoningDialect } : {}),
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       ...(typeof body.display === 'string' && body.display.trim()
         ? { displayPrompt: body.display.trim() }
@@ -394,6 +396,7 @@ export async function handleRunRoutes(
       apiKey?: string
       wireFormat?: string
       reasoningEffort?: string
+      reasoningDialect?: string
     }
     const sessionId =
       typeof body.sessionId === 'string' && body.sessionId.trim()
@@ -408,6 +411,7 @@ export async function handleRunRoutes(
         ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
         ...(isWireFormat(body.wireFormat) ? { wireFormat: body.wireFormat } : {}),
         ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+        ...(body.reasoningDialect ? { reasoningDialect: body.reasoningDialect } : {}),
       })) ?? 'nothing'
     if (outcome === 'nothing') {
       sendJson(res, 409, { ok: false, message: 'no user turn to regenerate' })
@@ -503,6 +507,7 @@ export async function handleRunRoutes(
       provider?: string
       contextTokens?: number
       compactThreshold?: number
+      reasoningDialect?: string
       persist?: boolean
     }
     const result = feed.applyLlm?.(body) ?? { ok: false, reason: 'applyLlm unavailable' }

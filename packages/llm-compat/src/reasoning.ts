@@ -19,12 +19,43 @@ export type ReasoningDialect =
   | 'gemini_native' // Gemini：generationConfig.thinkingConfig
   | 'noop'
 
+/** 模型配置可选的方言（含 `auto`）；用作持久化与校验的唯一清单。 */
+export const REASONING_DIALECTS = [
+  'auto',
+  'openai_chat',
+  'openai_chat_deepseek',
+  'openai_chat_sglang',
+  'openai_responses',
+  'anthropic_claude',
+  'anthropic_deepseek',
+  'gemini_native',
+  'noop',
+] as const satisfies readonly (ReasoningDialect | 'auto')[]
+
+/** 未知/缺省落回 `fallback`，不因配置文件里一个拼错的值而中断启动。 */
+export function parseReasoningDialect(
+  raw: unknown,
+  fallback: ReasoningDialect | 'auto' = 'auto',
+): ReasoningDialect | 'auto' {
+  if (typeof raw !== 'string') return fallback
+  const v = raw.trim().toLowerCase()
+  return (REASONING_DIALECTS as readonly string[]).includes(v)
+    ? (v as ReasoningDialect | 'auto')
+    : fallback
+}
+
 export interface ReasoningApplyContext {
   wireFormat: LlmWireFormat
   baseUrl?: string
   model?: string
   /** Hub 预设 id（sglang / vllm 等）；优先于 host 启发 */
   presetId?: string
+  /**
+   * 模型上显式配置的方言（桌面 / Hub 的「推理方言」）。`auto` 或缺省时按
+   * wire + host 推断；与 wire 不兼容的取值被忽略（例如给 Anthropic wire
+   * 配了 openai_chat），否则会把另一家的字段写进请求体。
+   */
+  dialect?: ReasoningDialect | 'auto'
 }
 
 const BUDGET: Partial<Record<LlmReasoningEffort, number>> = {
@@ -75,13 +106,64 @@ export function isSelfHostedChatPreset(presetId?: string): boolean {
   return p === 'sglang' || p === 'vllm' || p.includes('sglang') || p.includes('vllm')
 }
 
-/** 由 wire + preset/baseUrl/model 推断推理方言 */
+/** 本机回环地址：通常是网关/代理（magpie、LiteLLM…），不是裸 GPU 服务。 */
+export function isLoopbackLlmHost(baseUrl?: string): boolean {
+  if (!baseUrl?.trim()) return false
+  const raw = baseUrl.trim().toLowerCase()
+  try {
+    const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`
+    const h = new URL(withProto).hostname.toLowerCase()
+    return h === 'localhost' || h === '::1' || h === '0.0.0.0' || /^127\./.test(h)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 局域网直连的自托管服务（192.168/10/172.16-31）或 URL 里写着 sglang|vllm。
+ * 回环不算：本机端口大多是路由网关，按 OpenAI 语义下发 `reasoning_effort`；
+ * 真正只认 thinking 布尔的本地服务应在模型上显式选「SGLang / 自托管」。
+ */
+export function isPrivateLanLlmHost(baseUrl?: string): boolean {
+  if (!baseUrl?.trim()) return false
+  const raw = baseUrl.trim().toLowerCase()
+  if (raw.includes('sglang') || raw.includes('vllm')) return true
+  if (isLoopbackLlmHost(baseUrl)) return false
+  return isLocalOrPrivateLlmHost(baseUrl)
+}
+
+/** 显式方言只在同族 wire 下生效，避免把 OpenAI 字段写进 Anthropic 请求体。 */
+function dialectFitsWire(dialect: ReasoningDialect, wireFormat: LlmWireFormat): boolean {
+  if (dialect === 'noop') return true
+  switch (wireFormat) {
+    case 'openai_chat':
+      return (
+        dialect === 'openai_chat' ||
+        dialect === 'openai_chat_deepseek' ||
+        dialect === 'openai_chat_sglang'
+      )
+    case 'openai_responses':
+      return dialect === 'openai_responses'
+    case 'anthropic_messages':
+      return dialect === 'anthropic_claude' || dialect === 'anthropic_deepseek'
+    case 'gemini_native':
+      return dialect === 'gemini_native'
+    default:
+      return false
+  }
+}
+
+/** 由 wire + 显式方言 + preset/baseUrl/model 推断推理方言 */
 export function inferReasoningDialect(ctx: ReasoningApplyContext): ReasoningDialect {
+  const explicit = ctx.dialect
+  if (explicit && explicit !== 'auto' && dialectFitsWire(explicit, ctx.wireFormat)) {
+    return explicit
+  }
   switch (ctx.wireFormat) {
     case 'openai_responses':
       return 'openai_responses'
     case 'openai_chat':
-      if (isSelfHostedChatPreset(ctx.presetId) || isLocalOrPrivateLlmHost(ctx.baseUrl)) {
+      if (isSelfHostedChatPreset(ctx.presetId) || isPrivateLanLlmHost(ctx.baseUrl)) {
         return 'openai_chat_sglang'
       }
       if (isOfficialDeepSeekHost(ctx.baseUrl)) return 'openai_chat_deepseek'
@@ -171,6 +253,7 @@ export function applyReasoningToBody(
           baseUrl: maybeCtx?.baseUrl,
           model: maybeCtx?.model,
           presetId: maybeCtx?.presetId,
+          dialect: maybeCtx?.dialect,
         }
       : wireFormatOrCtx
 
