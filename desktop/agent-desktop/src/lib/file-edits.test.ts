@@ -62,6 +62,21 @@ describe('realFileChanges', () => {
     expect(isRealFileChange('/sys/kernel/note')).toBe(false)
     expect(isRealFileChange('C:\\ws\\nul.txt')).toBe(false)
   })
+
+  it('drops the snapshot fold marker from either side', () => {
+    expect(isRealFileChange('…其余 42 个文件未逐条列出')).toBe(false)
+    expect(isRealFileChange('…其余改动未逐条列出')).toBe(false)
+    expect(isRealFileChange('src/…其余 42 个文件未逐条列出')).toBe(true)
+    expect(
+      mergeChanges(
+        [{ path: '…其余 42 个文件未逐条列出', added: 0, removed: 0, unknown: true }],
+        [
+          { path: '…其余改动未逐条列出', added: 0, removed: 0, unknown: true },
+          { path: 'src/a.ts', added: 2, removed: 1 },
+        ],
+      ),
+    ).toEqual([{ path: 'src/a.ts', added: 2, removed: 1 }])
+  })
 })
 
 describe('mergeChanges', () => {

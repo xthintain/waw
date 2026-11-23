@@ -47,9 +47,16 @@ export function parseEditNote(text: string): FileChange[] | null {
 const NON_FILE_PATH =
   /^(?:\/dev\/(?:null|zero|full|random|urandom|stdin|stdout|stderr|tty|console|fd(?:\/.*)?|pts\/.*)|\/proc\/.*|\/sys\/.*)$/i
 
+/**
+ * The snapshot folds a very long list into one informational row. It is not a
+ * file and must not be drawn or counted as one.
+ */
+const FOLD_MARKER = /^…其余(?:\s*\d+\s*个文件未逐条列出|改动未逐条列出)$/
+
 export function isRealFileChange(path: string): boolean {
   const normalized = path.replace(/\\/g, '/')
   if (NON_FILE_PATH.test(normalized)) return false
+  if (FOLD_MARKER.test(normalized)) return false
   const base = normalized.slice(normalized.lastIndexOf('/') + 1)
   return !/^(?:nul|con|prn|aux|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(base)
 }
