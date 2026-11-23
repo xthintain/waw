@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -166,6 +167,173 @@ func TestMergeConflictsGateApplyAndMarkersDoNotCreateNode(t *testing.T) {
 	}
 	if len(after.Nodes) != len(before.Nodes) {
 		t.Fatalf("markers created a node: %d -> %d", len(before.Nodes), len(after.Nodes))
+	}
+}
+
+func TestMergeMarkersKeepOursOnBinaryConflict(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "blob.bin")
+	if err := os.WriteFile(path, []byte{0, 1, 2}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := newCore()
+	ctx := context.Background()
+	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oursBytes := []byte{0, 1, 3}
+	if err := os.WriteFile(path, oursBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ours, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "ours", ParentID: base.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte{0, 1, 4}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "theirs", ParentID: base.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.switchNode(ctx, switchParams{Root: dir, CommitID: ours.CommitID}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := c.mergePlan(ctx, mergePlanParams{Root: dir, Ours: ours.CommitID, Theirs: theirs.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Conflicts != 1 || len(plan.Files) != 1 || plan.Files[0].Conflict != "binary" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	before, err := c.listNodes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers, err := c.mergeApply(ctx, mergeApplyParams{Root: dir, Ours: ours.CommitID, Theirs: theirs.CommitID, ConflictPolicy: "markers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if markers.Applied || !markers.Markers {
+		t.Fatalf("markers result = %+v", markers)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("markers deleted the ours-side binary: %v", err)
+	}
+	if !bytes.Equal(got, oursBytes) {
+		t.Fatalf("binary worktree file = %v, want %v", got, oursBytes)
+	}
+	after, err := c.listNodes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Nodes) != len(before.Nodes) {
+		t.Fatalf("markers created a node: %d -> %d", len(before.Nodes), len(after.Nodes))
+	}
+}
+
+func TestMergeMarkersKeepOursWhenTheirsDeletedModifiedFile(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	writeTreeFile(t, dir, "x.txt", "base\n")
+	writeTreeFile(t, dir, "anchor.txt", "anchor\n")
+
+	c := newCore()
+	ctx := context.Background()
+	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTreeFile(t, dir, "x.txt", "ours\n")
+	ours, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "ours", ParentID: base.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "theirs", ParentID: base.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.switchNode(ctx, switchParams{Root: dir, CommitID: ours.CommitID}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := c.mergePlan(ctx, mergePlanParams{Root: dir, Ours: ours.CommitID, Theirs: theirs.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Conflicts != 1 || len(plan.Files) != 1 || plan.Files[0].Conflict != "delete_modify" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	markers, err := c.mergeApply(ctx, mergeApplyParams{Root: dir, Ours: ours.CommitID, Theirs: theirs.CommitID, ConflictPolicy: "markers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if markers.Applied || !markers.Markers {
+		t.Fatalf("markers result = %+v", markers)
+	}
+	if got := readTreeFile(t, dir, "x.txt"); got != "ours\n" {
+		t.Fatalf("markers deleted the ours-side file: %q", got)
+	}
+}
+
+func TestMergeMarkersStillRemoveResolvedDeletion(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	writeTreeFile(t, dir, "a.txt", "base\n")
+	writeTreeFile(t, dir, "keep.txt", "keep\n")
+
+	c := newCore()
+	ctx := context.Background()
+	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTreeFile(t, dir, "a.txt", "ours\n")
+	ours, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "ours", ParentID: base.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "theirs", ParentID: base.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.switchNode(ctx, switchParams{Root: dir, CommitID: ours.CommitID}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := c.mergePlan(ctx, mergePlanParams{Root: dir, Ours: ours.CommitID, Theirs: theirs.CommitID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Conflicts != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	markers, err := c.mergeApply(ctx, mergeApplyParams{Root: dir, Ours: ours.CommitID, Theirs: theirs.CommitID, ConflictPolicy: "markers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !markers.Markers {
+		t.Fatalf("markers result = %+v", markers)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "keep.txt")); !os.IsNotExist(err) {
+		t.Fatalf("resolved deletion was not applied: %v", err)
+	}
+	if got := readTreeFile(t, dir, "a.txt"); got != "ours\n" {
+		t.Fatalf("a.txt = %q", got)
 	}
 }
 

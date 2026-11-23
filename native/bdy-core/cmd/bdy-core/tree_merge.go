@@ -967,15 +967,24 @@ func validateManifestPaths(manifest bdynd.SnapshotManifest) error {
 func writeMergeMarkers(r bdynd.Repo, files []mergedFile) error {
 	for _, file := range files {
 		path := filepath.Join(r.Root, filepath.FromSlash(file.Path))
-		if file.Entry == nil {
+		if file.Conflict != "" {
+			// Binary and delete/modify conflicts have no text layout to merge.
+			// Keep the ours-side file exactly as it is: deleting it would lose
+			// the user's data. Content conflicts carry the marker bytes.
+			if file.Entry == nil || file.Data == nil {
+				continue
+			}
+		} else if file.Entry == nil {
+			// Only a resolved deletion removes the file (one side deleted it
+			// while the other left the base unchanged). Conflicts never do.
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 			continue
 		}
 		if file.Data == nil {
-			// Binary or delete/modify conflict: leave the ours-side file alone
-			// instead of writing a byte layout nobody can resolve.
+			// A resolved entry whose bytes were not loaded; the worktree already
+			// matches the ours manifest, so there is nothing to write.
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
