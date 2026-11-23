@@ -7,7 +7,7 @@
 ## 技术栈
 
 - **后端**：Node.js + NestJS + TypeScript（微服务：gateway / agent-service / auth-service）
-- **agent 运行时**：自研可中断 async generator（流式 token + 中断）；LangGraph.js 保留为后续多步编排/HITL 升级路径
+- **agent 运行时**：自研可中断 async generator（流式 token + 中断）；多步编排为自研图引擎（`workflow/`，node kinds + per-run worker），LangGraph.js 已是过去参考，非升级路径
 - **实时通信**：WebSocket
 - **前端**：React + Vite（CSR，功能密集 dashboard）+ Zustand + React Query
 - **ORM**：Prisma + PostgreSQL（本地可由 `embedded-postgres` 本机托管，无需 Docker）
