@@ -48,6 +48,41 @@ func TestImportLocalGitHistoryWalksAllLocalBranches(t *testing.T) {
 	}
 }
 
+func TestImportLocalGitHistoryRecordsMergeSources(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "--initial-branch=main")
+	runGit(t, root, "config", "user.name", "Test User")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	writeGitFileAndCommit(t, root, "base.txt", "base", "base")
+	runGit(t, root, "checkout", "-b", "feature")
+	writeGitFileAndCommit(t, root, "feature.txt", "feature", "feature work")
+	featureSHA := strings.TrimSpace(mustGitOutput(t, root, "rev-parse", "HEAD"))
+	runGit(t, root, "checkout", "main")
+	writeGitFileAndCommit(t, root, "main.txt", "main", "main work")
+	runGit(t, root, "merge", "--no-ff", "feature", "-m", "merge feature")
+	mergeSHA := strings.TrimSpace(mustGitOutput(t, root, "rev-parse", "HEAD"))
+
+	r, err := Init(root, InitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newGitTimelineStore(t, r)
+	if _, err := ImportLocalGitHistory(context.Background(), r, store); err != nil {
+		t.Fatal(err)
+	}
+	node, err := store.DB.GitNodeByGitSHA(mergeSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := store.DB.MergeSources(node.CommitID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 1 || sources[0] != gitTimelineNodeID(featureSHA) {
+		t.Fatalf("merge sources = %v", sources)
+	}
+}
+
 func TestImportLocalGitHistoryRefsThePointerNodeWhenASnapshotSharesTheSHA(t *testing.T) {
 	root := t.TempDir()
 	runGit(t, root, "init", "--initial-branch=main")

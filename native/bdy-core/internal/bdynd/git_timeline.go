@@ -31,7 +31,7 @@ func ConsumeGitCommitEvents(ctx context.Context, r Repo, store *timeline.Store) 
 		}
 		created, err := appendGitPointerNode(ctx, r, store, &gitRev{
 			SHA:     event.SHA,
-			Parents: nonEmpty(event.ParentSHA),
+			Parents: event.ParentSHAs(),
 			Branch:  strings.TrimSpace(event.Branch),
 			Author:  author,
 			Subject: subject,
@@ -59,12 +59,4 @@ func gitCommitAuthorAndSubject(root, sha string) (author, subject string, err er
 		return parts[0], "", nil
 	}
 	return parts[0], parts[1], nil
-}
-
-func nonEmpty(v string) []string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return nil
-	}
-	return []string{v}
 }

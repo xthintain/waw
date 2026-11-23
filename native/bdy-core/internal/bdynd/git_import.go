@@ -83,7 +83,7 @@ func ImportLocalGitHistory(ctx context.Context, r Repo, store *timeline.Store) (
 	bySHA := map[string]*gitRev{}
 	order := make([]string, 0)
 	for _, tip := range tips {
-		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--reverse", tip.Name)
+		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--topo-order", "--reverse", tip.Name)
 		if err != nil {
 			return 0, fmt.Errorf("rev-list %s: %w", tip.Name, err)
 		}
@@ -453,6 +453,21 @@ func appendGitPointerNodeFrom(ctx context.Context, r Repo, store *timeline.Store
 	if len(rec.Parents) > 0 {
 		parentSHA = rec.Parents[0]
 	}
+	// A merge commit's remaining parents become merge edges so the node tree
+	// can draw both sides of the merge. Parents that were never imported
+	// (shallow clone, walk anchored elsewhere) are skipped.
+	var mergeSources []string
+	if len(rec.Parents) > 1 {
+		for _, sha := range rec.Parents[1:] {
+			parent, err := store.DB.GitNodeByGitSHA(sha)
+			if err != nil {
+				return false, err
+			}
+			if parent.GitSHA != "" {
+				mergeSources = append(mergeSources, parent.CommitID)
+			}
+		}
+	}
 	node := timeline.NodeMeta{
 		CommitID:      gitTimelineNodeID(rec.SHA),
 		ParentID:      parentID,
@@ -463,6 +478,7 @@ func appendGitPointerNodeFrom(ctx context.Context, r Repo, store *timeline.Store
 		Message:       rec.Subject,
 		GitSHA:        rec.SHA,
 		GitParentSHA:  parentSHA,
+		MergeSources:  mergeSources,
 		FormatVersion: gitTimelineFormatVersion,
 		Kind:          timeline.NodeKindGitCommit,
 	}

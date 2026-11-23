@@ -15,10 +15,18 @@ const gitEventsFileName = "git-events.tsv"
 // to Git-safe identifiers so the hook never needs JSON escaping or a running
 // bdy-core process.
 type GitCommitEvent struct {
-	SHA       string
+	SHA string
+	// ParentSHA holds every parent SHA separated by spaces (a merge commit has
+	// more than one). Older hooks wrote a single SHA here.
 	ParentSHA string
 	Branch    string
 	TimeMs    int64
+}
+
+// ParentSHAs returns the recorded parents in order. An empty root commit has
+// none.
+func (e GitCommitEvent) ParentSHAs() []string {
+	return strings.Fields(e.ParentSHA)
 }
 
 func (r Repo) GitEventsPath() string {
@@ -104,7 +112,7 @@ done
 meta_dir=%q
 mkdir -p "$meta_dir" || exit 0
 sha=$(git rev-parse HEAD 2>/dev/null) || exit 0
-parent=$(git rev-parse HEAD^ 2>/dev/null || true)
+parent=$(git rev-list --parents -n 1 HEAD 2>/dev/null | cut -d' ' -f2-)
 branch=$(git branch --show-current 2>/dev/null || true)
 now=$(date +%%s000 2>/dev/null || true)
 printf '%%s\t%%s\t%%s\t%%s\n' "$sha" "$parent" "$branch" "$now" >> %q
