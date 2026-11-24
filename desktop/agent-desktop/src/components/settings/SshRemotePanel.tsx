@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { isAbsoluteRemotePath } from '../../lib/remote-path'
 import {
   applyHostToProfile,
   patchSshRemoteProfile,
@@ -89,7 +90,7 @@ export function SshRemotePanel() {
       }))
       setNote(`${host.alias} 连通 · ${ms}ms · 家目录 ${home}`)
       if (
-        !draft.remoteWorkspaceRoot.startsWith('/') ||
+        !isAbsoluteRemotePath(draft.remoteWorkspaceRoot) ||
         draft.remoteWorkspaceRoot === '/tmp/waw-remote-ws'
       ) {
         updateRoot(home)

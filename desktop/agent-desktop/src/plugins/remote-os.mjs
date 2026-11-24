@@ -84,9 +84,25 @@ export function joinRemotePath(base, name) {
   return root.endsWith('/') ? `${root}${child}` : `${root}/${child}`
 }
 
+/**
+ * (host, root) → `ssh://host/<root>`, the one spelling projects are stored by.
+ * A Windows root needs a separator before the drive letter.
+ */
+export function remoteLocation(host, root) {
+  const name = String(host ?? '').trim()
+  if (!name || !/^[A-Za-z0-9._-]+$/.test(name) || !isAbsoluteRemoteRoot(root)) return null
+  const dir = normalizeRemoteRoot(root)
+  return dir.startsWith('/') ? `ssh://${name}${dir}` : `ssh://${name}/${dir}`
+}
+
 /** PowerShell single-quote. Doubling `'` is the language's own escape. */
 export function psQuote(value) {
   return `'${String(value ?? '').replace(/'/g, "''")}'`
+}
+
+/** File-system paths inside PowerShell scripts: cmdlets accept `\` everywhere. */
+export function psPath(path) {
+  return String(path ?? '').replace(/\//g, '\\')
 }
 
 /**
@@ -101,8 +117,34 @@ export function powershellCommand(script) {
   return `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`
 }
 
-/** UTF-8 both ways: Windows PowerShell otherwise writes the console code page. */
-export const PS_PRELUDE = "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n"
+/**
+ * UTF-8 both ways, no progress records, stop at the first error.
+ *
+ * Windows PowerShell writes its streams as CLIXML when they are redirected
+ * (`#< CLIXML … _x000D_`), which turns a one-line failure into unreadable wire
+ * text. `SilentlyContinue` drops the "Preparing modules for first use" progress
+ * record, and `Stop` makes a cmdlet failure actually fail the remote command
+ * (non-terminating errors otherwise leave the exit code at 0).
+ */
+export const PS_PRELUDE =
+  '[Console]::OutputEncoding=[Text.Encoding]::UTF8\n' +
+  "$ProgressPreference='SilentlyContinue'\n" +
+  "$ErrorActionPreference='Stop'\n"
+
+/** Create a directory literally (no wildcard interpretation, unlike -Path). */
+export function psMkdir(path) {
+  return `[IO.Directory]::CreateDirectory(${psQuote(path)}) | Out-Null`
+}
+
+/**
+ * A one-shot bootstrap script: prelude + the body, with the failure written as
+ * plain text instead of PowerShell's CLIXML error record.
+ */
+export function psScript(body) {
+  return powershellCommand(
+    `${PS_PRELUDE}try {\n${String(body ?? '')}\n} catch {\n[Console]::Error.WriteLine($_.Exception.Message)\nexit 1\n}\n`,
+  )
+}
 
 /**
  * The versioned remote binary. Windows refuses to replace a running .exe, so the name

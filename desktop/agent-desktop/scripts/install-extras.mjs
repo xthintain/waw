@@ -152,6 +152,23 @@ for (const target of NATIVE) {
   })
 }
 
+/**
+ * The Windows remote agent is uploaded by the SSH bridge when the remote host
+ * is Windows — it is NOT the binary this machine runs, so it is staged beside
+ * the host binary under its target-resolved name. build.sh emits it by default;
+ * a host built with WAW_REMOTE_TARGETS=linux/amd64 simply does not have it.
+ */
+const remoteWin = join(repo, 'native', 'waw-remote-agent', 'dist', 'waw-remote-agent-windows-amd64.exe')
+if (existsSync(remoteWin) && !binaries.some((b) => b.name === 'waw-remote-agent-windows-amd64.exe')) {
+  const dest = join(stagingDir, 'bin', 'waw-remote-agent-windows-amd64.exe')
+  cpSync(remoteWin, dest)
+  binaries.push({
+    name: 'waw-remote-agent-windows-amd64.exe',
+    source: relativeToRepo(remoteWin),
+    sha256: sha256(dest),
+  })
+}
+
 if (binaries.length === 0) {
   process.stderr.write(
     '[extras] warning: no native binaries staged; the timeline and remote workspaces stay unavailable\n',

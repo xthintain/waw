@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react'
+import {
+  isAbsoluteRemotePath,
+  normalizeRemotePath,
+  parentRemotePath,
+  remoteCrumbs,
+} from '../lib/remote-path'
 import { getHomeDir, listDirectory, parentDir, resolveStartDir, type FsEntry } from '../shell/fs'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { listRemoteDirectory, remoteHomeDir } from '../shell/ssh-discover'
@@ -33,7 +39,8 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
       setEntries(list)
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
-      const tip = !path.startsWith('/')
+      const relative = sshHost ? !isAbsoluteRemotePath(path) : !path.startsWith('/')
+      const tip = relative
         ? `「${path}」不是绝对路径。`
         : raw.toLowerCase().includes('not found') || raw.includes('No such')
           ? `目录不存在或不可读：「${path}」。`
@@ -48,10 +55,11 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
 
   useEffect(() => {
     let alive = true
+    const wanted = initialPath?.trim() ?? ''
     const start = sshHost
       ? Promise.resolve(
-          initialPath?.trim().startsWith('/')
-            ? initialPath.trim().replace(/\/+$/, '') || '/'
+          wanted && isAbsoluteRemotePath(wanted)
+            ? normalizeRemotePath(wanted)
             : remoteHomeDir(sshHost, getSshPassphrase()).catch(() => '/'),
         )
       : resolveStartDir(initialPath)
@@ -65,8 +73,8 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
     // only seed once when browser mounts
   }, [])
 
-  const parent = parentDir(cwd)
-  const crumbs = cwd === '/' ? [''] : cwd.split('/').filter(Boolean)
+  const parent = sshHost ? parentRemotePath(cwd) : parentDir(cwd)
+  const crumbs = sshHost ? remoteCrumbs(cwd) : [{ label: '/', path: '/' }, ...localCrumbs(cwd)]
 
   return (
     <div className="folder-browser">
@@ -103,11 +111,12 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
           onSubmit={(event) => {
             event.preventDefault()
             const next = draft.trim()
-            if (!next.startsWith('/')) {
+            const absolute = sshHost ? isAbsoluteRemotePath(next) : next.startsWith('/')
+            if (!absolute) {
               setError('用绝对路径')
               return
             }
-            void openPath(next.replace(/\/+$/, '') || '/')
+            void openPath(sshHost ? normalizeRemotePath(next) : next.replace(/\/+$/, '') || '/')
           }}
         >
           <input
@@ -122,17 +131,16 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
       </div>
 
       <nav className="folder-crumbs" aria-label="路径">
-        <button type="button" onClick={() => void openPath('/')} disabled={loading}>
-          /
-        </button>
-        {crumbs.map((part, index) => {
-          const path = `/${crumbs.slice(0, index + 1).join('/')}`
-          return (
-            <button key={path} type="button" onClick={() => void openPath(path)} disabled={loading}>
-              {part}
-            </button>
-          )
-        })}
+        {crumbs.map((crumb) => (
+          <button
+            key={crumb.path}
+            type="button"
+            onClick={() => void openPath(crumb.path)}
+            disabled={loading}
+          >
+            {crumb.label}
+          </button>
+        ))}
       </nav>
 
       <div className="folder-list" role="listbox" aria-label="目录内容">
@@ -191,6 +199,15 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
       </div>
     </div>
   )
+}
+
+/** Local crumbs keep their historical spelling; the root button is added by the caller. */
+function localCrumbs(cwd: string): { label: string; path: string }[] {
+  const parts = cwd === '/' ? [] : cwd.split('/').filter(Boolean)
+  return parts.map((part, index) => ({
+    label: part,
+    path: `/${parts.slice(0, index + 1).join('/')}`,
+  }))
 }
 
 function UpIcon() {

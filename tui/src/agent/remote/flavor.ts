@@ -87,3 +87,8 @@ export function joinRemotePath(base: string, name: string): string {
   if (!child) return root
   return root.endsWith('/') ? `${root}${child}` : `${root}/${child}`
 }
+
+/** PowerShell single-quote: doubling `'` is the language's own escape. */
+export function psQuote(value: string): string {
+  return `'${String(value ?? '').replace(/'/g, "''")}'`
+}

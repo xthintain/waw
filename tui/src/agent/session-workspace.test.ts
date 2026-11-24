@@ -154,4 +154,17 @@ describe('resolveRemoteCwd (remote-exec)', () => {
     expect(resolveRemoteCwd('/home/oem', './src')).toBe('/home/oem/src')
     expect(resolveRemoteCwd('/home/oem', '/tmp')).toBe('/tmp')
   })
+
+  it('maps cwd onto a Windows remote root', async () => {
+    const mod = await import('../../../desktop/agent-desktop/src/plugins/remote-exec.mjs' as string)
+    const resolveRemoteCwd = mod.resolveRemoteCwd as (root: string, cwd?: string) => string
+    expect(resolveRemoteCwd('C:/Users/q/ws', undefined)).toBe('C:/Users/q/ws')
+    expect(resolveRemoteCwd('C:\\Users\\q\\ws\\', '.')).toBe('C:/Users/q/ws')
+    expect(resolveRemoteCwd('C:/Users/q/ws', 'src')).toBe('C:/Users/q/ws/src')
+    expect(resolveRemoteCwd('C:/Users/q/ws', 'src\\app.ts')).toBe('C:/Users/q/ws/src/app.ts')
+    // `/x` is the current drive's root on Windows, not a path under the workspace.
+    expect(resolveRemoteCwd('C:/Users/q/ws', '/tmp')).toBe('C:/tmp')
+    expect(resolveRemoteCwd('C:/Users/q/ws', 'D:/other')).toBe('D:/other')
+    expect(resolveRemoteCwd('C:/', 'x')).toBe('C:/x')
+  })
 })

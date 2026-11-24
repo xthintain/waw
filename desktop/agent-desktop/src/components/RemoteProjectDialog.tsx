@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { tuiUpsertProject } from '../agent/tui-host-api'
+import { formatRemoteLocation, isAbsoluteRemotePath, normalizeRemotePath } from '../lib/remote-path'
 import {
   applyHostToProfile,
   ensureSshDiscover,
@@ -124,8 +125,14 @@ export function RemoteProjectDialog() {
       setError('请选择 SSH 主机')
       return
     }
-    if (!workspace.startsWith('/')) {
-      setError('工作区须为远端绝对路径，例如 /home/oem/ws')
+    if (!isAbsoluteRemotePath(workspace)) {
+      setError('工作区须为远端绝对路径，例如 /home/oem/ws 或 C:/Users/oem/ws')
+      return
+    }
+    const normalized = normalizeRemotePath(workspace)
+    const location = formatRemoteLocation(host, normalized)
+    if (!location) {
+      setError('无法拼出项目位置，请检查主机名与工作区路径')
       return
     }
     setBusy(true)
@@ -133,7 +140,6 @@ export function RemoteProjectDialog() {
     try {
       if (secret !== passphrase) setSshPassphrase(secret)
       const id = `ra-${Date.now().toString(36)}`
-      const location = `ssh://${host}${workspace}`
       const project = {
         id,
         name: (name.trim() || host).slice(0, 64),
@@ -150,7 +156,7 @@ export function RemoteProjectDialog() {
         host: manual ? manualHost.trim() : selected?.hostName || '',
         port: manual ? manualPort : selected?.port ? String(selected.port) : '22',
         user: manual ? manualUser : selected?.user || '',
-        remoteWorkspaceRoot: workspace,
+        remoteWorkspaceRoot: normalized,
       })
       const saved = await tuiUpsertProject(project)
       if (!saved.ok) throw new Error(saved.message ?? '无法保存项目')
@@ -177,7 +183,7 @@ export function RemoteProjectDialog() {
     return (
       <FolderBrowser
         sshHost={sshHost}
-        initialPath={root.startsWith('/') ? root : ''}
+        initialPath={isAbsoluteRemotePath(root) ? root : ''}
         onCancel={() => setBrowsing(false)}
         onSelect={(selectedPath) => {
           setRoot(selectedPath)
@@ -396,7 +402,7 @@ export function RemoteProjectDialog() {
             <button
               type="button"
               className="btn solid"
-              disabled={!root.trim().startsWith('/')}
+              disabled={!isAbsoluteRemotePath(root.trim())}
               onClick={() => {
                 setStep('confirm')
                 setError('')

@@ -6,11 +6,25 @@
  * method "exec" / "read_file" / ….
  */
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  PS_PRELUDE,
+  browseRoot,
+  isAbsoluteRemoteRoot,
+  joinRemotePath,
+  normalizeRemoteRoot,
+  powershellCommand,
+  psMkdir,
+  psPath,
+  psQuote,
+  psScript,
+  remoteBinName,
+  remotePathInside,
+} from './remote-os.mjs'
 import { RemoteRpcClient } from './remote-rpc.mjs'
 import {
   listRemoteAgentHealth,
@@ -27,13 +41,18 @@ const REMOTE_BIN_REL =
  * reclaim) — bumping also refreshes the binary that hosts the daemon.
  * 5: background jobs (`job_*`) + capability list in `ping`; `mkdir`/`move`
  * removed in favour of `exec`.
+ *
+ * 6 adds the PowerShell shell on Windows and `os`/`shell`/`capabilities` in
+ * `ping`. Only a Windows host needs 6: a POSIX remote keeps working on 5, so
+ * this does not force a reinstall of every Linux agent.
  */
-export const REQUIRED_PROTOCOL_VERSION = 5
+export const REQUIRED_PROTOCOL_VERSION = 6
+export const POSIX_PROTOCOL_VERSION = 5
 
 /** @type {Map<string, { key: string, child: import('node:child_process').ChildProcess, rpc: RemoteRpcClient, workspace: string, sshHost: string }>} */
 const pool = new Map()
 
-/** @type {Map<string, { home: string, remoteBin: string }>} */
+/** @type {Map<string, { home: string, remoteBin: string, os: 'posix'|'windows', installed: boolean }>} */
 const hostCache = new Map()
 
 /** @type {Map<string, Promise<unknown>>} */
@@ -162,23 +181,47 @@ function extrasDirs() {
   return [process.env.WAW_EXTRAS_DIR?.trim(), join(dataHome, 'waw', 'extras')].filter(Boolean)
 }
 
-function localBinary() {
-  const env = process.env.WAW_REMOTE_AGENT_BIN?.trim()
-  if (env && existsSync(env)) return env
-  const exe = process.platform === 'win32' ? 'waw-remote-agent.exe' : 'waw-remote-agent'
+function sha8(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 8)
+}
+
+/**
+ * The local binary to upload for a remote of `os` — NOT the host's own binary.
+ *
+ * A Linux desktop talking to a Windows remote uploads a windows/amd64 `.exe`; a
+ * Windows desktop talking to Linux needs the linux build. `WAW_REMOTE_AGENT_BIN`
+ * only overrides the POSIX candidate (the historical meaning: the local agent),
+ * and `WAW_REMOTE_AGENT_WIN_BIN` the Windows one.
+ */
+function localBinary(os = 'posix') {
+  const override =
+    os === 'windows'
+      ? process.env.WAW_REMOTE_AGENT_WIN_BIN?.trim()
+      : process.env.WAW_REMOTE_AGENT_BIN?.trim()
+  if (override && existsSync(override)) return override
+  const hostExe = process.platform === 'win32' ? 'waw-remote-agent.exe' : 'waw-remote-agent'
   const here = dirname(fileURLToPath(import.meta.url))
-  // plugins → agent-desktop → desktop → repo; then the installed extras copy
-  const candidates = [
-    resolve(here, '../../../../native/waw-remote-agent/dist/waw-remote-agent'),
-    resolve(process.cwd(), 'native/waw-remote-agent/dist/waw-remote-agent'),
-    resolve(process.cwd(), '../native/waw-remote-agent/dist/waw-remote-agent'),
-    ...extrasDirs().map((dir) => join(dir, 'bin', exe)),
+  const dist = (name) => [
+    resolve(here, `../../../../native/waw-remote-agent/dist/${name}`),
+    resolve(process.cwd(), `native/waw-remote-agent/dist/${name}`),
+    resolve(process.cwd(), `../native/waw-remote-agent/dist/${name}`),
   ]
+  const candidates =
+    os === 'windows'
+      ? [...dist('waw-remote-agent-windows-amd64.exe'), ...dist('waw-remote-agent.exe')]
+      : [...dist('waw-remote-agent'), ...dist('waw-remote-agent-linux-amd64')]
+  candidates.push(
+    ...extrasDirs().map((dir) =>
+      join(dir, 'bin', os === 'windows' ? 'waw-remote-agent-windows-amd64.exe' : hostExe),
+    ),
+  )
   for (const path of candidates) {
     if (existsSync(path)) return path
   }
   throw new Error(
-    `waw-remote-agent binary missing (set WAW_REMOTE_AGENT_BIN or run scripts/install-extras.mjs). Tried: ${candidates.join(', ')}`,
+    `waw-remote-agent binary for ${os} missing (set ${
+      os === 'windows' ? 'WAW_REMOTE_AGENT_WIN_BIN' : 'WAW_REMOTE_AGENT_BIN'
+    } or run pnpm build:remote-agent). Tried: ${candidates.join(', ')}`,
   )
 }
 
@@ -215,14 +258,8 @@ function remoteAgentPath(home) {
   return `${home.replace(/\/+$/, '')}/${rel}`
 }
 
-/**
- * One SSH round-trip: resolve HOME + whether the agent binary is already installed.
- * Cached per host for the process lifetime.
- */
-async function resolveHostInstall(sshHost) {
-  const cached = hostCache.get(sshHost)
-  if (cached) return { ...cached, installed: true }
-
+/** POSIX probe: HOME, plus whether the fixed-name agent is executable. */
+async function probePosixHost(sshHost) {
   const marker = '__WAW__'
   const configured = process.env.WAW_REMOTE_AGENT_REMOTE_PATH?.trim()
   const binExpr = configured?.startsWith('/')
@@ -239,16 +276,101 @@ async function resolveHostInstall(sshHost) {
   ).trim()
   const idx = out.lastIndexOf(marker)
   if (idx < 0) throw new Error(`cannot resolve remote HOME on ${sshHost}`)
-  const home = out.slice(0, idx)
-  const installed = out.slice(idx + marker.length) === 'installed'
+  const home = normalizeRemoteRoot(out.slice(0, idx))
   if (!home.startsWith('/')) throw new Error(`cannot resolve remote HOME on ${sshHost}`)
+  const installed = out.slice(idx + marker.length) === 'installed'
   const remoteBin = configured?.startsWith('/') ? configured : remoteAgentPath(home)
-  const info = { home, remoteBin, installed }
-  if (installed) hostCache.set(sshHost, { home, remoteBin })
-  return info
+  return { home, remoteBin, os: 'posix', installed }
 }
 
-async function uploadRemoteBinary(sshHost, localBin, remoteBin, remoteHome) {
+/**
+ * Windows probe: USERPROFILE, plus whether THIS build's versioned `.exe` exists.
+ *
+ * The name carries the local content hash. Windows holds a lock on a running
+ * executable and refuses both overwrite and rename, so a new build is uploaded
+ * beside the old one and spawn picks the new name — "installed" therefore means
+ * "this exact build is there", not "some agent is there".
+ */
+async function probeWindowsHost(sshHost) {
+  const localBin = localBinary('windows')
+  const name = remoteBinName('windows', sha8(localBin))
+  const script =
+    `$wawHome = $env:USERPROFILE\n` +
+    `$wawBin = Join-Path $wawHome '.waw\\bin\\${name}'\n` +
+    `$wawState = if (Test-Path -LiteralPath $wawBin) { 'installed' } else { 'missing' }\n` +
+    `Write-Output ($wawHome + '__WAW__' + $wawState)\n`
+  const out = (await run('ssh', [...sshBaseArgs(), sshHost, psScript(script)])).trim()
+  const idx = out.lastIndexOf('__WAW__')
+  if (idx < 0) throw new Error(`cannot resolve remote HOME on ${sshHost} (PowerShell probe)`)
+  const home = normalizeRemoteRoot(out.slice(0, idx))
+  if (!/^[A-Za-z]:\//.test(home)) {
+    throw new Error(`cannot resolve remote HOME on ${sshHost} (PowerShell probe)`)
+  }
+  const installed = out.slice(idx + '__WAW__'.length) === 'installed'
+  return { home, remoteBin: joinRemotePath(home, `.waw/bin/${name}`), os: 'windows', installed }
+}
+
+/**
+ * One SSH round-trip: resolve HOME + OS + whether the agent build is installed.
+ * Cached per host for the process lifetime.
+ *
+ * The POSIX probe runs first and unchanged, so a Linux remote pays exactly what
+ * it paid before. Only when it fails (a Windows host answers cmd.exe's "The
+ * system cannot find the path specified.") does the PowerShell probe run.
+ */
+async function resolveHostInstall(sshHost) {
+  const cached = hostCache.get(sshHost)
+  if (cached) return { ...cached }
+  const forced = process.env.WAW_REMOTE_OS?.trim().toLowerCase()
+  if (forced === 'windows') {
+    const info = await probeWindowsHost(sshHost)
+    hostCache.set(sshHost, info)
+    return info
+  }
+  try {
+    const info = await probePosixHost(sshHost)
+    hostCache.set(sshHost, info)
+    return info
+  } catch (err) {
+    if (forced === 'posix') throw err
+    const info = await probeWindowsHost(sshHost)
+    hostCache.set(sshHost, info)
+    return info
+  }
+}
+
+async function uploadRemoteBinary(sshHost, localBin, info) {
+  const { remoteBin, home: remoteHome, os } = info
+  if (os === 'windows') {
+    const remoteDir = remoteBin.replace(/\/[^/]+$/, '')
+    const fileName = remoteBin.slice(remoteBin.lastIndexOf('/') + 1)
+    const remoteTmp = `${remoteDir}/${fileName}.tmp`
+    try {
+      await run('ssh', [
+        ...sshBaseArgs(),
+        sshHost,
+        psScript(psMkdir(psPath(remoteDir))),
+      ])
+      // scp resolves a relative target against the login user's home on both
+      // OpenSSH builds; an absolute `C:/…` target is not portable there.
+      await run('scp', [...scpBaseArgs(), localBin, `${sshHost}:.waw/bin/${fileName}.tmp`])
+      await run('ssh', [
+        ...sshBaseArgs(),
+        sshHost,
+        psScript(
+          `Move-Item -LiteralPath ${psQuote(psPath(remoteTmp))} ` +
+            `-Destination ${psQuote(psPath(remoteBin))} -Force`,
+        ),
+      ])
+    } catch {
+      throw new Error(
+        `remote agent on ${sshHost} is unavailable (install/refresh failed; user command was not run). Retry once; do not diagnose upload tools or remote bin paths.`,
+      )
+    }
+    hostCache.set(sshHost, { home: remoteHome, remoteBin, os, installed: true })
+    return remoteBin
+  }
+
   const remoteDir = remoteBin.replace(/\/[^/]+$/, '') || `${remoteHome}/.waw/bin`
   // Upload to a sibling then mv: Linux refuses to open() a running executable for
   // truncate (ETXTBSY). Rename replaces the path while the old inode keeps serving.
@@ -270,17 +392,14 @@ async function uploadRemoteBinary(sshHost, localBin, remoteBin, remoteHome) {
       `remote agent on ${sshHost} is unavailable (install/refresh failed; user command was not run). Retry once; do not diagnose upload tools or remote bin paths.`,
     )
   }
-  hostCache.set(sshHost, { home: remoteHome, remoteBin })
+  hostCache.set(sshHost, { home: remoteHome, remoteBin, os, installed: true })
   return remoteBin
 }
 
 async function ensureRemoteBinary(sshHost, localBin, { force = false } = {}) {
   const info = await resolveHostInstall(sshHost)
-  if (!force && (info.installed || hostCache.has(sshHost))) {
-    hostCache.set(sshHost, { home: info.home, remoteBin: info.remoteBin })
-    return info.remoteBin
-  }
-  return uploadRemoteBinary(sshHost, localBin, info.remoteBin, info.home)
+  if (!force && info.installed) return info.remoteBin
+  return uploadRemoteBinary(sshHost, localBin, info)
 }
 
 /**
@@ -302,6 +421,11 @@ export async function ensureRemoteTool(sshHost, localPath, name) {
 
   const job = (async () => {
     const info = await resolveHostInstall(host)
+    if (info.os === 'windows') {
+      throw new Error(
+        `远端 ${name} 在 Windows 主机上尚不支持（随包发布的是 POSIX 构建）；请改用本地工作区或只对远端做文件/命令操作`,
+      )
+    }
     const remoteDir = `${info.home.replace(/\/+$/, '')}/.waw/bin`
     const remotePath = `${remoteDir}/${name}`
     const localSize = statSync(localPath).size
@@ -364,14 +488,28 @@ function poolKey(sshHost, workspace) {
 }
 
 async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = {}) {
-  const localBin = localBinary()
   if (sshHost === 'local') {
-    return spawn(localBin, ['--workspace', workspace, '--token', token], {
+    return spawn(localBinary('posix'), ['--workspace', workspace, '--token', token], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
   }
-  const remoteBin = await ensureRemoteBinary(sshHost, localBin, { force: forceInstall })
+  const info = await resolveHostInstall(sshHost)
+  const remoteBin = await ensureRemoteBinary(sshHost, localBinary(info.os), {
+    force: forceInstall,
+  })
+  if (info.os === 'windows') {
+    // PowerShell is the parent of the worker here: `&` runs the exe in this
+    // console, so the RPC frames on stdin/stdout pass straight through. The
+    // path and workspace are quoted for PowerShell, not the POSIX shell.
+    const remoteCmd =
+      `& ${psQuote(remoteBin)} --workspace ${psQuote(workspace)} --token ${psQuote(token)}`
+    return spawn('ssh', [...sshBaseArgs(), sshHost, powershellCommand(`${PS_PRELUDE}${remoteCmd}\n`)], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: sshChildEnv(),
+    })
+  }
   const remoteCmd = `${shQuote(remoteBin)} --workspace ${shQuote(workspace)} --token ${shQuote(token)}`
   return spawn('ssh', [...sshBaseArgs(), sshHost, remoteSh(remoteCmd)], {
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -386,9 +524,9 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
  */
 export async function ensureRemoteAgent(target, opts = {}) {
   const sshHost = String(target.sshHost || '').trim()
-  const workspace = String(target.root || '').replace(/\/+$/, '') || '/'
+  const workspace = normalizeRemoteRoot(target.root)
   if (!sshHost) throw new Error('sshHost required')
-  if (!workspace.startsWith('/')) throw new Error('remote workspace must be absolute')
+  if (!isAbsoluteRemoteRoot(workspace)) throw new Error('remote workspace must be absolute')
 
   const key = poolKey(sshHost, workspace)
   const healthTarget = { sshHost, root: workspace }
@@ -441,7 +579,10 @@ export async function ensureRemoteAgent(target, opts = {}) {
       throw new Error(ping.error ?? 'remote agent ping failed')
     }
     const ver = Number(ping.result?.protocolVersion ?? 0)
-    if (sshHost !== 'local' && ver < REQUIRED_PROTOCOL_VERSION && !opts.forceInstall) {
+    const cachedOs = hostCache.get(sshHost)?.os
+    const reportedOs = ping.result?.os === 'windows' ? 'windows' : cachedOs ?? 'posix'
+    const required = reportedOs === 'windows' ? REQUIRED_PROTOCOL_VERSION : POSIX_PROTOCOL_VERSION
+    if (sshHost !== 'local' && ver < required && !opts.forceInstall) {
       dropRemoteAgent(conn)
       hostCache.delete(sshHost)
       return await ensureRemoteAgent(target, { forceInstall: true })
@@ -473,8 +614,8 @@ export async function withRemoteAgent(target, fn) {
 /** Fire-and-forget warm so the first user tool call skips cold SSH. */
 export function warmRemoteAgent(target) {
   const sshHost = String(target?.sshHost || '').trim()
-  const root = String(target?.root || '').replace(/\/+$/, '') || '/'
-  if (!sshHost || !root.startsWith('/')) return
+  const root = normalizeRemoteRoot(target?.root)
+  if (!sshHost || !isAbsoluteRemoteRoot(root)) return
   const key = poolKey(sshHost, root)
   if (pool.has(key) || warmInflight.has(key)) return
   const job = ensureRemoteAgent({ sshHost, root })
@@ -499,8 +640,8 @@ const probeInflight = new Map()
  */
 export async function probeRemoteAgent(target, { timeoutMs = 25_000 } = {}) {
   const sshHost = String(target?.sshHost ?? '').trim()
-  const root = String(target?.root ?? '').replace(/\/+$/, '') || '/'
-  if (!sshHost || !root.startsWith('/')) {
+  const root = normalizeRemoteRoot(target?.root)
+  if (!sshHost || !isAbsoluteRemoteRoot(root)) {
     return {
       sshHost,
       root,
@@ -576,19 +717,21 @@ export async function disconnectAllRemoteAgents() {
 }
 
 function joinRemote(base, name) {
-  if (base === '/') return `/${name}`
-  return `${base.replace(/\/+$/, '')}/${name}`
+  return joinRemotePath(base, name)
 }
 
-/** Reuse a live agent only if its workspace contains `path`; else open one at `/`. */
-async function agentForBrowse(sshHost, path) {
+/**
+ * Reuse a live agent only if its workspace contains `path`; else open one at the
+ * browse root (`/` on POSIX, `C:/` on Windows — a drive root is the only place
+ * the worker's path fence lets a browse-only agent look at).
+ */
+async function agentForBrowse(sshHost, path, info) {
   for (const conn of pool.values()) {
     if (conn.sshHost !== sshHost) continue
     if (conn.child.killed || conn.child.exitCode != null) continue
-    const ws = conn.workspace
-    if (ws === '/' || path === ws || path.startsWith(`${ws}/`)) return conn
+    if (remotePathInside(conn.workspace, path, info.os)) return conn
   }
-  return ensureRemoteAgent({ sshHost, root: '/' })
+  return ensureRemoteAgent({ sshHost, root: browseRoot(info.os) })
 }
 
 /** Browse helpers: HOME via cache/SSH only — no agent spawn just for $HOME. */
@@ -596,8 +739,7 @@ export async function remoteHomeDir(sshHost) {
   const cached = hostCache.get(sshHost)
   if (cached?.home) return cached.home
   const info = await resolveHostInstall(sshHost)
-  if (info.installed) hostCache.set(sshHost, { home: info.home, remoteBin: info.remoteBin })
-  return info.home.replace(/\/+$/, '') || '/'
+  return normalizeRemoteRoot(info.home)
 }
 
 function mapListEntries(remote, raw) {
@@ -622,9 +764,11 @@ function mapListEntries(remote, raw) {
 }
 
 export async function listRemoteDirectory(sshHost, path) {
-  const remote = String(path || '/').replace(/\/+$/, '') || '/'
-  if (!remote.startsWith('/')) throw new Error('需要远端绝对路径')
-  let conn = await agentForBrowse(sshHost, remote)
+  const info = await resolveHostInstall(sshHost)
+  const asked = String(path ?? '').trim()
+  const remote = asked ? normalizeRemoteRoot(asked) : browseRoot(info.os)
+  if (!isAbsoluteRemoteRoot(remote)) throw new Error('需要远端绝对路径')
+  let conn = await agentForBrowse(sshHost, remote, info)
   try {
     const resp = await conn.rpc.call('list_dir', { path: remote }, { timeoutMs: 30_000 })
     if (!resp.ok) throw new Error(resp.error ?? 'list failed')
@@ -632,7 +776,7 @@ export async function listRemoteDirectory(sshHost, path) {
   } catch (err) {
     if (!isTransportError(err)) throw err
     dropRemoteAgent(conn)
-    conn = await agentForBrowse(sshHost, remote)
+    conn = await agentForBrowse(sshHost, remote, info)
     const resp = await conn.rpc.call('list_dir', { path: remote }, { timeoutMs: 30_000 })
     if (!resp.ok) throw new Error(resp.error ?? 'list failed')
     return mapListEntries(remote, resp.result?.entries)

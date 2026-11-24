@@ -18,7 +18,16 @@ import {
 } from '../tools/apply-patch-text.js'
 import { jsonResult, textResult } from '../tools/_result.js'
 import { parsePatchFileEdits } from '../tools/patch-edits.js'
-import { isRemoteRoot, remoteRoots, resolveRemotePath, shQuote } from './paths.js'
+import {
+  gitApplyCommand,
+  mkdirCommand,
+  moveCommand,
+  patchFilePath,
+  removeCommand,
+  removeFileCommand,
+} from './commands.js'
+import { remoteFlavorOf } from './flavor.js'
+import { isRemoteRoot, remoteRoots, resolveRemotePath } from './paths.js'
 import type { RemotePrimitives } from './routing.js'
 
 const MAX_PATCH_BYTES = 2 * 1024 * 1024
@@ -114,7 +123,7 @@ const mkdir: Adapter = async (provider, ws, args) => {
   if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
   const done = await execChecked(
     provider,
-    `mkdir -p -- ${shQuote(resolved.path)}`,
+    mkdirCommand(remoteFlavorOf(ws.root), resolved.path),
     ws.root,
     'mkdir',
   )
@@ -134,7 +143,7 @@ const remove: Adapter = async (provider, ws, args) => {
   const recursive = args.recursive === true
   const done = await execChecked(
     provider,
-    `${recursive ? 'rm -rf' : 'rm -f'} -- ${shQuote(resolved.path)}`,
+    removeCommand(remoteFlavorOf(ws.root), resolved.path, recursive),
     ws.root,
     'remove',
   )
@@ -148,7 +157,7 @@ const move: Adapter = async (provider, ws, args) => {
   if (!to.ok) return jsonResult({ error: to.reason }, true)
   const done = await execChecked(
     provider,
-    `mv -- ${shQuote(from.path)} ${shQuote(to.path)}`,
+    moveCommand(remoteFlavorOf(ws.root), from.path, to.path),
     ws.root,
     'move',
   )
@@ -167,6 +176,7 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
   if (!patch.endsWith('\n')) patch += '\n'
   const roots = rootsOf(ws)
   const root = roots[0] ?? ws.root
+  const flavor = remoteFlavorOf(ws.root)
   // Same report as the local tool: the patch, not a path guess, names every
   // file and its own +/- lines.
   const withEdits = (result: CallToolResult): CallToolResult => {
@@ -180,7 +190,7 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
       write: (path, content) =>
         provider.writeFile(path, content, { mkdir: true }).then(() => undefined),
       remove: async (path) => {
-        const result = await provider.exec(`rm -f -- ${shQuote(path)}`, { cwd: root })
+        const result = await provider.exec(removeFileCommand(flavor, path), { cwd: root })
         if (result.exitCode !== 0) {
           throw new Error((result.stderr || result.stdout).trim() || 'delete failed')
         }
@@ -194,14 +204,14 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
     // A unified diff is applied by git ON THE REMOTE HOST: the patch and the
     // files must be on the same machine, and the remote may have its own git.
     const id = randomUUID().slice(0, 8)
-    const patchPath = `${root.replace(/\/+$/, '') || '/'}/.waw-remote-patch-${id}.patch`
+    const patchPath = patchFilePath(root, id)
     await provider.writeFile(patchPath, patch, { mkdir: false })
     try {
       const runApply = (extra: string[] = []) =>
-        provider.exec(
-          `git -C ${shQuote(root)} apply --whitespace=nowarn ${extra.join(' ')} ${shQuote(patchPath)}`,
-          { cwd: root, signal: ctx.signal },
-        )
+        provider.exec(gitApplyCommand(flavor, root, patchPath, extra), {
+          cwd: root,
+          signal: ctx.signal,
+        })
       const first = await runApply()
       let applied = first
       let output = [first.stdout.trim(), first.stderr.trim()].filter(Boolean).join('\n')
@@ -236,7 +246,9 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
       }
       return withEdits(textResult(output || 'patch applied successfully'))
     } finally {
-      await provider.exec(`rm -f -- ${shQuote(patchPath)}`, { cwd: root }).catch(() => undefined)
+      await provider
+        .exec(removeFileCommand(flavor, patchPath), { cwd: root })
+        .catch(() => undefined)
     }
   } catch (err) {
     return textResult(`apply_patch failed: ${errText(err)}`, true)

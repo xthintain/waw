@@ -426,8 +426,8 @@ func (d *daemon) stopWorker() bool {
 	d.mu.Unlock()
 
 	if cmd != nil && cmd.Process != nil {
-		// 先 SIGTERM，随后 SIGKILL 兜底
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		// 先优雅终止（POSIX SIGTERM / Windows 进程树），随后 Kill 兜底
+		terminateProcess(cmd)
 		go func(p *os.Process, done chan struct{}) {
 			if done != nil {
 				select {

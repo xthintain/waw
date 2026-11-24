@@ -87,7 +87,7 @@ export async function handleWorkspaceRoutes(
         sendJson(res, 400, {
           ok: false,
           message:
-            '工作区须为 ssh://主机别名/绝对路径、本机绝对路径，或相对 ~/projects 的路径（如 my-app）',
+            '工作区须为 ssh://主机别名/绝对路径（Windows 为 ssh://主机/C:/…）、本机绝对路径，或相对 ~/projects 的路径（如 my-app）',
         })
         return true
       }
@@ -239,7 +239,9 @@ export async function handleWorkspaceRoutes(
   if (req.method === 'POST' && path === '/remote/list-dir') {
     const body = (await readJson(req)) as { host?: string; path?: string; passphrase?: string }
     const host = typeof body.host === 'string' ? body.host.trim() : ''
-    const dir = typeof body.path === 'string' ? body.path.trim() : '/'
+    // An empty path means "wherever browsing starts on that host": the bridge
+    // picks `/` or `C:/` from the remote OS it probed.
+    const dir = typeof body.path === 'string' ? body.path.trim() : ''
     if (!host) {
       sendJson(res, 400, { ok: false, message: 'host required' })
       return true

@@ -14,6 +14,20 @@ SSH / WS / HTTP 远端无 UI 工具面（Go）。帧协议见 `docs/plans/2026-0
 HTTP 是 `register → poll → reply`，响应由后台 goroutine 提交，处理本身不阻塞。两者同时给时
 以 `--dial-http` 为准（stderr 会提示）。
 
+## 平台：POSIX 与 Windows
+
+- 路径与文件 RPC（`read_file`/`write_file`/`stat`/`list_dir`）走 Go 的 `filepath`，Windows 的盘符与反斜杠本来就支持；允许根判断在 Windows 上大小写不敏感。
+- **命令执行**按平台选 shell（`shell.go`）：Linux/macOS 用 `bash -lc`（无 bash 退 `sh -lc`），Windows 用 `pwsh`（7+）→ `powershell`（5.1），`-Command` 执行并在尾部传播 `$LASTEXITCODE`；不兜底 cmd.exe。`ping` 回报 `os` / `shell` / `capabilities.posixScripts`。
+- 协议号 6：Windows 主机必须用 6，POSIX 仍接受 5。
+- **Windows 上的进程树**：`proc_windows.go` 用 `taskkill /T /F` 结束整棵树（`job_kill` 与 exec 超时共用），daemon 的停止也走 `terminateProcess`。
+- 构建（在 Linux 上交叉编译两份，桌面桥接按远端 OS 上传）：
+
+```bash
+./build.sh                                  # dist/waw-remote-agent-linux-amd64 + dist/waw-remote-agent-windows-amd64.exe
+WAW_REMOTE_TARGETS=linux/amd64 ./build.sh   # 只要本机用的那份
+pwsh -File build.ps1                        # Windows 本机构建
+```
+
 ## 两种运行模式
 
 ### 1. worker（工具面，原单进程）—— stdio / WS / HTTP

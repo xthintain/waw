@@ -16,8 +16,11 @@ type RemoteOs = {
   sameRemotePath(a: string, b: string, flavor?: 'posix' | 'windows'): boolean
   joinRemotePath(base: string, name: string): string
   psQuote(value: string): string
+  psMkdir(path: string): string
+  psScript(body: string): string
   powershellCommand(script: string): string
   remoteBinName(flavor: 'posix' | 'windows', sha8: string): string
+  remoteLocation(host: string, root: string): string | null
 }
 
 async function load(): Promise<RemoteOs> {
@@ -78,5 +81,28 @@ describe('remote-os', () => {
     expect(os.remoteBinName('windows', 'deadbeef')).toBe(
       'waw-remote-agent-windows-amd64-deadbeef.exe',
     )
+  })
+
+  it('formats a project location for both flavors', async () => {
+    const os = await load()
+    expect(os.remoteLocation('oem', '/data/ws')).toBe('ssh://oem/data/ws')
+    expect(os.remoteLocation('win', 'C:/Users/q/ws')).toBe('ssh://win/C:/Users/q/ws')
+    expect(os.remoteLocation('win', 'C:\\Users\\q\\ws\\')).toBe('ssh://win/C:/Users/q/ws')
+    expect(os.remoteLocation('win', 'C:/')).toBe('ssh://win/C:/')
+    expect(os.remoteLocation('win', 'relative')).toBeNull()
+  })
+
+  it('creates directories literally and wraps bootstrap failures as plain text', async () => {
+    const os = await load()
+    expect(os.psMkdir('C:\\Users\\q\\.waw\\bin')).toBe(
+      `[IO.Directory]::CreateDirectory('C:\\Users\\q\\.waw\\bin') | Out-Null`,
+    )
+    const command = os.psScript("Write-Output 'x'")
+    const encoded = command.slice(command.indexOf('-EncodedCommand ') + '-EncodedCommand '.length)
+    const decoded = Buffer.from(encoded, 'base64').toString('utf16le')
+    expect(decoded).toContain("$ErrorActionPreference='Stop'")
+    expect(decoded).toContain("$ProgressPreference='SilentlyContinue'")
+    expect(decoded).toContain('catch {')
+    expect(decoded).toContain('[Console]::Error.WriteLine')
   })
 })

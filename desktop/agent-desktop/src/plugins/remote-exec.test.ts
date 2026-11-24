@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
  */
 type LineCountModule = {
   LINE_COUNT_MAX_BYTES: number
-  lineCountCommand(path: string): string
+  lineCountCommand(path: string, flavor?: 'posix' | 'windows'): string
   parseLineCount(stdout: string): { lines: number } | { reason: string }
 }
 
@@ -43,6 +43,19 @@ async function measure(path: string): Promise<{ lines: number } | { reason: stri
   })
   return mod.parseLineCount(stdout)
 }
+
+describe('lineCountCommand — Windows', () => {
+  it('measures through PowerShell with the same arithmetic', async () => {
+    const mod = await load()
+    const command = mod.lineCountCommand('C:/Users/q/ws/a.txt', 'windows')
+    expect(command).toContain("Test-Path -LiteralPath 'C:/Users/q/ws/a.txt' -PathType Leaf")
+    expect(command).toContain('[IO.File]::ReadAllText')
+    expect(command).toContain('TOOBIG')
+    expect(command).toContain('NOTFILE')
+    expect(command).toContain('MISSING')
+    expect(command).not.toContain('wc -l')
+  })
+})
 
 describe('lineCountCommand', () => {
   it('counts a trailing newline the way the local ledger does', async () => {

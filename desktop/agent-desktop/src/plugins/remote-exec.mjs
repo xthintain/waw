@@ -10,6 +10,13 @@
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
+  isAbsoluteRemoteRoot,
+  normalizeRemoteRoot,
+  psQuote,
+  remoteFlavorOf,
+  toForwardSlashes,
+} from './remote-os.mjs'
+import {
   disconnectAllRemoteAgents,
   ensureRemoteTool,
   shQuote,
@@ -38,17 +45,24 @@ export function activeWorkspace(sessionId) {
   if (!map || typeof map !== 'object') return null
   const key = String(sessionId ?? '').trim()
   const value = map[key === 'new' ? '' : key]
-  if (!value || value.kind !== 'remote' || !value.sshHost || !String(value.root).startsWith('/')) {
+  if (!value || value.kind !== 'remote' || !value.sshHost || !isAbsoluteRemoteRoot(value.root)) {
     return null
   }
-  return value
+  return { ...value, root: normalizeRemoteRoot(value.root) }
 }
 
 /** Map model cwd (often "." / relative) onto the remote workspace root. */
 export function resolveRemoteCwd(wsRoot, cwd) {
-  const root = String(wsRoot || '/').replace(/\/+$/, '') || '/'
+  const root = normalizeRemoteRoot(wsRoot)
+  const flavor = remoteFlavorOf(root)
   if (cwd == null || cwd === '' || cwd === '.' || cwd === './') return root
-  const raw = String(cwd)
+  const raw = toForwardSlashes(cwd)
+  if (flavor === 'windows') {
+    if (/^[A-Za-z]:\//.test(raw)) return normalizeRemoteRoot(raw)
+    // `/x` on Windows is the current drive's root, not a path under the root.
+    if (raw.startsWith('/')) return normalizeRemoteRoot(`${root.slice(0, 2)}${raw}`)
+    return normalizeRemoteRoot(`${root}/${raw.replace(/^\.\//, '')}`)
+  }
   if (raw.startsWith('/')) return raw.replace(/\/+$/, '') || '/'
   const base = root === '/' ? '' : root
   return `${base}/${raw.replace(/^\.\//, '')}`.replace(/\/+$/, '') || '/'
@@ -66,7 +80,20 @@ export const LINE_COUNT_MAX_BYTES = 20 << 20
  * that entry back keeps a remote `+N` the same number the same file would show
  * in a local conversation.
  */
-export function lineCountCommand(path) {
+export function lineCountCommand(path, flavor = 'posix') {
+  if (flavor === 'windows') {
+    // Same arithmetic as the POSIX branch: newline count + 1, empty file 0.
+    // `[IO.File]::ReadAllText` is used rather than Get-Content so CRLF and a
+    // missing final newline count exactly like the local ledger's `\r?\n` split.
+    const p = psQuote(toForwardSlashes(path))
+    return (
+      `if (Test-Path -LiteralPath ${p} -PathType Leaf) { ` +
+      `$s = (Get-Item -LiteralPath ${p}).Length; ` +
+      `if ($s -gt ${LINE_COUNT_MAX_BYTES}) { 'TOOBIG' } else { ` +
+      `if ($s -eq 0) { 0 } else { ([regex]::Matches([IO.File]::ReadAllText(${p}), "\\r?\\n")).Count + 1 } } ` +
+      `} elseif (Test-Path -LiteralPath ${p}) { 'NOTFILE' } else { 'MISSING' }`
+    )
+  }
   const p = shQuote(path)
   return (
     `if [ -f ${p} ]; then ` +
@@ -191,7 +218,11 @@ function primitivesFor(ws) {
       const result = await rpc(
         ws,
         'exec',
-        { command: lineCountCommand(path), cwd: ws.root, timeoutMs: 20_000 },
+        {
+          command: lineCountCommand(path, remoteFlavorOf(ws.root)),
+          cwd: ws.root,
+          timeoutMs: 20_000,
+        },
         { timeoutMs: 25_000, signal: opts.signal },
       )
       if (result.exitCode !== 0) return { reason: 'error' }
@@ -256,13 +287,21 @@ async function remoteCode(ws, call) {
       return { content: [{ type: 'text', text: 'path required' }], isError: true }
     }
     const language = String(call.args?.language ?? '').toLowerCase()
-    command =
+    const typescript =
       language === 'ts' ||
       language === 'typescript' ||
       path.endsWith('.ts') ||
       path.endsWith('.tsx')
+    if (remoteFlavorOf(ws.root) === 'windows') {
+      const literal = psQuote(toForwardSlashes(path))
+      command = typescript
+        ? `npx --yes tsc --noEmit --pretty false ${literal} 2>&1 | Select-Object -First 40`
+        : `node --check ${literal}`
+    } else {
+      command = typescript
         ? `npx --yes tsc --noEmit --pretty false ${JSON.stringify(path)} 2>&1 | head -n 40`
         : `node --check ${JSON.stringify(path)}`
+    }
   }
   const result = await primitives.exec(command, { cwd: ws.root, timeoutMs: 60_000 })
   if (result.exitCode === 0) {

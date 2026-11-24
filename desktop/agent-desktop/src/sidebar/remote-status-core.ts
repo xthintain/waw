@@ -5,6 +5,8 @@
  * and the SSE validation can be unit-tested in a node environment (the desktop
  * vitest config does not render components).
  */
+import { normalizeRemotePath } from '../lib/remote-path'
+
 export type RemoteAgentHealth = { state: 'ok' | 'error'; error?: string; at: number }
 
 /**
@@ -31,8 +33,12 @@ export function canonicalRemoteLocation(location: string): string | null {
   const slash = rest.indexOf('/')
   const host = slash < 0 ? rest : rest.slice(0, slash)
   if (!HOST.test(host)) return null
-  const path = (slash < 0 ? '/' : rest.slice(slash)).replace(/\/+$/, '') || '/'
-  return `ssh://${host}${path}`
+  const path = slash < 0 ? '/' : rest.slice(slash)
+  // `ssh://win/C:/Users/q` carries one separator before the drive letter;
+  // strip it so the canonical spelling matches `formatRemoteLocation`.
+  const bare = path.startsWith('/') && /^[A-Za-z]:\//.test(path.slice(1)) ? path.slice(1) : path
+  const root = normalizeRemotePath(bare)
+  return root.startsWith('/') ? `ssh://${host}${root}` : `ssh://${host}/${root}`
 }
 
 /**
