@@ -199,7 +199,6 @@ function localBinary(os = 'posix') {
       ? process.env.WAW_REMOTE_AGENT_WIN_BIN?.trim()
       : process.env.WAW_REMOTE_AGENT_BIN?.trim()
   if (override && existsSync(override)) return override
-  const hostExe = process.platform === 'win32' ? 'waw-remote-agent.exe' : 'waw-remote-agent'
   const here = dirname(fileURLToPath(import.meta.url))
   const dist = (name) => [
     resolve(here, `../../../../native/waw-remote-agent/dist/${name}`),
@@ -211,8 +210,13 @@ function localBinary(os = 'posix') {
       ? [...dist('waw-remote-agent-windows-amd64.exe'), ...dist('waw-remote-agent.exe')]
       : [...dist('waw-remote-agent'), ...dist('waw-remote-agent-linux-amd64')]
   candidates.push(
-    ...extrasDirs().map((dir) =>
-      join(dir, 'bin', os === 'windows' ? 'waw-remote-agent-windows-amd64.exe' : hostExe),
+    ...extrasDirs().flatMap((dir) =>
+      os === 'windows'
+        ? [
+            join(dir, 'bin', 'waw-remote-agent-windows-amd64.exe'),
+            join(dir, 'bin', 'waw-remote-agent.exe'),
+          ]
+        : [join(dir, 'bin', 'waw-remote-agent')],
     ),
   )
   for (const path of candidates) {
@@ -489,10 +493,15 @@ function poolKey(sshHost, workspace) {
 
 async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = {}) {
   if (sshHost === 'local') {
-    return spawn(localBinary('posix'), ['--workspace', workspace, '--token', token], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    })
+    // `local` means the machine the app runs on, so its own platform decides.
+    return spawn(
+      localBinary(process.platform === 'win32' ? 'windows' : 'posix'),
+      ['--workspace', workspace, '--token', token],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    )
   }
   const info = await resolveHostInstall(sshHost)
   const remoteBin = await ensureRemoteBinary(sshHost, localBinary(info.os), {
