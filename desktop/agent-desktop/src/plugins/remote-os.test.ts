@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+
+/**
+ * The SSH bridge's copy of the remote OS rules. The host mirror
+ * (`tui/src/agent/remote/flavor.test.ts`) carries the same path vectors; these
+ * tests add the bootstrap-only pieces (PowerShell command, binary name).
+ */
+type RemoteOs = {
+  toForwardSlashes(value: unknown): string
+  isWindowsRoot(value: unknown): boolean
+  remoteFlavorOf(root: unknown): 'posix' | 'windows'
+  isAbsoluteRemoteRoot(value: unknown): boolean
+  normalizeRemoteRoot(root: unknown): string
+  browseRoot(flavor: 'posix' | 'windows'): string
+  remotePathInside(root: string, path: string, flavor?: 'posix' | 'windows'): boolean
+  sameRemotePath(a: string, b: string, flavor?: 'posix' | 'windows'): boolean
+  joinRemotePath(base: string, name: string): string
+  psQuote(value: string): string
+  powershellCommand(script: string): string
+  remoteBinName(flavor: 'posix' | 'windows', sha8: string): string
+}
+
+async function load(): Promise<RemoteOs> {
+  // Plugin files are ESM `.mjs` without types; same pattern as remote-exec.test.ts.
+  return (await import('./remote-os.mjs' as string)) as RemoteOs
+}
+
+describe('remote-os', () => {
+  it('recognises Windows roots and normalises them', async () => {
+    const os = await load()
+    expect(os.isWindowsRoot('C:/Users/qthin')).toBe(true)
+    expect(os.isWindowsRoot('c:\\Users\\qthin')).toBe(true)
+    expect(os.isWindowsRoot('/data/ws')).toBe(false)
+    expect(os.isWindowsRoot('C:')).toBe(false)
+    expect(os.isAbsoluteRemoteRoot('C:/ws')).toBe(true)
+    expect(os.isAbsoluteRemoteRoot('/data/ws')).toBe(true)
+    expect(os.isAbsoluteRemoteRoot('C:relative')).toBe(false)
+    expect(os.normalizeRemoteRoot('C:\\Users\\qthin\\ws\\')).toBe('C:/Users/qthin/ws')
+    expect(os.normalizeRemoteRoot('c:/')).toBe('C:/')
+    expect(os.normalizeRemoteRoot('/data/ws//')).toBe('/data/ws')
+    expect(os.normalizeRemoteRoot('')).toBe('/')
+    expect(os.toForwardSlashes('a\\b')).toBe('a/b')
+  })
+
+  it('compares containment and joins children per flavor', async () => {
+    const os = await load()
+    expect(os.remotePathInside('C:/ws', 'c:/WS/sub')).toBe(true)
+    expect(os.remotePathInside('C:/ws', 'C:/ws2')).toBe(false)
+    expect(os.remotePathInside('C:/', 'C:/any')).toBe(true)
+    expect(os.remotePathInside('/data/ws', '/data/ws/sub')).toBe(true)
+    expect(os.sameRemotePath('C:/WS', 'c:/ws/')).toBe(true)
+    expect(os.joinRemotePath('C:/', 'x')).toBe('C:/x')
+    expect(os.joinRemotePath('/', 'x')).toBe('/x')
+    expect(os.browseRoot('windows')).toBe('C:/')
+    expect(os.browseRoot('posix')).toBe('/')
+  })
+
+  it('quotes for PowerShell by doubling single quotes', async () => {
+    const os = await load()
+    expect(os.psQuote('C:/a b')).toBe(`'C:/a b'`)
+    expect(os.psQuote("C:/it's")).toBe(`'C:/it''s'`)
+  })
+
+  it('carries a script through cmd.exe as base64 UTF-16LE', async () => {
+    const os = await load()
+    const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8\nWrite-Output '中文$x'"
+    const command = os.powershellCommand(script)
+    expect(command.startsWith('powershell -NoProfile -NonInteractive ')).toBe(true)
+    const encoded = command.slice(command.indexOf('-EncodedCommand ') + '-EncodedCommand '.length)
+    expect(Buffer.from(encoded, 'base64').toString('utf16le')).toBe(script)
+    // No quote, `^`, backslash or newline ever reaches the remote shell parser.
+    expect(command).not.toMatch(/['"`^\\\n]/)
+  })
+
+  it('names the remote binary per OS, versioned on Windows', async () => {
+    const os = await load()
+    expect(os.remoteBinName('posix', 'deadbeef')).toBe('waw-remote-agent')
+    expect(os.remoteBinName('windows', 'deadbeef')).toBe(
+      'waw-remote-agent-windows-amd64-deadbeef.exe',
+    )
+  })
+})

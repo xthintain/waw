@@ -17,6 +17,8 @@
  * The store lives on `globalThis` because the remote tool plugins are evaluated
  * in their own bundle and read it without importing this module.
  */
+import { isAbsoluteRemoteRoot, normalizeRemoteRoot, toForwardSlashes } from './remote/flavor.js'
+
 export type RemoteWorkspace = {
   kind: 'remote'
   sshHost: string
@@ -105,8 +107,9 @@ function valid(value: unknown): ActiveWorkspace | null {
     return root ? { kind: 'local', root } : null
   }
   if (ws.kind !== 'remote') return null
-  if (!ws.sshHost || !String(ws.root).startsWith('/')) return null
-  return { kind: 'remote', sshHost: String(ws.sshHost), root: String(ws.root) }
+  const root = String(ws.root ?? '')
+  if (!ws.sshHost || !isAbsoluteRemoteRoot(root)) return null
+  return { kind: 'remote', sshHost: String(ws.sshHost), root: normalizeRemoteRoot(root) }
 }
 
 /** The workspace of one conversation (undefined session → default bucket). */
@@ -161,9 +164,11 @@ export function formatRemoteLocation(sshHost: string, root: string): string | nu
   const host = String(sshHost ?? '').trim()
   const rawRoot = String(root ?? '').trim()
   if (!rawRoot) return null
-  const dir = rawRoot.replace(/\/+$/, '') || '/'
-  if (!host || !/^[A-Za-z0-9._-]+$/.test(host) || !dir.startsWith('/')) return null
-  return `ssh://${host}${dir}`
+  if (!host || !/^[A-Za-z0-9._-]+$/.test(host) || !isAbsoluteRemoteRoot(rawRoot)) return null
+  const dir = normalizeRemoteRoot(rawRoot)
+  // POSIX roots already start with `/`; a Windows root (`C:/Users/…`) needs one
+  // separator between host and path so the URL stays `ssh://host/<root>`.
+  return dir.startsWith('/') ? `ssh://${host}${dir}` : `ssh://${host}/${dir}`
 }
 
 /** `ssh://alias/absolute/path` → host + remote root. Anything else is not a remote workspace. */
@@ -187,7 +192,13 @@ export function parseRemoteLocation(location: string): RemoteWorkspace | null {
   } catch {
     return null
   }
-  const root = decoded.replace(/\/+$/, '') || '/'
-  if (!root.startsWith('/')) return null
-  return { kind: 'remote', sshHost, root }
+  // `URL.pathname` always starts with `/`; a Windows drive root is written
+  // `ssh://host/C:/Users/…` and must lose exactly that one separator.
+  const withSlashes = toForwardSlashes(decoded)
+  const bare =
+    withSlashes.startsWith('/') && /^[A-Za-z]:\//.test(withSlashes.slice(1))
+      ? withSlashes.slice(1)
+      : withSlashes
+  if (!isAbsoluteRemoteRoot(bare)) return null
+  return { kind: 'remote', sshHost, root: normalizeRemoteRoot(bare) }
 }

@@ -30,6 +30,24 @@ describe('parseRemoteLocation', () => {
     expect(parseRemoteLocation('ssh://edge/%')).toBeNull()
     expect(parseRemoteLocation('ssh://edge/%zz')).toBeNull()
   })
+
+  it('reads a Windows drive root written as ssh://host/C:/…', () => {
+    expect(parseRemoteLocation('ssh://win/C:/Users/qthin/ws')).toEqual({
+      kind: 'remote',
+      sshHost: 'win',
+      root: 'C:/Users/qthin/ws',
+    })
+    expect(parseRemoteLocation('ssh://win/c:%5CUsers%5Cqthin%5Cws')).toEqual({
+      kind: 'remote',
+      sshHost: 'win',
+      root: 'C:/Users/qthin/ws',
+    })
+    expect(parseRemoteLocation('ssh://win/C:/')).toEqual({
+      kind: 'remote',
+      sshHost: 'win',
+      root: 'C:/',
+    })
+  })
 })
 
 describe('session workspace', () => {
@@ -75,6 +93,17 @@ describe('session workspace', () => {
     expect(getSessionWorkspace('bad')).toBeNull()
     expect(localRootFor('bad', '/host/cwd')).toBe('/host/cwd')
   })
+
+  it('keeps a Windows remote root and normalises how it was spelled', () => {
+    setSessionWorkspace('win-1', {
+      kind: 'remote',
+      sshHost: 'win',
+      root: 'c:\\Users\\qthin\\ws\\',
+    })
+    expect(getSessionWorkspace('win-1')?.root).toBe('C:/Users/qthin/ws')
+    expect(getRemoteWorkspace('win-1')).toMatchObject({ sshHost: 'win' })
+    expect(boundRootFor('win-1', '/host/cwd')).toBe('C:/Users/qthin/ws')
+  })
 })
 
 describe('formatRemoteLocation', () => {
@@ -99,6 +128,18 @@ describe('formatRemoteLocation', () => {
     expect(formatRemoteLocation('oem', 'relative')).toBeNull()
     expect(formatRemoteLocation('bad host', '/w')).toBeNull()
     expect(formatRemoteLocation('oem', '')).toBeNull()
+  })
+
+  it('round-trips a Windows drive root, wherever the slashes were', () => {
+    for (const root of ['C:/Users/qthin/ws', 'C:\\Users\\qthin\\ws\\', 'C:/']) {
+      const location = formatRemoteLocation('win', root)
+      expect(location).toBe(root === 'C:/' ? 'ssh://win/C:/' : 'ssh://win/C:/Users/qthin/ws')
+      expect(parseRemoteLocation(location!)).toEqual({
+        kind: 'remote',
+        sshHost: 'win',
+        root: root === 'C:/' ? 'C:/' : 'C:/Users/qthin/ws',
+      })
+    }
   })
 })
 
