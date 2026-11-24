@@ -63,8 +63,10 @@ async function main() {
     assert.equal(ping.os, 'windows', `ping.os = ${ping.os}`)
     assert.ok(Number(ping.protocolVersion) >= 6, `protocol ${ping.protocolVersion}`)
     assert.match(String(ping.shell), /^(pwsh|powershell)$/)
-    assert.equal(ping.capabilities?.posixScripts, false)
-    step('ping', `${ping.shell} · protocol ${ping.protocolVersion} · ${ping.workspace}`)
+    assert.ok(Array.isArray(ping.shells) && ping.shells.includes('gitbash'), `shells: ${ping.shells}`)
+    assert.equal(ping.capabilities?.posixScripts, true)
+    assert.equal(ping.posixShell, 'gitbash')
+    step('ping', `${ping.shell} + ${ping.shells.join('/')} · protocol ${ping.protocolVersion}`)
 
     const located = await call(conn, 'exec', {
       command: 'Get-Location | Select-Object -ExpandProperty Path',
@@ -76,6 +78,26 @@ async function main() {
       `Get-Location returned ${located.stdout}`,
     )
     step('exec cwd', String(located.stdout).trim())
+
+    // Both shells run the SAME `exec`; the caller names which language it wrote.
+    const bashSystem = await call(conn, 'exec', {
+      command: 'uname -s && pwd',
+      cwd: workspace,
+      shell: 'gitbash',
+    })
+    assert.equal(bashSystem.exitCode, 0, bashSystem.stderr)
+    assert.match(String(bashSystem.stdout), /^(MINGW|MSYS)/)
+    assert.match(String(bashSystem.stdout), /\/c\/Users\//i)
+    step('exec gitbash', String(bashSystem.stdout).trim().split('\n').join(' · '))
+
+    const bashLoop = await call(conn, 'exec', {
+      command: 'for i in 1 2; do echo "n=$i"; done',
+      cwd: workspace,
+      shell: 'posix',
+    })
+    assert.equal(bashLoop.exitCode, 0, bashLoop.stderr)
+    assert.equal(String(bashLoop.stdout).trim(), 'n=1\nn=2')
+    step('exec posix loop')
 
     const chinese = await call(conn, 'exec', {
       command: "Write-Output '中文-ok'",
@@ -118,6 +140,17 @@ async function main() {
       command: "Start-Sleep -Seconds 20; Write-Output 'job-done'",
       cwd: workspace,
     })
+    const bashJob = await call(conn, 'job_start', {
+      command: 'sleep 20; echo bash-job-done',
+      cwd: workspace,
+      shell: 'gitbash',
+    })
+    assert.ok(bashJob.jobId, 'bash job_start returned no id')
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    const bashRunning = await call(conn, 'job_output', { jobId: bashJob.jobId })
+    assert.equal(bashRunning.state, 'running')
+    await call(conn, 'job_kill', { jobId: bashJob.jobId })
+    step('job gitbash', bashJob.jobId)
     assert.ok(started.jobId, 'job_start returned no id')
     await new Promise((resolve) => setTimeout(resolve, 1200))
     const running = await call(conn, 'job_output', { jobId: started.jobId })

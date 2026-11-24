@@ -23,6 +23,7 @@ import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { createComposition } from './composition.js'
+import { clearRemoteCapabilities, setRemoteCapabilities } from './remote/capabilities.js'
 import { localWorkspace, setSessionWorkspace } from './session-workspace.js'
 import type { LlmProvider } from './llm.js'
 import type { ToolContext } from './types.js'
@@ -295,6 +296,82 @@ describe('remote workspace prompt', () => {
       expect(systemPrompt).not.toContain(`工作区根：${process.cwd()}`)
     } finally {
       setSessionWorkspace('remote-test', null)
+    }
+  })
+
+  it('names both shells on a Windows remote that has Git Bash', async () => {
+    setSessionWorkspace('remote-win', {
+      kind: 'remote',
+      sshHost: 'win-host',
+      root: 'C:/Users/q/ws',
+    })
+    setRemoteCapabilities('win-host', {
+      os: 'windows',
+      defaultShell: 'pwsh',
+      shells: ['pwsh', 'gitbash'],
+      posixShell: 'gitbash',
+      posixScripts: true,
+    })
+    try {
+      const systemPrompt = await captureRemotePrompt('remote-win')
+      expect(systemPrompt).toContain('Git Bash')
+      expect(systemPrompt).toContain('shell:"gitbash"')
+      expect(systemPrompt).toContain('工作区路径一律 `C:/…`')
+    } finally {
+      setSessionWorkspace('remote-win', null)
+      clearRemoteCapabilities()
+    }
+  })
+
+  async function captureRemotePrompt(sessionId: string): Promise<string> {
+    let systemPrompt = ''
+    const llm: LlmProvider = {
+      async *stream(_messages, _signal, _tools, opts) {
+        systemPrompt = opts?.systemPrompt ?? ''
+        yield { type: 'text', text: 'ok' }
+      },
+    }
+    const c = createComposition(cfg, {
+      runtime: {
+        llm,
+        contextTokens: 128_000,
+        autoCompact: true,
+        compactThreshold: 0.85,
+      },
+    })
+    const ac = new AbortController()
+    for await (const _ of c.run({
+      prompt: 'hi',
+      sessionId,
+      signal: ac.signal,
+      messages: [],
+      onHtl: async () => 'no',
+    })) {
+      // drain
+    }
+    return systemPrompt
+  }
+
+  it('says PowerShell-only when the Windows remote has no Git Bash', async () => {
+    setSessionWorkspace('remote-win-only', {
+      kind: 'remote',
+      sshHost: 'win-only',
+      root: 'C:/ws',
+    })
+    setRemoteCapabilities('win-only', {
+      os: 'windows',
+      defaultShell: 'pwsh',
+      shells: ['pwsh'],
+      posixShell: '',
+      posixScripts: false,
+    })
+    try {
+      const systemPrompt = await captureRemotePrompt('remote-win-only')
+      expect(systemPrompt).toContain('只有 PowerShell')
+      expect(systemPrompt).not.toContain('Git Bash 都可用')
+    } finally {
+      setSessionWorkspace('remote-win-only', null)
+      clearRemoteCapabilities()
     }
   })
 })

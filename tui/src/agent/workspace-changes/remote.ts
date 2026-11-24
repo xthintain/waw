@@ -21,7 +21,7 @@ import { rowFor, type LineMeasure } from './rows.js'
 export interface RemoteShell {
   exec(
     command: string,
-    opts?: { cwd?: string; timeoutMs?: number },
+    opts?: { cwd?: string; timeoutMs?: number; shell?: 'posix' },
   ): Promise<{ stdout: string; stderr: string; exitCode: number }>
 }
 
@@ -39,7 +39,9 @@ async function run(
   script: string,
   root: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  return await shell.exec(script, { cwd: root, timeoutMs: EXEC_TIMEOUT_MS })
+  // These scripts are POSIX sh. On a Windows remote the agent runs them through
+  // Git Bash; a POSIX host ignores the choice (it is already the default).
+  return await shell.exec(script, { cwd: root, timeoutMs: EXEC_TIMEOUT_MS, shell: 'posix' })
 }
 
 // ── git ──────────────────────────────────────────────────────────────────

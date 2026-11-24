@@ -17,7 +17,8 @@ HTTP 是 `register → poll → reply`，响应由后台 goroutine 提交，处�
 ## 平台：POSIX 与 Windows
 
 - 路径与文件 RPC（`read_file`/`write_file`/`stat`/`list_dir`）走 Go 的 `filepath`，Windows 的盘符与反斜杠本来就支持；允许根判断在 Windows 上大小写不敏感。
-- **命令执行**按平台选 shell（`shell.go`）：Linux/macOS 用 `bash -lc`（无 bash 退 `sh -lc`），Windows 用 `pwsh`（7+）→ `powershell`（5.1），`-Command` 执行并在尾部传播 `$LASTEXITCODE`；不兜底 cmd.exe。`ping` 回报 `os` / `shell` / `capabilities.posixScripts`。
+- **命令执行**按平台检测 shell（`shell.go`）：Linux/macOS 用 `bash -lc`（无 bash 退 `sh -lc`）；Windows 默认 `pwsh`（7+）→ `powershell`（5.1），并额外探测 **Git Bash**（`Git\bin\bash.exe`，`uname -s` 为 `MINGW*`/`MSYS*`；WSL 的 `System32\bash.exe` 不算）。PowerShell 用 `-Command` 执行、传播 `$LASTEXITCODE`、UTF-8 输出；不兜底 cmd.exe。
+- **逐条选择 shell**：`exec` 与 `job_start` 接受可选 `shell`（`auto`/`powershell`/`gitbash`/`posix`）。同一台 Windows 主机上两种 shell 都可用时，由调用方按命令语法选择；主机没有的那个会返回可用列表，不会静默换 shell。`ping` 回报 `os` / `shell` / `shells` / `posixShell` / `capabilities`（`posixScripts` 有 Git Bash 即为真）。
 - 协议号 6：Windows 主机必须用 6，POSIX 仍接受 5。
 - **Windows 上的进程树**：`proc_windows.go` 用 `taskkill /T /F` 结束整棵树（`job_kill` 与 exec 超时共用），daemon 的停止也走 `terminateProcess`。
 - 构建（在 Linux 上交叉编译两份，桌面桥接按远端 OS 上传）：

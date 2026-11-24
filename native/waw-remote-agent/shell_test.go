@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -20,56 +22,130 @@ func lookPathOf(found ...string) func(string) (string, error) {
 	}
 }
 
-func TestPickShellPOSIXPrefersBash(t *testing.T) {
-	spec, err := pickShell("linux", lookPathOf("bash", "sh"))
-	if err != nil {
+/** A ProgramFiles tree with a Git bash.exe, so the candidate paths exist. */
+func fakeGitBash(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bash := filepath.Join(dir, "Git", "bin", "bash.exe")
+	if err := os.MkdirAll(filepath.Dir(bash), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if spec.exe != "bash" || spec.flavor != "posix" || spec.name != "bash" {
-		t.Fatalf("unexpected spec: %+v", spec)
+	if err := os.WriteFile(bash, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if len(spec.prefix) != 1 || spec.prefix[0] != "-lc" {
-		t.Fatalf("unexpected prefix: %v", spec.prefix)
+	t.Setenv("ProgramFiles", dir)
+	t.Setenv("ProgramFiles(x86)", "")
+	t.Setenv("LOCALAPPDATA", "")
+	return bash
+}
+
+func TestDetectShellsPOSIX(t *testing.T) {
+	set := detectShells("linux", lookPathOf("bash", "sh"), func(string) bool { return false })
+	if set.err != nil {
+		t.Fatal(set.err)
+	}
+	if set.primary.name != "bash" || set.primary.flavor != "posix" {
+		t.Fatalf("unexpected primary: %+v", set.primary)
+	}
+	if set.posix == nil || set.posix.exe != set.primary.exe {
+		t.Fatal("POSIX hosts must offer their primary shell as the posix choice")
+	}
+	if strings.Join(set.names, ",") != "bash" {
+		t.Fatalf("unexpected names: %v", set.names)
 	}
 }
 
-func TestPickShellPOSIXFallsBackToSh(t *testing.T) {
-	spec, err := pickShell("linux", lookPathOf("sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if spec.exe != "sh" || spec.flavor != "posix" {
-		t.Fatalf("unexpected spec: %+v", spec)
+func TestDetectShellsPOSIXFallsBackToSh(t *testing.T) {
+	set := detectShells("linux", lookPathOf("sh"), func(string) bool { return false })
+	if set.primary.name != "sh" {
+		t.Fatalf("unexpected primary: %+v", set.primary)
 	}
 }
 
-func TestPickShellWindowsPrefersPwsh(t *testing.T) {
-	spec, err := pickShell("windows", lookPathOf("pwsh", "powershell"))
-	if err != nil {
-		t.Fatal(err)
+func TestDetectShellsWindowsPowerShellAndGitBash(t *testing.T) {
+	gitBash := fakeGitBash(t)
+	set := detectShells("windows", lookPathOf("pwsh", "powershell"), func(exe string) bool {
+		return exe == gitBash
+	})
+	if set.err != nil {
+		t.Fatal(set.err)
 	}
-	if spec.exe != "/bin/pwsh" || spec.flavor != "powershell" || spec.name != "pwsh" {
-		t.Fatalf("unexpected spec: %+v", spec)
+	if set.primary.name != "pwsh" || set.primary.flavor != "powershell" {
+		t.Fatalf("unexpected primary: %+v", set.primary)
 	}
-	want := []string{"-NoProfile", "-NoLogo", "-NonInteractive", "-Command"}
-	if strings.Join(spec.prefix, " ") != strings.Join(want, " ") {
-		t.Fatalf("unexpected prefix: %v", spec.prefix)
+	if set.posix == nil || set.posix.name != "gitbash" || set.posix.exe != gitBash {
+		t.Fatalf("unexpected posix shell: %+v", set.posix)
+	}
+	if strings.Join(set.names, ",") != "pwsh,gitbash" {
+		t.Fatalf("unexpected names: %v", set.names)
+	}
+
+	chosen, err := set.pick("")
+	if err != nil || chosen.name != "pwsh" {
+		t.Fatalf("default pick: %+v %v", chosen, err)
+	}
+	chosen, err = set.pick("gitbash")
+	if err != nil || chosen.name != "gitbash" {
+		t.Fatalf("gitbash pick: %+v %v", chosen, err)
+	}
+	chosen, err = set.pick("posix")
+	if err != nil || chosen.flavor != "posix" {
+		t.Fatalf("posix pick: %+v %v", chosen, err)
 	}
 }
 
-func TestPickShellWindowsFallsBackToWindowsPowerShell(t *testing.T) {
-	spec, err := pickShell("windows", lookPathOf("powershell"))
-	if err != nil {
-		t.Fatal(err)
+func TestDetectShellsWindowsFallsBackToWindowsPowerShell(t *testing.T) {
+	fakeGitBash(t)
+	set := detectShells("windows", lookPathOf("powershell"), func(string) bool { return false })
+	if set.err != nil {
+		t.Fatal(set.err)
 	}
-	if spec.name != "powershell" || spec.flavor != "powershell" {
-		t.Fatalf("unexpected spec: %+v", spec)
+	if set.primary.name != "powershell" || set.primary.flavor != "powershell" {
+		t.Fatalf("unexpected primary: %+v", set.primary)
+	}
+	if set.posix != nil {
+		t.Fatal("no Git Bash was probed as usable")
+	}
+	if _, err := set.pick("gitbash"); err == nil {
+		t.Fatal("gitbash must be refused when the host has none")
 	}
 }
 
-func TestPickShellWindowsRefusesWithoutPowerShell(t *testing.T) {
-	if _, err := pickShell("windows", lookPathOf()); err == nil {
-		t.Fatal("expected an error when neither pwsh nor powershell exists")
+func TestDetectShellsWindowsOnlyGitBash(t *testing.T) {
+	gitBash := fakeGitBash(t)
+	set := detectShells("windows", lookPathOf(), func(exe string) bool { return exe == gitBash })
+	if set.err != nil {
+		t.Fatal(set.err)
+	}
+	if set.primary.name != "gitbash" || set.primary.flavor != "posix" {
+		t.Fatalf("the only shell must also be the default: %+v", set.primary)
+	}
+	if strings.Join(set.names, ",") != "gitbash" {
+		t.Fatalf("unexpected names: %v", set.names)
+	}
+}
+
+func TestDetectShellsWindowsWithoutAnyShell(t *testing.T) {
+	fakeGitBash(t)
+	set := detectShells("windows", lookPathOf(), func(string) bool { return false })
+	if set.err == nil {
+		t.Fatal("expected an error")
+	}
+	if _, err := set.pick(""); err == nil {
+		t.Fatal("default pick must fail with the same reason")
+	}
+}
+
+func TestPickRefusesWhatTheHostDoesNotHave(t *testing.T) {
+	set := detectShells("linux", lookPathOf("bash"), func(string) bool { return false })
+	if _, err := set.pick("powershell"); err == nil {
+		t.Fatal("POSIX host must refuse powershell")
+	}
+	if _, err := set.pick("cmd"); err == nil {
+		t.Fatal("unknown shells must be refused")
+	}
+	if chosen, err := set.pick("posix"); err != nil || chosen.name != "bash" {
+		t.Fatalf("posix pick: %+v %v", chosen, err)
 	}
 }
 
@@ -99,7 +175,8 @@ func TestWrapPowerShellReportsFailures(t *testing.T) {
 }
 
 func TestCommandKeepsPOSIXCommandsVerbatim(t *testing.T) {
-	spec, err := pickShell("linux", lookPathOf("bash"))
+	set := detectShells("linux", lookPathOf("bash"), func(string) bool { return false })
+	spec, err := set.pick("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +187,9 @@ func TestCommandKeepsPOSIXCommandsVerbatim(t *testing.T) {
 }
 
 func TestCommandWrapsPowerShellCommands(t *testing.T) {
-	spec, err := pickShell("windows", lookPathOf("pwsh"))
+	fakeGitBash(t)
+	set := detectShells("windows", lookPathOf("pwsh"), func(string) bool { return false })
+	spec, err := set.pick("")
 	if err != nil {
 		t.Fatal(err)
 	}

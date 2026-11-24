@@ -72,10 +72,20 @@ export interface RemoteJobChunk {
 }
 
 /** The primitives every remote adapter is written against, bound to one workspace. */
+/**
+ * Which shell a remote command was written for.
+ *
+ * `auto` is the host default (PowerShell on Windows, bash/sh on POSIX);
+ * `gitbash`/`posix` name the POSIX shell (Git Bash on Windows); `powershell`
+ * names PowerShell. A Windows remote may offer both, and the model picks per
+ * command instead of the host guessing from syntax.
+ */
+export type RemoteShellChoice = 'auto' | 'powershell' | 'gitbash' | 'posix'
+
 export interface RemotePrimitives {
   exec(
     command: string,
-    opts: { cwd?: string; timeoutMs?: number; signal?: AbortSignal },
+    opts: { cwd?: string; timeoutMs?: number; signal?: AbortSignal; shell?: RemoteShellChoice },
   ): Promise<RemoteExecResult>
   readFile(path: string, opts?: { signal?: AbortSignal }): Promise<string>
   writeFile(
@@ -88,7 +98,10 @@ export interface RemotePrimitives {
     path: string,
     opts?: { signal?: AbortSignal },
   ): Promise<{ path: string; entries: RemoteDirEntry[] }>
-  startJob(command: string, opts: { cwd: string }): Promise<{ jobId: string; pid?: number }>
+  startJob(
+    command: string,
+    opts: { cwd: string; shell?: RemoteShellChoice },
+  ): Promise<{ jobId: string; pid?: number }>
   jobOutput(
     jobId: string,
     offsets: { out: number; err: number },

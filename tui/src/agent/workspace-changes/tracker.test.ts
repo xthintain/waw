@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import { clearRemoteCapabilities, setRemoteCapabilities } from '../remote/capabilities.js'
 import { clearSessionWorkspaces, setSessionWorkspace } from '../session-workspace.js'
 import type { RemoteShell } from './remote.js'
 import { createWorkspaceChanges } from './tracker.js'
@@ -138,5 +139,73 @@ describe('a workspace the snapshot cannot capture', () => {
     const changes = createWorkspaceChanges({ root: missing })
     await changes.begin()
     expect(await changes.finish()).toEqual([])
+  })
+})
+
+describe('a Windows remote workspace', () => {
+  afterEach(() => clearRemoteCapabilities())
+
+  const caps = {
+    os: 'windows' as const,
+    defaultShell: 'pwsh',
+    shells: ['pwsh', 'gitbash'],
+    posixShell: 'gitbash',
+    posixScripts: true,
+  }
+
+  it('runs the POSIX snapshot scripts through the Git Bash the host reported', async () => {
+    setSessionWorkspace('sess-win', {
+      kind: 'remote',
+      sshHost: 'win-host',
+      root: 'C:/Users/q/ws',
+    })
+    setRemoteCapabilities('win-host', caps)
+    const calls: Array<{ shell?: string }> = []
+    const fake: RemoteShell = {
+      async exec(_command, opts) {
+        calls.push({ shell: opts?.shell })
+        // The scripts cannot run against a C:/ path on this Linux test host;
+        // the assertion is which shell they were sent to.
+        return { stdout: '', stderr: '', exitCode: 1 }
+      },
+    }
+    const changes = createWorkspaceChanges({
+      root: 'C:/Users/q/ws',
+      sessionId: 'sess-win',
+      shell: fake,
+    })
+    await changes.begin()
+    await changes.finish()
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every((call) => call.shell === 'posix')).toBe(true)
+  })
+
+  it('skips the scripts entirely when the host has no Git Bash', async () => {
+    setSessionWorkspace('sess-win-only', {
+      kind: 'remote',
+      sshHost: 'win-only',
+      root: 'C:/ws',
+    })
+    setRemoteCapabilities('win-only', {
+      ...caps,
+      shells: ['pwsh'],
+      posixShell: '',
+      posixScripts: false,
+    })
+    let calls = 0
+    const fake: RemoteShell = {
+      async exec() {
+        calls += 1
+        return { stdout: '', stderr: '', exitCode: 0 }
+      },
+    }
+    const changes = createWorkspaceChanges({
+      root: 'C:/ws',
+      sessionId: 'sess-win-only',
+      shell: fake,
+    })
+    await changes.begin()
+    expect(await changes.finish()).toEqual([])
+    expect(calls).toBe(0)
   })
 })

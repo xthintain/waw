@@ -154,15 +154,15 @@ func (a *agent) handleJobStart(req request) {
 		return
 	}
 
-	if a.shellErr != nil {
+	cmd, shellErr := a.commandFor(context.Background(), p.Shell, cmdLine)
+	if shellErr != nil {
 		_ = outFile.Close()
 		_ = errFile.Close()
 		_ = os.Remove(outPath)
 		_ = os.Remove(errPath)
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: a.shellErr.Error()})
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: shellErr.Error()})
 		return
 	}
-	cmd := a.shell.command(context.Background(), cmdLine)
 	cmd.Dir = cwd
 	cmd.Stdout = outFile
 	cmd.Stderr = errFile

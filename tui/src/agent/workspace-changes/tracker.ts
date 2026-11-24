@@ -12,6 +12,7 @@
  * is what the summary shows, exactly as before this existed.
  */
 import type { FileEditDelta } from '../file-edit-ledger.js'
+import { remoteCapabilitiesFor } from '../remote/capabilities.js'
 import { remoteFlavorOf } from '../remote/flavor.js'
 import { remoteToolRouting } from '../remote/routing.js'
 import { getSessionWorkspace } from '../session-workspace.js'
@@ -93,7 +94,7 @@ function warnWindowsSnapshots(root: string): void {
   warnedWindowsSnapshots.add(root)
   // eslint-disable-next-line no-console -- TUI has no logger yet; stderr is the log
   console.error(
-    `[workspace-changes] Windows remote ${root}: snapshot scripts are POSIX-only; this run reports only per-call edits`,
+    `[workspace-changes] Windows remote ${root}: no Git Bash on the host, so the POSIX snapshot scripts cannot run; this run reports only per-call edits`,
   )
 }
 
@@ -109,12 +110,16 @@ export function createWorkspaceChanges(options: WorkspaceChangeOptions): Workspa
   const { root, signal, sessionId } = options
   const workspace = getSessionWorkspace(sessionId)
 
+  const windowsRemote = workspace?.kind === 'remote' && remoteFlavorOf(workspace.root) === 'windows'
+  // The snapshot scripts are POSIX sh (`find -print0`, `xargs`, `git -C` with a
+  // shell env block). A Windows remote can run them only when its agent found
+  // Git Bash; without it they would fail silently and read as "nothing
+  // changed", so the backend stays empty and the reason is logged once.
+  const caps = workspace?.kind === 'remote' ? remoteCapabilitiesFor(workspace.sshHost) : null
+  const posixAvailable = caps ? caps.posixScripts : !windowsRemote
+
   let backend: Backend
-  if (workspace?.kind === 'remote' && remoteFlavorOf(workspace.root) === 'windows') {
-    // The snapshot scripts are POSIX sh (`find -print0`, `xargs`, `git -C` with
-    // a shell env block); there is no PowerShell implementation yet. Running
-    // them on Windows would fail silently and read as "nothing changed", so the
-    // backend stays empty and the reason is logged once per host process.
+  if (windowsRemote && !posixAvailable) {
     warnWindowsSnapshots(workspace.root)
     backend = new FirstAvailable([])
   } else if (workspace?.kind === 'remote') {

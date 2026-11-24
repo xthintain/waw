@@ -141,6 +141,7 @@ function primitivesFor(ws) {
           command,
           cwd: resolveRemoteCwd(ws.root, opts.cwd),
           timeoutMs: opts.timeoutMs ?? 30_000,
+          ...(opts.shell ? { shell: String(opts.shell) } : {}),
         },
         { timeoutMs: (opts.timeoutMs ?? 30_000) + 5_000, signal: opts.signal },
       )
@@ -183,6 +184,7 @@ function primitivesFor(ws) {
       const result = await rpc(ws, 'job_start', {
         command,
         cwd: resolveRemoteCwd(ws.root, opts?.cwd),
+        ...(opts?.shell ? { shell: String(opts.shell) } : {}),
       })
       return {
         jobId: String(result.jobId ?? ''),

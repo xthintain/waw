@@ -491,6 +491,33 @@ function poolKey(sshHost, workspace) {
   return `${sshHost}\0${workspace}`
 }
 
+/**
+ * The shells this host's agent reported, stored where the host-side prompt and
+ * snapshot tracker read them synchronously. Same process, same global store
+ * convention as `__wawSessionWorkspaces` — the bridge is a runtime-loaded
+ * plugin and cannot import the host's TypeScript.
+ */
+function recordShellCapabilities(sshHost, result) {
+  const info = result && typeof result === 'object' ? result : {}
+  const os = info.os === 'windows' ? 'windows' : 'posix'
+  const shells = Array.isArray(info.shells)
+    ? info.shells.map(String)
+    : info.shell
+      ? [String(info.shell)]
+      : []
+  const caps = {
+    os,
+    defaultShell: String(info.shell ?? ''),
+    shells,
+    posixShell: String(info.posixShell ?? ''),
+    // An older worker has no capabilities field; on POSIX it is the only shell,
+    // so the POSIX scripts run there by definition.
+    posixScripts: info.capabilities ? Boolean(info.capabilities.posixScripts) : os === 'posix',
+  }
+  globalThis.__wawRemoteCapabilities = globalThis.__wawRemoteCapabilities || {}
+  globalThis.__wawRemoteCapabilities[sshHost] = caps
+}
+
 async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = {}) {
   if (sshHost === 'local') {
     // `local` means the machine the app runs on, so its own platform decides.
@@ -587,6 +614,7 @@ export async function ensureRemoteAgent(target, opts = {}) {
       dropRemoteAgent(conn)
       throw new Error(ping.error ?? 'remote agent ping failed')
     }
+    recordShellCapabilities(sshHost, ping.result)
     const ver = Number(ping.result?.protocolVersion ?? 0)
     const cachedOs = hostCache.get(sshHost)?.os
     const reportedOs = ping.result?.os === 'windows' ? 'windows' : cachedOs ?? 'posix'

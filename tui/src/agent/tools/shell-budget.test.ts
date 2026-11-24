@@ -162,8 +162,12 @@ describe('execShellWithBudget', () => {
       // wake notice and cmd::task must treat it exactly like a local one.
       const rt = await runtime(60_000)
       let polls = 0
+      const jobOpts: Array<{ cwd: string; shell?: string }> = []
       const remote = {
-        startJob: async () => ({ jobId: 'job-1', pid: 99 }),
+        startJob: async (_command: string, opts: { cwd: string; shell?: string }) => {
+          jobOpts.push(opts)
+          return { jobId: 'job-1', pid: 99 }
+        },
         jobOutput: async () => {
           polls += 1
           return polls === 1
@@ -194,9 +198,11 @@ describe('execShellWithBudget', () => {
           sessionId: 's1',
           background: true,
           remote,
+          remoteShell: 'gitbash',
         },
         rt,
       )
+      expect(jobOpts[0]?.shell).toBe('gitbash')
       expect(isError).toBe(false)
       expect(execution.task?.status).toBe('running')
       expect(execution.foregroundMs).toBe(0)

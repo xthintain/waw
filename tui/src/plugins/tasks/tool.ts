@@ -43,6 +43,12 @@ export function taskDefinition(): ToolDefinition {
           description: 'start 时可选：前台等待毫秒；省略则立即挂后台（本工具语义即不等待）',
         },
         notify: { type: 'boolean', description: 'default true：结束时是否通知本会话' },
+        shell: {
+          type: 'string',
+          enum: ['auto', 'powershell', 'gitbash', 'posix'],
+          description:
+            'start 时可选，仅远端：命令用哪种 shell 执行（Windows 默认 PowerShell；POSIX 语法设 gitbash）。',
+        },
         taskId: { type: 'string', description: 'status / output / wait / kill 时必填' },
         maxBytes: { type: 'number', description: 'output 字节上限，默认 8000，最大 64000' },
         waitMs: { type: 'number', description: 'wait 的等待上限，默认 30000，最大 50000' },
@@ -53,7 +59,7 @@ export function taskDefinition(): ToolDefinition {
       '后台任务：构建/测试/安装/部署/巡检等长命令用 action=start 挂起后继续别的工作，结束会自动通知；用 output 看进度、kill 终止。' +
       'wait 只用于几秒内会结束的任务；长任务不要用 wait 连续轮询占住本轮——结束会自动唤醒，到时再读 output。' +
       '不要用 shell::exec 的大 timeoutMs 在前台等——timeoutMs 只是等待上限，超过前台预算照样转后台。' +
-      'shell::exec 超预算也会自动转后台并给出 taskId。远端会话里任务在远端主机上运行。',
+      'shell::exec 超预算也会自动转后台并给出 taskId。远端会话里任务在远端主机上运行；Windows 远端可用 shell 参数选 powershell / gitbash。',
     source: 'builtin',
     scope: 'workspace',
     remoteHandler: true,
@@ -203,6 +209,7 @@ async function start(
       command,
       ...(args.cwd != null ? { cwd: args.cwd } : {}),
       ...(typeof args.timeoutMs === 'number' ? { timeoutMs: args.timeoutMs } : {}),
+      ...(typeof args.shell === 'string' ? { shell: args.shell } : {}),
       ...(args.notify === false ? { notify: false } : {}),
       background: true,
     },

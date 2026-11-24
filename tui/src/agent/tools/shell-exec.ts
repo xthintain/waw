@@ -46,6 +46,12 @@ export const shellExecDefinition: ToolDefinition = {
         description:
           '桌面端：立即转入后台任务、不等待。构建/测试/安装/部署/巡检等长命令应设为 true（或直接用 cmd::task action=start）。CLI 忽略。',
       },
+      shell: {
+        type: 'string',
+        enum: ['auto', 'powershell', 'gitbash', 'posix'],
+        description:
+          '仅远端：command 用哪种 shell 执行。Windows 远端默认 PowerShell；命令本身是 POSIX 语法（for …; do、find、grep、$VAR、mkdir -p）时设 gitbash，不要两种语法混写。POSIX 远端忽略。',
+      },
     },
     required: ['command'],
   },
@@ -58,7 +64,8 @@ export const shellExecDefinition: ToolDefinition = {
     '执行 shell 命令。command 写原样 shell；默认 cwd 已在该目录；可进子目录（相对路径或 cwd 参数）。' +
     '桌面端有前台预算（默认 2 分钟，是上限不是默认值）：超时自动转入后台任务并立即返回 taskId，任务结束后自动通知会话；' +
     '长命令（构建/测试/安装/部署/巡检）应直接设 background:true 或用 cmd::task action=start，不要用大 timeoutMs 在前台等。' +
-    '可用 cmd::task 查看/终止。',
+    '可用 cmd::task 查看/终止。' +
+    '远端（尤其 Windows）可以用 shell 参数选 powershell 或 gitbash：按自己写的是哪种语法选，不要混写。',
 }
 
 function approvalRequiredResult(
@@ -84,6 +91,29 @@ export function createShellExecHandler(
   return async (args, ctx: ToolContext): Promise<CallToolResult> => {
     const command = String(args.command ?? '').trim()
     if (!command) return { content: [{ type: 'text', text: 'command is required' }], isError: true }
+
+    const requestedShell = String(args.shell ?? '')
+      .trim()
+      .toLowerCase()
+    if (requestedShell && !['auto', 'powershell', 'gitbash', 'posix'].includes(requestedShell)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `shell 只能是 auto / powershell / gitbash / posix，收到「${requestedShell}」。`,
+          },
+        ],
+        isError: true,
+      }
+    }
+    const remoteShell =
+      requestedShell === 'powershell'
+        ? 'powershell'
+        : requestedShell === 'gitbash'
+          ? 'gitbash'
+          : requestedShell === 'posix'
+            ? 'posix'
+            : undefined
 
     const target = resolveShellTarget()
     const decision = evaluateShellPolicy(command, policy, {
@@ -151,6 +181,7 @@ export function createShellExecHandler(
         ...(ctx.origin ? { origin: ctx.origin } : {}),
         shell: target,
         ...(remote ? { remote } : {}),
+        ...(remote && remoteShell ? { remoteShell } : {}),
       },
       runtime,
     )

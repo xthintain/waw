@@ -15,6 +15,7 @@ import { resolveShellTarget, type ShellTarget } from '../shell-target.js'
 import type { TaskRegistry, TaskStatus } from '../task-registry.js'
 import { getParallelBridge } from '../parallel-bridge.js'
 import { RemoteShellJob, type RemoteJobPort } from '../remote/remote-job.js'
+import type { RemoteShellChoice } from '../remote/routing.js'
 import type { TuiTaskOrigin } from '@waw/shared-types'
 
 /** A command that never exits still has to hand back its startup output. */
@@ -48,10 +49,18 @@ export interface ShellBudgetRequest {
    * budget race, adoption, wake, kill — stays the local task machinery.
    */
   remote?: RemoteShellRuntime
+  /**
+   * Which remote shell the command was written for (Windows remotes may offer
+   * PowerShell and Git Bash). Ignored for local runs.
+   */
+  remoteShell?: RemoteShellChoice
 }
 
 export interface RemoteShellRuntime extends RemoteJobPort {
-  startJob(command: string, opts: { cwd: string }): Promise<{ jobId: string; pid?: number }>
+  startJob(
+    command: string,
+    opts: { cwd: string; shell?: RemoteShellChoice },
+  ): Promise<{ jobId: string; pid?: number }>
 }
 
 export interface ShellTaskMark {
@@ -140,7 +149,10 @@ async function execShellLocked(
   let job: ShellJob
   if (request.remote) {
     try {
-      const started = await request.remote.startJob(request.command, { cwd: request.cwd })
+      const started = await request.remote.startJob(request.command, {
+        cwd: request.cwd,
+        ...(request.remoteShell ? { shell: request.remoteShell } : {}),
+      })
       job = new RemoteShellJob(request.remote, started, { signal: request.signal })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
