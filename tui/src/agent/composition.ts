@@ -19,6 +19,7 @@ import { collectAgentsMd } from './agents-md.js'
 import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
 import { boundRootFor, getRemoteWorkspace } from './session-workspace.js'
 import { cachedGitInfo } from './git-info.js'
+import { remoteFlavorOf } from './remote/flavor.js'
 import { COMPOSED_REMOTE_TOOLS, remoteToolRouting } from './remote/routing.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { createWorkspaceChanges } from './workspace-changes/index.js'
@@ -915,7 +916,15 @@ export function createComposition(
     const note = unavailable.length
       ? `\n远端不提供这些只有本机实现的工具：${unavailable.join('、')}；需要它们的效果时，用 shell::exec / fs::* 在远端完成。`
       : ''
-    return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。长命令用 cmd::task / shell::exec background:true，它们会在远端作为后台任务运行并在结束时唤醒本会话。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。${note}`
+    // The command syntax the model must write follows the REMOTE OS, not this
+    // machine's: a Windows remote runs commands through PowerShell, so every
+    // POSIX idiom in the static prompt (`for i in $(seq …)`, `rm -rf`, `grep`)
+    // would fail there.
+    const shellNote =
+      remoteFlavorOf(remote.root) === 'windows'
+        ? '\n远端是 **Windows**：shell::exec / cmd::task 的命令由 PowerShell（pwsh 7 或系统自带的 5.1）执行，不是 POSIX shell。请写 PowerShell 语法（`Get-ChildItem`、`New-Item -ItemType Directory -Force`、`Remove-Item -LiteralPath`、`Select-Object -First 40`），不要用 `ls`/`rm`/`mkdir -p`/`grep`/`head` 或 `for …; do` 循环；工作区路径写成 `C:/…`（正斜杠）。前面关于远端后台任务的 POSIX 示例在这里不适用，等待请写成 PowerShell 的 `Start-Sleep`。'
+        : ''
+    return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。长命令用 cmd::task / shell::exec background:true，它们会在远端作为后台任务运行并在结束时唤醒本会话。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。${note}${shellNote}`
   }
 
   /**

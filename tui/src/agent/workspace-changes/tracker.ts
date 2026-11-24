@@ -12,6 +12,7 @@
  * is what the summary shows, exactly as before this existed.
  */
 import type { FileEditDelta } from '../file-edit-ledger.js'
+import { remoteFlavorOf } from '../remote/flavor.js'
 import { remoteToolRouting } from '../remote/routing.js'
 import { getSessionWorkspace } from '../session-workspace.js'
 import { LocalGitSnapshot } from './git-local.js'
@@ -84,6 +85,18 @@ class FirstAvailable implements Backend {
   }
 }
 
+/** One line per remote root, so a long session does not repeat it every turn. */
+const warnedWindowsSnapshots = new Set<string>()
+
+function warnWindowsSnapshots(root: string): void {
+  if (warnedWindowsSnapshots.has(root)) return
+  warnedWindowsSnapshots.add(root)
+  // eslint-disable-next-line no-console -- TUI has no logger yet; stderr is the log
+  console.error(
+    `[workspace-changes] Windows remote ${root}: snapshot scripts are POSIX-only; this run reports only per-call edits`,
+  )
+}
+
 export interface WorkspaceChangeOptions {
   root: string
   sessionId?: string
@@ -97,7 +110,14 @@ export function createWorkspaceChanges(options: WorkspaceChangeOptions): Workspa
   const workspace = getSessionWorkspace(sessionId)
 
   let backend: Backend
-  if (workspace?.kind === 'remote') {
+  if (workspace?.kind === 'remote' && remoteFlavorOf(workspace.root) === 'windows') {
+    // The snapshot scripts are POSIX sh (`find -print0`, `xargs`, `git -C` with
+    // a shell env block); there is no PowerShell implementation yet. Running
+    // them on Windows would fail silently and read as "nothing changed", so the
+    // backend stays empty and the reason is logged once per host process.
+    warnWindowsSnapshots(workspace.root)
+    backend = new FirstAvailable([])
+  } else if (workspace?.kind === 'remote') {
     const shell =
       options.shell ?? (remoteToolRouting.workspacePort(options.sessionId) as RemoteShell | null)
     backend = shell

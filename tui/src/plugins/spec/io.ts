@@ -10,8 +10,10 @@
  */
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix } from 'node:path'
+import { mkdirCommand } from '../../agent/remote/commands.js'
+import { normalizeRemoteRoot, remoteFlavorOf, toForwardSlashes } from '../../agent/remote/flavor.js'
 import type { RemotePrimitives } from '../../agent/remote/routing.js'
-import { resolveRemotePath, shQuote } from '../../agent/remote/paths.js'
+import { resolveRemotePath } from '../../agent/remote/paths.js'
 
 export interface SpecIo {
   join(...parts: string[]): string
@@ -45,8 +47,32 @@ export const localSpecIo: SpecIo = {
   },
 }
 
+/**
+ * `join` for a Windows remote root: forward slashes, drive root preserved.
+ * (`posix.join` would turn `C:/` into `C:/` only by accident and would not
+ * understand a later absolute segment.)
+ */
+function joinWindowsRemote(...parts: string[]): string {
+  let acc = ''
+  for (const part of parts) {
+    const text = toForwardSlashes(part)
+    if (!text) continue
+    if (/^[A-Za-z]:\//.test(text) || text.startsWith('/')) acc = text
+    else acc = acc ? `${acc.replace(/\/+$/, '')}/${text}` : text
+  }
+  return normalizeRemoteRoot(acc)
+}
+
+function windowsDirname(path: string): string {
+  const dir = normalizeRemoteRoot(path)
+  if (/^[A-Za-z]:\/$/.test(dir)) return dir
+  const cut = dir.lastIndexOf('/')
+  return cut <= 2 ? `${dir.slice(0, 2)}/` : dir.slice(0, cut)
+}
+
 /** Spec IO over one remote conversation's workspace. */
 export function remoteSpecIo(primitives: RemotePrimitives, root: string): SpecIo {
+  const flavor = remoteFlavorOf(root)
   const inside = (path: string): string => {
     const resolved = resolveRemotePath([root], path)
     if (!resolved.ok) throw new Error(`spec 路径越出远端工作区：${path}（${resolved.reason}）`)
@@ -54,15 +80,15 @@ export function remoteSpecIo(primitives: RemotePrimitives, root: string): SpecIo
   }
 
   return {
-    join: (...parts) => posix.join(...parts),
-    dirname: (path) => posix.dirname(path),
+    join: (...parts) => (flavor === 'windows' ? joinWindowsRemote(...parts) : posix.join(...parts)),
+    dirname: (path) => (flavor === 'windows' ? windowsDirname(path) : posix.dirname(path)),
     read: async (path) => primitives.readFile(inside(path)),
     write: async (path, text) => {
       await primitives.writeFile(inside(path), text, { mkdir: true })
     },
     mkdir: async (path) => {
       const dir = inside(path)
-      const result = await primitives.exec(`mkdir -p -- ${shQuote(dir)}`, { cwd: root })
+      const result = await primitives.exec(mkdirCommand(flavor, dir), { cwd: root })
       if (result.exitCode !== 0) {
         throw new Error((result.stderr || result.stdout).trim() || `mkdir failed: ${dir}`)
       }
