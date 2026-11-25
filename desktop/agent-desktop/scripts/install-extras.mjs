@@ -153,20 +153,27 @@ for (const target of NATIVE) {
 }
 
 /**
- * The Windows remote agent is uploaded by the SSH bridge when the remote host
- * is Windows — it is NOT the binary this machine runs, so it is staged beside
- * the host binary under its target-resolved name. build.sh emits it by default;
- * a host built with WAW_REMOTE_TARGETS=linux/amd64 simply does not have it.
+ * Builds for OTHER targets (a Windows remote, another Linux arch) are uploaded
+ * by the SSH bridge, not run here — the bridge picks one by the OS/arch it
+ * probes. build.sh emits them as `waw-remote-agent-<goos>-<goarch>[.exe]`; stage
+ * every such file that exists. A checkout built with a narrower
+ * WAW_REMOTE_TARGETS simply has fewer of them.
  */
-const remoteWin = join(repo, 'native', 'waw-remote-agent', 'dist', 'waw-remote-agent-windows-amd64.exe')
-if (existsSync(remoteWin) && !binaries.some((b) => b.name === 'waw-remote-agent-windows-amd64.exe')) {
-  const dest = join(stagingDir, 'bin', 'waw-remote-agent-windows-amd64.exe')
-  cpSync(remoteWin, dest)
-  binaries.push({
-    name: 'waw-remote-agent-windows-amd64.exe',
-    source: relativeToRepo(remoteWin),
-    sha256: sha256(dest),
-  })
+const remoteDist = join(repo, 'native', 'waw-remote-agent', 'dist')
+if (existsSync(remoteDist)) {
+  for (const file of readdirSync(remoteDist).sort()) {
+    if (!/^waw-remote-agent-[a-z0-9]+-[a-z0-9]+(\.exe)?$/.test(file)) continue
+    if (binaries.some((b) => b.name === file)) continue
+    const source = join(remoteDist, file)
+    const dest = join(stagingDir, 'bin', file)
+    cpSync(source, dest)
+    if (!file.endsWith('.exe')) chmodSync(dest, 0o755)
+    binaries.push({
+      name: file,
+      source: relativeToRepo(source),
+      sha256: sha256(dest),
+    })
+  }
 }
 
 if (binaries.length === 0) {

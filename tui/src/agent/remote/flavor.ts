@@ -49,11 +49,6 @@ export function normalizeRemoteRoot(root: unknown): string {
   return trimmed || '/'
 }
 
-/** Where the directory browser starts when no path is given. */
-export function browseRoot(flavor: RemoteFlavor): string {
-  return flavor === 'windows' ? 'C:/' : '/'
-}
-
 /** Does `path` sit at or below `root`? Windows compares without case. */
 export function remotePathInside(
   root: string,

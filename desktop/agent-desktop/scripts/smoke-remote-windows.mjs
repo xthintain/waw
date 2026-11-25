@@ -7,22 +7,30 @@
  * `<workspace>/.waw/smoke-<pid>/` and removes that directory at the end.
  *
  * Usage:
- *   node scripts/smoke-remote-windows.mjs [sshHost] [workspaceRoot]
+ *   node scripts/smoke-remote-windows.mjs <sshHost> [workspaceRoot]
  *
- * Defaults to `northlab-qthin` and that host's USERPROFILE. The workspace must
- * already exist; the remote agent refuses to run without an absolute root.
+ * The host is never assumed: pass the SSH config alias (or WAW_REMOTE_HOST).
+ * The workspace defaults to that host's USERPROFILE and must already exist;
+ * the remote agent refuses to run without an absolute root.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   disconnectAllRemoteAgents,
   listRemoteDirectory,
+  remoteDrives,
   remoteHomeDir,
   withRemoteAgent,
 } from '../src/plugins/remote-bridge.mjs'
 import { isWindowsRoot, normalizeRemoteRoot } from '../src/plugins/remote-os.mjs'
 
-const host = String(process.argv[2] ?? 'northlab-qthin').trim()
+const host = String(process.argv[2] ?? process.env.WAW_REMOTE_HOST ?? '').trim()
+if (!host || host.startsWith('-')) {
+  process.stderr.write(
+    'usage: node scripts/smoke-remote-windows.mjs <sshHost> [workspaceRoot]  (or set WAW_REMOTE_HOST)\n',
+  )
+  process.exit(2)
+}
 const workspaceArg = String(process.argv[3] ?? '').trim()
 
 function step(name, detail = '') {
@@ -54,9 +62,13 @@ async function main() {
   const workspace = normalizeRemoteRoot(workspaceArg || home)
   assert.ok(isWindowsRoot(workspace), `workspace is not a Windows path: ${workspace}`)
 
+  const drives = await remoteDrives(host)
+  assert.ok(drives.length > 0, 'the host reported no mounted drives')
+  const homeDrive = drives.find((drive) => drive.path === `${home.slice(0, 2).toUpperCase()}/`)
+  assert.ok(homeDrive, `HOME drive ${home.slice(0, 2)} is not among ${drives.map((d) => d.name)}`)
   const entries = await listRemoteDirectory(host, '')
-  assert.ok(Array.isArray(entries) && entries.length > 0, 'C:/ listing is empty')
-  step('browse', `C:/ → ${entries.length} entries`)
+  assert.ok(Array.isArray(entries) && entries.length > 0, 'default browse root listing is empty')
+  step('browse', `${drives.map((drive) => drive.name).join('/')} · ${homeDrive.path} → ${entries.length} entries`)
 
   await withRemoteAgent({ sshHost: host, root: workspace }, async (conn) => {
     const ping = await call(conn, 'ping')
@@ -87,7 +99,13 @@ async function main() {
     })
     assert.equal(bashSystem.exitCode, 0, bashSystem.stderr)
     assert.match(String(bashSystem.stdout), /^(MINGW|MSYS)/)
-    assert.match(String(bashSystem.stdout), /\/c\/Users\//i)
+    // MSYS reports the drive as `/c/...`; derive it from the workspace rather
+    // than assuming any particular drive or user.
+    const msysPath = `/${workspace[0].toLowerCase()}${workspace.slice(2)}`
+    assert.ok(
+      String(bashSystem.stdout).toLowerCase().includes(msysPath.toLowerCase()),
+      `gitbash pwd does not contain ${msysPath}: ${bashSystem.stdout}`,
+    )
     step('exec gitbash', String(bashSystem.stdout).trim().split('\n').join(' · '))
 
     const bashLoop = await call(conn, 'exec', {
@@ -108,7 +126,7 @@ async function main() {
     step('exec utf8')
 
     const failed = await call(conn, 'exec', {
-      command: `Get-Item -LiteralPath 'C:/waw-smoke-missing-${randomUUID().slice(0, 8)}'`,
+      command: `Get-Item -LiteralPath '${workspace.slice(0, 2)}/waw-smoke-missing-${randomUUID().slice(0, 8)}'`,
       cwd: workspace,
     })
     assert.notEqual(failed.exitCode, 0, 'a failing cmdlet reported exit 0')

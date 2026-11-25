@@ -16,8 +16,10 @@ import {
   browseRoot,
   isAbsoluteRemoteRoot,
   joinRemotePath,
+  normalizeArch,
   normalizeDrives,
   normalizeRemoteRoot,
+  parsePosixProbe,
   parseWindowsProbe,
   powershellCommand,
   psMkdir,
@@ -60,7 +62,7 @@ const pool = new Map()
  * worker can be spawned with every drive allowed and the browser can offer them
  * as top-level entries. POSIX hosts leave it empty.
  *
- * @type {Map<string, { home: string, remoteBin: string, os: 'posix'|'windows', installed: boolean, drives: string[] }>} */
+ * @type {Map<string, { home: string, remoteBin: string, os: 'posix'|'windows', osName: string, arch: string, psExe?: string, installed: boolean, drives: string[] }>} */
 const hostCache = new Map()
 
 /** @type {Map<string, Promise<unknown>>} */
@@ -204,47 +206,57 @@ function sha8(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 8)
 }
 
+/** Node's own platform/arch, spelled the way Go's GOOS/GOARCH are. */
+const NODE_OS = { linux: 'linux', darwin: 'darwin', win32: 'windows' }
+const NODE_ARCH = { x64: 'amd64', arm64: 'arm64', ia32: '386', arm: 'arm' }
+const localTarget = { osName: NODE_OS[process.platform] ?? process.platform, arch: NODE_ARCH[process.arch] ?? process.arch }
+
 /**
  * The local binary to upload for a remote of `os` — NOT the host's own binary.
  *
- * A Linux desktop talking to a Windows remote uploads a windows/amd64 `.exe`; a
- * Windows desktop talking to Linux needs the linux build. `WAW_REMOTE_AGENT_BIN`
- * only overrides the POSIX candidate (the historical meaning: the local agent),
- * and `WAW_REMOTE_AGENT_WIN_BIN` the Windows one.
+ * The target comes from what the probe found (`info.osName` / `info.arch`), so a
+ * Windows arm64 laptop gets the arm64 `.exe` and nothing is assumed to be amd64.
+ * `WAW_REMOTE_AGENT_BIN` overrides POSIX, `WAW_REMOTE_AGENT_WIN_BIN` Windows.
  */
-function localBinary(os = 'posix') {
+function localBinary(os = 'posix', info = {}) {
   const override =
     os === 'windows'
       ? process.env.WAW_REMOTE_AGENT_WIN_BIN?.trim()
       : process.env.WAW_REMOTE_AGENT_BIN?.trim()
   if (override && existsSync(override)) return override
+  const arch = normalizeArch(info.arch) || localTarget.arch
+  const osName = os === 'windows' ? 'windows' : info.osName || localTarget.osName
+  const names = []
+  if (os === 'windows') {
+    names.push(`waw-remote-agent-windows-${arch}.exe`)
+    // A Windows desktop's own unversioned build is amd64; never hand it to an
+    // arm64 host.
+    if (arch === 'amd64') names.push('waw-remote-agent.exe')
+  } else {
+    names.push(`waw-remote-agent-${osName}-${arch}`)
+    // Historical name of the linux/amd64 output.
+    names.push(`waw-remote-agent-${osName}-amd64`)
+    // Only meaningful when the remote is this desktop's own target: the
+    // unversioned file is whatever this machine built.
+    if (osName === localTarget.osName && arch === localTarget.arch) names.push('waw-remote-agent')
+  }
   const here = dirname(fileURLToPath(import.meta.url))
   const dist = (name) => [
     resolve(here, `../../../../native/waw-remote-agent/dist/${name}`),
     resolve(process.cwd(), `native/waw-remote-agent/dist/${name}`),
     resolve(process.cwd(), `../native/waw-remote-agent/dist/${name}`),
   ]
-  const candidates =
-    os === 'windows'
-      ? [...dist('waw-remote-agent-windows-amd64.exe'), ...dist('waw-remote-agent.exe')]
-      : [...dist('waw-remote-agent'), ...dist('waw-remote-agent-linux-amd64')]
-  candidates.push(
-    ...extrasDirs().flatMap((dir) =>
-      os === 'windows'
-        ? [
-            join(dir, 'bin', 'waw-remote-agent-windows-amd64.exe'),
-            join(dir, 'bin', 'waw-remote-agent.exe'),
-          ]
-        : [join(dir, 'bin', 'waw-remote-agent')],
-    ),
-  )
+  const candidates = [
+    ...names.flatMap((name) => dist(name)),
+    ...extrasDirs().flatMap((dir) => names.map((name) => join(dir, 'bin', name))),
+  ]
   for (const path of candidates) {
     if (existsSync(path)) return path
   }
   throw new Error(
-    `waw-remote-agent binary for ${os} missing (set ${
+    `waw-remote-agent binary for ${osName}/${arch} missing (set ${
       os === 'windows' ? 'WAW_REMOTE_AGENT_WIN_BIN' : 'WAW_REMOTE_AGENT_BIN'
-    } or run pnpm build:remote-agent). Tried: ${candidates.join(', ')}`,
+    } or build it with WAW_REMOTE_TARGETS=${osName}/${arch}). Tried: ${candidates.join(', ')}`,
   )
 }
 
@@ -281,7 +293,11 @@ function remoteAgentPath(home) {
   return `${home.replace(/\/+$/, '')}/${rel}`
 }
 
-/** POSIX probe: HOME, plus whether the fixed-name agent is executable. */
+/**
+ * POSIX probe: HOME, whether the fixed-name agent is executable, and the remote
+ * OS/arch so the upload can pick a matching build instead of assuming this
+ * desktop's own.
+ */
 async function probePosixHost(sshHost) {
   const marker = '__WAW__'
   const configured = process.env.WAW_REMOTE_AGENT_REMOTE_PATH?.trim()
@@ -293,60 +309,90 @@ async function probePosixHost(sshHost) {
       ...sshBaseArgs(),
       sshHost,
       remoteSh(
-        `home=$(printf %s "$HOME"); bin=${binExpr}; if test -x "$bin"; then st=installed; else st=missing; fi; printf '%s${marker}%s\\n' "$home" "$st"`,
+        `home=$(printf %s "$HOME"); bin=${binExpr}; if test -x "$bin"; then st=installed; else st=missing; fi;` +
+          ` printf '%s${marker}%s${marker}%s${marker}%s\\n' "$home" "$st" "$(uname -s)" "$(uname -m)"`,
       ),
     ])
   ).trim()
-  const idx = out.lastIndexOf(marker)
-  if (idx < 0) throw new Error(`cannot resolve remote HOME on ${sshHost}`)
-  const home = normalizeRemoteRoot(out.slice(0, idx))
-  if (!home.startsWith('/')) throw new Error(`cannot resolve remote HOME on ${sshHost}`)
-  const installed = out.slice(idx + marker.length) === 'installed'
+  const parsed = parsePosixProbe(out)
+  if (!parsed) throw new Error(`cannot resolve remote HOME on ${sshHost}`)
+  const { home, installed, osName, arch } = parsed
   const remoteBin = configured?.startsWith('/') ? configured : remoteAgentPath(home)
-  return { home, remoteBin, os: 'posix', installed, drives: [] }
+  return { home, remoteBin, os: 'posix', installed, drives: [], osName, arch }
 }
 
 /**
- * Windows probe: USERPROFILE, whether THIS build's versioned `.exe` exists, and
- * the mounted drives.
+ * Windows probe: USERPROFILE, CPU arch, the agent builds already in `.waw/bin`,
+ * and the mounted drives.
  *
- * The name carries the local content hash. Windows holds a lock on a running
- * executable and refuses both overwrite and rename, so a new build is uploaded
- * beside the old one and spawn picks the new name — "installed" therefore means
- * "this exact build is there", not "some agent is there".
+ * The binary name carries the target arch and the local content hash. Windows
+ * holds a lock on a running executable and refuses both overwrite and rename,
+ * so a new build is uploaded beside the old one and spawn picks the new name —
+ * "installed" therefore means "this exact build is there", not "some agent is
+ * there". The probe lists what IS there and the bridge compares, because the
+ * expected name depends on the arch this same answer reports.
  *
  * Drives are part of the same round-trip because a Windows host is one root per
- * drive: without them the worker is fenced to `C:/` and the browser cannot even
- * look at `D:/` (its answer is "path outside allowed roots").
+ * drive: without them the worker is fenced to its workspace drive and the
+ * browser cannot look at another one ("path outside allowed roots").
+ *
+ * `powershell` is tried first and `pwsh` only if the host refuses it, so a
+ * stock Windows pays one round-trip and a 5.1-less image still works.
  */
 async function probeWindowsHost(sshHost) {
-  const localBin = localBinary('windows')
-  const name = remoteBinName('windows', sha8(localBin))
   const script =
     `$wawHome = $env:USERPROFILE\n` +
-    `$wawBin = Join-Path $wawHome '.waw\\bin\\${name}'\n` +
-    `$wawState = if (Test-Path -LiteralPath $wawBin) { 'installed' } else { 'missing' }\n` +
-    `Write-Output ('__WAWHOME__' + $wawHome + '__WAW__' + $wawState)\n` +
+    `Write-Output ('__WAWHOME__' + $wawHome)\n` +
+    `Write-Output ('__WAWARCH__' + $env:PROCESSOR_ARCHITECTURE)\n` +
+    `$wawBinDir = Join-Path $wawHome '.waw\\bin'\n` +
+    `if (Test-Path -LiteralPath $wawBinDir) {\n` +
+    `  Get-ChildItem -LiteralPath $wawBinDir -Filter 'waw-remote-agent-*.exe' -ErrorAction SilentlyContinue |` +
+    ` ForEach-Object { Write-Output ('__WAWBIN__' + $_.Name) }\n` +
+    `}\n` +
     `foreach ($d in [IO.DriveInfo]::GetDrives()) {\n` +
     `  if ($d.IsReady) { Write-Output ('__WAWDRIVE__' + $d.Name + '|' + $d.VolumeLabel) }\n` +
     `}\n`
-  const out = await run('ssh', [...sshBaseArgs(), sshHost, psScript(script)])
+  let psExe = 'powershell'
+  let out
+  try {
+    out = await run('ssh', [...sshBaseArgs(), sshHost, psScript(script, psExe)])
+  } catch (err) {
+    psExe = 'pwsh'
+    try {
+      out = await run('ssh', [...sshBaseArgs(), sshHost, psScript(script, psExe)])
+    } catch {
+      throw err
+    }
+  }
   const parsed = parseWindowsProbe(out)
   if (!parsed) throw new Error(`cannot resolve remote HOME on ${sshHost} (PowerShell probe)`)
-  const { home, installed } = parsed
+  const { home, arch } = parsed
+  if (!arch) throw new Error(`cannot determine CPU architecture on ${sshHost} (PowerShell probe)`)
+  const localBin = localBinary('windows', { arch })
+  const name = remoteBinName('windows', sha8(localBin), arch)
+  const installed = parsed.bins.includes(name)
   // A host that answered the probe but enumerated nothing still has the drive
   // its HOME lives on; never leave the browser with an empty drive list.
   const drives = parsed.drives.length > 0 ? parsed.drives : normalizeDrives([`${home.slice(0, 2)}/`])
-  return { home, remoteBin: joinRemotePath(home, `.waw/bin/${name}`), os: 'windows', installed, drives }
+  return {
+    home,
+    remoteBin: joinRemotePath(home, `.waw/bin/${name}`),
+    os: 'windows',
+    osName: 'windows',
+    arch,
+    psExe,
+    installed,
+    drives,
+  }
 }
 
 /**
  * One SSH round-trip: resolve HOME + OS + whether the agent build is installed.
  * Cached per host for the process lifetime.
  *
- * The POSIX probe runs first and unchanged, so a Linux remote pays exactly what
- * it paid before. Only when it fails (a Windows host answers cmd.exe's "The
- * system cannot find the path specified.") does the PowerShell probe run.
+ * The POSIX probe runs first, so a Linux remote pays one round-trip. Only when
+ * it fails (a Windows host answers cmd.exe's "The system cannot find the path
+ * specified.") does the PowerShell probe run.
  */
 async function resolveHostInstall(sshHost) {
   const cached = hostCache.get(sshHost)
@@ -370,7 +416,7 @@ async function resolveHostInstall(sshHost) {
 }
 
 async function uploadRemoteBinary(sshHost, localBin, info) {
-  const { remoteBin, home: remoteHome, os } = info
+  const { remoteBin, home: remoteHome, os, psExe = 'powershell' } = info
   if (os === 'windows') {
     const remoteDir = remoteBin.replace(/\/[^/]+$/, '')
     const fileName = remoteBin.slice(remoteBin.lastIndexOf('/') + 1)
@@ -379,10 +425,10 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
       await run('ssh', [
         ...sshBaseArgs(),
         sshHost,
-        psScript(psMkdir(psPath(remoteDir))),
+        psScript(psMkdir(psPath(remoteDir)), psExe),
       ])
       // scp resolves a relative target against the login user's home on both
-      // OpenSSH builds; an absolute `C:/…` target is not portable there.
+      // OpenSSH builds; an absolute drive path is not portable there.
       await run('scp', [...scpBaseArgs(), localBin, `${sshHost}:.waw/bin/${fileName}.tmp`])
       await run('ssh', [
         ...sshBaseArgs(),
@@ -390,6 +436,7 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
         psScript(
           `Move-Item -LiteralPath ${psQuote(psPath(remoteTmp))} ` +
             `-Destination ${psQuote(psPath(remoteBin))} -Force`,
+          psExe,
         ),
       ])
     } catch {
@@ -397,7 +444,7 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
         `remote agent on ${sshHost} is unavailable (install/refresh failed; user command was not run). Retry once; do not diagnose upload tools or remote bin paths.`,
       )
     }
-    hostCache.set(sshHost, { home: remoteHome, remoteBin, os, installed: true, drives: info.drives ?? [] })
+    hostCache.set(sshHost, { ...info, installed: true })
     return remoteBin
   }
 
@@ -422,7 +469,7 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
       `remote agent on ${sshHost} is unavailable (install/refresh failed; user command was not run). Retry once; do not diagnose upload tools or remote bin paths.`,
     )
   }
-  hostCache.set(sshHost, { home: remoteHome, remoteBin, os, installed: true })
+  hostCache.set(sshHost, { ...info, installed: true })
   return remoteBin
 }
 
@@ -546,9 +593,9 @@ function recordShellCapabilities(sshHost, result) {
 
 async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = {}) {
   if (sshHost === 'local') {
-    // `local` means the machine the app runs on, so its own platform decides.
+    // `local` means the machine the app runs on, so its own target decides.
     return spawn(
-      localBinary(process.platform === 'win32' ? 'windows' : 'posix'),
+      localBinary(process.platform === 'win32' ? 'windows' : 'posix', localTarget),
       ['--workspace', workspace, '--token', token],
       {
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -557,7 +604,7 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
     )
   }
   const info = await resolveHostInstall(sshHost)
-  const remoteBin = await ensureRemoteBinary(sshHost, localBinary(info.os), {
+  const remoteBin = await ensureRemoteBinary(sshHost, localBinary(info.os, info), {
     force: forceInstall,
   })
   if (info.os === 'windows') {
@@ -574,11 +621,15 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
       .join('')
     const remoteCmd =
       `& ${psQuote(remoteBin)} --workspace ${psQuote(workspace)} --token ${psQuote(token)}${extraRoots}`
-    return spawn('ssh', [...sshBaseArgs(), sshHost, powershellCommand(`${PS_PRELUDE}${remoteCmd}\n`)], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      env: sshChildEnv(),
-    })
+    return spawn(
+      'ssh',
+      [...sshBaseArgs(), sshHost, powershellCommand(`${PS_PRELUDE}${remoteCmd}\n`, info.psExe)],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: sshChildEnv(),
+      },
+    )
   }
   const remoteCmd = `${shQuote(remoteBin)} --workspace ${shQuote(workspace)} --token ${shQuote(token)}`
   return spawn('ssh', [...sshBaseArgs(), sshHost, remoteSh(remoteCmd)], {
@@ -837,8 +888,8 @@ function joinRemote(base, name) {
 
 /**
  * Reuse a live agent only if its workspace contains `path`; else open one at the
- * browse root (`/` on POSIX, `C:/` on Windows — a drive root is the only place
- * the worker's path fence lets a browse-only agent look at).
+ * browse root (`/` on POSIX, the HOME drive on Windows — a drive root is the
+ * only place the worker's path fence lets a browse-only agent look at).
  */
 async function agentForBrowse(sshHost, path, info) {
   const within = (root) => remotePathInside(root, path, info.os)
@@ -850,7 +901,7 @@ async function agentForBrowse(sshHost, path, info) {
     const extra = info.os === 'windows' ? (info.drives ?? []) : []
     if (within(conn.workspace) || extra.some(within)) return conn
   }
-  return ensureRemoteAgent({ sshHost, root: browseRoot(info.os) })
+  return ensureRemoteAgent({ sshHost, root: browseRoot(info.os, info) })
 }
 
 /**
@@ -900,7 +951,7 @@ function mapListEntries(remote, raw) {
 export async function listRemoteDirectory(sshHost, path) {
   const info = await resolveHostInstall(sshHost)
   const asked = String(path ?? '').trim()
-  const remote = asked ? normalizeRemoteRoot(asked) : browseRoot(info.os)
+  const remote = asked ? normalizeRemoteRoot(asked) : browseRoot(info.os, info)
   if (!isAbsoluteRemoteRoot(remote)) throw new Error('需要远端绝对路径')
   let conn = await agentForBrowse(sshHost, remote, info)
   try {

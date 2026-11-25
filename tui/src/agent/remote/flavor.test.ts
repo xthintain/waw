@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  browseRoot,
   isAbsoluteRemoteRoot,
   isWindowsRoot,
   joinRemotePath,
@@ -61,11 +60,6 @@ describe('remote flavor', () => {
     expect(joinRemotePath('C:/ws', '/x')).toBe('C:/ws/x')
     expect(joinRemotePath('/', 'x')).toBe('/x')
     expect(joinRemotePath('/data/ws', 'x')).toBe('/data/ws/x')
-  })
-
-  it('starts browsing at the drive root on Windows', () => {
-    expect(browseRoot('windows')).toBe('C:/')
-    expect(browseRoot('posix')).toBe('/')
   })
 })
 

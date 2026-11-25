@@ -67,16 +67,29 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
     let alive = true
     const wanted = initialPath?.trim() ?? ''
     const start = sshHost
-      ? Promise.resolve(
-          wanted && isAbsoluteRemotePath(wanted)
-            ? normalizeRemotePath(wanted)
-            : remoteHomeDir(sshHost, getSshPassphrase()).catch(() => '/'),
-        )
+      ? (async () => {
+          if (wanted && isAbsoluteRemotePath(wanted)) return normalizeRemotePath(wanted)
+          try {
+            return await remoteHomeDir(sshHost, getSshPassphrase())
+          } catch (homeError) {
+            // No HOME to start from: the first mounted drive is the only
+            // universal answer on a Windows host — `/` is a POSIX assumption.
+            const list = await remoteDrives(sshHost, getSshPassphrase()).catch(() => [])
+            if (list[0]) return list[0].path
+            throw homeError
+          }
+        })()
       : resolveStartDir(initialPath)
-    void start.then((path) => {
-      if (!alive) return
-      void openPath(path)
-    })
+    void start
+      .then((path) => {
+        if (!alive) return
+        void openPath(path)
+      })
+      .catch((err) => {
+        if (!alive) return
+        setLoading(false)
+        setError(`无法读取远端起始目录：${err instanceof Error ? err.message : String(err)}`)
+      })
     return () => {
       alive = false
     }
