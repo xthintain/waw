@@ -196,7 +196,7 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 
 以下为 Agent 执行 `shell_exec` / 文件读写时的行为约束，违反会导致冗余操作或内容损坏：
 
-- `shell_exec` 默认 cwd 已是仓库根目录（本机为 `/home/xthintain/gitRepo/web-agent`）。**禁止**写绝对路径 `cd` 或 `cd … && …`。
+- `shell_exec` 默认 cwd 已是仓库根目录（本机为 `/home/xthintain/gitRepo/waw`）。**禁止**写绝对路径 `cd` 或 `cd … && …`。
 - 进子目录：用**相对路径**（如 `services/agent-service`），或 `shell_exec.cwd` 参数（须在可写根内），不要用绝对 `cd`。
 - **写文件 / 命令内容一律给原始文本**：真实换行、真实引号，直接写原样内容。**不要**自写转义序列（如 `\n`、`"`、`\\`）——工具协议 JSON 会自动处理引号转义。若发现内容出现字面量 `\n` 或 `"`，说明写错了，应改为原始字符。
 
