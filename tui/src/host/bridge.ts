@@ -15,6 +15,8 @@ export type RemoteBridge = {
     host: string,
     path: string,
   ) => Promise<Array<{ name: string; path: string; isDir: boolean }>>
+  /** Mounted drives (Windows only) so the browser can offer them as top levels. */
+  remoteDrives?: (host: string) => Promise<Array<{ name: string; path: string }>>
   warmRemoteAgent?: (target: { sshHost: string; root: string }) => void
   setSshPassphrase?: (value: string) => void
   /**

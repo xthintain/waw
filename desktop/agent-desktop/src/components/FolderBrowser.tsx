@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react'
 import {
   isAbsoluteRemotePath,
+  isWindowsRemotePath,
   normalizeRemotePath,
   parentRemotePath,
   remoteCrumbs,
+  remoteDriveOf,
 } from '../lib/remote-path'
 import { getHomeDir, listDirectory, parentDir, resolveStartDir, type FsEntry } from '../shell/fs'
 import { setLastBrowseDir } from '../shell/pick-directory'
-import { listRemoteDirectory, remoteHomeDir } from '../shell/ssh-discover'
+import {
+  listRemoteDirectory,
+  remoteDrives,
+  remoteHomeDir,
+  type RemoteDrive,
+} from '../shell/ssh-discover'
 import { getSshPassphrase } from '../settings/ssh-remote'
 
 type FolderBrowserProps = {
@@ -25,6 +32,7 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
   const [selected, setSelected] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [drives, setDrives] = useState<RemoteDrive[]>([])
 
   async function openPath(path: string) {
     setLoading(true)
@@ -44,9 +52,11 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
         ? `「${path}」不是绝对路径。`
         : raw.toLowerCase().includes('not found') || raw.includes('No such')
           ? `目录不存在或不可读：「${path}」。`
-          : raw.toLowerCase().includes('permission') || raw.includes('Permission')
-            ? `没有权限访问：「${path}」。`
-            : `无法打开「${path}」。`
+          : /outside allowed roots/i.test(raw)
+            ? `远端没有挂载这个盘符或目录：「${path}」。`
+            : raw.toLowerCase().includes('permission') || raw.includes('Permission')
+              ? `没有权限访问：「${path}」。`
+              : `无法打开「${path}」。`
       setError(`${tip}${raw && !tip.includes(raw) ? `（${raw}）` : ''}`)
     } finally {
       setLoading(false)
@@ -73,6 +83,23 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
     // only seed once when browser mounts
   }, [])
 
+  // Windows keeps one root per drive: a browser that only knew `C:/` left `D:/`
+  // unreachable. POSIX hosts answer with an empty list and get no switcher.
+  useEffect(() => {
+    if (!sshHost) return
+    let alive = true
+    void remoteDrives(sshHost, getSshPassphrase())
+      .then((list) => {
+        if (alive) setDrives(list)
+      })
+      .catch(() => {
+        /* no drive list (POSIX host or probe failure): the path field still works */
+      })
+    return () => {
+      alive = false
+    }
+  }, [sshHost])
+
   const parent = sshHost ? parentRemotePath(cwd) : parentDir(cwd)
   const crumbs = sshHost ? remoteCrumbs(cwd) : [{ label: '/', path: '/' }, ...localCrumbs(cwd)]
 
@@ -84,6 +111,27 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
       </header>
 
       <div className="folder-toolbar">
+        {/* A div, not a label: `.modal label` is a stacked form field (grid,
+            top margin) and would push this switch out of the toolbar row. */}
+        {drives.length > 1 && isWindowsRemotePath(cwd) ? (
+          <div className="folder-drives" title="切换盘符">
+            <select
+              aria-label="盘符"
+              value={remoteDriveOf(cwd)}
+              disabled={loading}
+              onChange={(event) => {
+                const next = drives.find((drive) => drive.name === event.target.value)
+                if (next) void openPath(next.path)
+              }}
+            >
+              {drives.map((drive) => (
+                <option key={drive.path} value={drive.name}>
+                  {drive.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
         <button
           type="button"
           className="folder-icon-btn"

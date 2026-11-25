@@ -236,6 +236,32 @@ export async function handleWorkspaceRoutes(
     return true
   }
 
+  if (req.method === 'POST' && path === '/remote/drives') {
+    // Windows keeps each drive as its own root; a browser that only knows `C:/`
+    // cannot even list `D:/`. POSIX hosts answer with an empty list.
+    const body = (await readJson(req)) as { host?: string; passphrase?: string }
+    const host = typeof body.host === 'string' ? body.host.trim() : ''
+    if (!host) {
+      sendJson(res, 400, { ok: false, message: 'host required' })
+      return true
+    }
+    try {
+      const bridge = await loadRemoteBridge()
+      if (typeof body.passphrase === 'string') {
+        upsertSshProfile(configDir, { passphrase: body.passphrase })
+        bridge.setSshPassphrase?.(body.passphrase)
+      }
+      const drives = (await bridge.remoteDrives?.(host)) ?? []
+      sendJson(res, 200, { ok: true, drives })
+    } catch (err) {
+      sendJson(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      })
+    }
+    return true
+  }
+
   if (req.method === 'POST' && path === '/remote/list-dir') {
     const body = (await readJson(req)) as { host?: string; path?: string; passphrase?: string }
     const host = typeof body.host === 'string' ? body.host.trim() : ''

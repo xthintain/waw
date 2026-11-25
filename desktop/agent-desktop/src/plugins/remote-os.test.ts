@@ -12,6 +12,8 @@ type RemoteOs = {
   isAbsoluteRemoteRoot(value: unknown): boolean
   normalizeRemoteRoot(root: unknown): string
   browseRoot(flavor: 'posix' | 'windows'): string
+  normalizeDrives(values: unknown[]): string[]
+  parseWindowsProbe(output: string): { home: string; installed: boolean; drives: string[] } | null
   remotePathInside(root: string, path: string, flavor?: 'posix' | 'windows'): boolean
   sameRemotePath(a: string, b: string, flavor?: 'posix' | 'windows'): boolean
   joinRemotePath(base: string, name: string): string
@@ -56,6 +58,36 @@ describe('remote-os', () => {
     expect(os.joinRemotePath('/', 'x')).toBe('/x')
     expect(os.browseRoot('windows')).toBe('C:/')
     expect(os.browseRoot('posix')).toBe('/')
+  })
+
+  it('canonicalises mounted drives and drops non-drive values', async () => {
+    const os = await load()
+    expect(os.normalizeDrives(['C:\\', 'd:/', 'C:', 'D:/workspace', '', 42])).toEqual([
+      'C:/',
+      'D:/',
+    ])
+    expect(os.normalizeDrives([])).toEqual([])
+  })
+
+  it('parses the Windows probe into home, install state and drives', async () => {
+    const os = await load()
+    const output = [
+      '__WAWHOME__C:\\Users\\qthin__WAW__installed',
+      '__WAWDRIVE__C:\\|System',
+      '__WAWDRIVE__D:\\|Data',
+      '',
+    ].join('\r\n')
+    expect(os.parseWindowsProbe(output)).toEqual({
+      home: 'C:/Users/qthin',
+      installed: true,
+      drives: ['C:/', 'D:/'],
+    })
+    // A missing agent is reported, not mistaken for installed.
+    expect(
+      os.parseWindowsProbe('__WAWHOME__C:\\Users\\q__WAW__missing\r\n__WAWDRIVE__C:\\|'),
+    ).toEqual({ home: 'C:/Users/q', installed: false, drives: ['C:/'] })
+    // Garbage (cmd.exe's "The system cannot find the path specified.") is not a probe.
+    expect(os.parseWindowsProbe('The system cannot find the path specified.')).toBeNull()
   })
 
   it('quotes for PowerShell by doubling single quotes', async () => {

@@ -135,6 +135,29 @@
   cursor: default;
 }
 
+/* Drive switcher: one root per drive on a Windows remote. */
+.folder-drives {
+  display: flex;
+  flex: none;
+}
+
+.folder-drives select {
+  min-width: 62px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.folder-drives select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .folder-path-form {
   display: flex;
   flex: 1;

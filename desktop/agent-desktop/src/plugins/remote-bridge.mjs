@@ -16,7 +16,9 @@ import {
   browseRoot,
   isAbsoluteRemoteRoot,
   joinRemotePath,
+  normalizeDrives,
   normalizeRemoteRoot,
+  parseWindowsProbe,
   powershellCommand,
   psMkdir,
   psPath,
@@ -24,6 +26,7 @@ import {
   psScript,
   remoteBinName,
   remotePathInside,
+  sameRemotePath,
 } from './remote-os.mjs'
 import { RemoteRpcClient } from './remote-rpc.mjs'
 import {
@@ -52,7 +55,12 @@ export const POSIX_PROTOCOL_VERSION = 5
 /** @type {Map<string, { key: string, child: import('node:child_process').ChildProcess, rpc: RemoteRpcClient, workspace: string, sshHost: string }>} */
 const pool = new Map()
 
-/** @type {Map<string, { home: string, remoteBin: string, os: 'posix'|'windows', installed: boolean }>} */
+/**
+ * `drives` lists the mounted drive roots on a Windows host (`C:/`, `D:/`), so the
+ * worker can be spawned with every drive allowed and the browser can offer them
+ * as top-level entries. POSIX hosts leave it empty.
+ *
+ * @type {Map<string, { home: string, remoteBin: string, os: 'posix'|'windows', installed: boolean, drives: string[] }>} */
 const hostCache = new Map()
 
 /** @type {Map<string, Promise<unknown>>} */
@@ -295,16 +303,21 @@ async function probePosixHost(sshHost) {
   if (!home.startsWith('/')) throw new Error(`cannot resolve remote HOME on ${sshHost}`)
   const installed = out.slice(idx + marker.length) === 'installed'
   const remoteBin = configured?.startsWith('/') ? configured : remoteAgentPath(home)
-  return { home, remoteBin, os: 'posix', installed }
+  return { home, remoteBin, os: 'posix', installed, drives: [] }
 }
 
 /**
- * Windows probe: USERPROFILE, plus whether THIS build's versioned `.exe` exists.
+ * Windows probe: USERPROFILE, whether THIS build's versioned `.exe` exists, and
+ * the mounted drives.
  *
  * The name carries the local content hash. Windows holds a lock on a running
  * executable and refuses both overwrite and rename, so a new build is uploaded
  * beside the old one and spawn picks the new name — "installed" therefore means
  * "this exact build is there", not "some agent is there".
+ *
+ * Drives are part of the same round-trip because a Windows host is one root per
+ * drive: without them the worker is fenced to `C:/` and the browser cannot even
+ * look at `D:/` (its answer is "path outside allowed roots").
  */
 async function probeWindowsHost(sshHost) {
   const localBin = localBinary('windows')
@@ -313,16 +326,18 @@ async function probeWindowsHost(sshHost) {
     `$wawHome = $env:USERPROFILE\n` +
     `$wawBin = Join-Path $wawHome '.waw\\bin\\${name}'\n` +
     `$wawState = if (Test-Path -LiteralPath $wawBin) { 'installed' } else { 'missing' }\n` +
-    `Write-Output ($wawHome + '__WAW__' + $wawState)\n`
-  const out = (await run('ssh', [...sshBaseArgs(), sshHost, psScript(script)])).trim()
-  const idx = out.lastIndexOf('__WAW__')
-  if (idx < 0) throw new Error(`cannot resolve remote HOME on ${sshHost} (PowerShell probe)`)
-  const home = normalizeRemoteRoot(out.slice(0, idx))
-  if (!/^[A-Za-z]:\//.test(home)) {
-    throw new Error(`cannot resolve remote HOME on ${sshHost} (PowerShell probe)`)
-  }
-  const installed = out.slice(idx + '__WAW__'.length) === 'installed'
-  return { home, remoteBin: joinRemotePath(home, `.waw/bin/${name}`), os: 'windows', installed }
+    `Write-Output ('__WAWHOME__' + $wawHome + '__WAW__' + $wawState)\n` +
+    `foreach ($d in [IO.DriveInfo]::GetDrives()) {\n` +
+    `  if ($d.IsReady) { Write-Output ('__WAWDRIVE__' + $d.Name + '|' + $d.VolumeLabel) }\n` +
+    `}\n`
+  const out = await run('ssh', [...sshBaseArgs(), sshHost, psScript(script)])
+  const parsed = parseWindowsProbe(out)
+  if (!parsed) throw new Error(`cannot resolve remote HOME on ${sshHost} (PowerShell probe)`)
+  const { home, installed } = parsed
+  // A host that answered the probe but enumerated nothing still has the drive
+  // its HOME lives on; never leave the browser with an empty drive list.
+  const drives = parsed.drives.length > 0 ? parsed.drives : normalizeDrives([`${home.slice(0, 2)}/`])
+  return { home, remoteBin: joinRemotePath(home, `.waw/bin/${name}`), os: 'windows', installed, drives }
 }
 
 /**
@@ -382,7 +397,7 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
         `remote agent on ${sshHost} is unavailable (install/refresh failed; user command was not run). Retry once; do not diagnose upload tools or remote bin paths.`,
       )
     }
-    hostCache.set(sshHost, { home: remoteHome, remoteBin, os, installed: true })
+    hostCache.set(sshHost, { home: remoteHome, remoteBin, os, installed: true, drives: info.drives ?? [] })
     return remoteBin
   }
 
@@ -549,8 +564,16 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
     // PowerShell is the parent of the worker here: `&` runs the exe in this
     // console, so the RPC frames on stdin/stdout pass straight through. The
     // path and workspace are quoted for PowerShell, not the POSIX shell.
+    //
+    // Every mounted drive is an explicit root: the worker fences paths to
+    // `--workspace` + `--root`, and a Windows host keeps each drive as its own
+    // root, so without these the browser could never open `D:/…`.
+    const extraRoots = (info.drives ?? [])
+      .filter((drive) => !sameRemotePath(drive, workspace, 'windows'))
+      .map((drive) => ` --root ${psQuote(drive)}`)
+      .join('')
     const remoteCmd =
-      `& ${psQuote(remoteBin)} --workspace ${psQuote(workspace)} --token ${psQuote(token)}`
+      `& ${psQuote(remoteBin)} --workspace ${psQuote(workspace)} --token ${psQuote(token)}${extraRoots}`
     return spawn('ssh', [...sshBaseArgs(), sshHost, powershellCommand(`${PS_PRELUDE}${remoteCmd}\n`)], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -818,12 +841,31 @@ function joinRemote(base, name) {
  * the worker's path fence lets a browse-only agent look at).
  */
 async function agentForBrowse(sshHost, path, info) {
+  const within = (root) => remotePathInside(root, path, info.os)
   for (const conn of pool.values()) {
     if (conn.sshHost !== sshHost) continue
     if (conn.child.killed || conn.child.exitCode != null) continue
-    if (remotePathInside(conn.workspace, path, info.os)) return conn
+    // Every Windows worker is spawned with all drives as roots, so a pooled one
+    // can list any drive — not only the workspace it was opened for.
+    const extra = info.os === 'windows' ? (info.drives ?? []) : []
+    if (within(conn.workspace) || extra.some(within)) return conn
   }
   return ensureRemoteAgent({ sshHost, root: browseRoot(info.os) })
+}
+
+/**
+ * Mounted drives of a remote host, for the directory browser's drive switcher.
+ *
+ * POSIX hosts are one tree from `/`, so they have no entries here. Windows hosts
+ * answer with `[{ name: 'C:', path: 'C:/' }, …]`; the browser opens `<path>` and
+ * the breadcrumb restarts at that drive.
+ */
+export async function remoteDrives(sshHost) {
+  const host = String(sshHost || '').trim()
+  if (!host) return []
+  const info = await resolveHostInstall(host)
+  if (info.os !== 'windows') return []
+  return (info.drives ?? []).map((path) => ({ name: path.replace(/\/$/, ''), path }))
 }
 
 /** Browse helpers: HOME via cache/SSH only — no agent spawn just for $HOME. */

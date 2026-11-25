@@ -56,6 +56,12 @@ export function joinRemotePath(base: string, name: string): string {
   return root.endsWith('/') ? `${root}${child}` : `${root}/${child}`
 }
 
+/** The drive a Windows path sits on (`D:`), or '' for a POSIX path. */
+export function remoteDriveOf(value: string): string {
+  const path = normalizeRemotePath(value)
+  return isWindowsRemotePath(path) ? path.slice(0, 2) : ''
+}
+
 /** The parent directory, or null at a filesystem root. */
 export function parentRemotePath(value: string): string | null {
   const path = normalizeRemotePath(value)

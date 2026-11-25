@@ -58,6 +58,52 @@ export function browseRoot(flavor) {
   return flavor === 'windows' ? 'C:/' : '/'
 }
 
+/**
+ * The remote's drives, canonicalised for `--root` and for the drive switcher.
+ *
+ * Windows mounts one root per drive and a worker fenced to `C:/` answers
+ * "path outside allowed roots" for `D:/…`, so a mature browser treats mounting
+ * drives as separate top-level entries instead of one filesystem tree.
+ */
+export function normalizeDrives(values) {
+  const out = []
+  for (const value of Array.isArray(values) ? values : []) {
+    const text = toForwardSlashes(value).trim()
+    // Only a bare drive (`D:`, `D:\`, `D:/`); a path is not a drive. A bare
+    // `D:` is that drive's current directory elsewhere, but as a DRIVE it is
+    // the root, so put the slash back before normalising.
+    if (!/^[A-Za-z]:[\\/]*$/.test(text)) continue
+    const root = normalizeRemoteRoot(`${text.slice(0, 2)}/`)
+    if (!out.some((drive) => sameRemotePath(drive, root, 'windows'))) out.push(root)
+  }
+  return out.sort((a, b) => a.localeCompare(b))
+}
+
+/**
+ * Parse the Windows probe (see `probeWindowsHost` in the bridge).
+ *
+ * Line-oriented on purpose: Windows PowerShell 5.1 has no `ConvertTo-Json -AsArray`,
+ * so a one-drive host would answer with an object where the code expects a list.
+ * Each line carries its own marker and the drive is the field before the label.
+ */
+export function parseWindowsProbe(output) {
+  const lines = String(output ?? '').split(/\r?\n/)
+  const homeLine = lines.find((line) => line.startsWith('__WAWHOME__'))
+  if (!homeLine) return null
+  const body = homeLine.slice('__WAWHOME__'.length)
+  const idx = body.lastIndexOf('__WAW__')
+  if (idx < 0) return null
+  const home = normalizeRemoteRoot(body.slice(0, idx))
+  if (!DRIVE_ABS.test(home)) return null
+  const installed = body.slice(idx + '__WAW__'.length).trim() === 'installed'
+  const drives = normalizeDrives(
+    lines
+      .filter((line) => line.startsWith('__WAWDRIVE__'))
+      .map((line) => line.slice('__WAWDRIVE__'.length).split('|')[0]),
+  )
+  return { home, installed, drives }
+}
+
 /** Does `path` sit at or below `root`? Windows compares without case. */
 export function remotePathInside(root, path, flavor = remoteFlavorOf(root)) {
   const r = normalizeRemoteRoot(root)

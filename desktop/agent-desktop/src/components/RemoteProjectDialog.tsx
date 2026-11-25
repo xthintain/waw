@@ -440,7 +440,7 @@ export function RemoteProjectDialog() {
             <div>
               <dt>位置</dt>
               <dd>
-                <code>{`ssh://${sshHost}${root}`}</code>
+                <code>{formatRemoteLocation(sshHost, root) ?? `ssh://${sshHost}${root}`}</code>
               </dd>
             </div>
           </dl>

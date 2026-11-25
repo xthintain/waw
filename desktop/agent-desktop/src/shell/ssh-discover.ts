@@ -134,6 +134,35 @@ export async function remoteHomeDir(host: string, passphrase?: string): Promise<
   return data.home
 }
 
+/** A mounted drive on a Windows remote, as the drive switcher shows it. */
+export type RemoteDrive = { name: string; path: string }
+
+/**
+ * Mounted drives of a remote host (Windows; a POSIX host answers with `[]`).
+ *
+ * Windows keeps one root per drive, so the browser needs this list to offer a
+ * drive switcher instead of pretending `C:/` is the whole filesystem.
+ */
+export async function remoteDrives(host: string, passphrase?: string): Promise<RemoteDrive[]> {
+  const res = await fetch(`${hostBase()}/remote/drives`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      host,
+      ...(passphrase !== undefined ? { passphrase } : {}),
+    }),
+  })
+  const data = (await res.json()) as {
+    ok?: boolean
+    drives?: RemoteDrive[]
+    message?: string
+  }
+  if (!res.ok || !data.ok || !Array.isArray(data.drives)) {
+    throw new Error(data.message || `remote drives failed (${res.status})`)
+  }
+  return data.drives
+}
+
 /** Remote directory listing via tui-host → waw-remote-agent RPC. */
 export async function listRemoteDirectory(
   host: string,

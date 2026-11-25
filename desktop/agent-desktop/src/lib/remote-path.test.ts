@@ -7,6 +7,7 @@ import {
   normalizeRemotePath,
   parentRemotePath,
   remoteCrumbs,
+  remoteDriveOf,
   remotePathFlavor,
 } from './remote-path'
 
@@ -28,6 +29,13 @@ describe('remote path UI rules', () => {
     expect(normalizeRemotePath('')).toBe('/')
     expect(joinRemotePath('C:/', 'x')).toBe('C:/x')
     expect(joinRemotePath('/data/ws', 'x')).toBe('/data/ws/x')
+  })
+
+  it('names the drive a path sits on, and only for Windows', () => {
+    expect(remoteDriveOf('d:\\workspace\\x')).toBe('D:')
+    expect(remoteDriveOf('C:/')).toBe('C:')
+    expect(remoteDriveOf('/data/ws')).toBe('')
+    expect(remoteDriveOf('relative')).toBe('')
   })
 
   it('finds the parent directory on both flavors', () => {
