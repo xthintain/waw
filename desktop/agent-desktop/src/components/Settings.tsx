@@ -209,7 +209,7 @@ export function Settings() {
                   </div>
                   <div className="settings-row">
                     <span className="settings-row-label">仓库</span>
-                    <span className="settings-row-value">xthintain/web-agent</span>
+                    <span className="settings-row-value">xthintain/waw</span>
                   </div>
                   <div className="settings-row">
                     <span className="settings-row-label">运行时</span>

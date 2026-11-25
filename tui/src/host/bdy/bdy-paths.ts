@@ -79,10 +79,10 @@ export async function resolveTreeRoot(location: string): Promise<TreeRootResult>
   if (repo) {
     const repoRoot = await realpath(repo).catch(() => repo)
     if (root === repoRoot || root.startsWith(repoRoot + sep)) {
-      return { error: '不能对 web-agent 仓库本身做项目时间线（回溯会删改源码）' }
+      return { error: '不能对 waw 仓库本身做项目时间线（回溯会删改源码）' }
     }
     if (repoRoot.startsWith(root + sep)) {
-      return { error: '项目目录包含 web-agent 仓库，回溯会波及源码' }
+      return { error: '项目目录包含 waw 仓库，回溯会波及源码' }
     }
   }
   return { root }
