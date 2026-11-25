@@ -83,6 +83,12 @@ export interface RemoteJobChunk {
 export type RemoteShellChoice = 'auto' | 'powershell' | 'gitbash' | 'posix'
 
 export interface RemotePrimitives {
+  /**
+   * Shells the host reported in `ping`, awaiting the first connection when a
+   * run starts before the bind's warm finished. Optional so an older transport
+   * keeps working (the caller then degrades instead of guessing).
+   */
+  shellCapabilities?(): Promise<import('./capabilities.js').RemoteCapabilities | null>
   exec(
     command: string,
     opts: { cwd?: string; timeoutMs?: number; signal?: AbortSignal; shell?: RemoteShellChoice },

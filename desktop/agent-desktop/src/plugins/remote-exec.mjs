@@ -19,6 +19,7 @@ import {
 import {
   disconnectAllRemoteAgents,
   ensureRemoteTool,
+  remoteShellCapabilities,
   shQuote,
   withRemoteAgent,
 } from './remote-bridge.mjs'
@@ -216,6 +217,13 @@ function primitivesFor(ws) {
      * (a /tmp scratch file included). The measurement must reach everything the
      * write could reach, or those rows stay unknown for no reason.
      */
+    /**
+     * Shells the host offers, resolved through `ping`. The snapshot tracker
+     * calls this when a run starts before the bind's warm finished.
+     */
+    async shellCapabilities() {
+      return await remoteShellCapabilities(ws)
+    },
     async lineCount(path, opts = {}) {
       const result = await rpc(
         ws,

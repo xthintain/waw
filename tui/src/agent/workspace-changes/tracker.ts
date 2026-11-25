@@ -111,38 +111,56 @@ export function createWorkspaceChanges(options: WorkspaceChangeOptions): Workspa
   const workspace = getSessionWorkspace(sessionId)
 
   const windowsRemote = workspace?.kind === 'remote' && remoteFlavorOf(workspace.root) === 'windows'
+  const remoteShell =
+    options.shell ??
+    (workspace?.kind === 'remote'
+      ? (remoteToolRouting.workspacePort(options.sessionId) as RemoteShell | null)
+      : null)
+
   // The snapshot scripts are POSIX sh (`find -print0`, `xargs`, `git -C` with a
   // shell env block). A Windows remote can run them only when its agent found
   // Git Bash; without it they would fail silently and read as "nothing
   // changed", so the backend stays empty and the reason is logged once.
-  const caps = workspace?.kind === 'remote' ? remoteCapabilitiesFor(workspace.sshHost) : null
-  const posixAvailable = caps ? caps.posixScripts : !windowsRemote
+  //
+  // Choosing is async on purpose: a run can start before the bind's warm has
+  // finished the agent's `ping`, and asking the transport then (one SSH
+  // round-trip at most) beats silently losing the first run's diff.
+  let backend: Backend | null = null
 
-  let backend: Backend
-  if (windowsRemote && !posixAvailable) {
-    warnWindowsSnapshots(workspace.root)
-    backend = new FirstAvailable([])
-  } else if (workspace?.kind === 'remote') {
-    const shell =
-      options.shell ?? (remoteToolRouting.workspacePort(options.sessionId) as RemoteShell | null)
-    backend = shell
-      ? new FirstAvailable([
-          new RemoteGitSnapshot(shell, workspace.root, sessionId),
-          new RemoteManifestSnapshot(shell, workspace.root, sessionId),
-        ])
-      : new FirstAvailable([])
-  } else {
+  async function chooseBackend(): Promise<Backend> {
+    if (backend) return backend
+    if (workspace?.kind === 'remote') {
+      if (windowsRemote) {
+        let caps = remoteCapabilitiesFor(workspace.sshHost)
+        if (!caps && remoteShell?.shellCapabilities) {
+          caps = await remoteShell.shellCapabilities().catch(() => null)
+        }
+        if (!caps?.posixScripts) {
+          warnWindowsSnapshots(workspace.root)
+          backend = new FirstAvailable([])
+          return backend
+        }
+      }
+      backend = remoteShell
+        ? new FirstAvailable([
+            new RemoteGitSnapshot(remoteShell, workspace.root, sessionId),
+            new RemoteManifestSnapshot(remoteShell, workspace.root, sessionId),
+          ])
+        : new FirstAvailable([])
+      return backend
+    }
     backend = new FirstAvailable([
       new LocalGitSnapshot(root, signal, undefined, sessionId),
       new LocalManifestBackend(root, signal),
     ])
+    return backend
   }
 
   let finished = false
   return {
     async begin(): Promise<void> {
       try {
-        await backend.begin()
+        await (await chooseBackend()).begin()
       } catch {
         // Nothing to report; the per-call ledger is the fallback.
       }
@@ -150,7 +168,7 @@ export function createWorkspaceChanges(options: WorkspaceChangeOptions): Workspa
     async finish(): Promise<FileEditDelta[]> {
       if (finished) return []
       finished = true
-      const rows = await backend.end()
+      const rows = await (await chooseBackend()).end()
       return capRows(rows)
     },
   }

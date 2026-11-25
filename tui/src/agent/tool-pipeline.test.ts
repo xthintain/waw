@@ -367,7 +367,7 @@ describe('remote workspace prompt', () => {
     })
     try {
       const systemPrompt = await captureRemotePrompt('remote-win-only')
-      expect(systemPrompt).toContain('只有 PowerShell')
+      expect(systemPrompt).toContain('未检测到 Git Bash')
       expect(systemPrompt).not.toContain('Git Bash 都可用')
     } finally {
       setSessionWorkspace('remote-win-only', null)

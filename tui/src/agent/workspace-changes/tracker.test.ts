@@ -180,6 +180,37 @@ describe('a Windows remote workspace', () => {
     expect(calls.every((call) => call.shell === 'posix')).toBe(true)
   })
 
+  it('asks the transport when the run starts before the bind ping landed', async () => {
+    setSessionWorkspace('sess-race', {
+      kind: 'remote',
+      sshHost: 'race-host',
+      root: 'C:/ws',
+    })
+    // Deliberately no setRemoteCapabilities: the host has not answered ping yet.
+    const calls: Array<{ shell?: string }> = []
+    let asked = 0
+    const fake: RemoteShell = {
+      async shellCapabilities() {
+        asked += 1
+        return caps
+      },
+      async exec(_command, opts) {
+        calls.push({ shell: opts?.shell })
+        return { stdout: '', stderr: '', exitCode: 1 }
+      },
+    }
+    const changes = createWorkspaceChanges({
+      root: 'C:/ws',
+      sessionId: 'sess-race',
+      shell: fake,
+    })
+    await changes.begin()
+    await changes.finish()
+    expect(asked).toBe(1)
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every((call) => call.shell === 'posix')).toBe(true)
+  })
+
   it('skips the scripts entirely when the host has no Git Bash', async () => {
     setSessionWorkspace('sess-win-only', {
       kind: 'remote',

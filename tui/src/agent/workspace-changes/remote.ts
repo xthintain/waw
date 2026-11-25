@@ -23,6 +23,8 @@ export interface RemoteShell {
     command: string,
     opts?: { cwd?: string; timeoutMs?: number; shell?: 'posix' },
   ): Promise<{ stdout: string; stderr: string; exitCode: number }>
+  /** Shells the host offers; the tracker asks when the run beats the bind's ping. */
+  shellCapabilities?(): Promise<import('../remote/capabilities.js').RemoteCapabilities | null>
 }
 
 const SNAPSHOT_ROOT = '"${WAW_SNAPSHOT_DIR:-${HOME:-.}/.waw/snapshots}"'

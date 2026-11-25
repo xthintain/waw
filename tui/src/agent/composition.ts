@@ -928,7 +928,7 @@ export function createComposition(
       ? ''
       : gitBash
         ? '\n远端是 **Windows**，两种 shell 都可用：**PowerShell**（默认，pwsh 7 / 系统 5.1）与 **Git Bash**（MSYS bash）。用 shell::exec / cmd::task 的 `shell` 参数声明你写的是哪种语法：PowerShell（`Get-ChildItem`、`Remove-Item -LiteralPath`、`Select-Object`、`Start-Sleep`）省略或设 `shell:"powershell"`；POSIX（`for …; do`、`find`、`grep`、`mkdir -p`、`$VAR`、`&&` 管道）设 `shell:"gitbash"`（`posix` 同义）。**不要把两种语法混在同一条命令里**——写哪种就选哪个 shell，拿不准时先写 PowerShell。工作区路径一律 `C:/…`（正斜杠）。整轮快照/代码更改这类内部 POSIX 脚本会自动走 Git Bash。'
-        : '\n远端是 **Windows**，只有 PowerShell（pwsh 7 或系统自带的 5.1），没有 Git Bash。请写 PowerShell 语法（`Get-ChildItem`、`New-Item -ItemType Directory -Force`、`Remove-Item -LiteralPath`、`Select-Object -First 40`、`Start-Sleep`），不要用 `ls`/`rm`/`mkdir -p`/`grep`/`head` 或 `for …; do` 循环；工作区路径写成 `C:/…`（正斜杠）。前面关于远端后台任务的 POSIX 示例在这里不适用。'
+        : '\n远端是 **Windows**，默认用 PowerShell（pwsh 7 或系统自带的 5.1）。目前未检测到 Git Bash：请写 PowerShell 语法（`Get-ChildItem`、`New-Item -ItemType Directory -Force`、`Remove-Item -LiteralPath`、`Select-Object -First 40`、`Start-Sleep`），不要用 `ls`/`rm`/`mkdir -p`/`grep`/`head` 或 `for …; do` 循环；工作区路径写成 `C:/…`（正斜杠）。若你确定远端装了 Git for Windows，可以给 shell::exec 设 `shell:"gitbash"` 试一次（不支持会直接报错，不会静默换成别的 shell）。前面关于远端后台任务的 POSIX 示例在这里不适用。'
     return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。长命令用 cmd::task / shell::exec background:true，它们会在远端作为后台任务运行并在结束时唤醒本会话。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。${note}${shellNote}`
   }
 

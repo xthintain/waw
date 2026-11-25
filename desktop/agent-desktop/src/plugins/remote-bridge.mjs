@@ -58,6 +58,17 @@ const hostCache = new Map()
 /** @type {Map<string, Promise<unknown>>} */
 const warmInflight = new Map()
 
+/**
+ * Opening one (host, workspace) is a shared promise.
+ *
+ * The bind warms the agent and the first run may ask for the same target a
+ * moment later (shell capabilities, or its first tool); without this, both
+ * started an SSH worker and one was left orphaned in the pool.
+ *
+ * @type {Map<string, Promise<unknown>>}
+ */
+const ensureInflight = new Map()
+
 /** Remote helper binaries (codemap, …) uploaded once per host. */
 const toolCache = new Map()
 const toolInflight = new Map()
@@ -558,7 +569,26 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
  * @param {{ sshHost: string, root: string }} target
  * @param {{ forceInstall?: boolean }} [opts]
  */
-export async function ensureRemoteAgent(target, opts = {}) {
+export function ensureRemoteAgent(target, opts = {}) {
+  const sshHost = String(target?.sshHost || '').trim()
+  const workspace = normalizeRemoteRoot(target?.root)
+  if (!sshHost) return Promise.reject(new Error('sshHost required'))
+  if (!isAbsoluteRemoteRoot(workspace)) {
+    return Promise.reject(new Error('remote workspace must be absolute'))
+  }
+  const key = poolKey(sshHost, workspace)
+  if (!opts.forceInstall) {
+    const running = ensureInflight.get(key)
+    if (running) return running
+  }
+  const job = openRemoteAgent(target, opts).finally(() => {
+    if (ensureInflight.get(key) === job) ensureInflight.delete(key)
+  })
+  ensureInflight.set(key, job)
+  return job
+}
+
+async function openRemoteAgent(target, opts = {}) {
   const sshHost = String(target.sshHost || '').trim()
   const workspace = normalizeRemoteRoot(target.root)
   if (!sshHost) throw new Error('sshHost required')
@@ -648,13 +678,38 @@ export async function withRemoteAgent(target, fn) {
   }
 }
 
+/**
+ * The shells a target's agent reported, waiting out an in-flight warm.
+ *
+ * The host records capabilities when the agent answers `ping`. A run that
+ * starts right after a bind can beat that ping: the workspace snapshot then
+ * cannot tell whether the Windows host has Git Bash, and skipping the scripts
+ * would silently lose the run-level diff. Awaiting the warm (or opening the
+ * agent once) makes the answer deterministic for the first run too.
+ */
+export async function remoteShellCapabilities(target) {
+  const sshHost = String(target?.sshHost ?? '').trim()
+  const root = normalizeRemoteRoot(target?.root)
+  if (!sshHost || !isAbsoluteRemoteRoot(root)) return null
+  const cached = () => globalThis.__wawRemoteCapabilities?.[sshHost] ?? null
+  if (cached()) return cached()
+  const warm = warmInflight.get(poolKey(sshHost, root))
+  try {
+    if (warm) await warm
+    else await ensureRemoteAgent({ sshHost, root })
+  } catch {
+    /* unknown stays unknown; the caller degrades rather than guessing */
+  }
+  return cached()
+}
+
 /** Fire-and-forget warm so the first user tool call skips cold SSH. */
 export function warmRemoteAgent(target) {
   const sshHost = String(target?.sshHost || '').trim()
   const root = normalizeRemoteRoot(target?.root)
   if (!sshHost || !isAbsoluteRemoteRoot(root)) return
   const key = poolKey(sshHost, root)
-  if (pool.has(key) || warmInflight.has(key)) return
+  if (pool.has(key) || warmInflight.has(key) || ensureInflight.has(key)) return
   const job = ensureRemoteAgent({ sshHost, root })
     .catch(() => undefined)
     .finally(() => {
