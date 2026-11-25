@@ -17,7 +17,8 @@
 import { Emitter, Event } from '../../../base/common/event.js';
 import type { IDisposable } from '../../../base/common/lifecycle.js';
 import { observableValue } from '../../../base/common/observable.js';
-import { join } from '../../../base/common/path.js';
+import { dirname, join, resolve } from '../../../base/common/path.js';
+import { existsSync } from 'fs';
 import { URI } from '../../../base/common/uri.js';
 import {
 	type AgentChatMigrationResult,
@@ -105,13 +106,55 @@ const WEBAGENT_FALLBACK_MODEL: IAgentModelInfo = {
 	supportsVision: false,
 };
 
+/** 仓库根标记：pnpm workspace + agent-service 包。 */
+function isRepoRoot(dir: string): boolean {
+	return (
+		existsSync(join(dir, 'pnpm-workspace.yaml')) &&
+		existsSync(join(dir, 'services', 'agent-service', 'package.json'))
+	);
+}
+
+/**
+ * 从 cwd 向上找仓库根。`scripts/code.bat` 与 `.vscode/launch.json` 都不注入
+ * `WAW_REPO_ROOT`，此时 cwd 是 `desktop/vscode`，直接回退 cwd 会拼出不存在的
+ * `desktop/vscode/services/...`。
+ */
+function findRepoRoot(start: string): string | undefined {
+	let dir = resolve(start);
+	for (;;) {
+		if (isRepoRoot(dir)) {
+			return dir;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) {
+			return undefined;
+		}
+		dir = parent;
+	}
+}
+
 /**
  * web-agent service 仓库根目录（子进程 cwd 与 stdout-server 编译产物定位）。
- * 优先取环境变量 WAW_REPO_ROOT；否则回退当前 vscode 进程 cwd（桌面 dev/调试常见布局：
- * 从 web-agent 仓库根启动 Code OSS）。stdin-server 只读 tools + 内置 StubLlm，
- * 不依赖 DB / 配置，故 cwd 唯一影响是内置工具（如 shell::exec 默认目录）。
+ * `WAW_REPO_ROOT` 可能带引号（setx 的常见写法）或来自 Git-Bash（`/d/work/waw`），
+ * 一律归一成当前平台的绝对路径；缺失或空值先向上找仓库根，再回退 cwd
+ * （stdin-server 只读 tools + 内置 StubLlm，不依赖 DB / 配置，故 cwd 唯一影响
+ * 是内置工具，如 shell::exec 默认目录）。
  */
-const WEBAGENT_SERVICE_ROOT = process.env.WAW_REPO_ROOT ?? process.cwd();
+function resolveServiceRoot(raw: string | undefined): string {
+	const value = raw
+		?.trim()
+		.replace(/^"(.*)"$/s, '$1')
+		.replace(/^'(.*)'$/s, '$1');
+	if (value) {
+		if (process.platform === 'win32' && /^\/[A-Za-z](\/|$)/.test(value)) {
+			return resolve(`${value[1].toUpperCase()}:\\`, value.slice(2));
+		}
+		return resolve(value);
+	}
+	return findRepoRoot(process.cwd()) ?? process.cwd();
+}
+
+const WEBAGENT_SERVICE_ROOT = resolveServiceRoot(process.env.WAW_REPO_ROOT);
 const WEBAGENT_STDIN_SERVER_JS = 'services/agent-service/dist/cli/stdin-server.js';
 
 /**

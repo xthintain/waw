@@ -9,6 +9,7 @@ import type { SessionMeta } from './history.js'
 import type { ParallelTask } from '../feed/parallel/types.js'
 import { listSessions as listSessionsFromJsonl } from './history.js'
 import { parseProjectKind, type ProjectKind } from './project-kind.js'
+import { restrictToCurrentUser } from './fs-perms.js'
 
 export type MetaProject = {
   id: string
@@ -114,6 +115,8 @@ export function openMetaDb(configDir: string): DatabaseSync {
   } catch {
     /* ignore */
   }
+  // The mode bits above do nothing on Windows; this db holds app_state (API keys).
+  restrictToCurrentUser(path)
   return db
 }
 

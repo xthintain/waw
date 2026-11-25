@@ -17,6 +17,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { restrictToCurrentUser } from '../../local/fs-perms.js'
 
 /** Only the part of the core this module uses, so tests need no process. */
 export type StoppableCore = { stopAndWait(): Promise<void> }
@@ -211,6 +212,8 @@ export function saveCredentials(
     const tmp = `${path}.tmp`
     await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
     await rename(tmp, path)
+    // mode 0600 is a no-op on Windows; pin the file to the current user's ACL.
+    restrictToCurrentUser(path)
     return readCredentialState(configDir)
   }
   const next = chain.then(run, run)

@@ -1,3 +1,4 @@
+import { isAbsoluteFsPath, joinFsPath, parentFsPath, trimTrailingSep } from '../lib/fs-path'
 import { isTauriRuntime } from './isTauri'
 import { getLastBrowseDir } from './pick-directory'
 
@@ -45,27 +46,26 @@ export async function getHomeDir(): Promise<string> {
 
 export async function resolveStartDir(preferred?: string): Promise<string> {
   const candidate = preferred?.trim() || getLastBrowseDir()
-  if (candidate.startsWith('/')) return candidate.replace(/\/+$/, '') || '/'
+  // Windows drive paths and UNC paths are absolute too; the old `/`-only test
+  // silently threw them away and started at the home directory.
+  if (candidate && isAbsoluteFsPath(candidate)) return trimTrailingSep(candidate)
   return getHomeDir()
 }
 
 export async function listDirectory(path: string): Promise<FsEntry[]> {
-  const target = path.trim() || '/'
+  // Empty means "home" to the Rust side, which is the only sensible start on
+  // Windows (`/` has no drive there).
+  const target = path.trim()
   if (isTauriRuntime()) {
     return invokeFs<FsEntry[]>('fs_list_dir', { path: target })
   }
-  return DEMO_TREE[target.replace(/\/+$/, '') || '/'] ?? []
+  return DEMO_TREE[trimTrailingSep(target || '/') || '/'] ?? []
 }
 
 export function parentDir(path: string): string | null {
-  const trimmed = path.replace(/\/+$/, '') || '/'
-  if (trimmed === '/') return null
-  const idx = trimmed.lastIndexOf('/')
-  if (idx <= 0) return '/'
-  return trimmed.slice(0, idx)
+  return parentFsPath(path)
 }
 
 export function joinPath(base: string, name: string): string {
-  if (base === '/') return `/${name}`
-  return `${base.replace(/\/+$/, '')}/${name}`
+  return joinFsPath(base, name)
 }

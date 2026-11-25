@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isAbsoluteFsPath, localFsCrumbs, trimTrailingSep } from '../lib/fs-path'
 import {
   isAbsoluteRemotePath,
   isWindowsRemotePath,
@@ -114,7 +115,7 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
   }, [sshHost])
 
   const parent = sshHost ? parentRemotePath(cwd) : parentDir(cwd)
-  const crumbs = sshHost ? remoteCrumbs(cwd) : [{ label: '/', path: '/' }, ...localCrumbs(cwd)]
+  const crumbs = sshHost ? remoteCrumbs(cwd) : localFsCrumbs(cwd)
 
   return (
     <div className="folder-browser">
@@ -172,12 +173,12 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
           onSubmit={(event) => {
             event.preventDefault()
             const next = draft.trim()
-            const absolute = sshHost ? isAbsoluteRemotePath(next) : next.startsWith('/')
+            const absolute = sshHost ? isAbsoluteRemotePath(next) : isAbsoluteFsPath(next)
             if (!absolute) {
               setError('用绝对路径')
               return
             }
-            void openPath(sshHost ? normalizeRemotePath(next) : next.replace(/\/+$/, '') || '/')
+            void openPath(sshHost ? normalizeRemotePath(next) : trimTrailingSep(next))
           }}
         >
           <input
@@ -260,15 +261,6 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
       </div>
     </div>
   )
-}
-
-/** Local crumbs keep their historical spelling; the root button is added by the caller. */
-function localCrumbs(cwd: string): { label: string; path: string }[] {
-  const parts = cwd === '/' ? [] : cwd.split('/').filter(Boolean)
-  return parts.map((part, index) => ({
-    label: part,
-    path: `/${parts.slice(0, index + 1).join('/')}`,
-  }))
 }
 
 function UpIcon() {

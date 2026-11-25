@@ -127,19 +127,29 @@ export class WebAgentProcess extends Disposable {
 		});
 		this.child = child;
 
-		child.on('error', err => {
-			this.log(`[webAgentProcess] child error: ${err.message}`);
-		});
-		child.on('exit', (code, signal) => {
+		// 子进程结束只结算一次：exit/close/error 三者可能先后到达（spawn 失败在
+		// Windows 上只发 'error' + 'close'，没有 'exit'）。
+		const settle = (code: number | null, signal: NodeJS.Signals | null, error?: Error): void => {
+			if (this.child !== child) {
+				return;
+			}
 			this.child = undefined;
 			// 子进程已退（正常空闲退出或崩溃），空闲相关的定时器全部失效。
 			this._clearIdleTimers();
 			for (const reject of this.pending.values()) {
-				reject(new Error(`web-agent child exited (${code}${signal ? `, ${signal}` : ''})`));
+				reject(error ?? new Error(`web-agent child exited (${code}${signal ? `, ${signal}` : ''})`));
 			}
 			this.pending.clear();
 			this._onDidExit.fire({ code, signal });
+		};
+		child.on('error', err => {
+			this.log(`[webAgentProcess] child error: ${err.message}`);
+			// spawn ENOENT/EACCES：Node 只发 'error'（随后 'close'），不发 'exit'。
+			// 不在这里结算的话，死进程会留在 this.child 上，之后每个请求都永久挂起。
+			settle(null, null, err);
 		});
+		child.on('exit', (code, signal) => settle(code, signal));
+		child.on('close', (code, signal) => settle(code, signal));
 
 		const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
 		rl.on('line', line => {

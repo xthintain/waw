@@ -43,7 +43,10 @@ const desktopRoot = resolve(here, '..')
 const repo = resolve(desktopRoot, '../..')
 const outDir = resolve(process.argv[2] ?? join(homedir(), '.local/share/waw/host'))
 const stagingDir = `${outDir}.staging`
-const pnpm = process.env.PNPM ?? 'pnpm'
+// Windows resolves `pnpm` to `pnpm.cmd`, which execFileSync cannot launch
+// without a shell (libuv only runs .exe directly). Naming the shim keeps the
+// whole packaging path shell-free.
+const pnpm = process.env.PNPM ?? (process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')
 
 /** Workspace packages the host imports at runtime. */
 const VENDORED = [

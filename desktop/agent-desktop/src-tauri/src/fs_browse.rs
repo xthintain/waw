@@ -11,11 +11,21 @@ pub struct FsEntry {
 }
 
 fn normalize(path: &Path) -> PathBuf {
-  // Keep absolute paths; collapse trailing slash for display consistency.
-  if path.as_os_str().is_empty() {
-    return PathBuf::from("/");
-  }
   path.to_path_buf()
+}
+
+/// Dotfiles everywhere; on Windows also the HIDDEN attribute (`desktop.ini`,
+/// `AppData`-style entries).
+#[cfg(windows)]
+fn is_hidden(meta: &fs::Metadata, name: &str) -> bool {
+  use std::os::windows::fs::MetadataExt;
+  const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+  name.starts_with('.') || meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+}
+
+#[cfg(not(windows))]
+fn is_hidden(_meta: &fs::Metadata, name: &str) -> bool {
+  name.starts_with('.')
 }
 
 #[tauri::command]
@@ -27,7 +37,14 @@ pub fn fs_home_dir() -> Result<String, String> {
 
 #[tauri::command]
 pub fn fs_list_dir(path: String) -> Result<Vec<FsEntry>, String> {
-  let root = normalize(Path::new(path.trim()));
+  let trimmed = path.trim();
+  // An empty path means "start here". `/` is not absolute on Windows (no drive),
+  // so resolve to the home directory instead of failing the first browse.
+  let root = if trimmed.is_empty() {
+    dirs::home_dir().ok_or_else(|| "无法解析家目录".to_string())?
+  } else {
+    normalize(Path::new(trimmed))
+  };
   if !root.is_absolute() {
     return Err("需要绝对路径".into());
   }
@@ -47,15 +64,15 @@ pub fn fs_list_dir(path: String) -> Result<Vec<FsEntry>, String> {
     if name == "." || name == ".." {
       continue;
     }
-    // Skip hidden by default for a calmer project picker.
-    if name.starts_with('.') {
-      continue;
-    }
-    let file_type = match item.file_type() {
-      Ok(t) => t,
+    let meta = match item.metadata() {
+      Ok(meta) => meta,
       Err(_) => continue,
     };
-    let is_dir = file_type.is_dir();
+    // Skip hidden by default for a calmer project picker.
+    if is_hidden(&meta, &name) {
+      continue;
+    }
+    let is_dir = meta.is_dir();
     let full = item.path();
     entries.push(FsEntry {
       name,

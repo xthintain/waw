@@ -33,13 +33,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktopRoot = resolve(here, '..')
 const repo = resolve(desktopRoot, '../..')
-const pnpm = process.env.PNPM ?? 'pnpm'
+// Windows resolves `pnpm` to `pnpm.cmd`; execFileSync cannot run a .cmd shim
+// without a shell, so name it explicitly there.
+const pnpm = process.env.PNPM ?? (process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')
 const win = process.platform === 'win32'
 
 const dataHome =
@@ -214,5 +216,8 @@ for (const binary of binaries) {
 console.log(`manifest:  ${join(extrasDir, 'extras.json')}`)
 
 function relativeToRepo(path) {
-  return path.startsWith(repo + '/') ? path.slice(repo.length + 1) : path
+  // `repo` is resolved, so it uses backslashes on Windows; comparing against
+  // `repo + '/'` silently fell through to an absolute manifest path there.
+  const rel = relative(repo, path)
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : path
 }

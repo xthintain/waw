@@ -5,7 +5,7 @@
  * process owns tools / modules / MCP (`api.capabilities.tools|modules|servers`).
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { bootstrap } from '../core/bootstrap.js'
 import { loadCoreManager } from '../core/manager-loader.js'
 import { loadConfig, saveConfig, type AppConfig } from '../config/index.js'
@@ -215,7 +215,10 @@ export function createHostSession(
       for (const dir of dirs) {
         const full = resolve(dir, base)
         const root = resolve(dir)
-        if (!full.startsWith(root + '/') && full !== root) continue
+        // Separator-agnostic fence: `root + '/'` never matches on Windows, where
+        // resolve() returns backslashes, so every module was reported missing.
+        const rel = relative(root, full)
+        if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
         if (!existsSync(full)) continue
         try {
           const body = readFileSync(full, 'utf8')

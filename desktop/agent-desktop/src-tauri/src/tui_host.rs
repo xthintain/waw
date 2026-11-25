@@ -260,8 +260,18 @@ fn host_bundle() -> Option<PathBuf> {
       return Some(path);
     }
   }
-  let path = dirs::data_dir()?.join("waw/host");
-  is_host_bundle(&path).then_some(path)
+  // `dirs::data_dir()` is the XDG data dir on Linux (where the packaging scripts
+  // write) but `%APPDATA%` on Windows, while `scripts/pack-tui-host.mjs` and
+  // `install-local.sh`/`install-desktop-win.ps1` write `~/.local/share/waw/host`
+  // on every platform. Accept both so a Windows install is found.
+  let mut candidates = [
+    dirs::data_dir().map(|dir| dir.join("waw/host")),
+    dirs::home_dir().map(|home| home.join(".local/share/waw/host")),
+  ];
+  candidates
+    .iter_mut()
+    .filter_map(Option::take)
+    .find(|path| is_host_bundle(path))
 }
 
 fn log_file() -> Option<File> {
@@ -308,13 +318,28 @@ fn find_pnpm() -> PathBuf {
 }
 
 fn find_node() -> PathBuf {
+  let mut candidates: Vec<PathBuf> = Vec::new();
   if let Some(home) = dirs::home_dir() {
-    for rel in [".local/bin/node", ".nvm/versions/node/current/bin/node"] {
-      let path = home.join(rel);
-      if path.is_file() {
-        return path;
+    let rels: &[&str] = if cfg!(windows) {
+      &[
+        r"AppData\Roaming\nvm\current\node.exe",
+        r"scoop\apps\nodejs\current\node.exe",
+        r"AppData\Local\Programs\nodejs\node.exe",
+      ]
+    } else {
+      &[".local/bin/node", ".nvm/versions/node/current/bin/node"]
+    };
+    candidates.extend(rels.iter().map(|rel| home.join(rel)));
+  }
+  if cfg!(windows) {
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+      if let Some(base) = std::env::var_os(var) {
+        candidates.push(PathBuf::from(base).join("nodejs/node.exe"));
       }
     }
+  }
+  if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+    return found;
   }
   PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" })
 }
@@ -753,10 +778,20 @@ fn process_alive(pid: u32) -> bool {
   }
   #[cfg(not(unix))]
   {
+    // CSV + an exact PID-field match: a plain substring test over the default
+    // table matched pid 42 against 1242 (or a memory figure).
     let mut cmd = Command::new("tasklist");
-    cmd.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
+    cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]);
+    let wanted = pid.to_string();
     cmd.output()
-      .map(|out| String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()))
+      .map(|out| {
+        String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+          line.split(',')
+            .nth(1)
+            .map(|field| field.trim().trim_matches('"') == wanted)
+            .unwrap_or(false)
+        })
+      })
       .unwrap_or(true)
   }
 }

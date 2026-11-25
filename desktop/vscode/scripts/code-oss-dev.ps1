@@ -28,15 +28,27 @@ if (-not (Test-Path (Join-Path $repoRoot '.git'))) {
 $exe = Join-Path $codeRoot '.build\electron\Code - OSS.exe'
 
 if (-not (Test-Path $exe)) {
-	Write-Error "未找到 Electron 可执行文件: $exe（先运行 node build/lib/preLaunch.ts 准备产物）"
-	exit 1
+	# 与 code.bat 一致：缺产物时先跑 preLaunch（拉 Electron、编译内置扩展）。
+	Write-Host "未找到 Electron 可执行文件，先运行 preLaunch 准备产物…"
+	Push-Location $codeRoot
+	try {
+		node build/lib/preLaunch.ts
+	} finally {
+		Pop-Location
+	}
+	if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
+		Write-Error "preLaunch 未产出 Electron 可执行文件: $exe"
+		exit 1
+	}
 }
 
-# 1) 杀旧实例
+# 1) 杀旧实例（访问受保护进程的 .Path 会抛异常，逐个容错）
 if (-not $NoKill) {
-	$old = Get-Process | Where-Object { $_.Path -like "*$codeRoot*" }
+	$old = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+		try { $_.Path -and $_.Path -like "*$codeRoot*" } catch { $false }
+	}
 	if ($old) {
-		$old | Stop-Process -Force
+		$old | Stop-Process -Force -ErrorAction SilentlyContinue
 		Write-Host "已停止旧实例: $($old.Count) 个进程"
 		Start-Sleep -Seconds 2
 	}
@@ -59,13 +71,18 @@ $outLog = Join-Path $logDir "code-oss-$stamp.out.log"
 $errLog = Join-Path $logDir "code-oss-$stamp.err.log"
 
 # 4) 启动（stdout/stderr 重定向到文件，不落终端）
+# 用户目录跟随当前用户；写死 Administrator 会让其他账号直接起不来。
+$userDataDir = Join-Path $env:USERPROFILE '.vscode-oss-dev'
 $launchArgs = @(
 	$codeRoot,
 	'--disable-extension=vscode.vscode-api-tests',
-	'--user-data-dir=C:\Users\Administrator\.vscode-oss-dev',
+	"--user-data-dir=$userDataDir",
 	'--remote-debugging-port=9222'
 )
-$p = Start-Process -FilePath $exe -ArgumentList $launchArgs -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+# Start-Process -ArgumentList 只是用空格拼接、不加引号；逐个加引号，仓库路径含空格时
+# 参数才不会被拆开。
+$argLine = ($launchArgs | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
+$p = Start-Process -FilePath $exe -ArgumentList $argLine -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
 
 Write-Host "PID: $($p.Id)"
 Write-Host "stdout -> $outLog"

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { bootstrapProject } from '../agent/tree-bootstrap'
 import { tuiUpsertProject } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
+import { fsPathName, isAbsoluteFsPath } from '../lib/fs-path'
 import { ModelPickerDialog } from '../main/ModelPicker'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { setProjectExpanded } from '../sidebar/prefs'
@@ -152,7 +153,7 @@ function OpenDialog() {
           <input
             value={path}
             onChange={(event) => setPath(event.target.value)}
-            placeholder="/home/me/app"
+            placeholder={'/home/me/app 或 D:\\work\\app'}
           />
           <button
             type="button"
@@ -180,11 +181,12 @@ function OpenDialog() {
           className="btn solid"
           onClick={() => {
             const location = path.trim()
-            if (!location.startsWith('/')) {
+            // Absolute on either platform: `/…`, `C:\…`, `C:/…`, `\\server\share`.
+            if (!isAbsoluteFsPath(location)) {
               setError('用绝对路径')
               return
             }
-            const name = location.split('/').filter(Boolean).at(-1) ?? 'project'
+            const name = fsPathName(location)
             setLastBrowseDir(location)
             const project = makeProject({ name, kind: 'local', location })
             void tuiUpsertProject(project)

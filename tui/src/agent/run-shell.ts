@@ -388,21 +388,31 @@ export function spawnShellJob(options: SpawnShellJobOptions): ShellJob {
   /**
    * Kill the shell process.
    *
-   * `abort` (the user stopping the run) kills the shell only — the shell takes its
-   * foreground job with it, while a job it started with `&` is a different process
-   * and stays. Every other reason kills the whole tree: a task that is being killed
-   * must not leave grandchildren behind.
+   * `abort` (the user stopping the run) stops the command the user is waiting
+   * on. On POSIX that is the shell plus its foreground job, and a job started
+   * with `&` stays. On Windows there is no such split — killing `pwsh.exe` does
+   * not reach the native child it runs — so abort uses the same `taskkill /T`
+   * tree kill as the other reasons there, accepting that background jobs die
+   * too. Every other reason kills the whole tree on both platforms.
    */
   const kill = (reason: 'abort' | 'deadline' | 'task-kill' | 'max-runtime' | 'shutdown') => {
     if (state === 'settled') return
     if (reason === 'abort') {
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        /* already gone */
+      if (isWin) {
+        killTree('SIGTERM')
+      } else {
+        try {
+          child.kill('SIGTERM')
+        } catch {
+          /* already gone */
+        }
       }
       releasePipes()
       setTimeout(() => {
+        if (isWin) {
+          killTree('SIGKILL')
+          return
+        }
         try {
           child.kill('SIGKILL')
         } catch {

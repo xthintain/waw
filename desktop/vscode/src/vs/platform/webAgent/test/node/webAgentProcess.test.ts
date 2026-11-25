@@ -49,6 +49,10 @@ class FakeChild extends EventEmitter {
 		});
 	}
 
+	emitError(error: Error): void {
+		this.emit('error', error);
+	}
+
 	emitExit(code: number | null, signal: NodeJS.Signals | null | undefined): void {
 		if (this.exitEmitted) {
 			return;
@@ -129,6 +133,22 @@ suite('WebAgentProcess', () => {
 		await process.listTools();
 		assert.deepStrictEqual(children.length, 2);
 		assert.deepStrictEqual(children[1].exitEmitted, false);
+	});
+
+	test('rejects pending requests when the child fails before exit', async () => {
+		// Windows spawn ENOENT emits 'error' (and 'close') but never 'exit'; the
+		// dead child must not stay cached or every later request hangs.
+		const { process, children } = createProcess({ idleTimeoutMs: 0, autoRespond: false });
+		disposables.add(process);
+
+		const request = process.listTools();
+		await Promise.resolve();
+		const failure = request.then(
+			() => 'resolved',
+			(err: Error) => err.message,
+		);
+		children[0].emitError(new Error('spawn ENOENT'));
+		assert.deepStrictEqual(await failure, 'spawn ENOENT');
 	});
 
 	test('does not stop while a run is in flight', async () => {

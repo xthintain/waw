@@ -28,17 +28,27 @@ function normalizeRootPath(raw: string): string {
 	return normalize(resolve(raw.trim()));
 }
 
+const IS_WINDOWS = process.platform === 'win32';
+
 function isPathInsideRoot(root: string, candidate: string): boolean {
 	// Windows 下 path.normalize/resolve 返回反斜杠路径，不能假定分隔符为 '/'（原版在
 	// Linux 上恰好成立，Windows 会误拒所有内部路径）。统一转 '/' 再做前缀比较。
-	const r = normalizeSeps(root);
-	const c = normalizeSeps(candidate);
+	//
+	// NTFS 不区分大小写，而模型经常把小写盘符/目录名回填（`c:/users/...`）；只折叠
+	// 大小写用于比较，返回给调用方的仍是 resolve 后的真实路径。
+	const r = compareKey(root);
+	const c = compareKey(candidate);
 	const prefix = r.endsWith('/') ? r : `${r}/`;
 	return c === r || c.startsWith(prefix);
 }
 
 function normalizeSeps(p: string): string {
 	return p.replace(/\\/g, '/');
+}
+
+function compareKey(p: string): string {
+	const normalized = normalizeSeps(p);
+	return IS_WINDOWS ? normalized.toLowerCase() : normalized;
 }
 
 function isPathInsideAnyRoot(roots: string[], candidate: string): boolean {

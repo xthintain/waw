@@ -41,7 +41,11 @@ fn ssh_dir() -> Result<PathBuf, String> {
 
 fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
   let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
-  if let Some(rest) = trimmed.strip_prefix("~/") {
+  // OpenSSH on Windows also accepts `~\.ssh\id_ed25519`.
+  if let Some(rest) = trimmed
+    .strip_prefix("~/")
+    .or_else(|| trimmed.strip_prefix("~\\"))
+  {
     return home.join(rest);
   }
   if trimmed == "~" {
