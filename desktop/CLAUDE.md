@@ -26,6 +26,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
   其余 `agentHost/`、`src/`、`extensions/` 为上游源码（本项目对其有少量接入补丁，如 agentHost 的接入点）——改动遵循上游 AGENTS.md 风格，不套仓库自研规则。
 
+- **不 vendor Copilot 模拟缓存（LFS）**：`extensions/copilot/test/simulation/cache/` 上游用 Git LFS 存 98 个 sqlite（约 259 MiB），本仓库刻意不启用 LFS——带 LFS 的客户端 clone 会请求这批对象并撞上账号 LFS 配额。这些指针文件已从仓库移除，`extensions/copilot/.gitattributes` 的 sqlite 规则改为直存（不再 `filter=lfs`），根 `.gitignore` 也忽略该目录；同步上游时不要把缓存加回来。
+
 ### 运行时接线（UI 配置 → node → 子进程，三段一体）
 
 1. UI（`webAgentSettingsView` / `webAgentModelsView`）经 `WebAgentFileDataStore` 读写 `{userDataPath}/webagent/config.json`（workdir、shell 策略、provider/model 目录）。

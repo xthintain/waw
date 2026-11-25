@@ -1,4 +1,8 @@
 * text=auto eol=lf
 
-# Enable Git LFS for SQLite database files
-*.sqlite filter=lfs diff=lfs merge=lfs -text
+# Upstream stores the Copilot simulation cache as Git LFS objects. This
+# checkout intentionally vendors without LFS: a clone would ask GitHub for the
+# ~259 MiB of cache layers and fail once the account's LFS quota is exhausted.
+# The cache is not vendored (see the root .gitignore); should a sync bring any
+# SQLite file back, store it directly instead of as a pointer.
+*.sqlite -filter -diff -merge -text
