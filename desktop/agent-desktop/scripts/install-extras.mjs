@@ -35,13 +35,11 @@ import {
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runPnpm } from './pnpm-run.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktopRoot = resolve(here, '..')
 const repo = resolve(desktopRoot, '../..')
-// Windows resolves `pnpm` to `pnpm.cmd`; execFileSync cannot run a .cmd shim
-// without a shell, so name it explicitly there.
-const pnpm = process.env.PNPM ?? (process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')
 const win = process.platform === 'win32'
 
 const dataHome =
@@ -73,11 +71,7 @@ function sha256(path) {
 }
 
 function build(target) {
-  execFileSync(pnpm, ['run', target.build], {
-    cwd: repo,
-    stdio: 'inherit',
-    env: { ...process.env, CI: 'true' },
-  })
+  runPnpm(['run', target.build], { cwd: repo })
 }
 
 function commit() {

@@ -37,16 +37,13 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runPnpm } from './pnpm-run.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktopRoot = resolve(here, '..')
 const repo = resolve(desktopRoot, '../..')
 const outDir = resolve(process.argv[2] ?? join(homedir(), '.local/share/waw/host'))
 const stagingDir = `${outDir}.staging`
-// Windows resolves `pnpm` to `pnpm.cmd`, which execFileSync cannot launch
-// without a shell (libuv only runs .exe directly). Naming the shim keeps the
-// whole packaging path shell-free.
-const pnpm = process.env.PNPM ?? (process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')
 
 /** Workspace packages the host imports at runtime. */
 const VENDORED = [
@@ -55,12 +52,8 @@ const VENDORED = [
   { name: '@waw/llm-compat', dir: join(repo, 'packages/llm-compat') },
 ]
 
-function run(command, args, cwd) {
-  execFileSync(command, args, {
-    cwd,
-    stdio: 'inherit',
-    env: { ...process.env, CI: 'true' },
-  })
+function run(args, cwd) {
+  runPnpm(args, { cwd })
 }
 
 function manifestOf(dir) {
@@ -78,7 +71,7 @@ function writeManifest(dir, manifest) {
 
 // 1. Build everything the host imports. Only `dist` ships, but it must exist.
 for (const name of ['@waw/shared-types', '@waw/plan-core', '@waw/llm-compat', '@waw/tui']) {
-  run(pnpm, ['--filter', name, 'build'], repo)
+  run(['--filter', name, 'build'], repo)
 }
 
 // 2. Stage the bundle beside its target (same filesystem → atomic rename).
@@ -150,38 +143,6 @@ const hostManifest = {
 }
 writeManifest(stagingDir, hostManifest)
 
-// 4. Install production dependencies into the bundle (standalone: the temp
-//    directory is outside the pnpm workspace, and --ignore-workspace keeps it
-//    that way even on a machine where $HOME happens to sit in one).
-run(pnpm, ['install', '--prod', '--ignore-workspace', '--no-frozen-lockfile'], stagingDir)
-
-// 4b. The vendored graph must actually resolve. `plan-core` imports
-//     `@waw/shared-types`, and a `file:` link alone does not install that, so
-//     pin it here instead of discovering it when the user opens a plan.
-execFileSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    "await import('@waw/llm-compat'); await import('@waw/plan-core'); await import('@waw/shared-types')",
-  ],
-  { cwd: stagingDir, stdio: 'inherit' },
-)
-
-// 5. Smoke: start the compiled entry and require a /health answer, then stop it.
-const port = 5300 + (process.pid % 200)
-const configDir = join(stagingDir, '.smoke-config')
-await smoke(stagingDir, port, configDir)
-
-rmSync(configDir, { recursive: true, force: true })
-const stamp = {
-  bundle: 'waw-tui-host/1',
-  hostVersion: tuiManifest.version,
-  node: process.version,
-  builtAt: new Date().toISOString(),
-}
-writeFileSync(join(stagingDir, 'host-bundle.json'), `${JSON.stringify(stamp, null, 2)}\n`)
-
 // Session state written by a host that ran FROM the bundle.
 //
 // The bundle used to be the kernel's workspace root, so `.waw/plans` and
@@ -193,8 +154,67 @@ const movedState = migrateBundleState(outDir)
 if (movedState > 0) {
   process.stdout.write(`[pack-tui-host] migrated ${movedState} session-state file(s) out of the bundle\n`)
 }
-rmSync(outDir, { recursive: true, force: true })
-renameSync(stagingDir, outDir)
+
+// 4. Swap the new tree into its final path, then install into THAT path.
+//
+//    pnpm records absolute targets in the junctions it creates on Windows
+//    (`node_modules/@waw/*`, `.pnpm/*`), so installing next to the target and
+//    renaming afterwards leaves every link pointing at `...staging`: the host
+//    then dies on first start with ERR_MODULE_NOT_FOUND. Installing after the
+//    rename also means the smoke test below exercises the layout the supervisor
+//    actually loads. The previous bundle is kept aside until the new one passes.
+const previousDir = `${outDir}.previous`
+const hadPrevious = existsSync(outDir)
+if (hadPrevious) {
+  rmSync(previousDir, { recursive: true, force: true })
+  try {
+    renameSync(outDir, previousDir)
+  } catch {
+    throw new Error(`无法替换 ${outDir}：先退出正在运行的 WAW 再重试`)
+  }
+}
+try {
+  renameSync(stagingDir, outDir)
+
+  // Install production dependencies into the bundle (standalone: the directory
+  // is outside the pnpm workspace, and --ignore-workspace keeps it that way even
+  // on a machine where the bundle happens to sit in one).
+  run(['install', '--prod', '--ignore-workspace', '--no-frozen-lockfile'], outDir)
+
+  // 4b. The vendored graph must actually resolve. `plan-core` imports
+  //     `@waw/shared-types`, and a `file:` link alone does not install that, so
+  //     pin it here instead of discovering it when the user opens a plan.
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      "await import('@waw/llm-compat'); await import('@waw/plan-core'); await import('@waw/shared-types')",
+    ],
+    { cwd: outDir, stdio: 'inherit' },
+  )
+
+  // 5. Smoke: start the compiled entry and require a /health answer, then stop it.
+  const port = 5300 + (process.pid % 200)
+  const configDir = join(outDir, '.smoke-config')
+  await smoke(outDir, port, configDir)
+
+  rmSync(configDir, { recursive: true, force: true })
+  const stamp = {
+    bundle: 'waw-tui-host/1',
+    hostVersion: tuiManifest.version,
+    node: process.version,
+    builtAt: new Date().toISOString(),
+  }
+  writeFileSync(join(outDir, 'host-bundle.json'), `${JSON.stringify(stamp, null, 2)}\n`)
+} catch (error) {
+  rmSync(outDir, { recursive: true, force: true })
+  if (hadPrevious) {
+    renameSync(previousDir, outDir)
+  }
+  throw error
+}
+rmSync(previousDir, { recursive: true, force: true })
 
 function migrateBundleState(bundleDir) {
   const from = join(bundleDir, '.waw')
