@@ -212,6 +212,38 @@ const NODE_ARCH = { x64: 'amd64', arm64: 'arm64', ia32: '386', arm: 'arm' }
 const localTarget = { osName: NODE_OS[process.platform] ?? process.platform, arch: NODE_ARCH[process.arch] ?? process.arch }
 
 /**
+ * Candidate file names for a remote target, most specific first.
+ *
+ * Extracted from `localBinary` so the name choice is testable without touching
+ * the disk: dropping the arch from a name silently uploads a binary the host
+ * cannot execute, and that is the kind of mistake a test has to catch.
+ *
+ * `local` describes this desktop's own build (the unversioned `waw-remote-agent`
+ * file is only ever that build; it is never offered to a different target).
+ */
+function targetOf(os, info = {}, local = localTarget) {
+  return {
+    arch: normalizeArch(info.arch) || local.arch,
+    osName: os === 'windows' ? 'windows' : info.osName || local.osName,
+  }
+}
+
+export function binaryNamesFor(os = 'posix', info = {}, local = localTarget) {
+  const { arch, osName } = targetOf(os, info, local)
+  const names = []
+  if (os === 'windows') {
+    names.push(`waw-remote-agent-windows-${arch}.exe`)
+    // A Windows desktop's own unversioned build is amd64; never hand it to an
+    // arm64 host.
+    if (arch === 'amd64') names.push('waw-remote-agent.exe')
+  } else {
+    names.push(`waw-remote-agent-${osName}-${arch}`)
+    if (osName === local.osName && arch === local.arch) names.push('waw-remote-agent')
+  }
+  return [...new Set(names)]
+}
+
+/**
  * The local binary to upload for a remote of `os` — NOT the host's own binary.
  *
  * The target comes from what the probe found (`info.osName` / `info.arch`), so a
@@ -224,22 +256,8 @@ function localBinary(os = 'posix', info = {}) {
       ? process.env.WAW_REMOTE_AGENT_WIN_BIN?.trim()
       : process.env.WAW_REMOTE_AGENT_BIN?.trim()
   if (override && existsSync(override)) return override
-  const arch = normalizeArch(info.arch) || localTarget.arch
-  const osName = os === 'windows' ? 'windows' : info.osName || localTarget.osName
-  const names = []
-  if (os === 'windows') {
-    names.push(`waw-remote-agent-windows-${arch}.exe`)
-    // A Windows desktop's own unversioned build is amd64; never hand it to an
-    // arm64 host.
-    if (arch === 'amd64') names.push('waw-remote-agent.exe')
-  } else {
-    names.push(`waw-remote-agent-${osName}-${arch}`)
-    // Historical name of the linux/amd64 output.
-    names.push(`waw-remote-agent-${osName}-amd64`)
-    // Only meaningful when the remote is this desktop's own target: the
-    // unversioned file is whatever this machine built.
-    if (osName === localTarget.osName && arch === localTarget.arch) names.push('waw-remote-agent')
-  }
+  const { osName, arch } = targetOf(os, info)
+  const names = binaryNamesFor(os, info)
   const here = dirname(fileURLToPath(import.meta.url))
   const dist = (name) => [
     resolve(here, `../../../../native/waw-remote-agent/dist/${name}`),
