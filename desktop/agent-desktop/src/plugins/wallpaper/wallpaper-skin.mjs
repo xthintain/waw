@@ -70,13 +70,9 @@ export function createThemeSync(deps) {
     const resolved = resolveTheme(readThemeBindings(), imageId, group)
     const theme = themeById(resolved.id)
     const fit = selection.fit ?? 'cover'
-    // 背景遮罩 still decides how much of the photo the chat pane keeps, so a
-    // change of it must re-inject the sheet as well.
-    const scrim =
-      selection.scrim === 'weak' || selection.scrim === 'strong' ? selection.scrim : 'mid'
     // The effective theme is part of the key: changing a binding while the
     // same image stays selected must re-inject the sheets.
-    const key = `${imageId}|${fit}|${scrim}|${theme ? theme.id : THEME_NONE}`
+    const key = `${imageId}|${fit}|${theme ? theme.id : THEME_NONE}`
     if (key === themeKey) return
     const css = api.css
     if (!css?.set) return
@@ -104,7 +100,7 @@ export function createThemeSync(deps) {
     // Without a settings section there is no field to gate on, so the sheets
     // stay on; with one, each switch controls its own sheet.
     const gate = (id) => (typeof api.settingsSection === 'function' ? { when: id } : {})
-    const sheets = themeCss(theme, scrim)
+    const sheets = themeCss(theme)
     css.set(THEME_KEYS[0], sheets.chrome, gate('themeChrome'))
     css.set(THEME_KEYS[1], sheets.bubbles, gate('themeBubbles'))
     css.set(THEME_KEYS[2], sheets.font, gate('themeFont'))

@@ -1,14 +1,8 @@
 // 壁纸主题：主壳（titlebar / 侧栏 / 聊天 / 专注模式） 段的样式表（按界面区域拆出，入口见 ../wallpaper-theme-css.ts）。
 import type { WallpaperTheme } from '../wallpaper-theme-shared'
-import { deltaTint, scaleTintAlpha, tintScaleForScrim, type ScrimLevel } from './tint'
 
-export function chromeCss(theme: WallpaperTheme, scrim: ScrimLevel = 'mid'): string {
+export function chromeCss(theme: WallpaperTheme): string {
   const { wallpaper: w, ui } = theme
-  // The chat pane's wash follows 背景遮罩 (见 ./tint.ts)：主题开启时 core 的
-  // `.chat-bg` / `.chat-scrim` 被隐藏，这个开关必须继续决定壁纸在聊天页里露多少；
-  // 同时 `.desk` 的 frame 洗色已经在该面板下面，两层会相乘，所以这里给出的是
-  // 叠在 frame 之上的增量，而不是主题数据里写的总量。
-  const chatTint = deltaTint(w.frame, scaleTintAlpha(w.chat, tintScaleForScrim(scrim)))
   return `
 .desk {
   background-image: ${w.frame};
@@ -57,7 +51,7 @@ export function chromeCss(theme: WallpaperTheme, scrim: ScrimLevel = 'mid'): str
 
 .desk .chat-page {
   background-color: transparent;
-  background-image: ${chatTint};
+  background-image: ${w.chat};
   color: ${ui.ink};
   color-scheme: ${theme.mode};
   box-shadow: ${ui.shadowChat};
@@ -224,8 +218,6 @@ export function chromeCss(theme: WallpaperTheme, scrim: ScrimLevel = 'mid'): str
   box-shadow: 0 0 0 4px ${ui.surfaceMuted};
 }
 
-/* The focus stage keeps the full theme tint: diff rows and console lines need
-   the most wash the theme has, not the chat page's lighter read. */
 .desk .stage {
   background-color: transparent;
   background-image: ${w.chat};
