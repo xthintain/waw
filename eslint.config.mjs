@@ -217,7 +217,6 @@ export default tseslint.config(
       'services/agent-service/src/shared/**/*.ts',
       'services/agent-service/src/config/**/*.ts',
       'services/agent-service/src/workflow/**/*.ts',
-      'services/agent-service/src/cli/**/*.ts',
       'services/agent-service/src/db/**/*.ts',
       'services/agent-service/src/main.ts',
     ],

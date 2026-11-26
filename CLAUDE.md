@@ -57,7 +57,6 @@ agent-service（`services/agent-service/src`）按 `api / business / shared / co
 
 - `agents/`：runner（可中断 async generator 主循环）、system prompt 构建、`tool-approval-hitl`、按 wire 的 `finish`（stopReason/end）终止或续跑
 - `api/`：HTTP controller + 两个 WS gateway（`agent.gateway.ts` 对话、`remote-agent.gateway.ts` 远端逆连）；只做入参/鉴权/转发，业务在 `business/`
-- `cli/`：无容器的 stdio 入口 `stdin-server.ts`（`dist/cli/stdin-server.js`），经 stdio JSON-RPC 驱动同一套 AgentRunner；刻意不引导 Nest、不连 DB、不开 HTTP。此前由 `desktop/vscode` 的 agentHost spawn，随该集成一并移除后没有内置消费者，保留给外部嵌入宿主（是否删除待定）
 - `business/tools/`：**内置工具族**（`shell-exec` `web-search` `http-fetch` `plan` `goal` `memory` `e2b-sandbox` `envd-manage` `browser-use` `read-image` `subagent` `present` `workflow.*` `remote-agent-daemon` `workspace-fs` 等 40+）+ `tool-registry`/`tool-executor`（MCP 标准 `ToolDefinition`）
 - `business/plugin-hub/`：外部插件（MCP stdio / skill / hook）市场注册与激活（`search_tools` / `load_tools` 广告解耦）
 - `business/llm-hub/`：模型供应商/模型管理（file 或 Prisma 存储）
