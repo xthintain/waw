@@ -284,6 +284,15 @@ export function createComposition(
     mode?: CompositionMode
     /** Live reasoning effort (runtime-switchable from the TUI). */
     reasoningEffort?: () => AppConfig['llm']['reasoningEffort']
+    /**
+     * A ready-made provider, used instead of resolving one from `config`.
+     *
+     * Tests inject a deterministic double here; production leaves it out so the
+     * provider (and therefore the API key in force) is read from the config.
+     * A caller that also hands over a `runtime` wins: `runtime.llm` is what the
+     * kernel runs on, this is only the fallback.
+     */
+    llm?: LlmProvider
     /** A prebuilt plugin hub (tests inject one with stubbed connections). */
     plugins?: PluginHub
     /**
@@ -400,7 +409,7 @@ export function createComposition(
    * rather than by one shared pipeline stage, and the switch is kept live by pushing
    * the markdown CONNECTOR into that function (`app.tsx`, after `adoptModules`).
    */
-  const llm = resolveLlm(config, opts.reasoningEffort)
+  const llm = opts.llm ?? resolveLlm(config, opts.reasoningEffort)
 
   /**
    * The connectors — the surface every consumer of an optional capability goes

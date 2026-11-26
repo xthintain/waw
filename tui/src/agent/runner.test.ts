@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { MAX_STREAM_RESUMES, runAgent, defaultItemChain, itemBlock } from './runner.js'
-import { createStubLlm } from './stub-llm.js'
+import { createEchoLlm } from './echo-llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
@@ -42,7 +42,7 @@ function buildDeps() {
   const surface = new RunToolSurface(registry)
   const executor = new ToolExecutor(registry, surface)
   return {
-    llm: createStubLlm(),
+    llm: createEchoLlm(),
     executor,
     workspaceRoot: process.cwd(),
     systemPrompt: undefined,
@@ -251,7 +251,7 @@ describe('runAgent', () => {
     // can match the tool result to its call (regression: it was missing).
     const assistantMsg = messages.find((m): m is AssistantMsg => {
       if (m.role !== 'assistant') return false
-      return m.tool_calls?.some((tc) => tc.id === 'stub-1') ?? false
+      return m.tool_calls?.some((tc) => tc.id === 'echo-1') ?? false
     })
     expect(assistantMsg).toBeDefined()
     expect(assistantMsg?.tool_calls?.[0]?.function.name).toBe('misc::echo')
@@ -2000,8 +2000,7 @@ describe('the edit tally', () => {
     expect(metas).toHaveLength(1)
     const metaIndex = events.indexOf(metas[0]!)
     const answerIndex = events.findIndex(
-      (e) =>
-        e.type === 'block' && e.block.kind === 'text' && e.block.text === 'echo complete (stub)',
+      (e) => e.type === 'block' && e.block.kind === 'text' && e.block.text === 'echo complete',
     )
     expect(metaIndex).toBeGreaterThan(-1)
     expect(metaIndex).toBeLessThan(answerIndex)

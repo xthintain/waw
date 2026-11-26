@@ -38,7 +38,6 @@ const readStore = (): { servers: PluginServer[] } =>
 
 const cfg = (over: Partial<AppConfig['plugins']> = {}): AppConfig =>
   ({
-    stub: true,
     workspaceRoot: process.cwd(),
     configDir: dir,
     llm: {

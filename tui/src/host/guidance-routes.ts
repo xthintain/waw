@@ -13,7 +13,7 @@
  *
  * Polishing sends the draft to the configured provider. That is the only
  * outbound copy, it happens only when the user presses the button, and no key
- * means a refusal rather than the stub's echo of the input.
+ * means a refusal — the endpoint is not rewritten locally to fake a polish.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 

@@ -18,7 +18,6 @@ import { DEFAULT_OUTPUT_STYLE, isOutputStyle, type OutputStyleId } from './outpu
 import type { ThemeMode } from '../theme.js'
 
 export interface AppConfig {
-  stub: boolean
   workspaceRoot: string
   configDir: string
   /** Where installed skill books live (default: `<configDir>/skills`). */
@@ -435,7 +434,6 @@ export function loadConfig(
     'off'
 
   return {
-    stub: !apiKey,
     workspaceRoot: resolveWorkspaceRoot(env, configDir),
     configDir,
     // One relocation rule for the whole ecosystem: TUI_CONFIG_DIR moves the

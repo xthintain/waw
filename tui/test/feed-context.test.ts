@@ -68,7 +68,6 @@ const SESSION_ID = 'session-under-test'
  */
 function makeCfg(dir: string, baseUrl: string): AppConfig {
   return {
-    stub: false,
     workspaceRoot: process.cwd(),
     configDir: dir,
     llm: {

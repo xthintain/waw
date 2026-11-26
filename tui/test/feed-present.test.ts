@@ -21,7 +21,6 @@ async function setup(): Promise<{ feed: ReturnType<typeof kernelFeed>; dir: stri
   const dir = await mkdtemp(join(tmpdir(), 'waw-feed-present-'))
   dirs.push(dir)
   const cfg: AppConfig = {
-    stub: true,
     workspaceRoot: dir,
     configDir: dir,
     llm: {

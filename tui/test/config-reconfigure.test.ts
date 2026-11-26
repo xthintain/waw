@@ -40,7 +40,6 @@ function configDirWith(providers: Record<string, unknown>[]): string {
     join(dir, 'config.json'),
     JSON.stringify({
       llm: { active: providers[0]?.id ?? '', providers },
-      stub: true,
     }),
   )
   return dir

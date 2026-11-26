@@ -78,9 +78,17 @@ export function kernelFeed(
     hostRestart?: HostRestartPort
     /** Archive lookup from the host's meta cache (see `DesktopToolPorts`). */
     archivedSessions?: () => Set<string>
+    /**
+     * A provider to run on instead of resolving one from `config`. Tests inject a
+     * deterministic double; production omits it, so the key in force is read from
+     * the config on every resolution (a key added mid-session applies next run).
+     */
+    llm?: LlmProvider
   } = {},
 ): Feed {
   const cfg = config ?? loadConfig()
+  /** The injected provider, honoured wherever a run would resolve one. */
+  const fixedLlm = opts.llm
   // The user's edits to built-in tool notes live beside the config, and must be
   // in memory before the first definition is serialized — both the CLI and the
   // desktop host come through here, so `/tools` and the wire agree.
@@ -471,16 +479,19 @@ export function kernelFeed(
   }
 
   const runtime: RuntimeConfig = {
-    llm: resolveLlm(cfg, () => effort),
+    llm: fixedLlm ?? resolveLlm(cfg, () => effort),
     // Nested turns (workflow Agent nodes, subagents) carry no run of their own,
     // so they ask for the provider of the conversation they belong to — its
     // session tier first, then the process default.
     llmForSession: (sessionId) =>
+      fixedLlm ??
       resolveLlm(cfg, () => (sessionId ? states.get(sessionId)?.reasoning : undefined) ?? effort),
     contextTokens: cfg.llm.contextTokens,
     autoCompact: cfg.llm.autoCompact ?? true,
     compactThreshold: cfg.llm.compactThreshold ?? 0.85,
-    compactionMode: !cfg.stub && Boolean(cfg.llm.apiKey) ? 'summary' : 'extractive',
+    // A summary needs a model; without a key the extractive fallback is the only
+    // honest option. Read from the key, not from a flag frozen at boot.
+    compactionMode: cfg.llm.apiKey ? 'summary' : 'extractive',
     hardLimitThreshold: 0.9,
     contextCompressed: false,
     onSessionTitle: (title) => {
@@ -497,6 +508,7 @@ export function kernelFeed(
   const kernel = createComposition(cfg, {
     mode: opts.mode ?? 'cli',
     reasoningEffort: () => effort,
+    ...(fixedLlm ? { llm: fixedLlm } : {}),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
     ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
@@ -603,7 +615,7 @@ export function kernelFeed(
     }
     const scopedEffort = effortOverride ?? effort
     return {
-      provider: resolveLlm({ ...cfg, llm }, () => scopedEffort),
+      provider: fixedLlm ?? resolveLlm({ ...cfg, llm }, () => scopedEffort),
       // What the header should SAY. Read from the resolved copy, not from
       // `cfg.llm`: a catalogue row may carry a different model than the caller's
       // id, and reporting the config's default would name the wrong one.

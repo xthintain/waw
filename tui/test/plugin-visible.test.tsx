@@ -25,7 +25,6 @@ import type { AgentEvent } from '../src/feed/events.js'
 
 const cfg = (): AppConfig =>
   ({
-    stub: true,
     workspaceRoot: process.cwd(),
     configDir: '/tmp/waw-visible',
     llm: {

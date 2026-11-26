@@ -175,7 +175,6 @@ describe('runBundledPlugins', () => {
 
 async function compositionAt(dir: string): Promise<ReturnType<typeof createComposition>> {
   const cfg: AppConfig = {
-    stub: true,
     workspaceRoot: dir,
     configDir: join(dir, '.waw'),
     skillsDir: join(dir, '.waw', 'skills'),

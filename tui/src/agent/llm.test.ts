@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { WireFormatMismatchError, type LlmStreamItem, type LlmWireFormat } from '@waw/llm-compat'
 import { resolveLlm, resolveWireFormat } from './llm.js'
-import { createStubLlm } from './stub-llm.js'
+import { LlmUnconfiguredError } from './llm-unconfigured.js'
 import type { AppConfig } from '../config/index.js'
 
 const base: AppConfig = {
-  stub: true,
   workspaceRoot: 'D:/ws',
   configDir: 'D:/cfg',
   skillsDir: 'D:/cfg/skills',
@@ -23,13 +22,6 @@ const base: AppConfig = {
   tasks: { foregroundMs: 120_000, maxMs: 1_800_000 },
   plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [], disabledPlugins: [] },
 }
-
-describe('resolveLlm', () => {
-  it('returns a provider when no apiKey (stub)', () => {
-    expect(resolveLlm(base)).toBeDefined()
-    expect(resolveLlm({ ...base, stub: true })).toBeDefined()
-  })
-})
 
 describe('resolveWireFormat (ported from the agent-service LLM hub)', () => {
   it('infers Anthropic from the base URL whatever the config says', () => {
@@ -69,7 +61,6 @@ describe('resolveWireFormat (ported from the agent-service LLM hub)', () => {
 describe('resolveLlm — protocol auto-adaptation', () => {
   const withKey: AppConfig = {
     ...base,
-    stub: false,
     llm: { ...base.llm, apiKey: 'k', wireFormat: 'openai_chat' },
   }
   const signal = () => new AbortController().signal
@@ -115,27 +106,45 @@ describe('resolveLlm — protocol auto-adaptation', () => {
   })
 })
 
-describe('createStubLlm', () => {
-  it('emits a tool_call echo on the first call and text on the second', async () => {
-    const p = createStubLlm()
-    const ac = new AbortController()
-    const first: string[] = []
-    for await (const item of p.stream([{ role: 'user', content: 'hello' }], ac.signal)) {
-      first.push(item.type)
-    }
-    expect(first).toEqual(['thinking', 'text', 'tool_call', 'finish'])
+describe('a config without an API key', () => {
+  const signal = () => new AbortController().signal
 
-    const second: string[] = []
-    for await (const item of p.stream(
-      [
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: '', tool_calls: [] },
-        { role: 'tool', tool_call_id: 'stub-1', content: 'echo: hello' },
-      ],
-      ac.signal,
-    )) {
-      second.push(item.type)
+  it('resolves to a provider that refuses the first request with the fix', async () => {
+    const p = resolveLlm({ ...base, llm: { ...base.llm, model: 'some/model' } })
+    await expect(async () => {
+      for await (const _ of p.stream([{ role: 'user', content: 'hi' }], signal())) {
+        /* the stream throws before yielding */
+      }
+    }).rejects.toThrow(LlmUnconfiguredError)
+    await expect(async () => {
+      for await (const _ of p.stream([{ role: 'user', content: 'hi' }], signal())) {
+        /* again, to read the message */
+      }
+    }).rejects.toThrow(/API Key/)
+  })
+
+  it('starts using the real provider as soon as a key is applied (no restart)', async () => {
+    // The key is read at resolution, never cached on the config: the SAME object
+    // that just refused now builds the real provider. `deps.stream` keeps this
+    // off the network.
+    const cfg: AppConfig = { ...base, llm: { ...base.llm } }
+    const stream = async function* () {
+      yield { type: 'text' as const, text: 'ok' }
     }
-    expect(second).toEqual(['text', 'finish'])
+    await expect(async () => {
+      for await (const _ of resolveLlm(cfg).stream([{ role: 'user', content: 'hi' }], signal())) {
+        /* nothing */
+      }
+    }).rejects.toBeInstanceOf(LlmUnconfiguredError)
+
+    cfg.llm.apiKey = 'sk-test'
+    const types: string[] = []
+    for await (const item of resolveLlm(cfg, undefined, { stream }).stream(
+      [{ role: 'user', content: 'hi' }],
+      signal(),
+    )) {
+      types.push(item.type)
+    }
+    expect(types).toEqual(['text'])
   })
 })

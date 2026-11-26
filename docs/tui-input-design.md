@@ -32,7 +32,7 @@ W · A · W  web-agent cli                       desktop-vscode  ctx 12.4k/200k
                                                                               ← 视口（空态时：单行引导，见下）
  new start a session   resume list sessions   clear clear view   help  tools hub  ← slash 候选行（输入 / 时出现）
 ❯ /                                                                             ← 输入行（真实光标锚点，Windows 自托管修复）
-● stub-llm (stub demo, no apiKey) 年后 · plugins ●2 ○1 ✗0 · ⧉ 2/∞ · tools 17            /help  ← 状态栏右段右对齐
+● gpt-4o-mini · plugins ●2 ○1 ✗0 · ⧉ 2/∞ · tools 17                             /help  ← 状态栏右段右对齐
 ```
 
 **空态引导**（无历史、无运行）：视口首行 `type a message to start — /tools /resume /help`（ghostFaint，左对齐；从空视口预算内出，不占额外行）。

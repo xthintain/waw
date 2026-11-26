@@ -40,7 +40,7 @@ waw
 
 无任何后端依赖；在哪个目录启动，工作区根就是哪里（AGENTS.md 自动向上收集）。
 
-**LLM 配置**（二选一，env 优先；都不配 → stub 演示模式，可完整体验工具循环）：
+**LLM 配置**（二选一，env 优先；都不配 → 进程照常启动，但每次 run 以一条可操作的错误结束——提示去「设置 → 模型」或 `/model` 填 Key，不会伪造回复）：
 
 ```jsonc
 // ~/.waw/tui/config.json（用户级，含 API Key，不入仓库）
@@ -906,7 +906,7 @@ tui/src/
     runner.ts       runAgent 主循环：LLM 流 → 工具调用 → HITL → 回喂 → 按 finish 终止或续跑（async generator）
     action-queue.ts 每 run 排队：每轮起始 dequeue 连续消息合并 + 注入 P1/P2/P3 优先级指引
     llm.ts          resolveLlm（config.json + WAW_LLM_* env）→ @waw/llm-compat 透传
-    stub-llm.ts     无 apiKey 降级：echo 工具循环演示（可完整体验工具循环）
+    llm-unconfigured.ts 无 apiKey：resolveLlm 返回一个首次迭代即抛错、带修 Key 指引的 provider
     approval.ts     HITL 审批 gate（shell 黑名单 SHELL_APPROVAL_REQUIRED → hitl 事件）
     shell-target.ts 平台判定的唯一来源：shell 名 → { executable, argv, flavor }（纯函数）
     shell-policy.ts shell 黑名单/围栏策略（按 flavor 分表，策略与执行分离，可单测）
@@ -973,17 +973,17 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 
 ### 内置工具面（v1，共 9 个）
 
-| 工具              | 说明                                                                       |
-| ----------------- | -------------------------------------------------------------------------- |
-| `shell::exec`     | 执行所选 shell（平台默认 pwsh / sh；黑名单→HITL 审批；cwd 强制落工作区根） |
-| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）                         |
-| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                                         |
-| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）                       |
-| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）                                |
-| `tool::search`    | 外部工具简报（插件 / MCP 的工具，按关键词）                                |
-| `tool::load`      | 载入某个外部工具的完整 schema 并准入本次运行                               |
-| `plugin::help`    | 插件生态的接入契约与最小骨架（与 `/plugins` 的 `h` 同一份文本）            |
-| `skill::read`     | 读已安装技能书（内置 / GitHub / ClawHub），默认读 `SKILL.md`               |
+| 工具              | 说明                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `shell::exec`     | 执行所选 shell（平台默认 pwsh / sh；黑名单→HITL 审批；cwd 强制落工作区根）           |
+| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）                                   |
+| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                                                   |
+| `misc::echo`      | 原样回显（怀疑工具链路不通时做一次无副作用往返；PTY 用例与测试假模型用它验证工具行） |
+| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）                                          |
+| `tool::search`    | 外部工具简报（插件 / MCP 的工具，按关键词）                                          |
+| `tool::load`      | 载入某个外部工具的完整 schema 并准入本次运行                                         |
+| `plugin::help`    | 插件生态的接入契约与最小骨架（与 `/plugins` 的 `h` 同一份文本）                      |
+| `skill::read`     | 读已安装技能书（内置 / GitHub / ClawHub），默认读 `SKILL.md`                         |
 
 **一个包，两个宿主**：CLI 与 desktop 注册**同一份**内置工具包（`tui/src/agent/tools/desktop/register.ts`），
 只差宿主能不能承载某个**表面**。表面由端口是否存在表达（`DesktopToolPorts.report/suggest` 可选），而不是
@@ -1074,8 +1074,9 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
 见 `src/input/keys.ts` 的 `chunkToKeyEvents`）。
 
 断言读的是**屏幕网格**而不是字节流：`test/pty/screen.ts` 是自包含的 VT 仿真器（重放 Ink 发出的
-那个子集 + 宽字形占 2 格 + mode 2026 同步刷新），`session.ts` 是驱动器（沙箱化 `TUI_CONFIG_DIR`
-并删除 `WAW_LLM_API_KEY`，保证走 stub 而绝不碰真模型）。这个测量工具自身的单测
+那个子集 + 宽字形占 2 格 + mode 2026 同步刷新），`session.ts` 是驱动器（沙箱化 `TUI_CONFIG_DIR`、
+写入指向本机假端点的 `config.json`、删除 `WAW_LLM_API_KEY`，保证走 `fake-llm.ts` 的脚本化 SSE 而
+绝不碰真模型）。这个测量工具自身的单测
 `test/screen.test.ts` **刻意留在快轨**——量错了的尺子必须由人人都会跑的门槛来校验。
 
 ## 已知边界（v1）
@@ -1092,11 +1093,12 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
     [`docs/plans/2026-11-18-tui-desktop-parity-inventory.md`](plans/2026-11-18-tui-desktop-parity-inventory.md) §6.4。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
-- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败回落抽取式摘要（**没有超时**：`consumeSummary` 会等摘要落地或 run 被 abort，宁可多等也不发一个即将溢出的上下文）；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
+- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败回落抽取式摘要（**没有超时**：`consumeSummary` 会等摘要落地或 run 被 abort，宁可多等也不发一个即将溢出的上下文）；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key 的会话（`compactionMode` 由 `apiKey` 推导）没有可用的摘要模型，只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
 - **跨提交有对话记忆**：`state.history` 在同一会话内跨提交复用（`feed/api-run.ts` 的 `messages = state.history`），`/resume` 后模型也能看到完整历史；多轮对话因此不限于单次 run。并行子会话与主会话的上下文互相隔离，只通过有界总结归并。
 - **有附件上传**：`RunOptions.attachmentIds` → `local/attachments.ts`（内容寻址存储、按哈希去重），host 提供 `POST/GET /attachments`，`StreamBlock.user.attachments` 负责渲染；`inputEnrich` 阶段可把附件内容并入本轮输入。
 - **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
 - **视口只保留 `fitStream` 裁剪范围内的块**：没有「200 块窗口外释放工具输出」的机制，也没有 `released` 标记（旧文档此条不成立）。完整历史在会话 JSONL，回看靠 `/resume`；内存里的旧块不会自动释放正文，长会话的内存随块数增长。
 - thinking 块**会**落盘（`coalesceBlocks` 合并后写入 `{b}` 行），resume 后以折叠窗口呈现、`Ctrl+E` 展开；工具输出折叠视图内不做独立 pager（`Ctrl+O` 展开或调宽终端）。
 - 输入支持在光标处插入/删除（左右箭头移动光标、Backspace 删前一个字符），但没有 `Delete` 键、Home/End、输入历史、多行与 undo；极窄终端（<20 列）下顶栏右段/副标自动隐藏。
-- stub 演示模式仅验证 UI 与工具循环，不产出真实推理。
+- 没有 API Key 时不会伪造回复：一次 run 以一条 `err` 元信息块结束（写明当前模型与去哪里填 Key），
+  进程照常存活、会话历史照常落盘；填上 Key 后同一进程的下一轮即生效（Key 在每次解析 provider 时读取，不缓存标志）。

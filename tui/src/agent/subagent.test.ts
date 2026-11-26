@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from './composition.js'
+import { createEchoLlm } from './echo-llm.js'
 import type { CallToolResult, ToolContext } from './types.js'
 
 function text(res: CallToolResult): string {
@@ -22,7 +23,6 @@ async function setup(model = 'gpt-4o-mini'): Promise<{
 }> {
   const dir = await mkdtemp(join(tmpdir(), 'waw-subagent-'))
   const cfg: AppConfig = {
-    stub: true,
     workspaceRoot: dir,
     configDir: join(dir, '.waw'),
     skillsDir: join(dir, '.waw', 'skills'),
@@ -45,7 +45,7 @@ async function setup(model = 'gpt-4o-mini'): Promise<{
       disabledPlugins: [],
     },
   }
-  const c = createComposition(cfg, { mode: 'desktop' })
+  const c = createComposition(cfg, { mode: 'desktop', llm: createEchoLlm() })
   // Scheduler is an on-demand pack tool; these tests are about the runtime, so
   // load it the way a conversation would.
   c.surface.advertise(['cmd::scheduler'])

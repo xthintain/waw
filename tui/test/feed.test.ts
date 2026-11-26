@@ -3,14 +3,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
 import { writeFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
-import { kernelFeed } from '../src/feed/feed.js'
+import { kernelFeed as createFeed } from '../src/feed/feed.js'
+import { createEchoLlm } from '../src/agent/echo-llm.js'
+
+/**
+ * Turns in this suite run on the deterministic echo double: a keyless host now
+ * FAILS its turn instead of producing a demo reply, and these cases need a turn
+ * that really calls a tool without touching the network.
+ */
+const kernelFeed = (config?: Parameters<typeof createFeed>[0]) =>
+  createFeed(config, { llm: createEchoLlm() })
 import type { AgentEvent } from '../src/feed/events.js'
 import type { AppConfig } from '../src/config/index.js'
 
 const cfgDir = join(tmpdir(), `tui-feed-${Date.now()}`)
 
 const cfg: AppConfig = {
-  stub: true,
   workspaceRoot: process.cwd(),
   configDir: cfgDir,
   llm: {

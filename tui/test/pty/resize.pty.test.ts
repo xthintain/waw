@@ -23,8 +23,8 @@ beforeAll(async () => {
   await s.start()
 }, 40_000)
 
-afterAll(() => {
-  s.dispose()
+afterAll(async () => {
+  await s.dispose()
 })
 
 /** The frame's top border row, located by its corner rather than its index. */

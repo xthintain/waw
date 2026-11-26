@@ -12,7 +12,7 @@ import {
   type LlmWireFormat,
 } from '@waw/llm-compat'
 import type { AppConfig } from '../config/index.js'
-import { createStubLlm } from './stub-llm.js'
+import { createUnconfiguredLlm } from './llm-unconfigured.js'
 import { repairableTruncatedToolArgs } from './tools/repair-policy.js'
 
 export interface LlmStreamOptions {
@@ -74,7 +74,11 @@ export interface LlmDeps {
 }
 
 /**
- * Resolve the real provider; fall back to the stub when no apiKey.
+ * Resolve the real provider. A session with no API key resolves to one that
+ * fails its first request with a configuration message (see
+ * `./llm-unconfigured.ts`) — there is no demo model behind it, and the decision
+ * is read from `cfg.llm.apiKey` HERE rather than cached on the config, so a key
+ * added through the settings panel takes effect on the next run.
  * `liveEffort` lets the app switch reasoning effort at runtime (ctrl+r /
  * `/reasoning`): the value is read per call instead of snapshotting config.
  *
@@ -90,7 +94,7 @@ export function resolveLlm(
   liveEffort?: () => AppConfig['llm']['reasoningEffort'],
   deps: LlmDeps = {},
 ): LlmProvider {
-  if (cfg.stub || !cfg.llm.apiKey) return createStubLlm()
+  if (!cfg.llm.apiKey) return createUnconfiguredLlm(cfg.llm.model)
   const stream = deps.stream ?? streamWithProfile
   let active: LlmWireFormat = resolveWireFormat(cfg)
 

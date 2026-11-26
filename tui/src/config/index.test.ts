@@ -7,7 +7,7 @@ import { join } from 'node:path'
 describe('loadConfig', () => {
   it('applies defaults when nothing is provided', () => {
     const cfg = loadConfig({}, tmpdir())
-    expect(cfg.stub).toBe(true)
+    expect(cfg.llm.apiKey).toBeUndefined()
     expect(cfg.llm.model).toBe('gpt-4o-mini')
     expect(cfg.llm.wireFormat).toBe('openai_chat')
     expect(cfg.llm.temperature).toBe(0.7)
@@ -63,7 +63,6 @@ describe('loadConfig', () => {
       JSON.stringify({ llm: { apiKey: 'file-key', model: 'deepseek-chat', temperature: 0.2 } }),
     )
     const cfg = loadConfig({}, dir)
-    expect(cfg.stub).toBe(false)
     expect(cfg.llm.apiKey).toBe('file-key')
     expect(cfg.llm.model).toBe('deepseek-chat')
     expect(cfg.llm.temperature).toBe(0.2)
@@ -97,11 +96,13 @@ describe('loadConfig', () => {
     expect(loadConfig({}, dir).llm.reasoningDialect).toBe('auto')
   })
 
-  it('marks stub when no apiKey anywhere', () => {
+  it('leaves apiKey empty when none is configured — there is no stub flag to fall back on', () => {
     const dir = join(tmpdir(), `tui-config-${Date.now()}`)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ llm: { model: 'm' } }))
-    expect(loadConfig({}, dir).stub).toBe(true)
+    const cfg = loadConfig({}, dir)
+    expect(cfg.llm.apiKey).toBeUndefined()
+    expect(cfg).not.toHaveProperty('stub')
   })
 
   it('resolves configDir from TUI_CONFIG_DIR', () => {

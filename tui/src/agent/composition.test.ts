@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createComposition, matchesToolPattern } from './composition.js'
+import { createEchoLlm } from './echo-llm.js'
 import type { AppConfig } from '../config/index.js'
 import { ModuleRegistry } from '../core/registry.js'
 import type { TreePort } from './desktop-ports/types.js'
 import { localWorkspace, setSessionWorkspace } from './session-workspace.js'
 
 const cfg: AppConfig = {
-  stub: true,
   workspaceRoot: process.cwd(),
   // A real directory: a full turn reaches the `observability` mechanism, which
   // writes `<configDir>/runs/<session>.jsonl`. A literal like 'D:/cfg' becomes a
@@ -112,8 +112,8 @@ describe('createComposition', () => {
     expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('anything_external')
   })
 
-  it('runs a stub turn end to end', async () => {
-    const c = createComposition(cfg)
+  it('runs a turn end to end', async () => {
+    const c = createComposition(cfg, { llm: createEchoLlm() })
     const ac = new AbortController()
     const types: string[] = []
     for await (const e of c.run({

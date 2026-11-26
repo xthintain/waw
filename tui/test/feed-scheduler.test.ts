@@ -5,7 +5,16 @@ import { describe, expect, it } from 'vitest'
 import type { AppConfig } from '../src/config/index.js'
 import type { Scheduler } from '../src/agent/scheduler.js'
 import { saveSession, newSessionId } from '../src/local/history.js'
-import { kernelFeed } from '../src/feed/feed.js'
+import { kernelFeed as createFeed } from '../src/feed/feed.js'
+import { createEchoLlm } from '../src/agent/echo-llm.js'
+
+/**
+ * Turns in this suite run on the deterministic echo double: a keyless host now
+ * FAILS its turn instead of producing a demo reply, and these cases need a turn
+ * that really calls a tool without touching the network.
+ */
+const kernelFeed = (config?: Parameters<typeof createFeed>[0]) =>
+  createFeed(config, { llm: createEchoLlm() })
 import type { AgentEvent } from '../src/feed/events.js'
 
 async function setup(): Promise<{
@@ -14,7 +23,6 @@ async function setup(): Promise<{
 }> {
   const dir = await mkdtemp(join(tmpdir(), 'waw-feed-scheduler-'))
   const cfg: AppConfig = {
-    stub: true,
     workspaceRoot: dir,
     configDir: join(dir, '.waw'),
     llm: {

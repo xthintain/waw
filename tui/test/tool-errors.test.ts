@@ -23,7 +23,7 @@ import { ToolExecutor } from '../src/agent/tool-executor.js'
 import { ToolRegistry } from '../src/agent/tool-registry.js'
 import { RunToolSurface } from '../src/agent/tool-surface.js'
 import { runAgent } from '../src/agent/runner.js'
-import { createStubLlm } from '../src/agent/stub-llm.js'
+import { createEchoLlm } from '../src/agent/echo-llm.js'
 import { toolDrawLines } from '../src/stream/tool-row.js'
 import { Stream, thinkCtxDefault } from '../src/stream/Stream.js'
 import { render } from 'ink-testing-library'
@@ -93,7 +93,7 @@ describe('a handler that throws is a tool error, not a run failure', () => {
         onHtl: async () => 'no',
       },
       {
-        llm: createStubLlm(),
+        llm: createEchoLlm(),
         executor: new ToolExecutor(registry, surface),
         workspaceRoot: process.cwd(),
         systemPrompt: undefined,

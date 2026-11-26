@@ -13,7 +13,6 @@ afterEach(() => {
 
 function cfgFor(workspaceRoot: string): AppConfig {
   return {
-    stub: false,
     configDir: join(workspaceRoot, '.waw'),
     workspaceRoot,
     skillsDir: join(workspaceRoot, 'skills'),

@@ -15,7 +15,7 @@
  *
  * Polishing sends the book's BODY to the configured provider. That is the only
  * outbound copy, it happens only when the button is pressed, and a missing key
- * is a refusal (409) rather than the stub's echo.
+ * is a refusal (409) — nothing is rewritten locally to fake a polish.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 

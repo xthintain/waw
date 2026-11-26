@@ -113,8 +113,9 @@ pnpm --filter @waw/tui start        # installs/configures nothing; talks to your
 ```
 
 Configure in `~/.waw/tui/config.json` (`apiKey`, `baseUrl`, `model`, `wireFormat`, `reasoningEffort`, …)
-or with `WAW_LLM_*` environment variables. With no key it falls back to a deterministic stub model, so the
-tool loop and UI still work. Sessions are JSONL under `~/.waw/tui/sessions/`; `/resume` reopens one.
+or with `WAW_LLM_*` environment variables. With no key the app still starts — you land in the session and
+each run fails with one line saying where to add the key, rather than answering from a fake model.
+Sessions are JSONL under `~/.waw/tui/sessions/`; `/resume` reopens one.
 
 ### Desktop app
 

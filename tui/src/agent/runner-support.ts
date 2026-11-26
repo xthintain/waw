@@ -120,8 +120,9 @@ export interface RunnerDeps {
   /**
    * `summary` — the web-agent-style pass: a background model summary is applied
    * between runs, and only the 90% hard limit runs inside a turn.
-   * `extractive` — the legacy per-turn tool-body trim, used when no key/provider
-   * is available (stub) or when the capability has no summary implementation.
+   * `extractive` — the legacy per-turn tool-body trim, used when there is no
+   * provider to summarize with (no key) or when the capability has no summary
+   * implementation.
    */
   compactionMode?: 'summary' | 'extractive'
   /** A completed background summary, consumed at most once. */
@@ -382,8 +383,8 @@ export async function* llmTurn(
 
   // ── Soft pass ────────────────────────────────────────────────────────────
   // In `summary` mode the background task owns this; running the legacy trim
-  // here would delete tool bodies before the summarizer ever saw them. Stub /
-  // no-key sessions keep the old per-turn trim so they still bound context.
+  // here would delete tool bodies before the summarizer ever saw them. Keyless
+  // sessions keep the old per-turn trim — no model, so no summary to wait for.
   if (softEligible && !compressedThisTurn && (policy === 'soft' || policy === 'hard')) {
     const report = deps.compaction
       ? deps.compaction.compact(messages, limit, deps.compactThreshold)

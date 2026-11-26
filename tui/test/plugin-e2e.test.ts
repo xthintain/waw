@@ -20,7 +20,6 @@ import type { ToolContext } from '../src/agent/types.js'
 
 const cfg = (over: Partial<AppConfig> = {}): AppConfig =>
   ({
-    stub: true,
     workspaceRoot: process.cwd(),
     configDir: '/tmp/waw-e2e',
     llm: {

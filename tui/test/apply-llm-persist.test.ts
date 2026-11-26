@@ -36,7 +36,7 @@ function writeCatalogue(
   const dir = mkdtempSync(join(root, 'cfg-'))
   writeFileSync(
     join(dir, 'config.json'),
-    JSON.stringify({ llm: { active, providers, contextTokens: 128_000, ...extra }, stub: true }),
+    JSON.stringify({ llm: { active, providers, contextTokens: 128_000, ...extra } }),
   )
   return dir
 }

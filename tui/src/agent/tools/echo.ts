@@ -1,4 +1,4 @@
-// agent/tools/echo.ts — misc::echo, the stub/demo loop tool.
+// agent/tools/echo.ts — misc::echo, the no-side-effect round trip.
 import type { ToolDefinition, ToolHandler } from '../types.js'
 import type { ToolRegistry } from '../tool-registry.js'
 

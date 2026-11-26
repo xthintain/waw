@@ -17,7 +17,6 @@ import type { AppConfig } from '../src/config/index.js'
 async function feedWithModules(): Promise<ReturnType<typeof kernelFeed>> {
   const dir = await mkdtemp(join(tmpdir(), 'waw-feed-modules-'))
   const cfg: AppConfig = {
-    stub: true,
     workspaceRoot: dir,
     configDir: dir,
     llm: {

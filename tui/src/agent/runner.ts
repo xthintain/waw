@@ -15,6 +15,8 @@ import { patchDiffOf } from './patch-diff.js'
 
 import { readableModelText } from './text-unescape.js'
 
+import { LlmUnconfiguredError } from './llm-unconfigured.js'
+
 import { coalesceBlocks } from './snapshot.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
@@ -796,10 +798,16 @@ async function* runAgentInner(
         : reason
     yield {
       type: 'block',
-      block: {
-        kind: 'text',
-        text: params.signal.aborted ? 'run interrupted' : `run failed · ${detail}`,
-      },
+      // A keyless session never sent a request, so there is nothing to diagnose:
+      // the message names the fix, and it is toned as a configuration note rather
+      // than prefixed with `run failed · `, which reads like an endpoint fault.
+      block:
+        err instanceof LlmUnconfiguredError
+          ? { kind: 'meta', err: true, text: reason }
+          : {
+              kind: 'text',
+              text: params.signal.aborted ? 'run interrupted' : `run failed · ${detail}`,
+            },
     }
     yield* flushCompactNote()
     // The frame still closes on error/abort so the divider rail ends cleanly

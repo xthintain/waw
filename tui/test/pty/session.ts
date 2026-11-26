@@ -9,12 +9,14 @@
  * keypress parser, or SIGWINCH reflow. Every defect this suite has caught so far
  * lived in exactly those places.
  *
- * DETERMINISM. The suite must never reach a real model. Two things guarantee the
- * stub: `TUI_CONFIG_DIR` points at an empty temp dir (no `config.json` → no
- * stored key) and `WAW_LLM_API_KEY` is DELETED from the child env, because a
- * developer with it exported would otherwise turn every assertion into a live
- * completion. `WAW_WS_ROOT` is redirected too, so a test that drives a file tool
- * cannot read or write the checkout it is running in.
+ * DETERMINISM. The suite must never reach a real model. A test that runs a turn
+ * passes `config` (see `fake-llm.ts`): it is written to the sandbox's
+ * `config.json` before spawn, pointing the child at a local scripted endpoint.
+ * `TUI_CONFIG_DIR` is a fresh temp dir, so no developer `~/.waw` leaks in, and
+ * `WAW_LLM_API_KEY` is DELETED from the child env, because a developer with it
+ * exported would otherwise win over the file and turn every assertion into a
+ * live completion. `WAW_WS_ROOT` is redirected too, so a test that drives a file
+ * tool cannot read or write the checkout it is running in.
  *
  * KEYS ARE WRITTEN THE WAY A HUMAN SENDS THEM — text and Enter as separate
  * writes. That is pacing, not a workaround: a terminal delivers what the user
@@ -25,7 +27,7 @@
  * `"text\r"` in one go to pin it.
  */
 import { spawn, type IPty } from 'node-pty'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -62,6 +64,11 @@ export interface PtySessionOptions {
   entry?: string
   /** Extra child env on top of the sandboxed baseline. */
   env?: Record<string, string>
+  /**
+   * Written as `<configDir>/config.json` before the child spawns. A turn test
+   * passes `startEchoModel().config` so the run goes to the fake endpoint.
+   */
+  config?: Record<string, unknown>
 }
 
 export class PtySession {
@@ -73,6 +80,8 @@ export class PtySession {
   readonly workspaceDir: string
 
   private pty: IPty | null = null
+  /** Resolves when the child is really gone — see `dispose`. */
+  private exited: Promise<void> | null = null
   private readonly opts: Required<Pick<PtySessionOptions, 'cols' | 'rows' | 'entry'>> &
     PtySessionOptions
 
@@ -97,6 +106,9 @@ export class PtySession {
     }
     mkdirSync(this.configDir, { recursive: true })
     mkdirSync(this.workspaceDir, { recursive: true })
+    if (this.opts.config) {
+      writeFileSync(join(this.configDir, 'config.json'), JSON.stringify(this.opts.config, null, 2))
+    }
     const env = { ...process.env, ...this.opts.env } as Record<string, string>
     // The sandbox, and the two variables that decide whether a real model is hit.
     env.TUI_CONFIG_DIR = this.configDir
@@ -116,6 +128,7 @@ export class PtySession {
       this.raw += d
       this.screen.feed(d)
     })
+    this.exited = new Promise<void>((resolve) => this.pty?.onExit(() => resolve()))
     // The footer only exists once the shell has painted; a blank grid is all
     // spaces, so "wait for quiet" would pass on nothing. Wait for the marker.
     await this.waitFor('enter send', bootTimeoutMs)
@@ -224,16 +237,37 @@ export class PtySession {
     await this.settle(300)
   }
 
-  dispose(): void {
-    if (this.pty) {
+  /**
+   * Kill the child, wait for it to really exit, then remove the sandbox.
+   *
+   * The wait is what makes this safe on Windows: the kernel opens `meta.sqlite`
+   * (plus its `-wal`/`-shm`) in the config dir, and a directory holding a file
+   * an exiting process has not yet released cannot be deleted — the first version
+   * of this tore the temp dir down beside a dying child and failed three suites'
+   * teardown with EPERM after every test in them had passed. The retry loop
+   * covers the residual handle the OS takes a moment to drop, and a sandbox left
+   * behind in the OS temp dir is not worth failing a green run over.
+   */
+  async dispose(): Promise<void> {
+    const pty = this.pty
+    this.pty = null
+    if (pty) {
       try {
-        this.pty.kill()
+        pty.kill()
       } catch {
         /* already gone */
       }
-      this.pty = null
+      await Promise.race([this.exited ?? pause(0), pause(3_000)])
     }
-    rmSync(dirname(this.configDir), { recursive: true, force: true })
+    const sandbox = dirname(this.configDir)
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        rmSync(sandbox, { recursive: true, force: true })
+        return
+      } catch {
+        await pause(100)
+      }
+    }
   }
 }
 

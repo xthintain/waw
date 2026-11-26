@@ -26,7 +26,6 @@ import type { LlmMessage } from '@waw/llm-compat'
 import type { KernelComposition } from './composition.js'
 
 const cfg: AppConfig = {
-  stub: true,
   workspaceRoot: process.cwd(),
   configDir: 'D:/cfg',
   skillsDir: 'D:/cfg/skills',

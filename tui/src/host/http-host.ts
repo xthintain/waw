@@ -413,7 +413,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (await handlePluginRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
   // ---- tool guidance (settings → 工具与权限) -----------------------------
   // The note is model-facing text; polishing it with the default model is the
-  // only outbound copy, and a missing key is a refusal, never the stub's echo.
+  // only outbound copy, and a missing key is a refusal — there is no model to
+  // fall back to.
   if (
     await handleGuidanceRoutes(req, res, url, {
       configDir,
@@ -421,7 +422,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       inventory: () => feed.toolInventory?.() ?? [],
       provider: () => {
         const cfg = loadConfig(process.env, configDir)
-        if (cfg.stub || !cfg.llm.apiKey) {
+        if (!cfg.llm.apiKey) {
           return { ok: false as const, reason: '未配置默认模型的 API Key，无法润色' }
         }
         // A note is a paragraph, not a brainstorm: low temperature keeps the
@@ -447,7 +448,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       save: async (id, text) => (await feed.saveBuiltinSkill?.(id, text)) ?? null,
       provider: () => {
         const cfg = loadConfig(process.env, configDir)
-        if (cfg.stub || !cfg.llm.apiKey) {
+        if (!cfg.llm.apiKey) {
           return { ok: false as const, reason: '未配置默认模型的 API Key，无法润色' }
         }
         // Prose editing, not brainstorming: a low temperature keeps the rewrite

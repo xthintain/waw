@@ -1,7 +1,7 @@
 /**
- * Tool calling, end to end in a PTY: the stub model asks for `misc::echo`, the
- * kernel runs it, and the ROW the user reads — name, status, arguments, result —
- * is asserted off the screen.
+ * Tool calling, end to end in a PTY: the scripted model asks for `misc::echo`,
+ * the kernel runs it, and the ROW the user reads — name, status, arguments,
+ * result — is asserted off the screen.
  *
  * This is the part of the app an in-process test cannot vouch for. Tool output
  * is the tallest, most variable thing the transcript draws: it is measured
@@ -9,29 +9,34 @@
  * every frame. Whether the row a user sees actually contains the tool's name and
  * its result is a property of the painted screen, so that is where it is checked.
  *
- * The stub (`stub-llm.ts`, chosen whenever there is no API key) is what makes
- * this deterministic: it emits exactly one `misc::echo` call carrying the user's
- * text, so the arguments and the result are both predictable from the prompt.
+ * The scripted endpoint (`fake-llm.ts`, a local SSE server the child is pointed
+ * at through its config) is what makes this deterministic: it emits exactly one
+ * `misc::echo` call carrying the user's text, so the arguments and the result
+ * are both predictable from the prompt.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { glyph } from '../../src/theme.js'
 import { PtySession } from './session.js'
+import { startEchoModel, type EchoModel } from './fake-llm.js'
 
 let s: PtySession
+let model: EchoModel
 
 beforeAll(async () => {
-  s = new PtySession({ cols: 110, rows: 34 })
+  model = await startEchoModel()
+  s = new PtySession({ cols: 110, rows: 34, config: model.config })
   await s.start()
 }, 40_000)
 
-afterAll(() => {
-  s.dispose()
+afterAll(async () => {
+  await s.dispose()
+  await model.close()
 })
 
 describe('a tool call rendered in the transcript', () => {
   beforeAll(async () => {
     await s.submit('probe the tool row')
-    await s.waitFor('echo complete (stub)')
+    await s.waitFor('echo complete')
   }, 30_000)
 
   it('names the tool and marks it finished', () => {
@@ -44,7 +49,7 @@ describe('a tool call rendered in the transcript', () => {
 
   it('shows the arguments the model sent and the result the tool returned', () => {
     const screen = s.screen.text()
-    // The stub passes the user's text straight through as the argument…
+    // The scripted model passes the user's text straight through as the argument…
     expect(screen).toContain('probe the tool row')
     // …and the echo tool returns it unchanged, drawn under the output marker.
     // `glyph.toolOut` is `│` (theme.ts): `⎿` was dropped when the glyph set was

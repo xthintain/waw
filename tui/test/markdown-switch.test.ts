@@ -30,7 +30,6 @@ import { ModuleRegistry } from '../src/core/registry.js'
 import type { AppConfig } from '../src/config/index.js'
 
 const cfg: AppConfig = {
-  stub: true,
   workspaceRoot: process.cwd(),
   configDir: 'D:/cfg',
   llm: {

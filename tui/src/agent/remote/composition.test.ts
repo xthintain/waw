@@ -10,7 +10,6 @@ import { remoteToolRouting, type RemotePrimitives } from './routing.js'
 
 function cfg(): AppConfig {
   return {
-    stub: true,
     workspaceRoot: process.cwd(),
     configDir: mkdtempSync(join(tmpdir(), 'waw-remote-composition-')),
     skillsDir: mkdtempSync(join(tmpdir(), 'waw-remote-skills-')),

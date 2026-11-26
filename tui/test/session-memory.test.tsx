@@ -15,7 +15,16 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
 import { createElement } from 'react'
-import { kernelFeed } from '../src/feed/feed.js'
+import { kernelFeed as createFeed } from '../src/feed/feed.js'
+import { createEchoLlm } from '../src/agent/echo-llm.js'
+
+/**
+ * Turns in this suite run on the deterministic echo double: a keyless host now
+ * FAILS its turn instead of producing a demo reply, and these cases need a turn
+ * that really calls a tool without touching the network.
+ */
+const kernelFeed = (config?: Parameters<typeof createFeed>[0]) =>
+  createFeed(config, { llm: createEchoLlm() })
 import { compactToTarget } from '../src/agent/context.js'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { App } from '../src/app.js'

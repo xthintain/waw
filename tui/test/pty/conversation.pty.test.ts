@@ -15,16 +15,22 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PtySession } from './session.js'
+import { startEchoModel, type EchoModel } from './fake-llm.js'
 
 let s: PtySession
+let model: EchoModel
 
 beforeAll(async () => {
-  s = new PtySession({ cols: 110, rows: 34 })
+  // A keyless kernel now refuses to run (it used to answer from a demo stub), so
+  // the child is pointed at a local scripted endpoint instead of the network.
+  model = await startEchoModel()
+  s = new PtySession({ cols: 110, rows: 34, config: model.config })
   await s.start()
 }, 40_000)
 
-afterAll(() => {
-  s.dispose()
+afterAll(async () => {
+  await s.dispose()
+  await model.close()
 })
 
 describe('the shell on a cold boot', () => {
@@ -52,15 +58,16 @@ describe('the shell on a cold boot', () => {
 describe('a submitted prompt', () => {
   it('shows the user row and the agent answer, and returns to idle', async () => {
     await s.submit('hi there')
-    await s.waitFor('echo complete (stub)')
+    await s.waitFor('echo complete')
     const screen = s.snapshot()
 
     // The user's own words, echoed back as a row.
     expect(screen).toContain('hi there')
-    // The agent turn: a header, the thinking row, and the reply.
+    // The agent turn: a header, the thinking row (the fake model streams
+    // `reasoning_content`, which is what fills it), and the reply.
     expect(screen).toContain('agent')
     expect(screen).toContain('thought')
-    expect(screen).toContain('stub echo loop (no apiKey) · received hi there')
+    expect(screen).toContain('echo received')
     // The turn closed, and the footer is no longer mid-run.
     expect(screen).toContain('done')
   })
@@ -80,6 +87,6 @@ describe('/new', () => {
   it('starts a fresh session, clearing the finished conversation', async () => {
     await s.submit('/new')
     await s.waitFor('a terminal AI agent')
-    expect(s.snapshot()).not.toContain('echo complete (stub)')
+    expect(s.snapshot()).not.toContain('echo complete')
   })
 })

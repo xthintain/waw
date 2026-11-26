@@ -19,8 +19,8 @@ beforeAll(async () => {
   await s.start()
 }, 40_000)
 
-afterAll(() => {
-  s.dispose()
+afterAll(async () => {
+  await s.dispose()
 })
 
 describe('the `/` palette', () => {

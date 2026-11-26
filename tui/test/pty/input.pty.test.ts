@@ -11,25 +11,29 @@
  * `ink-testing-library` calls the input handler with the two keys already apart:
  * only bytes arriving from a real terminal reproduce it.
  *
- * EVERY CASE OPENS A FRESH CONVERSATION FIRST. `stub-llm.ts` only runs its echo
- * cycle while the message list has no tool result in it, so turn 1 of a session
- * emits `stub echo loop (no apiKey) · received <text>` and a `misc::echo` call,
- * while turn 2 onwards emits the bare `echo complete (stub)`. Asserting on the
- * echoed text therefore means asserting on turn 1 — which is the honest thing to
- * do anyway, since the text under test is the prompt.
+ * EVERY CASE OPENS A FRESH CONVERSATION FIRST. The scripted endpoint
+ * (`fake-llm.ts`) only runs its echo cycle while the message list has no tool
+ * result in it, so turn 1 of a session emits `echo received <text>` and a
+ * `misc::echo` call, while turn 2 onwards emits the bare `echo complete`.
+ * Asserting on the echoed text therefore means asserting on turn 1 — which is
+ * the honest thing to do anyway, since the text under test is the prompt.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PtySession } from './session.js'
+import { startEchoModel, type EchoModel } from './fake-llm.js'
 
 let s: PtySession
+let model: EchoModel
 
 beforeAll(async () => {
-  s = new PtySession({ cols: 110, rows: 34 })
+  model = await startEchoModel()
+  s = new PtySession({ cols: 110, rows: 34, config: model.config })
   await s.start()
 }, 40_000)
 
-afterAll(() => {
-  s.dispose()
+afterAll(async () => {
+  await s.dispose()
+  await model.close()
 })
 
 /** Start from an empty conversation, so the next submit is turn 1 of a session. */
@@ -44,7 +48,7 @@ describe('a coalesced chunk carries its own Enter', () => {
     // Deliberately NOT `submit()`: that paces the text and the Enter into two
     // writes, which is exactly the case that already worked. One write is the
     // regression — before the fix the prompt sat in the composer with a stray CR
-    // in it, and the stub was never asked anything.
+    // in it, and the model was never asked anything.
     s.write('coalesced submit\r')
     await s.waitFor('received coalesced submit')
 

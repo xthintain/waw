@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { COMPACTED, compact, tokenCount } from './context.js'
 import { runAgent } from './runner.js'
-import { createStubLlm } from './stub-llm.js'
+import { createEchoLlm } from './echo-llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
@@ -66,7 +66,7 @@ describe('compaction makes progress', () => {
 })
 
 describe('a run compacts when the context passes the cap, and says so', () => {
-  /** The stub calls `misc::echo`; make its result large enough to blow the cap. */
+  /** The echo double calls `misc::echo`; make its result large enough to blow the cap. */
   function deps(cap: number) {
     const registry = new ToolRegistry()
     registry.register(
@@ -79,7 +79,7 @@ describe('a run compacts when the context passes the cap, and says so', () => {
     )
     const surface = new RunToolSurface(registry)
     return {
-      llm: createStubLlm(),
+      llm: createEchoLlm(),
       executor: new ToolExecutor(registry, surface),
       workspaceRoot: process.cwd(),
       systemPrompt: undefined,
@@ -168,7 +168,7 @@ describe('a run compacts when the context passes the cap, and says so', () => {
         onHtl: async () => 'no',
       },
       {
-        llm: createStubLlm(),
+        llm: createEchoLlm(),
         executor: new ToolExecutor(registry, surface),
         workspaceRoot: process.cwd(),
         systemPrompt: undefined,
@@ -222,7 +222,7 @@ describe('a run compacts when the context passes the cap, and says so', () => {
         onHtl: async () => 'no',
       },
       {
-        llm: createStubLlm(),
+        llm: createEchoLlm(),
         executor: new ToolExecutor(registry, surface),
         workspaceRoot: process.cwd(),
         systemPrompt: undefined,

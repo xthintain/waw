@@ -36,7 +36,7 @@
 | `◌`  | loading / pending                    | 工具运行中、插件加载中（现有 pending）    |
 | `○`  | disabled / not-loaded / readonly-off | 工具被禁用、插件未启用、lb env 只读       |
 | `✗`  | error                                | 插件 error、工具失败（现状 err 文本带 ✗） |
-| `⚠`  | warn                                 | stub 模式、审批待处理（状态栏红灯）       |
+| `⚠`  | warn                                 | 审批待处理（状态栏红灯）                  |
 
 ## 2. 版式与恒等式
 
@@ -73,7 +73,7 @@ agent 文本流…                                   │
 │ rule: blacklist · rm -rf *                   │
 │ [Y] approve  [n] deny  [E] deny+explain  Esc │
 ❯                                              │
-● gpt-4o (stub demo, no apiKey)  ⠋ running · plugins ●2 ○1 ✗0 · ⧉ 2/∞ · tools 17 · /help
+● gpt-4o  ⠋ running · plugins ●2 ○1 ✗0 · ⧉ 2/∞ · tools 17 · /help
 ```
 
 （状态行为实际渲染段序：busy 用 Braille spinner 帧、插件三态计数、槽位 `⧉ l/m`（无上限恒 `∞`）、工具总数恒显。）
@@ -85,7 +85,7 @@ agent 文本流…                                   │
 1. `RunningToolRow`：`spinner + tool(bold,tool色) + summary(dim) + elapsed(tool色) + plugin 源(ghostFaint)`——恒 1 行：`◌ fs::read_file · package.json · 1.2s · fs2`
    - `ToolBlock` 加 `pluginId?`（run-controller 从 registry 定义取），未知源不显示
    - elapsed 用 `formatMs`（theme.ts 已有），>=1s 显示 `1.2s`
-2. `StatusBar` 加段：`plugins ●2 ○1`（hub.list() 计数：connected/not-loaded）+ `tools 17`；busy 时 `运行中 ◌ 2/3`（2/3 = hub slots.queue 占用/上限，`getMaxLoadedPlugins`）；stub 黄牌保留
+2. `StatusBar` 加段：`plugins ●2 ○1`（hub.list() 计数：connected/not-loaded）+ `tools 17`；busy 时 `运行中 ◌ 2/3`（2/3 = hub slots.queue 占用/上限，`getMaxLoadedPlugins`）；审批黄牌保留
 3. 顶栏 `A` 点燃逻辑不变；ctx 计量不变
 
 ### 3.2 视图 B —— `/tools` 面板（hub inventory，交互覆盖层）

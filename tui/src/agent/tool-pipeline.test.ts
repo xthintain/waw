@@ -23,6 +23,7 @@ import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { createComposition } from './composition.js'
+import { createEchoLlm } from './echo-llm.js'
 import { clearRemoteCapabilities, setRemoteCapabilities } from './remote/capabilities.js'
 import { localWorkspace, setSessionWorkspace } from './session-workspace.js'
 import type { LlmProvider } from './llm.js'
@@ -164,7 +165,6 @@ describe('a stage may shape a call', () => {
 
 /** The composition, with the fields the pipeline does not care about left default. */
 const cfg: AppConfig = {
-  stub: true,
   workspaceRoot: process.cwd(),
   // Real directory: these cases run full turns, and the `observability`
   // mechanism writes `<configDir>/runs/<session>.jsonl`. A literal like
@@ -221,8 +221,8 @@ describe('a PLUGIN can reach the pipeline', () => {
     // The executor's own chain being reachable is not the same claim as the RUN
     // going through it: the runner is handed the executor, so a stage installed
     // on it has to see the calls the agent loop actually makes. This drives a
-    // whole stub turn, which calls `misc::echo`.
-    const c = createComposition(cfg)
+    // whole turn, which calls `misc::echo`.
+    const c = createComposition(cfg, { llm: createEchoLlm() })
     const seen: string[] = []
     c.moduleBridge.handle('spy').insertStage('toolCall', {
       id: 'spy.see',

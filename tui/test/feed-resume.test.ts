@@ -11,7 +11,16 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { kernelFeed } from '../src/feed/feed.js'
+import { kernelFeed as createFeed } from '../src/feed/feed.js'
+import { createEchoLlm } from '../src/agent/echo-llm.js'
+
+/**
+ * Turns in this suite run on the deterministic echo double: a keyless host now
+ * FAILS its turn instead of producing a demo reply, and these cases need a turn
+ * that really calls a tool without touching the network.
+ */
+const kernelFeed = (config?: Parameters<typeof createFeed>[0]) =>
+  createFeed(config, { llm: createEchoLlm() })
 import { saveSession } from '../src/local/history.js'
 import type { AgentEvent } from '../src/feed/events.js'
 import type { AppConfig } from '../src/config/index.js'
@@ -22,7 +31,6 @@ async function setup(): Promise<{ feed: ReturnType<typeof kernelFeed>; dir: stri
   const dir = await mkdtemp(join(tmpdir(), 'waw-feed-resume-'))
   dirs.push(dir)
   const cfg: AppConfig = {
-    stub: true,
     workspaceRoot: dir,
     configDir: dir,
     llm: {
