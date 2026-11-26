@@ -22,7 +22,7 @@ func TestTreeSyncImportsCommitsMadeWithoutTheHook(t *testing.T) {
 	runTreeGit(t, dir, "config", "user.name", "Tree Test")
 	runTreeGit(t, dir, "config", "user.email", "tree@example.com")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	listParams, err := json.Marshal(statusParams{Root: dir})
 	if err != nil {

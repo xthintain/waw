@@ -47,7 +47,7 @@ UI 统一 `off | low | medium | high`，由 `inferReasoningDialect(wire + preset
 
 ## SSE debug 库
 
-上游 chat/messages/responses 的**完整 SSE**（加脱敏后的请求体）默认落到 `/tmp/waw-sse-debug/<id>/`，只保留最近 **30 分钟**。
+上游 chat/messages/responses 的**完整 SSE**（加脱敏后的请求体）默认落到系统临时目录的 `waw-sse-debug/<id>/`（`os.tmpdir()`；Linux 通常为 `/tmp`），只保留最近 **30 分钟**。
 
 - `response.sse`：原始事件流
 - `request.json`：发给上游的 body（`apiKey` / `authorization` 等已脱敏）

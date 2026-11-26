@@ -21,7 +21,15 @@ function textToExtras(raw: string): string[] {
 }
 
 function defaultNameFromRoot(root: string): string {
-  return root.split('/').filter(Boolean).pop() || '项目'
+  // / 与 \ 都能拆：Windows 路径 `D:\work\repo` 不能整串当名字。
+  // 自己求末段而不是复用 fsPathName：后者的 'project' 是「没有末段」的哨兵，
+  // 真实目录名就叫 project 时（`D:\work\project`）不能误当成空路径。
+  const segments = root
+    .trim()
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]+/)
+    .filter(Boolean)
+  return segments[segments.length - 1] || '项目'
 }
 
 /** 新建 / 编辑项目根（对话归属该根目录） */
@@ -106,7 +114,7 @@ export function WorkspaceProjectModal({
         onClose={() => setPickerOpen(false)}
         onConfirm={(p) => {
           setPrimaryRoot(p)
-          if (!nameTouched) setName(defaultNameFromRoot(p) || '项目')
+          if (!nameTouched) setName(defaultNameFromRoot(p))
           setPickerOpen(false)
         }}
       />
@@ -129,7 +137,7 @@ export function WorkspaceProjectModal({
               onChange={(e) => {
                 const next = e.target.value
                 setPrimaryRoot(next)
-                if (!nameTouched) setName(defaultNameFromRoot(next.trim()) || '项目')
+                if (!nameTouched) setName(defaultNameFromRoot(next.trim()))
               }}
               placeholder="/absolute/path/to/project"
             />

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { rootLogger } from '../../shared/logger'
@@ -32,6 +32,52 @@ export function systemdEnvArgs(env: NodeJS.ProcessEnv): string[] {
   return Object.keys(env)
     .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
     .map((name) => `--setenv=${name}`)
+}
+
+export interface KillProcessTreeDeps {
+  platform?: NodeJS.Platform
+  exec?: typeof execFile
+  /** 兜底 SIGKILL 的延迟；默认 2000ms（保留原有超时强杀语义）。 */
+  forceKillDelayMs?: number
+}
+
+/**
+ * 终止 worker 进程树。win32 上 child.kill() 即 TerminateProcess，不级联子进程——pwsh/node
+ * 子树会成为孤儿并继续写 run 目录，所以先用 taskkill /T /F；taskkill 失败再兜底 child.kill。
+ * 非 win32 沿用 SIGTERM → 2s 后 SIGKILL。
+ */
+export function killProcessTree(
+  child: Pick<ChildProcess, 'pid' | 'kill'>,
+  deps: KillProcessTreeDeps = {},
+): void {
+  const platform = deps.platform ?? process.platform
+  const exec = deps.exec ?? execFile
+  const forceKill = (): void => {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      /* already exited */
+    }
+  }
+  if (platform === 'win32' && typeof child.pid === 'number') {
+    exec('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (err) => {
+      if (err) {
+        try {
+          child.kill()
+        } catch {
+          /* already exited */
+        }
+      }
+    })
+    setTimeout(forceKill, deps.forceKillDelayMs ?? 2000).unref()
+    return
+  }
+  try {
+    child.kill('SIGTERM')
+  } catch {
+    /* ignore */
+  }
+  setTimeout(forceKill, deps.forceKillDelayMs ?? 2000).unref()
 }
 
 function resolveWorkerScript(): string {
@@ -104,20 +150,7 @@ export function spawnWorkflowWorker(
       resolve({ exitCode, timedOut, pid, stderr })
     }
 
-    const killTree = (): void => {
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        /* ignore */
-      }
-      setTimeout(() => {
-        try {
-          child.kill('SIGKILL')
-        } catch {
-          /* ignore */
-        }
-      }, 2000).unref()
-    }
+    const killTree = (): void => killProcessTree(child)
 
     const onAbort = (): void => {
       timedOut = true

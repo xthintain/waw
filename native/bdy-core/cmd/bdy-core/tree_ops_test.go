@@ -22,7 +22,7 @@ func TestSnapshotListAndFork(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	conv := json.RawMessage(`{"v":1,"uiMessages":[{"id":"m1","role":"user","text":"hi"}]}`)
 	first, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "init tree", Conversation: conv})
@@ -97,7 +97,7 @@ func TestBackgroundSyncDoesNotBlockTreeList(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("local"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	started := make(chan struct{})
 	release := make(chan struct{})
 	xfer := &blockingXfer{memXfer: memXfer{files: map[string][]byte{}}, started: started, release: release}
@@ -180,7 +180,7 @@ func TestSyncFailurePersistsStructuredBaiduDiagnostic(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("local"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	if _, err := c.snapshotTree(context.Background(), snapshotParams{Root: dir, Message: "queued"}); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestTreeListConsumesExternalGitCommits(t *testing.T) {
 	runTreeGit(t, dir, "config", "user.name", "Tree Test")
 	runTreeGit(t, dir, "config", "user.email", "tree@example.com")
 
-	c := newCore()
+	c := newTestCore(t)
 	params, err := json.Marshal(statusParams{Root: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestFlushPendingWhenCredentialsArrive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	first, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "parked"})
 	if err != nil {

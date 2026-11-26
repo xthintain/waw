@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -178,6 +179,45 @@ func TestWriteAndLoadConversation(t *testing.T) {
 	all, err := store.ListAllNodes()
 	if err != nil || len(all) != 1 {
 		t.Fatalf("all=%+v err=%v", all, err)
+	}
+}
+
+// LoadConversationJSON is the non-Ensured reader used by git-node restore and
+// merge. A POSIX store written before LocalFileName named objects by the raw
+// `sha256:<hex>` id; that object must still load (and be migrated), otherwise
+// restore sees "no conversation" and the chat history is silently lost.
+func TestLoadConversationJSONReadsLegacyObjectName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("legacy colon file names cannot be represented on Windows")
+	}
+	store, _ := newTestStore(t)
+	n := NodeMeta{CommitID: "sha256:c-legacy", Branch: "main", Seq: 1, Message: "legacy", TimestampMs: 1000}
+	if err := store.AppendNode(context.Background(), n); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"v":1,"uiMessages":[{"id":"m1","role":"user","text":"legacy"}]}`)
+	oid := ConversationObjectID(payload)
+	legacy := store.Layout.LegacyObjectPath(oid)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := ObjectRef{ObjectID: oid, Size: uint64(len(payload)), SHA256: HashBytes(payload)}
+	if _, err := store.FlushNode(context.Background(), n, []DeltaOp{ConversationOp(oid)}, []ObjectRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := store.LoadConversationJSON(n.CommitID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("legacy conversation = %q", got)
+	}
+	if _, err := os.Stat(store.Layout.ObjectPath(oid)); err != nil {
+		t.Fatalf("legacy object was not migrated to the encoded name: %v", err)
 	}
 }
 

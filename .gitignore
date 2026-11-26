@@ -75,6 +75,8 @@ services/agent-service/sudoku/
 # Go remote-agent 本地编译产物
 native/waw-remote-agent/waw-remote-agent
 native/waw-remote-agent/dist/
+# Windows 原生构建产物（Go / Rust 都产 .exe；仓库不跟踪任何 .exe）
+*.exe
 
 # agent-service 调试临时截图
 services/agent-service/*.png

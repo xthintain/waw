@@ -1,6 +1,6 @@
 // gateway 直接提供 SPA 静态文件。API /health /agent 不走此处。
 import { createReadStream, existsSync, statSync } from 'node:fs'
-import { extname, join, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { layerLogger } from './logger'
 
 const log = layerLogger('serve-web', 'http')
@@ -41,12 +41,26 @@ const MIME: Record<string, string> = {
 }
 
 function safeFileUnderRoot(root: string, urlPath: string): string | null {
-  const decoded = decodeURIComponent(urlPath.split('?')[0] ?? '/')
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(urlPath.split('?')[0] ?? '/')
+  } catch {
+    // 非法百分号转义（如 GET /%）不该 500，直接当作未命中。
+    return null
+  }
+  // win32 下 resolve(root, rel) 会把 /C:/…、//server/share/…、\\?\… 还原成绝对路径；
+  // 跨盘时 relative() 返回绝对路径（既不以 .. 开头也不含 .. 段），旧守卫会放行。
+  // 先按形式拒绝反斜杠 / NUL / 盘符前缀 / UNC，再要求 relative 结果不是绝对路径。
+  if (decoded.includes('\\') || decoded.includes('\0')) return null
+  if (decoded.startsWith('//')) return null
   const rel = decoded.replace(/^\/+/, '')
+  if (/^[a-zA-Z]:/.test(rel)) return null
   const rootAbs = resolve(root)
   const abs = resolve(rootAbs, rel)
   const relToRoot = relative(rootAbs, abs)
-  if (relToRoot.startsWith('..') || relToRoot.split(sep).includes('..')) return null
+  if (isAbsolute(relToRoot) || relToRoot.startsWith('..') || relToRoot.split(sep).includes('..')) {
+    return null
+  }
   return abs
 }
 

@@ -101,7 +101,7 @@ export function useTreeProject() {
       const list = knownProjects ?? (projects.length > 0 ? projects : await loadProjects())
       const picked =
         (activeWorkspaceId ? list.find((p) => p.id === activeWorkspaceId) : undefined) ??
-        (workspaceRoot ? list.find((p) => p.primaryRoot === workspaceRoot) : undefined) ??
+        (workspaceRoot ? list.find((p) => sameRoot(p.primaryRoot, workspaceRoot)) : undefined) ??
         list[0]
       if (!picked?.primaryRoot) {
         throw new Error('没有可用工程树项目，请先打开或创建项目')

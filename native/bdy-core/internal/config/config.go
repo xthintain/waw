@@ -192,7 +192,13 @@ func savePath(path string, cfg Config) error {
 	if err := os.Chmod(tmp, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// POSIX mode bits do not restrict access on Windows; tighten the ACL too.
+	// This is best-effort and never fails the save.
+	restrictToCurrentUser(path)
+	return nil
 }
 
 func ClampTokenTTL(expiresInSeconds int) time.Duration {

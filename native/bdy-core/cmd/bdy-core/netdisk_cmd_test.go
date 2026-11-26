@@ -72,7 +72,7 @@ func TestNetdiskLsAndCopyRPC(t *testing.T) {
 	}))
 	defer server.Close()
 
-	c := newCore()
+	c := newTestCore(t)
 	c.panClientFor = func() (baidu.Client, error) {
 		return baidu.Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL}, nil
 	}
@@ -100,7 +100,7 @@ func TestNetdiskLsAndCopyRPC(t *testing.T) {
 func TestNetdiskCmdNeedsCredentials(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
-	c := newCore()
+	c := newTestCore(t)
 	_, err := c.netdiskCmd(context.Background(), "netdisk.ls", json.RawMessage(`{}`))
 	if err == nil || !strings.Contains(err.Error(), "credentials") {
 		t.Fatalf("err=%v", err)

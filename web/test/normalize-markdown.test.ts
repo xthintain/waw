@@ -230,4 +230,46 @@ agent-service TypeScript 检查；- git diff --check。真实百度目录创建�
     const out = normalizeAssistantMarkdown('这一段写完了。\n\n- 列表项：内容')
     expect(out).toBe('这一段写完了。\n\n- 列表项：内容')
   })
+
+  it('不改写 Windows 盘符路径（\\r/\\n/\\t 不是控制字符转义）', () => {
+    // 字面量：D:\repo、D:\node_modules、C:\temp 都是真实反斜杠 + 字母。
+    const raw = '打开 D:\\repo 与 D:\\node_modules，并检查 C:\\temp'
+    const out = normalizeAssistantMarkdown(raw)
+    expect(out).toBe('打开 D:\\repo 与 D:\\node_modules，并检查 C:\\temp')
+    expect(out).not.toContain('D:epo')
+    expect(out).not.toContain('\nnode_modules')
+  })
+
+  it('行内 code 里的 Windows 路径保持原样', () => {
+    const out = normalizeAssistantMarkdown('目录是 `D:\\repo`，依赖在 `D:\\node_modules`')
+    expect(out).toContain('`D:\\repo`')
+    expect(out).toContain('`D:\\node_modules`')
+  })
+
+  it('含空格的 Windows 绝对路径不被拆行', () => {
+    expect(normalizeAssistantMarkdown('C:\\Program Files\\nodejs')).toBe(
+      'C:\\Program Files\\nodejs',
+    )
+    expect(normalizeAssistantMarkdown('C:\\Users\\me\\My Documents\\new.txt')).toBe(
+      'C:\\Users\\me\\My Documents\\new.txt',
+    )
+  })
+
+  it('相对反斜杠路径不被转义', () => {
+    expect(normalizeAssistantMarkdown('web\\src\\node_modules')).toBe('web\\src\\node_modules')
+    expect(normalizeAssistantMarkdown('src\\test')).toBe('src\\test')
+  })
+
+  it('反引号内含空格的路径保持原样', () => {
+    const out = normalizeAssistantMarkdown('目录是 `C:\\Program Files\\nodejs`')
+    expect(out).toContain('`C:\\Program Files\\nodejs`')
+  })
+
+  it('路径后紧跟中文散文时仍还原 \\n', () => {
+    expect(normalizeAssistantMarkdown('D:\\repo\\n下一段')).toBe('D:\\repo\n下一段')
+  })
+
+  it('没有盘符前缀时仍还原真正的 \\n 转义', () => {
+    expect(normalizeAssistantMarkdown('第一行\\n第二行')).toBe('第一行\n第二行')
+  })
 })

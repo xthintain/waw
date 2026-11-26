@@ -44,6 +44,18 @@ describe('WorkspaceSettingsService cwd + shell_exec deny', () => {
     if (!r.ok) expect(r.reason).toMatch(/cwd outside (workspaceRoot|writable roots)/)
   })
 
+  it('cwd 与根大小写不同仍判为根内（win32 大小写不敏感）', async () => {
+    const svc = new WorkspaceSettingsService()
+    await svc.update({
+      workspaceRoot: dir,
+      shell: { whitelist: [], blacklist: [], allowCustomCwd: true },
+    })
+    // POSIX 大小写敏感：保持原路径；win32 改成大写以验证前缀不再按字符比较。
+    const cased = process.platform === 'win32' ? dir.toUpperCase() : dir
+    const r = await svc.evaluateShellCommand('echo ok', join(cased, 'sub'))
+    expect(r.ok).toBe(true)
+  })
+
   it('allowCustomCwd=false 时忽略调用方 cwd', async () => {
     const svc = new WorkspaceSettingsService()
     await svc.update({

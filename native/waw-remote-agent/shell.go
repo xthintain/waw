@@ -193,7 +193,14 @@ func (s shellSpec) command(ctx context.Context, cmdLine string) *exec.Cmd {
  * keeps Chinese output and byte counts from being mangled by the code page.
  */
 func wrapPowerShell(script string) string {
+	// $OutputEncoding is what PowerShell uses when piping INTO a native
+	// command; setting only [Console]::OutputEncoding leaves Windows
+	// PowerShell 5.1 encoding that pipe as the ANSI code page, turning
+	// non-ASCII arguments into '?'. InputEncoding covers the reverse direction
+	// for the same reason.
 	return "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" +
+		"[Console]::InputEncoding=[Text.Encoding]::UTF8\n" +
+		"$OutputEncoding = [Text.UTF8Encoding]::new($false)\n" +
 		"$ProgressPreference = 'SilentlyContinue'\n" +
 		"$ErrorActionPreference = 'Stop'\n" +
 		"try {\n" +

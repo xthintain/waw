@@ -26,6 +26,20 @@ function binaryName(): string {
 }
 
 /**
+ * How to start the configured binary.
+ *
+ * `BDY_CORE_BIN` is also a development/test knob that may point at a script; a
+ * `.mjs` is not a Windows executable, and CreateProcess rejects it. Run it
+ * through the current Node there instead of failing to spawn.
+ */
+function binLaunch(bin: string): { executable: string; args: string[] } {
+  if (process.platform === 'win32' && /\.(mjs|cjs|js)$/i.test(bin)) {
+    return { executable: process.execPath, args: [bin] }
+  }
+  return { executable: bin, args: [] }
+}
+
+/**
  * Where the Go binary lives. The Tauri shell starts the host with its cwd set
  * to <repo>/tui, so the repository-relative candidates cover the checkout; the
  * installed app has no checkout, and `scripts/install-extras.mjs` drops the
@@ -169,7 +183,8 @@ export class BdyCore {
     if (!bin) throw new Error(this.unavailableReason())
     const configHome = join(this.configDir, 'bdy')
     mkdirSync(configHome, { recursive: true })
-    const child = spawn(bin, [], {
+    const launch = binLaunch(bin)
+    const child = spawn(launch.executable, launch.args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, BDY_CONFIG_HOME: configHome },
       windowsHide: true,

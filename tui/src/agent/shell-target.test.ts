@@ -5,11 +5,16 @@
  * take the platform (or the env) as a parameter, which is the whole reason they can be
  * held to their promises on a Linux CI run and a Windows dev box alike.
  */
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SHELLS,
   POSIX_DEFAULT_SHELL,
   WIN32_DEFAULT_SHELL,
+  pickWindowsShell,
+  probeOnPath,
   resolveShellTarget,
   shellFlavorOf,
   shellHint,
@@ -74,10 +79,27 @@ describe('resolveShellTarget', () => {
   })
 
   it('falls back to the platform default', () => {
-    // No env at all: the answer depends on where this test runs, so assert against the
-    // same constant the resolver uses rather than a hard-coded platform.
-    const expected = process.platform === 'win32' ? WIN32_DEFAULT_SHELL : POSIX_DEFAULT_SHELL
-    expect(resolveShellTarget({}).name).toBe(expected)
+    // No env at all: on Windows the answer is whatever this machine actually has
+    // (pwsh 7+, in-box powershell 5.1, or cmd), so any of the spawnable trio is right.
+    if (process.platform === 'win32') {
+      expect([WIN32_DEFAULT_SHELL, 'powershell', 'cmd']).toContain(resolveShellTarget({}).name)
+    } else {
+      expect(resolveShellTarget({}).name).toBe(POSIX_DEFAULT_SHELL)
+    }
+  })
+
+  it('picks pwsh when a real PATH directory lists pwsh.exe', () => {
+    // The invariant D2 promises, held without depending on what this host installed:
+    // a PATH that lists pwsh means pwsh is chosen. This walks the real resolver
+    // (no injected probe), which is the path a production tool call takes.
+    if (process.platform !== 'win32') return
+    const dir = mkdtempSync(join(tmpdir(), 'waw-path-'))
+    try {
+      writeFileSync(join(dir, 'pwsh.exe'), '')
+      expect(resolveShellTarget({ PATH: dir }).name).toBe('pwsh')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('still honours WAW_PWSH_PATH for pinning pwsh when PATH is empty', () => {
@@ -85,6 +107,87 @@ describe('resolveShellTarget', () => {
     const t = resolveShellTarget({ WAW_PWSH_PATH: 'C:\\pwsh\\pwsh.exe' })
     expect(t.executable).toBe('C:\\pwsh\\pwsh.exe')
     expect(t.flavor).toBe('pwsh')
+  })
+})
+
+describe('pickWindowsShell', () => {
+  const only = (found: string) => (exe: string) => exe === found
+
+  it('uses pwsh 7 when it is installed', () => {
+    const t = pickWindowsShell({}, only('pwsh.exe'))
+    expect(t.name).toBe('pwsh')
+    expect(t.executable).toBe('pwsh.exe')
+    expect(t.flavor).toBe('pwsh')
+  })
+
+  it('falls back to the in-box PowerShell 5.1 when pwsh is missing', () => {
+    // Windows 11 ships powershell.exe, not pwsh.exe. Choosing pwsh blind left
+    // every command tool with ENOENT on a machine without PowerShell 7.
+    const t = pickWindowsShell({}, only('powershell.exe'))
+    expect(t.name).toBe('powershell')
+    expect(t.executable).toBe('powershell.exe')
+    expect(t.flavor).toBe('pwsh')
+    expect(shellHint(t)).toBe('powershell 5.1')
+  })
+
+  it('falls back to cmd when neither PowerShell exists', () => {
+    const t = pickWindowsShell({}, () => false)
+    expect(t.name).toBe('cmd')
+    expect(t.executable).toBe('cmd.exe')
+    expect(t.argv).toEqual(['/d', '/s', '/c'])
+  })
+
+  it('trusts a pinned WAW_PWSH_PATH without probing', () => {
+    let probed = false
+    const t = pickWindowsShell({ WAW_PWSH_PATH: 'C:\\PowerShell\\7\\pwsh.exe' }, () => {
+      probed = true
+      return false
+    })
+    expect(t.executable).toBe('C:\\PowerShell\\7\\pwsh.exe')
+    expect(t.name).toBe('pwsh')
+    expect(probed).toBe(false)
+  })
+
+  it('is what resolveShellTarget consults through an injected probe on Windows', () => {
+    if (process.platform !== 'win32') return
+    const t = resolveShellTarget({}, only('powershell.exe'))
+    expect(t.name).toBe('powershell')
+  })
+})
+
+describe('probeOnPath', () => {
+  it('finds an executable a real PATH directory lists', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw-probe-'))
+    try {
+      writeFileSync(join(dir, 'pwsh.exe'), '')
+      expect(probeOnPath('pwsh.exe', { PATH: dir })).toBe(true)
+      expect(probeOnPath('nope.exe', { PATH: dir })).toBe(false)
+      expect(probeOnPath('pwsh.exe', { PATH: [dir, join(dir, 'missing')].join(delimiter) })).toBe(
+        true,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('sees an App Execution Alias that stat() reports as missing', () => {
+    // The winget / Store install of PowerShell 7 is a reparse point: `existsSync`
+    // says false (EACCES/ENOENT) while the directory listing sees the name. That
+    // is the exact case that silently downgraded every command to PowerShell 5.1.
+    // A dangling symlink reproduces the two views without that install.
+    const dir = mkdtempSync(join(tmpdir(), 'waw-alias-'))
+    const alias = join(dir, 'pwsh.exe')
+    try {
+      symlinkSync(join(dir, 'not-created-yet.exe'), alias)
+    } catch {
+      return // creating a symlink needs a privilege this host did not grant
+    }
+    try {
+      expect(existsSync(alias)).toBe(false)
+      expect(probeOnPath('pwsh.exe', { PATH: dir })).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -97,6 +200,13 @@ describe('DEFAULT_SHELLS', () => {
     for (const s of DEFAULT_SHELLS) {
       expect(shellTarget(s).executable, `${s} resolves`).toBeTruthy()
     }
+  })
+
+  it('keeps the in-box PowerShell 5.1 the resolver can pick', () => {
+    // When pwsh 7 is absent the resolver returns `powershell`; the `/config`
+    // cycle must treat that as a real member rather than falling back to pwsh.
+    if (process.platform !== 'win32') return
+    expect(DEFAULT_SHELLS).toContain('powershell')
   })
 })
 

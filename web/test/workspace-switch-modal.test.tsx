@@ -76,4 +76,25 @@ describe('WorkspaceProjectModal', () => {
       extraRoots: ['/tmp/docs', '/tmp/more'],
     })
   })
+
+  it('目录名恰为 project 时默认名称保持 project，而不是回退「项目」', () => {
+    const onSubmit = vi.fn()
+    render(
+      <WorkspaceProjectModal
+        mode="create"
+        defaultPrimaryRoot={'D:\\work\\project'}
+        onClose={() => undefined}
+        onSubmit={onSubmit}
+      />,
+    )
+    expect((screen.getByPlaceholderText('默认取根目录文件夹名') as HTMLInputElement).value).toBe(
+      'project',
+    )
+    fireEvent.click(screen.getByRole('button', { name: '创建' }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      name: 'project',
+      primaryRoot: 'D:\\work\\project',
+      extraRoots: [],
+    })
+  })
 })

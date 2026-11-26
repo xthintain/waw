@@ -5,16 +5,26 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { findRepoRoot, resolveTreeRoot } from './bdy-paths.js'
 
 const previousHome = process.env.HOME
+const previousProfile = process.env.USERPROFILE
+
+/** Point `os.homedir()` at a temp directory on either platform. */
+function setHome(home: string): void {
+  process.env.HOME = home
+  // `os.homedir()` reads USERPROFILE on Windows, not HOME.
+  if (process.platform === 'win32') process.env.USERPROFILE = home
+}
 
 afterEach(() => {
   if (previousHome === undefined) delete process.env.HOME
   else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
 })
 
 describe('resolveTreeRoot', () => {
   it('creates a relative project under a moved ~/projects', async () => {
     const home = await mkdtemp(join(tmpdir(), 'waw-tree-home-'))
-    process.env.HOME = home
+    setHome(home)
 
     const result = await resolveTreeRoot('eng/demo')
     expect(result).toEqual({ root: await realpath(join(home, 'projects/eng/demo')) })
@@ -26,7 +36,7 @@ describe('resolveTreeRoot', () => {
     })
 
     const home = await mkdtemp(join(tmpdir(), 'waw-tree-home-'))
-    process.env.HOME = home
+    setHome(home)
     expect(await resolveTreeRoot('~/projects')).toEqual({
       error: expect.stringContaining('~/projects 本身'),
     })
@@ -34,7 +44,7 @@ describe('resolveTreeRoot', () => {
 
   it('refuses home and the web-agent checkout', async () => {
     const home = await mkdtemp(join(tmpdir(), 'waw-tree-home-'))
-    process.env.HOME = home
+    setHome(home)
     expect(await resolveTreeRoot(home)).toEqual({
       error: expect.stringContaining('主目录'),
     })
@@ -42,7 +52,7 @@ describe('resolveTreeRoot', () => {
     const repo = findRepoRoot()
     expect(repo).toBeTruthy()
     expect(await resolveTreeRoot(repo!)).toEqual({
-      error: expect.stringContaining('web-agent 仓库'),
+      error: expect.stringContaining('waw 仓库'),
     })
   })
 

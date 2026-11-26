@@ -50,3 +50,6 @@ func terminateProcess(cmd *exec.Cmd) {
 
 /** `exec.CommandContext` already kills the direct child on Unix; keep that. */
 func armCancel(_ *exec.Cmd) {}
+
+/** Job Objects are Windows-only; POSIX relies on process groups and /proc. */
+func attachWorkerToJob(int) {}

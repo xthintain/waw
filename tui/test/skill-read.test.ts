@@ -67,7 +67,9 @@ describe('readSkillFile', () => {
     expect(() => readSkillFile({ skillsDir, id: 'pdf', file: 'huge.md' })).toThrow('过大')
   })
 
-  it('refuses a symlink that points outside the book', () => {
+  // A directory/file symlink needs Developer Mode or elevation on Windows; the
+  // containment check it exercises is platform-neutral and covered on POSIX CI.
+  it.skipIf(process.platform === 'win32')('refuses a symlink that points outside the book', () => {
     const outside = join(mkdtempSync(join(tmpdir(), 'waw-skill-outside-')), 'secret.md')
     writeFileSync(outside, 'secret')
     symlinkSync(outside, join(skillsDir, 'pdf', 'escape.md'))

@@ -1,7 +1,7 @@
 // 工作区目录 fs：浏览与单层创建（含 Git 初始化）。controller 只做入参转发与错误映射。
 import { createHash } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
-import { isAbsolute, normalize, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, normalize, parse, resolve, sep } from 'node:path'
 import { Injectable } from '@nestjs/common'
 import type { BrowseDirectoryResult, CreateWorkspaceDirectoryResult } from '@waw/shared-types'
 import { initializeWorkspaceGit } from './workspace-git-init'
@@ -16,9 +16,10 @@ export class WorkspaceFsError extends Error {}
 export class WorkspaceFsService {
   /** 目录浏览：只读列出指定路径下的子目录（新建/编辑工作区选绝对路径用）。全盘可浏览。 */
   async browse(path?: string): Promise<BrowseDirectoryResult> {
-    let p = typeof path === 'string' && path.trim() ? path.trim() : '/'
-    if (!isAbsolute(p)) p = '/' + p.replace(/^[\\/]+/, '')
-    p = normalize(resolve(p))
+    const raw =
+      typeof path === 'string' && path.trim() ? path.trim() : parse(resolve(process.cwd())).root
+    // 相对路径按文件系统/当前盘的根解析：win32 不能拼 '/'（会变成盘符相对路径）。
+    const p = normalize(isAbsolute(raw) ? resolve(raw) : resolve(sep, raw))
     log.debug({ path: p }, 'workspace browse start')
     try {
       const st = await fsp.stat(p)
@@ -108,13 +109,25 @@ function isSingleDirectoryName(name: string): boolean {
   return Boolean(name) && name !== '.' && name !== '..' && !/[\\/]/.test(name)
 }
 
-function isDirectChildPath(parent: string, child: string): boolean {
-  if (parent === sep) return child !== parent && child.startsWith(sep)
-  return child.startsWith(parent + sep)
+/**
+ * child 是否为 parent 的直接子项（单层）。
+ * 注意盘符根 / UNC 根本身带尾分隔符（`D:\`、`\\server\share\`），直接拼 `parent + sep`
+ * 会产生双分隔符而恒假；先归一尾分隔符再比较。win32 按大小写不敏感比较。
+ */
+export function isDirectChildPath(parent: string, child: string): boolean {
+  if (parent === child) return false
+  const base = parent.endsWith(sep) ? parent : parent + sep
+  const caseInsensitive = process.platform === 'win32'
+  const needle = caseInsensitive ? base.toLowerCase() : base
+  const haystack = caseInsensitive ? child.toLowerCase() : child
+  if (!haystack.startsWith(needle)) return false
+  // 余下部分不能再含分隔符，否则是更深层路径。
+  return !haystack.slice(needle.length).includes(sep)
 }
 
 function dirnameOrNull(p: string): string | null {
-  if (p === '/' || p === sep) return null
-  const parent = p.split(sep).filter(Boolean).slice(0, -1).join(sep)
-  return parent ? sep + parent : '/'
+  // path.dirname 在根（'/' 或 'C:\'）返回自身；不要按分隔符拆分重组，
+  // 那会在 win32 产出 `\D:` 这类非法父路径。
+  const parent = dirname(p)
+  return parent === p ? null : parent
 }

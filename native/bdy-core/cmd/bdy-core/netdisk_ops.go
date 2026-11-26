@@ -394,8 +394,8 @@ func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfe
 		}
 	}
 	for _, oid := range item.ObjectIDs {
-		local := store.Layout.ObjectPath(oid)
-		if _, err := os.Stat(local); err != nil {
+		local := store.LocalObjectPath(oid)
+		if local == "" {
 			audit("content_object_local_missing", "skipped", oid, nil)
 			continue
 		}

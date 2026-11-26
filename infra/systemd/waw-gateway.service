@@ -6,17 +6,17 @@ PartOf=waw.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/xthintain/projects/webui-agent-workspace/services/gateway
-EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
-EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/gateway/.env
+WorkingDirectory=/home/xthintain/gitRepo/waw/services/gateway
+EnvironmentFile=-/home/xthintain/gitRepo/waw/.env
+EnvironmentFile=-/home/xthintain/gitRepo/waw/services/gateway/.env
 Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/xthintain
 Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=AGENT_SERVICE_URL=http://127.0.0.1:3001
 Environment=AUTH_SERVICE_URL=http://127.0.0.1:3002
-Environment=WEB_DIST=/home/xthintain/projects/webui-agent-workspace/web/dist
-ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/gateway/dist/main.js
+Environment=WEB_DIST=/home/xthintain/gitRepo/waw/web/dist
+ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/gitRepo/waw/services/gateway/dist/main.js
 Restart=on-failure
 RestartSec=2
 

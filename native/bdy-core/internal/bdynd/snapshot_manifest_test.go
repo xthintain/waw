@@ -97,6 +97,38 @@ func TestManifestRestoresMissingObjectsFromRemoteAndPreservesIgnoredPaths(t *tes
 	}
 }
 
+func TestValidateSnapshotPathRejectsWindowsUnsafeNames(t *testing.T) {
+	unsafe := []string{
+		"a:b.txt", "a<b.txt", "a>b.txt", `a"b.txt`, "a|b.txt", "a?b.txt", "a*b.txt",
+		"CON", "nul.txt", "src/aux/x.txt", "com1.log", "lpt9.txt",
+		"trailing.", "trailing ", "src/dir./x.txt",
+		"C:/abs.txt", "/abs.txt", `\\server\share\x`, "../escape.txt", "a/../../x",
+	}
+	for _, path := range unsafe {
+		if err := validateSnapshotPath("windows", path); err == nil {
+			t.Fatalf("validateSnapshotPath(windows, %q) = nil, want error", path)
+		}
+	}
+	// The same names are legal on POSIX and must not be rejected there.
+	if err := validateSnapshotPath("linux", "a:b.txt"); err != nil {
+		t.Fatalf("colon is legal on POSIX: %v", err)
+	}
+	for _, path := range []string{"src/app.txt", ".hidden/file", "COM10.txt", "console.txt", "a b/c.txt"} {
+		if err := validateSnapshotPath("windows", path); err != nil {
+			t.Fatalf("validateSnapshotPath(windows, %q) = %v, want nil", path, err)
+		}
+	}
+}
+
+func TestSnapshotPathKeyFoldsCaseOnlyOnWindows(t *testing.T) {
+	if snapshotPathKey("windows", "A.txt") != snapshotPathKey("windows", "a.txt") {
+		t.Fatal("Windows path keys must be case-insensitive")
+	}
+	if snapshotPathKey("linux", "A.txt") == snapshotPathKey("linux", "a.txt") {
+		t.Fatal("POSIX path keys must stay case-sensitive")
+	}
+}
+
 func mustManifestStore(t *testing.T, r Repo, remote timeline.RemoteLayout, transfer timeline.RemoteTransfer) *timeline.Store {
 	t.Helper()
 	layout := timeline.NewLayout(filepath.Join(r.Dir, "timeline"))

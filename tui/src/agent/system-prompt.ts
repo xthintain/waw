@@ -76,13 +76,20 @@ const SHELL_EXAMPLES: Record<string, string> = {
 }
 
 function shellRule(target: ShellTarget): string {
-  const name = target.flavor === 'pwsh' ? 'pwsh 7+' : target.name
+  // Name the version through the same helper as the environment line: keying off
+  // `flavor === 'pwsh'` called the in-box Windows PowerShell 5.1 "pwsh 7+" right
+  // below a line that said 5.1, and the model then wrote syntax 5.1 rejects.
+  const name = shellHint(target)
   const example = SHELL_EXAMPLES[target.flavor === 'pwsh' ? 'pwsh' : 'sh'] ?? ''
   const semantics =
     target.flavor === 'pwsh'
       ? 'pwsh 首个出错 cmdlet 即中止脚本；多步命令要“出错继续”需显式 -ErrorAction Continue。'
       : 'shell 默认不因单条命令失败而中止；用 `set -e` 或 `&&` 串接需要短路的多步命令。'
-  return `command 写原样 ${name} 语法（${example}）。${semantics}勿自写 JSON 转义。`
+  const versionNote =
+    target.name === 'powershell'
+      ? '这是 Windows PowerShell 5.1：不支持 PowerShell 7 专有语法（`&&` / `||` 管道链、三元 `? :`、`??`），写了会直接解析失败。'
+      : ''
+  return `command 写原样 ${name} 语法（${example}）。${semantics}${versionNote}勿自写 JSON 转义。`
 }
 
 function environmentLine(target: ShellTarget): string {

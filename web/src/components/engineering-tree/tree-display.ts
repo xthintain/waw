@@ -1,14 +1,26 @@
 // 工程树页面用到的纯格式化helper（页面与右侧面板共用）。
 import type { TreeSnapshotNode } from '../../stores/tree-types'
+import { fsPathName, isWindowsFsPath } from '../../lib/fs-path'
 
+/**
+ * 同一项目根的判定：先去掉尾部分隔符；Windows 路径（盘符/UNC）再统一分隔符并
+ * 忽略大小写 —— `D:\work\repo` 与 `d:/work/repo/` 是同一目录，不能当成两个项目。
+ */
 export function sameRoot(a: string, b: string): boolean {
-  const normalize = (value: string): string => value.replace(/[/\\]+$/, '') || '/'
+  const normalize = (value: string): string => {
+    const trimmed = value.trim()
+    if (!trimmed) return '/'
+    const windows = isWindowsFsPath(trimmed)
+    let normalized = trimmed.replace(/[\\/]+$/, '')
+    if (!normalized) normalized = trimmed.startsWith('\\') ? '\\' : '/'
+    if (windows) normalized = normalized.replace(/\\/g, '/').toLowerCase()
+    return normalized
+  }
   return normalize(a) === normalize(b)
 }
 
 export function projectNameFromRoot(root: string): string {
-  const parts = root.split(/[/\\]/).filter(Boolean)
-  return parts[parts.length - 1] ?? 'project'
+  return fsPathName(root)
 }
 
 export function shortHash(id: string): string {

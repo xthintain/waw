@@ -31,7 +31,9 @@ afterEach(() => {
 
 describe('guidance store', () => {
   it('lives beside the config, not in the source tree', () => {
-    expect(guidanceFilePath('/home/u/.waw/tui')).toBe('/home/u/.waw/tui/tool-guidance.json')
+    expect(guidanceFilePath('/home/u/.waw/tui')).toBe(
+      join('/home/u/.waw/tui', 'tool-guidance.json'),
+    )
   })
 
   it('reads what a previous process saved', () => {

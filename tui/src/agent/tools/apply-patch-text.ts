@@ -34,7 +34,7 @@ export function unescapePatchEscapes(raw: string): string {
 }
 
 function assertInsideRoot(root: string, rel: string): string {
-  const cleaned = rel.replace(/^\/+/, '').replace(/^\.\//, '')
+  const cleaned = rel.replace(/^[\\/]+/, '').replace(/^\.[\\/]/, '')
   if (isAbsolute(cleaned) || cleaned.split(/[/\\]/).includes('..')) {
     throw new Error(`patch path escapes workspace: ${rel}`)
   }
@@ -51,9 +51,17 @@ function assertInsideRoot(root: string, rel: string): string {
 }
 
 function applyHunk(content: string, hunkBody: string[]): string {
+  // Hunk context is always joined with `\n`, but a Windows working copy stores
+  // CRLF. Normalize for matching and restore the file's own EOL afterwards so a
+  // small edit does not rewrite every line (the diff noise this used to cause).
+  const eol = content.includes('\r\n') ? '\r\n' : '\n'
+  const normalized = content.replace(/\r\n/g, '\n')
   const oldLines: string[] = []
   const newLines: string[] = []
-  for (const line of hunkBody) {
+  for (const rawLine of hunkBody) {
+    // The patch itself may have arrived with CRLF (direct callers bypass
+    // unescapePatchEscapes); a trailing `\r` would never match an LF block.
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     if (line.startsWith('+')) newLines.push(line.slice(1))
     else if (line.startsWith('-')) oldLines.push(line.slice(1))
     else if (line.startsWith('\\')) continue
@@ -65,18 +73,21 @@ function applyHunk(content: string, hunkBody: string[]): string {
   }
   const oldBlock = oldLines.join('\n')
   const newBlock = newLines.join('\n')
+  const restoreEol = (text: string): string => (eol === '\n' ? text : text.replace(/\n/g, eol))
   if (!oldBlock) {
-    if (!content) return newBlock
-    return content.endsWith('\n') ? content + newBlock : `${content}\n${newBlock}`
+    if (!normalized) return restoreEol(newBlock)
+    return restoreEol(
+      normalized.endsWith('\n') ? normalized + newBlock : `${normalized}\n${newBlock}`,
+    )
   }
-  const idx = content.indexOf(oldBlock)
+  const idx = normalized.indexOf(oldBlock)
   if (idx < 0) {
     throw new Error('codex hunk context not found in file')
   }
-  if (content.indexOf(oldBlock, idx + 1) >= 0) {
+  if (normalized.indexOf(oldBlock, idx + 1) >= 0) {
     throw new Error('codex hunk context matched more than once')
   }
-  return content.slice(0, idx) + newBlock + content.slice(idx + oldBlock.length)
+  return restoreEol(normalized.slice(0, idx) + newBlock + normalized.slice(idx + oldBlock.length))
 }
 
 export interface CodexFileOp {
@@ -92,7 +103,7 @@ export function parseCodexOps(text: string): CodexFileOp[] {
     .replace(/\n?\*\*\*\s*End Patch\s*$/i, '')
   const ops: CodexFileOp[] = []
   let cur: CodexFileOp | null = null
-  for (const line of body.split('\n')) {
+  for (const line of body.split(/\r?\n/)) {
     const add = /^\*\*\*\s+Add File:\s+(.+)$/.exec(line)
     const upd = /^\*\*\*\s+Update File:\s+(.+)$/.exec(line)
     const del = /^\*\*\*\s+Delete File:\s+(.+)$/.exec(line)

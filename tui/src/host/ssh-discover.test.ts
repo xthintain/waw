@@ -27,7 +27,7 @@ Host *
 `
     const hosts = parseSshConfig(text, '/home/me')
     expect(hosts.map((h) => h.alias)).toEqual(['github.com', 'oem', 'waw-remote-lab'])
-    expect(hosts[0]?.identityFile).toBe('/home/me/.ssh/github.com')
+    expect(hosts[0]?.identityFile).toBe(join('/home/me', '.ssh', 'github.com'))
     expect(hosts[1]?.hostName).toBeNull()
     expect(hosts[2]?.hostName).toBe('127.0.0.1')
     expect(hosts[2]?.user).toBe('agent')

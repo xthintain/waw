@@ -37,18 +37,24 @@ describe('canonicalRoot', () => {
     expect(canonicalRoot('.', dir)).toBe(base)
   })
 
-  it('resolves a symlink to the directory it points at', () => {
-    const real = scratch()
-    const link = `${scratch()}/link`
-    symlinkSync(real, link)
-    expect(canonicalRoot(link)).toBe(canonicalRoot(real))
-  })
+  // Creating a directory symlink on Windows needs Developer Mode or elevation;
+  // the containment rule itself is platform-neutral and covered on POSIX CI.
+  it.skipIf(process.platform === 'win32')(
+    'resolves a symlink to the directory it points at',
+    () => {
+      const real = scratch()
+      const link = join(scratch(), 'link')
+      symlinkSync(real, link)
+      expect(canonicalRoot(link)).toBe(canonicalRoot(real))
+    },
+  )
 
   it('keeps a resolved path when the directory no longer exists', () => {
     // A project that was moved still has comparable sessions: two records of the
     // same vanished path are the same project.
-    const gone = `${scratch()}/gone`
-    expect(canonicalRoot(gone)).toBe(gone)
+    const gone = join(scratch(), 'gone')
+    // The canonical form lower-cases Windows paths (case-insensitive filesystem).
+    expect(canonicalRoot(gone)).toBe(process.platform === 'win32' ? gone.toLowerCase() : gone)
   })
 
   it('expands ~ to the home directory', () => {

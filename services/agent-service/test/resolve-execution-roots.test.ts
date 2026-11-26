@@ -1,10 +1,15 @@
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   isPathInsideAnyRoot,
   multiWorkspaceEnabled,
+  normalizeRootPath,
   resolveExecutionRoots,
   resolvePathAgainstRoots,
 } from '../src/business/workspaces/resolve-execution-roots'
+
+// 期望值一律过平台 resolve：win32 下 '/home/u' 会折成 '<盘符>:\home\u'。
+const abs = (p: string): string => normalizeRootPath(p)
 
 describe('resolveExecutionRoots', () => {
   it('无 project 时回退全局根', () => {
@@ -13,8 +18,8 @@ describe('resolveExecutionRoots', () => {
       globalRoot: '/home/u/default',
       project: null,
     })
-    expect(r.primaryRoot).toBe('/home/u/default')
-    expect(r.writableRoots).toEqual(['/home/u/default'])
+    expect(r.primaryRoot).toBe(abs('/home/u/default'))
+    expect(r.writableRoots).toEqual([abs('/home/u/default')])
   })
 
   it('project 合并 primary + extraRoots', () => {
@@ -28,8 +33,8 @@ describe('resolveExecutionRoots', () => {
         extraRoots: ['/repos/docs', '/repos/app'],
       },
     })
-    expect(r.primaryRoot).toBe('/repos/app')
-    expect(r.writableRoots).toEqual(['/repos/app', '/repos/docs'])
+    expect(r.primaryRoot).toBe(abs('/repos/app'))
+    expect(r.writableRoots).toEqual([abs('/repos/app'), abs('/repos/docs')])
     expect(r.workspaceId).toBe('wp1')
   })
 
@@ -60,8 +65,8 @@ describe('resolveExecutionRoots', () => {
         extraRoots: ['/b'],
       },
     })
-    expect(r.primaryRoot).toBe('/g')
-    expect(r.writableRoots).toEqual(['/g'])
+    expect(r.primaryRoot).toBe(abs('/g'))
+    expect(r.writableRoots).toEqual([abs('/g')])
   })
 })
 
@@ -74,9 +79,15 @@ describe('path fence', () => {
   it('resolvePathAgainstRoots 相对 primary', () => {
     const ok = resolvePathAgainstRoots(['/a', '/b'], '/a', 'foo.txt')
     expect(ok.ok).toBe(true)
-    if (ok.ok) expect(ok.path).toBe('/a/foo.txt')
+    if (ok.ok) expect(ok.path).toBe(resolve('/a', 'foo.txt'))
     const bad = resolvePathAgainstRoots(['/a'], '/a', '/etc/passwd')
     expect(bad.ok).toBe(false)
+  })
+
+  it('isPathInsideRoot 不把 `..foo` 同名字段当上跳', () => {
+    const root = abs('/repo')
+    expect(isPathInsideAnyRoot([root], resolve(root, '..foo', 'x'))).toBe(true)
+    expect(isPathInsideAnyRoot([root], resolve(root, '..', 'x'))).toBe(false)
   })
 })
 

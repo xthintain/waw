@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -26,12 +27,18 @@ type DB struct {
 	stmtNodesByBranch *sql.Stmt
 }
 
+// sqliteDSN builds a SQLite URI. The file path must be percent-encoded: a
+// directory name containing '#' would otherwise start a URI fragment and the
+// index would silently be created somewhere else (and '%' would be decoded).
+// EscapedPath keeps the separators while encoding '#' and '%', and the literal
+// "file:" + path form avoids turning a Windows drive letter into a URI host.
 func sqliteDSN(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
 	}
-	return "file:" + abs + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
+	escaped := (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath()
+	return "file:" + escaped + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 }
 
 // OpenDB opens (or creates) the local timeline index database at path.

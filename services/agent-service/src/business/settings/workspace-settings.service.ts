@@ -1,6 +1,6 @@
 // 工作区设置：L1 内存 + PG（或 JSON 文件回退）。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, normalize, resolve } from 'node:path'
 import { Injectable, Optional, type OnModuleInit } from '@nestjs/common'
 import type {
   ShellPolicySettings,
@@ -12,6 +12,7 @@ import { Prisma } from '../../../generated/prisma-agent-client'
 import type { PrismaService } from '../../db/prisma.service'
 import { rootLogger } from '../../shared/logger'
 import { DEFAULT_SHELL_BLACKLIST, evaluateShellPolicy } from './shell-policy'
+import { isPathInsideRoot } from '../workspaces/resolve-execution-roots'
 
 const log = rootLogger.child({ module: 'workspace-settings' })
 const GLOBAL_ID = 'global'
@@ -44,14 +45,6 @@ function defaultRoot(): string {
 function normalizeRoot(raw: string): string {
   const abs = resolve(raw.trim() || defaultRoot())
   return normalize(abs)
-}
-
-function isPathInsideRoot(root: string, candidate: string): boolean {
-  const r = normalize(resolve(root))
-  const c = normalize(resolve(candidate))
-  if (c === r) return true
-  const prefix = r.endsWith(sep) ? r : r + sep
-  return c.startsWith(prefix)
 }
 
 @Injectable()

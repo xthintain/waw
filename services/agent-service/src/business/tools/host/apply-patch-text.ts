@@ -1,6 +1,7 @@
 /** apply_patch 入参规范化：协议过转义 + Codex/git 两种补丁识别。 */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, normalize, resolve } from 'node:path'
+import { isPathInsideRoot } from '../../workspaces/resolve-execution-roots'
 
 export function looksLikeCodexPatch(text: string): boolean {
   return /^\*\*\*\s*Begin Patch/m.test(text) || /^\*\*\*\s+(Add|Update|Delete) File:/m.test(text)
@@ -40,10 +41,28 @@ function assertInsideRoot(root: string, rel: string): string {
   }
   const abs = resolve(root, normalize(cleaned))
   const base = resolve(root)
-  if (abs !== base && !abs.startsWith(base + '/')) {
+  // `base + '/'` 前缀在 win32 恒假（分隔符是 `\`）；交给 path.relative 判定，
+  // 同时获得 win32 的大小写不敏感语义。
+  if (!isPathInsideRoot(base, abs)) {
     throw new Error(`patch path escapes workspace: ${rel}`)
   }
   return abs
+}
+
+/**
+ * 按出现次数取主导行尾：只要文件里出现一个 CRLF 就认定整份 CRLF，
+ * 会把 LF 主体、个别 CRLF 的混合文件整文件改行尾（git diff 全文件）。
+ * 混合行尾按多数的行尾写回，少数派行尾被归一，但不会波及多数行。
+ */
+function detectDominantEol(raw: string): '\r\n' | '\n' {
+  let crlf = 0
+  let lf = 0
+  for (let i = 0; i < raw.length; i++) {
+    if (raw.charCodeAt(i) !== 10) continue
+    if (i > 0 && raw.charCodeAt(i - 1) === 13) crlf++
+    else lf++
+  }
+  return crlf > lf ? '\r\n' : '\n'
 }
 
 function applyHunk(content: string, hunkBody: string[]): string {
@@ -127,7 +146,12 @@ export function applyCodexPatch(root: string, text: string): string[] {
       done.push(`added ${op.path}`)
       continue
     }
-    let content = readFileSync(abs, 'utf8')
+    const raw = readFileSync(abs, 'utf8')
+    // hunk 上下文用 LF 拼接匹配；含 CRLF 的工作副本先规范化，写回时按主导行尾还原，
+    // 否则多行 hunk 永远 indexOf 不到。不能「出现一次 CRLF 就整份 CRLF」——
+    // 那会把 LF 主体的混合行尾文件一次单行补丁改成整文件 CRLF。
+    const eol = detectDominantEol(raw)
+    let content = raw.replace(/\r\n/g, '\n')
     const hunks: string[][] = []
     let buf: string[] = []
     for (const line of op.lines) {
@@ -144,7 +168,7 @@ export function applyCodexPatch(root: string, text: string): string[] {
       if (h.every((l) => !l.trim())) continue
       content = applyHunk(content, h)
     }
-    writeFileSync(abs, content, 'utf8')
+    writeFileSync(abs, eol === '\r\n' ? content.replace(/\n/g, '\r\n') : content, 'utf8')
     done.push(`updated ${op.path}`)
   }
   return done

@@ -1,6 +1,7 @@
 // 上传客户端：小文件直传、大文件分块并行、SHA-256 秒传、图片压缩（Q26/Q71）。
 import { UPLOAD_POLICY, type Attachment, type UploadInitResponse } from '@waw/shared-types'
 import { getAuthToken } from './api'
+import { Sha256 } from '../lib/sha256'
 import { createLogger } from '../shared/logger'
 
 const log = createLogger('upload')
@@ -16,10 +17,29 @@ export interface UploadProgress {
   attachment?: Attachment
 }
 
-async function sha256Hex(file: Blob): Promise<string> {
-  const buf = await file.arrayBuffer()
-  const hash = await crypto.subtle.digest('SHA-256', buf)
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
+export async function sha256Hex(file: Blob): Promise<string> {
+  const subtle = globalThis.crypto?.subtle
+  if (subtle) {
+    const buf = await file.arrayBuffer()
+    const hash = await subtle.digest('SHA-256', buf)
+    return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  return sha256BlobHex(file)
+}
+
+/**
+ * `crypto.subtle` 缺失（http://<主机名>:8080 等非安全上下文）时的纯 JS 兜底。
+ * 逐块读入，避免把大文件一次性灌进内存。
+ */
+export async function sha256BlobHex(file: Blob): Promise<string> {
+  const hasher = new Sha256()
+  const chunkSize = 1024 * 1024
+  for (let offset = 0; offset < file.size; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, file.size)
+    const view = await file.slice(offset, end).arrayBuffer()
+    hasher.update(new Uint8Array(view))
+  }
+  return hasher.digestHex()
 }
 
 async function authFetch(path: string, init: RequestInit = {}): Promise<Response> {

@@ -167,6 +167,32 @@ describe('runCodeGuardHooks 仅问题注入上下文，报告始终产出', () =
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('绝对路径落在根外时不误判为命中（skip）', async () => {
+    const rootDir = tmpDir()
+    const outside = tmpDir()
+    const file = join(outside, 'x.ts')
+    writeFileSync(file, 'const x: number = 1;\n')
+    const reports = await runCodeGuardHooks('fs::write_file', { path: file }, makeCtx(rootDir))
+    expect(reports).toHaveLength(2)
+    expect(reports.every((r) => r.status === 'skip')).toBe(true)
+    rmSync(rootDir, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.platform !== 'win32')('win32 绝对路径大小写不同仍视为根内', async () => {
+    // win32 文件系统大小写不敏感；根内判定不能按字符比较 root + '/' 前缀。
+    const dir = tmpDir()
+    const file = join(dir, 'ok.ts')
+    writeFileSync(file, 'const x: number = 1;\n')
+    const reports = await runCodeGuardHooks(
+      'fs::write_file',
+      { path: file.toUpperCase() },
+      makeCtx(dir),
+    )
+    expect(reports[0]?.status).toBe('pass')
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('非代码工具不触发', async () => {
     const dir = tmpDir()
     const ctx = makeCtx(dir)

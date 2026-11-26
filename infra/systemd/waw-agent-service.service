@@ -6,18 +6,18 @@ PartOf=waw.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/xthintain/projects/webui-agent-workspace/services/agent-service
-EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
-EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/agent-service/.env
+WorkingDirectory=/home/xthintain/gitRepo/waw/services/agent-service
+EnvironmentFile=-/home/xthintain/gitRepo/waw/.env
+EnvironmentFile=-/home/xthintain/gitRepo/waw/services/agent-service/.env
 Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/xthintain
 Environment=NVM_DIR=/home/xthintain/.nvm
 Environment=NODE_ENV=production
 Environment=PORT=3001
-Environment=BDY_CORE_BIN=/home/xthintain/projects/webui-agent-workspace/native/bdy-core/dist/bdy-core
-Environment=BDY_CONFIG_HOME=/home/xthintain/projects/webui-agent-workspace/.waw/bdy
+Environment=BDY_CORE_BIN=/home/xthintain/gitRepo/waw/native/bdy-core/dist/bdy-core
+Environment=BDY_CONFIG_HOME=/home/xthintain/gitRepo/waw/.waw/bdy
 Environment=NODE_OPTIONS=--max-old-space-size=1024
-ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/agent-service/dist/main.js
+ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/gitRepo/waw/services/agent-service/dist/main.js
 Restart=on-failure
 RestartSec=2
 

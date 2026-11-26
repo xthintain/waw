@@ -39,6 +39,17 @@ export function neutralizeReminderTags(content: string): string {
   return content.replace(SYSTEM_REMINDER_TAG_RE, '&lt;$1')
 }
 
+/**
+ * 去重键：win32 与 macOS(APFS) 默认大小写不敏感，`CLAUDE.md` / `Claude.md` 会命中同一文件；
+ * Linux 大小写敏感、两者可能真实并存，不能无条件小写。
+ */
+export function pathDedupKey(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === 'win32' || platform === 'darwin' ? filePath.toLowerCase() : filePath
+}
+
 function collectNamedFilesInDir(dir: string): AgentConfigFile[] {
   const out: AgentConfigFile[] = []
   for (const name of AGENT_FILENAMES) {
@@ -122,8 +133,11 @@ export function loadAgentsMdFiles(
   let total = 0
   for (const dir of dirsRootToLeaf) {
     for (const f of collectNamedFilesInDir(dir)) {
-      if (seen.has(f.filePath)) continue
-      seen.add(f.filePath)
+      // win32 / macOS 文件系统大小写不敏感：AGENT_FILENAMES 里的 CLAUDE.md / Claude.md
+      // 会命中同一文件，按原样比较会重复注入。
+      const key = pathDedupKey(f.filePath)
+      if (seen.has(key)) continue
+      seen.add(key)
       if (total + f.content.length > MAX_TOTAL_CHARS) {
         const remain = Math.max(0, MAX_TOTAL_CHARS - total)
         if (remain < 64) return files

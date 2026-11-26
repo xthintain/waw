@@ -1,11 +1,13 @@
 /** 上游 SSE 调试库：原样落盘请求体 + 完整 SSE，只保留最近 TTL（默认 30 分钟）。 */
 import { createWriteStream } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '../types'
 
 export const SSE_DEBUG_TTL_MS = 30 * 60 * 1000
-export const DEFAULT_SSE_DEBUG_DIR = '/tmp/waw-sse-debug'
+// os.tmpdir(): Windows 上 `/tmp` 会落到当前盘符根目录，而不是临时目录。
+export const DEFAULT_SSE_DEBUG_DIR = join(tmpdir(), 'waw-sse-debug')
 
 const SECRET_KEY = /^(api[_-]?key|authorization|token|secret|password|cookie)$/i
 

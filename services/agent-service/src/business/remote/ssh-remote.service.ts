@@ -1,7 +1,7 @@
 // SSH / 本机管道：安装并拉起 Go remote agent，连接池 + RPC。
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
@@ -17,6 +17,12 @@ import { rootLogger } from '../../shared/logger'
 import { RemoteRpcClient } from './remote-rpc.client'
 import { RemoteTargetsStore } from './remote-targets.store'
 import { RemoteAgentHub } from './remote-agent-hub'
+import {
+  localRemoteAgentMissingMessage,
+  resolveLocalRemoteAgentBin,
+  resolveUploadRemoteAgentBin,
+  uploadRemoteAgentMissingMessage,
+} from './remote-agent-binary'
 
 const log = rootLogger.child({ module: 'ssh-remote' })
 
@@ -28,24 +34,6 @@ type LiveConn = {
   status: RemoteConnectionStatus
   lastError?: string
   hostname?: string
-}
-
-function defaultBinaryPath(): string {
-  const env = process.env.WAW_REMOTE_AGENT_BIN?.trim()
-  if (env) return resolve(env)
-  const bases = [
-    resolve(process.cwd(), 'native/waw-remote-agent/dist/waw-remote-agent'),
-    resolve(process.cwd(), '../native/waw-remote-agent/dist/waw-remote-agent'),
-    resolve(__dirname, '../../../../native/waw-remote-agent/dist/waw-remote-agent'),
-  ]
-  // win32 本地运行需 .exe（build.ps1 默认产出）优先；无后缀保留兜底——ssh 远端是 Linux，scp 用的
-  // 交叉构建产物（$env:GOOS=linux 时 build.ps1 产出 dist/waw-remote-agent 无后缀）同样走此处。
-  const candidates =
-    process.platform === 'win32' ? [...bases.map((b) => `${b}.exe`), ...bases] : bases
-  for (const c of candidates) {
-    if (existsSync(c)) return c
-  }
-  return candidates[0]!
 }
 
 function remoteInstallPath(): string {
@@ -171,20 +159,19 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     if (existing) {
       await this.disconnect(targetId)
     }
-    const bin = defaultBinaryPath()
+    const isLocalTarget = target.host === 'local' || target.auth.kind === 'local'
+    // 本机 spawn 与 scp 上传是两个产物：ssh 远端是 Linux，必须传交叉构建的无后缀二进制。
+    const bin = isLocalTarget ? resolveLocalRemoteAgentBin() : resolveUploadRemoteAgentBin()
     if (!existsSync(bin)) {
-      log.error({ targetId, bin }, 'ssh.ensureConnected.binary-missing')
+      log.error({ targetId, bin, upload: !isLocalTarget }, 'ssh.ensureConnected.binary-missing')
       throw new Error(
-        process.platform === 'win32'
-          ? `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.ps1, or pnpm build:remote-agent:win)`
-          : `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.sh)`,
+        isLocalTarget ? localRemoteAgentMissingMessage(bin) : uploadRemoteAgentMissingMessage(bin),
       )
     }
     const token = randomBytes(24).toString('hex')
-    const child =
-      target.host === 'local' || target.auth.kind === 'local'
-        ? this.spawnLocal(bin, target.remoteWorkspaceRoot, token)
-        : await this.spawnSsh(target, bin, token)
+    const child = isLocalTarget
+      ? this.spawnLocal(bin, target.remoteWorkspaceRoot, token)
+      : await this.spawnSsh(target, bin, token)
 
     const rpc = new RemoteRpcClient(child.stdin, child.stdout, token)
     const conn: LiveConn = {

@@ -7,6 +7,7 @@ import {
   formatAgentsMdReminder,
   loadAgentsMdFiles,
   neutralizeReminderTags,
+  pathDedupKey,
 } from '../src/business/prompts/agents-md'
 
 describe('agents-md', () => {
@@ -53,6 +54,8 @@ describe('agents-md', () => {
 
   it('无文件返回 null（显式关闭全局回退）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-agents-empty-'))
+    // 锚定仓库根：否则父链会一路走到用户家目录，捡到 ~/.claude/CLAUDE.md（平台相关假阳性）。
+    mkdirSync(join(dir, '.git'))
     expect(buildAgentsMdReminderForWorkspace(dir, [])).toBeNull()
     expect(formatAgentsMdReminder([])).toBeNull()
   })
@@ -73,6 +76,27 @@ describe('agents-md', () => {
     const text = formatAgentsMdReminder(files)
     expect(text).toContain('全局回退')
     expect(text).toContain('global agents rules')
+  })
+
+  it('去重键在 win32/darwin 折叠大小写，Linux 保留原样', () => {
+    expect(pathDedupKey('/repo/CLAUDE.md', 'win32')).toBe(pathDedupKey('/repo/Claude.md', 'win32'))
+    expect(pathDedupKey('/repo/CLAUDE.md', 'darwin')).toBe(
+      pathDedupKey('/repo/Claude.md', 'darwin'),
+    )
+    expect(pathDedupKey('/repo/CLAUDE.md', 'linux')).not.toBe(
+      pathDedupKey('/repo/Claude.md', 'linux'),
+    )
+  })
+
+  // macOS(APFS) 大小写不敏感：CLAUDE.md / Claude.md 命中同一文件，不能重复注入。
+  it.skipIf(process.platform !== 'darwin')('darwin：大小写不敏感文件系统上只注入一次', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw-agents-case-'))
+    mkdirSync(join(dir, '.git'))
+    writeFileSync(join(dir, 'CLAUDE.md'), '# once')
+
+    const files = loadAgentsMdFiles(dir, [])
+    expect(files).toHaveLength(1)
+    expect(files[0]?.content).toBe('# once')
   })
 
   it('项目已有约定时不混入全局文件', () => {

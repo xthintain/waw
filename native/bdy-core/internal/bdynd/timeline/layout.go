@@ -49,8 +49,29 @@ func (l Layout) Dirs() []string {
 	}
 }
 
+// LocalFileName maps an object or block ID onto a filesystem-safe file name.
+//
+// IDs are protocol values: content objects are `sha256:<hex>`, node blocks are
+// `node-sha256:<hex>` / `node-git:<sha>`, and branch-derived block IDs can
+// contain `/`. Windows cannot create a file name containing `:` (it becomes an
+// NTFS alternate data stream, so the write lands on the base file and a later
+// rename fails) and a separator would silently create a directory. Encoding
+// only changes the local name — ObjectID/NodeID and every remote path stay
+// unchanged. IDs without those characters are returned byte-identical, so
+// existing POSIX `.bdynd` directories keep resolving (readers also fall back to
+// the legacy name; see Layout.LegacyObjectPath and Store.findLocalBlock).
+func LocalFileName(id string) string {
+	return strings.NewReplacer(":", "_", "/", "_", "\\", "_").Replace(id)
+}
+
 // ObjectPath returns the local payload path for a content-addressed object id.
 func (l Layout) ObjectPath(oid string) string {
+	return filepath.Join(l.ObjectsDir(), LocalFileName(oid))
+}
+
+// LegacyObjectPath is the pre-encoding object path. It exists only so a store
+// written before LocalFileName was introduced can still be read and migrated.
+func (l Layout) LegacyObjectPath(oid string) string {
 	return filepath.Join(l.ObjectsDir(), oid)
 }
 

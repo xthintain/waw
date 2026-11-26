@@ -89,7 +89,7 @@ func TestEnsureRemoteProjectCreatesIdentityAndBinds(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	r, err := c.ensureRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestEnsureRemoteProjectRefusesForeignIdentity(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	r, err := c.ensureRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestEnsureRemoteProjectRefusesLegacyData(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	r, err := c.ensureRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestEnsureRemoteProjectAdoptsEmptyRemoteIdentity(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	r, err := c.ensureRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +214,7 @@ func TestNetdiskProjectsAndBind(t *testing.T) {
 	defer server.Close()
 
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	c.panClientFor = func() (baidu.Client, error) {
 		return baidu.Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL}, nil
 	}
@@ -281,7 +281,7 @@ func TestNetdiskProjectsMissingReposDirIsEmpty(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"errno": -9, "errmsg": "file not exist"})
 	}))
 	defer server.Close()
-	c := newCore()
+	c := newTestCore(t)
 	c.panClientFor = func() (baidu.Client, error) {
 		return baidu.Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL}, nil
 	}
@@ -299,7 +299,7 @@ func TestEnsureRemoteProjectCreatesRemoteLayoutBeforeIdentity(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	r, err := c.ensureRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestEnsureRemoteProjectCreatesRemoteLayoutBeforeIdentity(t *testing.T) {
 func TestBindRequiresIdentityOrRoot(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	_, err := c.netdiskBind(context.Background(), netdiskBindParams{Root: dir})
 	if err == nil || !strings.Contains(err.Error(), "projectId or remoteRoot") {
 		t.Fatalf("err = %v", err)

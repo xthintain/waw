@@ -25,12 +25,11 @@ export interface AuthConfig {
 /**
  * 启动前补齐 env：Prisma schema 使用 env("DATABASE_URL")，若进程未注入且 cwd 找不到 .env
  * 会直接抛「Environment variable not found: DATABASE_URL」。
- * 顺序：服务 .env → 仓库根 .env → 已有 process.env → POSTGRES_* 拼接。
+ * 顺序：服务根 .env → 仓库根 .env（上两级）→ 已有 process.env → POSTGRES_* 拼接。
  */
-export function bootstrapEnv(distDir = join(__dirname, '..')): void {
-  // dist/ → auth-service/；再上两级到 monorepo 根
-  loadEnvFile(join(distDir, '.env'))
-  loadEnvFile(join(distDir, '..', '..', '.env'))
+export function bootstrapEnv(serviceRoot = AUTH_SERVICE_ROOT): void {
+  loadEnvFile(join(serviceRoot, '.env'))
+  loadEnvFile(join(serviceRoot, '..', '..', '.env'))
   const url = resolveDatabaseUrl()
   process.env.DATABASE_URL = url
   log.debug(

@@ -77,6 +77,13 @@ export function TitleBar() {
     }
   }, [])
 
+  // Windows drops the window's rounded corners while maximized; the CSS frame
+  // follows the same shape (styles/app-shell.css), so it has to know.
+  useEffect(() => {
+    if (!active) return
+    document.documentElement.dataset.maximized = maximized ? 'true' : 'false'
+  }, [active, maximized])
+
   // Not a Tauri window (browser dev): there is no native chrome to drive, but
   // the slot stays mounted so a plugin can still supply its own title bar.
   if (!active) return <UiSlot id="titlebar" />

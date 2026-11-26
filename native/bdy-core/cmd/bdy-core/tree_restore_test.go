@@ -18,7 +18,7 @@ func TestSwitchNodeRestoresManifestAndConversationFromRemote(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteTreeRestoreFile(t, dir, "src/app.txt", "one")
 
-	c := newCore()
+	c := newTestCore(t)
 	firstConversation := json.RawMessage(`{"v":1,"uiMessages":[{"id":"first","role":"user","text":"restore me"}]}`)
 	first, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "first", Conversation: firstConversation})
 	if err != nil {
@@ -78,7 +78,7 @@ func TestRestoreRPCCommitKeepsFilesUntilSagaRecoveryFinalizesJournal(t *testing.
 	dir := t.TempDir()
 	mustWriteTreeRestoreFile(t, dir, "app.txt", "before")
 
-	c := newCore()
+	c := newTestCore(t)
 	first, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "before"})
 	if err != nil {
 		t.Fatal(err)

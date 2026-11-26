@@ -26,6 +26,9 @@
   --surface: #fff;
   --surface-muted: #f5f6f8;
   --border: #e2e8f0;
+  /* 窗口外沿：Tauri 无边框窗口（decorations/shadow 都关了）在浅色桌面上与窗口
+     内容同色，看不出一条边；这条线比 --border 深一档，压在贴边 1px 上。 */
+  --window-edge: rgb(15 23 42 / 0.28);
   --think-bg: #f2f6fb;
   --think-bg-open: #eaf0f8;
   --think-border: #c9d7e8;
@@ -53,6 +56,7 @@
   --surface: #1a2029;
   --surface-muted: #222a35;
   --border: #2e3847;
+  --window-edge: rgb(255 255 255 / 0.18);
   --think-bg: #1c2736;
   --think-bg-open: #243247;
   --think-border: #3a4d66;

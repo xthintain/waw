@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import { runShell, shellQuote } from '../../run-shell.js'
+import { resolveShellTarget, type ShellTarget } from '../../shell-target.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import {
   SKIP_DIR_NAMES,
@@ -30,6 +31,23 @@ function mergeExclude(extra?: string): string {
       .filter(Boolean),
   ]
   return [...new Set(parts)].join(',')
+}
+
+/**
+ * The codemap invocation as one shell line.
+ *
+ * pwsh parses a quoted first token as a string EXPRESSION, so `'codemap' '--deps'`
+ * is a ParserError. The call operator `&` is what turns the quoted name back into
+ * a command, and only pwsh needs it — a POSIX shell runs `'codemap'` as written.
+ * cmd.exe understands neither single quotes nor `&`-as-call, so quote in its terms.
+ */
+export function buildCodemapCommand(bin: string, argv: string[], target: ShellTarget): string {
+  const quote =
+    target.name === 'cmd'
+      ? (value: string) => `"${value.replace(/"/g, '""')}"`
+      : (value: string) => shellQuote(value, target.flavor)
+  const program = target.flavor === 'pwsh' ? `& ${quote(bin)}` : quote(bin)
+  return [program, ...argv.map(quote)].join(' ')
 }
 
 export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRoot): void {
@@ -115,9 +133,11 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
       const bin = process.env.CODEMAP_BIN?.trim() || 'codemap'
       const goBin = process.env.GOBIN?.trim() || join(homedir(), 'go', 'bin')
       const pathPrefix = [join(homedir(), '.local', 'bin'), goBin].join(delimiter)
+      const shell = resolveShellTarget()
       const result = await runShell({
-        command: [shellQuote(bin), ...argv.map((a) => shellQuote(a))].join(' '),
+        command: buildCodemapCommand(bin, argv, shell),
         env: { PATH: `${pathPrefix}${delimiter}${process.env.PATH ?? ''}` },
+        shell,
         cwd: workspaceRoot,
         signal: ctx.signal,
         timeoutMs: 60_000,

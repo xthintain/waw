@@ -2,12 +2,38 @@ package timeline
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+// A '#' or '%' in the project path must stay part of the file name: an
+// unescaped SQLite URI turns '#' into a fragment, so the index lands in a
+// different directory and the project looks freshly imported on every run.
+func TestOpenDBHandlesURIReservedCharactersInDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "project#one%two", "index.sqlite")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("index was not created at the requested path: %v", err)
+	}
+	b := NewBlockMeta("archive-main-000001-000002", KindArchive)
+	if err := db.RecordBlock(b); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.BlockState(b.ID); err != nil || got != StatePending {
+		t.Fatalf("state=%q err=%v", got, err)
+	}
+}
 
 func TestDBRecordBlockAndTransition(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.sqlite")

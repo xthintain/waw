@@ -271,7 +271,7 @@ func (s *Store) BuildCheckpoint(ctx context.Context, branch string) (string, err
 	if err != nil {
 		return "", err
 	}
-	localPath := filepath.Join(s.Layout.CheckpointsDir(), cpID+".pack.zst")
+	localPath := filepath.Join(s.Layout.CheckpointsDir(), LocalFileName(cpID)+".pack.zst")
 	if err := os.MkdirAll(s.Layout.CheckpointsDir(), 0o755); err != nil {
 		return "", err
 	}
@@ -377,7 +377,7 @@ func (s *Store) RepackSegments(ctx context.Context, branch string, segIDs []stri
 	if err != nil {
 		return "", err
 	}
-	localPath := filepath.Join(s.Layout.ArchivesDir(), archID+".pack.zst")
+	localPath := filepath.Join(s.Layout.ArchivesDir(), LocalFileName(archID)+".pack.zst")
 	if err := os.MkdirAll(s.Layout.ArchivesDir(), 0o755); err != nil {
 		return "", err
 	}

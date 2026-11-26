@@ -32,38 +32,64 @@ export class AttachmentCache {
 
   /** 启动时读快照，返回 id → record；文件缺失/损坏时返回空（后续磁盘兜底自愈）。 */
   load(): Record<string, AttachmentCacheRecord> {
-    if (!existsSync(this.file)) {
-      return {}
-    }
-    try {
-      const raw = readFileSync(this.file, 'utf8')
-      const data = JSON.parse(raw) as { attachments?: Record<string, AttachmentCacheRecord> } | null
-      if (data && typeof data === 'object' && data.attachments) {
-        const count = Object.keys(data.attachments).length
-        log.info({ count, event: 'uploadCache.load.done' }, 'upload cache loaded')
-        return data.attachments
-      }
-      return {}
-    } catch (err) {
-      log.warn(
-        { err: err instanceof Error ? err.message : String(err), event: 'uploadCache.load.failed' },
-        'upload cache load failed, will rebuild from disk',
+    const { records, parsed } = this.read()
+    if (parsed) {
+      log.info(
+        { count: Object.keys(records).length, event: 'uploadCache.load.done' },
+        'upload cache loaded',
       )
-      return {}
     }
+    return records
   }
 
-  /** 原子写快照（写 tmp → rename）。网关单实例、事件循环内同步执行，无并发竞争。 */
+  /**
+   * 写快照：先合并磁盘上已有记录（调用方只传单条），再整体原子替换。
+   * 网关单实例、事件循环内同步执行，无并发竞争。
+   */
   save(records: Record<string, AttachmentCacheRecord>): void {
     try {
       mkdirSync(dirname(this.file), { recursive: true })
-      writeFileSync(this.tmp, JSON.stringify({ attachments: records }), 'utf8')
-      renameSync(this.tmp, this.file)
+      const merged = { ...this.read().records, ...records }
+      const payload = JSON.stringify({ attachments: merged })
+      writeFileSync(this.tmp, payload, 'utf8')
+      try {
+        renameSync(this.tmp, this.file)
+      } catch (err) {
+        // Windows 上目标文件被占用/扫描时 rename 可能失败，退化为直接覆写最终文件。
+        log.warn(
+          {
+            err: err instanceof Error ? err.message : String(err),
+            event: 'uploadCache.rename.failed',
+          },
+          'rename failed, writing in place',
+        )
+        writeFileSync(this.file, payload, 'utf8')
+      }
     } catch (err) {
       log.warn(
         { err: err instanceof Error ? err.message : String(err), event: 'uploadCache.save.failed' },
         'upload cache save failed',
       )
+    }
+  }
+
+  private read(): { records: Record<string, AttachmentCacheRecord>; parsed: boolean } {
+    if (!existsSync(this.file)) {
+      return { records: {}, parsed: false }
+    }
+    try {
+      const raw = readFileSync(this.file, 'utf8')
+      const data = JSON.parse(raw) as { attachments?: Record<string, AttachmentCacheRecord> } | null
+      if (data && typeof data === 'object' && data.attachments) {
+        return { records: data.attachments, parsed: true }
+      }
+      return { records: {}, parsed: false }
+    } catch (err) {
+      log.warn(
+        { err: err instanceof Error ? err.message : String(err), event: 'uploadCache.load.failed' },
+        'upload cache load failed, will rebuild from disk',
+      )
+      return { records: {}, parsed: false }
     }
   }
 }

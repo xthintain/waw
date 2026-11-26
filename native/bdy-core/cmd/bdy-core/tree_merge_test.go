@@ -32,7 +32,7 @@ func TestMergePlanAndApplyCombinesDivergedNodes(t *testing.T) {
 	writeTreeFile(t, dir, "a.txt", "line1\nline2\nline3\n")
 	writeTreeFile(t, dir, "b.txt", "base\n")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
 	if err != nil {
@@ -110,7 +110,7 @@ func TestMergeConflictsGateApplyAndMarkersDoNotCreateNode(t *testing.T) {
 	dir := t.TempDir()
 	writeTreeFile(t, dir, "conflict.txt", "top\nmid\nbottom\n")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
 	if err != nil {
@@ -179,7 +179,7 @@ func TestMergeMarkersKeepOursOnBinaryConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
 	if err != nil {
@@ -245,7 +245,7 @@ func TestMergeMarkersKeepOursWhenTheirsDeletedModifiedFile(t *testing.T) {
 	writeTreeFile(t, dir, "x.txt", "base\n")
 	writeTreeFile(t, dir, "anchor.txt", "anchor\n")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
 	if err != nil {
@@ -293,7 +293,7 @@ func TestMergeMarkersStillRemoveResolvedDeletion(t *testing.T) {
 	writeTreeFile(t, dir, "a.txt", "base\n")
 	writeTreeFile(t, dir, "keep.txt", "keep\n")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
 	if err != nil {
@@ -343,7 +343,7 @@ func TestMergeRefusesUnsnapshottedWorktreeEdits(t *testing.T) {
 	dir := t.TempDir()
 	writeTreeFile(t, dir, "a.txt", "base\n")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	base, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "base"})
 	if err != nil {

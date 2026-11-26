@@ -2,7 +2,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { redactForDebug, sseDebugEnabled, SseDebugStore } from '../src/debug/sse-capture'
+import {
+  DEFAULT_SSE_DEBUG_DIR,
+  redactForDebug,
+  sseDebugDir,
+  sseDebugEnabled,
+  SseDebugStore,
+} from '../src/debug/sse-capture'
 
 function sseStream(text: string): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
@@ -53,6 +59,18 @@ describe('sseDebugEnabled', () => {
     expect(sseDebugEnabled({ VITEST: 'true', LLM_SSE_DEBUG: '1' })).toBe(true)
     expect(sseDebugEnabled({ LLM_SSE_DEBUG: '0' })).toBe(false)
     expect(sseDebugEnabled({})).toBe(true)
+  })
+})
+
+describe('sseDebugDir', () => {
+  it('默认落在系统临时目录，而不是盘符根下的 /tmp', () => {
+    expect(sseDebugDir({})).toBe(join(tmpdir(), 'waw-sse-debug'))
+    expect(DEFAULT_SSE_DEBUG_DIR).toBe(join(tmpdir(), 'waw-sse-debug'))
+    expect(DEFAULT_SSE_DEBUG_DIR.startsWith(tmpdir())).toBe(true)
+  })
+
+  it('LLM_SSE_DEBUG_DIR 覆盖默认目录', () => {
+    expect(sseDebugDir({ LLM_SSE_DEBUG_DIR: '/var/log/waw-sse' })).toBe('/var/log/waw-sse')
   })
 })
 

@@ -7,6 +7,7 @@
  * it), a provider that only takes effect on the next run, and refusals that say why.
  */
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_SHELLS } from '../src/agent/shell-target.js'
 import { panelKey, nextSettingValue } from '../src/config/panel-keys.js'
 import { actable, openPanel, rows } from '../src/config/panel-state.js'
 import type { PanelContext } from '../src/config/panel-state.js'
@@ -182,8 +183,9 @@ describe('settings cycle, and report which of them land when', () => {
   // would name a shell the machine cannot spawn, and picking it would leave the tool
   // unable to run anything.
   it('cycles the shell through ONLY shells this platform has', () => {
-    const win = ['pwsh', 'cmd', 'bash']
-    expect(nextSettingValue('shell', 'pwsh', win)).toBe('cmd')
+    const win = ['pwsh', 'powershell', 'cmd', 'bash']
+    expect(nextSettingValue('shell', 'pwsh', win)).toBe('powershell')
+    expect(nextSettingValue('shell', 'powershell', win)).toBe('cmd')
     expect(nextSettingValue('shell', 'cmd', win)).toBe('bash')
     expect(nextSettingValue('shell', 'bash', win)).toBe('pwsh') // wraps
 
@@ -192,6 +194,16 @@ describe('settings cycle, and report which of them land when', () => {
     expect(nextSettingValue('shell', 'bash', posix)).toBe('zsh')
     expect(nextSettingValue('shell', 'zsh', posix)).toBe('sh') // wraps
     expect(nextSettingValue('shell', 'zsh', posix)).not.toBe('cmd')
+  })
+
+  it('does not jump from the resolved PowerShell 5.1 to a pwsh this machine lacks', () => {
+    // When pwsh 7 is absent the feed reports `powershell`; it used to be absent
+    // from the Windows cycle, so the panel treated it as unknown and returned the
+    // first entry — `pwsh`, the shell the resolver had just found missing. The
+    // resulting WAW_SHELL_EXECUTABLE was then ENOENT for every command.
+    if (process.platform !== 'win32') return
+    expect(DEFAULT_SHELLS).toContain('powershell')
+    expect(nextSettingValue('shell', 'powershell')).not.toBe('pwsh')
   })
 
   it('offers the platform default cycle when the panel does not say otherwise', () => {

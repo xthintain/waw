@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 export type SshConfigHost = {
   alias: string
@@ -113,8 +113,11 @@ function expandInclude(pattern: string, home: string, sshDir: string): string[] 
   const expanded = expandTilde(pattern, home)
   const full = isAbsolute(expanded) ? expanded : join(sshDir, expanded)
   if (!full.includes('*')) return existsSync(full) ? [full] : []
-  const dir = full.slice(0, full.lastIndexOf('/')) || '/'
-  const base = full.slice(full.lastIndexOf('/') + 1)
+  // Split with the platform's own rules: `join` on Windows emits `\`, so a
+  // hardcoded `lastIndexOf('/')` put the whole path in the directory slot and
+  // no Include from `config.d/*` was ever found there.
+  const dir = dirname(full)
+  const base = basename(full)
   const patternRe = new RegExp(
     `^${base
       .split('*')

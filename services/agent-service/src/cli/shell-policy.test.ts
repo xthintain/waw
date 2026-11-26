@@ -29,6 +29,13 @@ describe('evaluateChildShellCommand', () => {
     expect(r).toEqual({ ok: true, cwd: resolve(ROOT, 'src/app') })
   })
 
+  test('allowCustomCwd：root 与 cwd 大小写不同仍放行（win32 大小写不敏感）', () => {
+    const casedRoot = process.platform === 'win32' ? ROOT.toUpperCase() : ROOT
+    const cfg = { policy: 'allowCustomCwd' as const, workspaceRoot: casedRoot }
+    const r = evaluateChildShellCommand('ls', resolve(ROOT, 'src/app'), cfg)
+    expect(r.ok).toBe(true)
+  })
+
   test('allowCustomCwd：cwd 越根拒绝', () => {
     const cfg = { policy: 'allowCustomCwd' as const, workspaceRoot: ROOT }
     const r = evaluateChildShellCommand('ls', '/etc', cfg)
@@ -50,10 +57,10 @@ describe('evaluateChildShellCommand', () => {
   test('createPolicyShellExecHandler: ask 黑名单命中 → 返回审批 payload（非 isError）', async () => {
     const cfg = { policy: 'ask' as const, workspaceRoot: ROOT }
     const handler = createPolicyShellExecHandler(cfg)
-    const result = await handler(
-      { command: 'sudo rm -rf /' },
-      { requestId: 'r1', signal: new AbortController().signal } as never,
-    )
+    const result = await handler({ command: 'sudo rm -rf /' }, {
+      requestId: 'r1',
+      signal: new AbortController().signal,
+    } as never)
     expect(result.isError).toBeUndefined()
     const text = result.content.find((c) => c.type === 'text')?.text
     const parsed = text ? JSON.parse(text) : null
@@ -64,22 +71,29 @@ describe('evaluateChildShellCommand', () => {
   test('createPolicyShellExecHandler: whitelist(deny) → 硬拒绝 isError', async () => {
     const cfg = { policy: 'whitelist' as const, workspaceRoot: ROOT }
     const handler = createPolicyShellExecHandler(cfg)
-    const result = await handler(
-      { command: 'ls -la' },
-      { requestId: 'r1', signal: new AbortController().signal } as never,
-    )
+    const result = await handler({ command: 'ls -la' }, {
+      requestId: 'r1',
+      signal: new AbortController().signal,
+    } as never)
     expect(result.isError).toBe(true)
   })
 })
 
 describe('readShellPolicyFromEnv', () => {
   test('合法值透传', () => {
-    expect(readShellPolicyFromEnv({ WAW_SHELL_POLICY: 'whitelist', WAW_WS_ROOT: '/x' } as NodeJS.ProcessEnv)).toEqual({
+    expect(
+      readShellPolicyFromEnv({
+        WAW_SHELL_POLICY: 'whitelist',
+        WAW_WS_ROOT: '/x',
+      } as NodeJS.ProcessEnv),
+    ).toEqual({
       policy: 'whitelist',
       workspaceRoot: '/x',
     })
   })
   test('非法值回退 ask', () => {
-    expect(readShellPolicyFromEnv({ WAW_SHELL_POLICY: 'bogus' } as NodeJS.ProcessEnv).policy).toBe('ask')
+    expect(readShellPolicyFromEnv({ WAW_SHELL_POLICY: 'bogus' } as NodeJS.ProcessEnv).policy).toBe(
+      'ask',
+    )
   })
 })

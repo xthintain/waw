@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "tsx src/cli.ts",
+    "test": "tsx --test test/postgres.test.ts test/ports.test.ts test/proxy.test.ts && node --test ../../scripts/test",
     "typecheck": "tsc --noEmit",
     "build": "tsc"
   },

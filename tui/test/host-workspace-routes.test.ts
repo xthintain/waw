@@ -107,6 +107,9 @@ describe('POST /workspace', () => {
     const base = await harness()
     const home = await mkdtemp(join(tmpdir(), 'waw-home-'))
     vi.stubEnv('HOME', home)
+    // `os.homedir()` reads USERPROFILE on Windows, not HOME; hoist both so the
+    // relative project lands under the temp home on either platform.
+    if (process.platform === 'win32') vi.stubEnv('USERPROFILE', home)
     try {
       const res = await post(base, { sessionId: 'conv', location: 'some/project' })
       expect(res.status).toBe(200)

@@ -21,7 +21,9 @@ import {
 } from '../src/host/desktop-plugins.js'
 
 const CHECKOUT = resolve('/data/waw/host/dist/host', '../../../desktop/agent-desktop/src/plugins')
-const EXTRAS = join('/data/waw/extras', 'plugins')
+// `resolve`, not `join`: the source resolves XDG_DATA_HOME against the drive on
+// Windows, so a bare `join('/data', …)` would never match.
+const EXTRAS = resolve('/data/waw/extras', 'plugins')
 
 const noExists = () => false
 
@@ -42,16 +44,16 @@ describe('desktop plugin directories', () => {
 
   it('lets WAW_DESKTOP_PLUGINS_DIR win', () => {
     const env = { XDG_DATA_HOME: '/data', WAW_DESKTOP_PLUGINS_DIR: '/opt/plugins' }
-    expect(desktopPluginDirs(options({ env }))[0]).toBe('/opt/plugins')
+    expect(desktopPluginDirs(options({ env }))[0]).toBe(resolve('/opt/plugins'))
   })
 
   it('honours WAW_EXTRAS_DIR and XDG_DATA_HOME', () => {
-    expect(wawExtrasDir(options())).toBe('/data/waw/extras')
+    expect(wawExtrasDir(options())).toBe(resolve('/data/waw/extras'))
     expect(wawExtrasDir(options({ env: { WAW_EXTRAS_DIR: '/srv/waw-extras' } }))).toBe(
-      '/srv/waw-extras',
+      resolve('/srv/waw-extras'),
     )
     expect(wawExtrasDir(options({ env: {}, home: '/home/user' }))).toBe(
-      '/home/user/.local/share/waw/extras',
+      join('/home/user', '.local', 'share', 'waw', 'extras'),
     )
   })
 

@@ -190,6 +190,10 @@ function spawnInShell(
       cwd,
       env,
       windowsHide: true,
+      // cmd.exe /c takes the rest of the line as the command; letting libuv
+      // quote/escape it rewrites `"C:\Program Files\x"` into broken quoting. Pass
+      // the command verbatim and let cmd parse its own syntax.
+      windowsVerbatimArguments: target.name === 'cmd',
       // Its own process group, so a timeout can kill the whole tree: without it, an
       // orphan (a `tail -f` the command left behind) holds the stdout pipe and
       // `close` never fires, hanging the promise until the timeout that already ran.

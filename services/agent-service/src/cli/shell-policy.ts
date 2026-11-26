@@ -10,7 +10,7 @@
 //   whitelist      → 拒绝所有 shell（UI deny 语义）
 //
 // 方向：cli（子进程入口）→ business（纯函数/执行器）单向依赖，与 stdin-server 一致。
-import { isAbsolute, normalize, resolve, sep } from 'node:path'
+import { isAbsolute, normalize, resolve } from 'node:path'
 import type { CallToolResult } from '@waw/shared-types'
 import {
   DEFAULT_SHELL_BLACKLIST,
@@ -18,6 +18,7 @@ import {
   evaluateShellPolicy,
 } from '../business/settings/shell-policy'
 import { runShell } from '../shared/run-shell'
+import { isPathInsideRoot } from '../business/workspaces/resolve-execution-roots'
 import { buildProxyEnv } from '../business/tools/host/run-command-in-context'
 import { sanitizeShellToolArgs } from '../business/tools/host/repair-shell-json-escape'
 import type { ToolContext, ToolHandler } from '../business/tools/surface/tool-registry'
@@ -37,14 +38,6 @@ export type ChildShellDecision =
       kind?: 'empty' | 'blacklist' | 'whitelist' | 'cwd'
       matchedRule?: string
     }
-
-function isPathInsideRoot(root: string, candidate: string): boolean {
-  const r = normalize(resolve(root))
-  const c = normalize(resolve(candidate))
-  if (c === r) return true
-  const prefix = r.endsWith(sep) ? r : r + sep
-  return c.startsWith(prefix)
-}
 
 /** 从 spawn env 折出策略；缺省回退 'ask' + 进程 cwd（与 vscode config 默认一致）。 */
 export function readShellPolicyFromEnv(

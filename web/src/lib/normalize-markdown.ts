@@ -400,11 +400,90 @@ export function fixInlineMarkdownLayout(text: string): string {
   return s
 }
 
+/** 路径段里的 ASCII 字符（不含分隔符/空白），用于判断转义后面是否真是一个路径段。 */
+const PATH_SEGMENT_CHAR = /[A-Za-z0-9_.$@~()+-]/
+/** 紧邻 `\` 的路径 token（不含空白），用于识别相对路径段。 */
+const PATH_TOKEN_CHAR = /[A-Za-z0-9_.$@~()+\-:\\/]/
+/** 更宽的路径上下文（允许空格，`Program Files` / `My Documents`）。 */
+const PATH_WIDE_CHAR = /[A-Za-z0-9_.$@~()+\-:\\/ ]/
+
+/**
+ * `\` 后跟 n/t/r 时，判断这处反斜杠其实是 Windows 路径分隔符，而不是控制字符转义。
+ *
+ * 不能只看「token 里有没有盘符」再整段遮蔽：含空格的路径、相对路径都会漏，
+ * 贪婪 token 还会把紧随其后的散文一起吞掉。这里逐个转义点判断：
+ * - 后面必须跟一个真正的路径段（至少 2 个 ASCII 路径字符），中文散文即停；
+ * - 盘符 / UNC 是强证据（覆盖 `C:\Program Files\nodejs` 这类含空格绝对路径）；
+ * - 相对路径要求已有反斜杠分隔（`web\src\node_modules`），或本身是 `\t`/`\r`
+ *   （`src\test` 不能变成 tab）。
+ * 其余情况（`第一行\n第二行`、英文散文 `Use this\ncommand`）照常还原。
+ */
+function isPathEscape(text: string, backslashIndex: number): boolean {
+  const letter = text[backslashIndex + 1]
+  if (letter !== 'n' && letter !== 't' && letter !== 'r') return false
+
+  let right = backslashIndex + 2
+  while (right < text.length && PATH_SEGMENT_CHAR.test(text[right]!)) right += 1
+  // 转义字母自身 + 右侧至少要凑成一个 2 字符的路径段。
+  if (right - (backslashIndex + 2) < 1) return false
+
+  let narrowStart = backslashIndex - 1
+  while (narrowStart >= 0 && PATH_TOKEN_CHAR.test(text[narrowStart]!)) narrowStart -= 1
+  const narrowLeft = text.slice(narrowStart + 1, backslashIndex)
+  if (!narrowLeft) return false
+
+  let wideStart = backslashIndex - 1
+  while (wideStart >= 0 && PATH_WIDE_CHAR.test(text[wideStart]!)) wideStart -= 1
+  const wideWithSep = text.slice(wideStart + 1, backslashIndex + 1)
+
+  if (/(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/.test(wideWithSep)) return true
+  if (wideWithSep.startsWith('\\\\')) return true
+  // `\t` `\r` 作为「制表/回车」转义极少出现在正文，相对路径下也一律保护。
+  if (letter === 't' || letter === 'r') return true
+  // `\n` 在相对路径里只有当左边已有反斜杠分隔时才保护（`web\src\node_modules`）。
+  return narrowLeft.includes('\\')
+}
+
+/**
+ * 还原模型输出里的字面量转义（`\n` `\t` `\r`），但保留 Windows 路径分隔符。
+ * 无保护的全局替换会把 `D:\repo` 改写成 `D:epo`、把 `D:\node_modules` 拆成两行。
+ */
+export function unescapeLiteralControlChars(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]!
+    if (char === '\\' && i + 1 < text.length) {
+      const next = text[i + 1]
+      if ((next === 'n' || next === 't' || next === 'r') && isPathEscape(text, i)) {
+        out += char + next
+        i += 1
+        continue
+      }
+      if (next === 'n') {
+        out += '\n'
+        i += 1
+        continue
+      }
+      if (next === 't') {
+        out += '\t'
+        i += 1
+        continue
+      }
+      if (next === 'r') {
+        i += 1
+        continue
+      }
+    }
+    out += char
+  }
+  return out.replace(/\r\n/g, '\n')
+}
+
 export function normalizeAssistantMarkdown(text: string): string {
   let s = stripToolJsonArtifacts(text)
   // 去掉零宽字符，避免打断 `code` — 描述 匹配
   s = s.replace(/\u200b|\u200c|\u200d|\ufeff/g, '')
-  s = s.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '').replace(/\r\n/g, '\n')
+  s = unescapeLiteralControlChars(s)
   s = fixInlineMarkdownLayout(s)
   s = repairOverMatchedInlineCode(s)
   s = s.replace(/\n{3,}/g, '\n\n')

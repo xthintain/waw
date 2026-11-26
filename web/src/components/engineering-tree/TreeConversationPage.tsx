@@ -8,7 +8,7 @@ import { useUiStore } from '../../stores/ui.store'
 import { createLogger } from '../../shared/logger'
 import '../../styles/gemini-tree.css'
 import '../../styles/gemini-tree-widgets.css'
-import { decorateNodes } from './tree-display'
+import { decorateNodes, sameRoot } from './tree-display'
 import { RecentCommitRail } from './RecentCommitRail'
 import { TreeConversationChat } from './TreeConversationChat'
 
@@ -42,7 +42,7 @@ export function TreeConversationPage() {
     const list = await workspacesApi.list()
     const picked =
       (activeWorkspaceId ? list.find((p) => p.id === activeWorkspaceId) : undefined) ??
-      (workspaceRoot ? list.find((p) => p.primaryRoot === workspaceRoot) : undefined) ??
+      (workspaceRoot ? list.find((p) => sameRoot(p.primaryRoot, workspaceRoot)) : undefined) ??
       list[0]
     if (!picked?.primaryRoot) {
       throw new Error('没有可用工程树项目')

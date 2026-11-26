@@ -113,7 +113,7 @@ func (s *Store) FlushNode(ctx context.Context, n NodeMeta, ops []DeltaOp, refs [
 		return "", err
 	}
 	blockID := "node-" + n.CommitID
-	localPath := filepath.Join(s.Layout.PendingDir(), blockID+".block")
+	localPath := s.pendingBlockPath(blockID)
 	if err := os.MkdirAll(s.Layout.PendingDir(), 0o755); err != nil {
 		return "", err
 	}
@@ -165,7 +165,7 @@ func (s *Store) BuildSegment(ctx context.Context, project string, nodes []NodeMe
 	if err != nil {
 		return "", err
 	}
-	localPath := filepath.Join(s.Layout.ArchivesDir(), segID+".pack.zst")
+	localPath := filepath.Join(s.Layout.ArchivesDir(), LocalFileName(segID)+".pack.zst")
 	if err := os.MkdirAll(s.Layout.ArchivesDir(), 0o755); err != nil {
 		return "", err
 	}
@@ -254,7 +254,7 @@ func (s *Store) DownloadBlock(ctx context.Context, id string) (string, error) {
 	if remotePath == "" {
 		return "", fmt.Errorf("DownloadBlock: no remote path for %s", id)
 	}
-	localPath := filepath.Join(s.Layout.CacheDir(), id+".pack")
+	localPath := filepath.Join(s.Layout.CacheDir(), LocalFileName(id)+".pack")
 	if err := os.MkdirAll(s.Layout.CacheDir(), 0o755); err != nil {
 		return "", err
 	}
@@ -280,17 +280,46 @@ func (s *Store) DownloadBlock(ctx context.Context, id string) (string, error) {
 	return localPath, nil
 }
 
+// pendingBlockPath is the encoded local name of one pending node block. The
+// block id itself (`node-sha256:<hex>`) keeps its colons; only the file name
+// is encoded for Windows.
+func (s *Store) pendingBlockPath(id string) string {
+	return filepath.Join(s.Layout.PendingDir(), LocalFileName(id)+".block")
+}
+
+// findLocalBlock returns the existing local file for a block, preferring the
+// encoded name. Blocks written by an older POSIX build live under the raw id
+// (`node-sha256:<hex>.block`); such a file is still found and, best-effort,
+// renamed to the encoded name.
 func (s *Store) findLocalBlock(id string) string {
-	candidates := []string{
-		filepath.Join(s.Layout.ArchivesDir(), id+".pack.zst"),
-		filepath.Join(s.Layout.CheckpointsDir(), id+".pack.zst"),
-		filepath.Join(s.Layout.PendingDir(), id+".block"),
-		filepath.Join(s.Layout.CacheDir(), id+".pack"),
+	slots := []struct {
+		dir    string
+		suffix string
+	}{
+		{s.Layout.ArchivesDir(), ".pack.zst"},
+		{s.Layout.CheckpointsDir(), ".pack.zst"},
+		{s.Layout.PendingDir(), ".block"},
+		{s.Layout.CacheDir(), ".pack"},
 	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return p
+	encoded := LocalFileName(id)
+	for _, slot := range slots {
+		path := filepath.Join(slot.dir, encoded+slot.suffix)
+		if _, err := os.Stat(path); err == nil {
+			return path
 		}
+		if id == encoded {
+			continue
+		}
+		legacy := filepath.Join(slot.dir, id+slot.suffix)
+		if _, err := os.Stat(legacy); err != nil {
+			continue
+		}
+		if err := os.Rename(legacy, path); err != nil {
+			// Rename can fail while the legacy file is open elsewhere; the
+			// caller can still use it under its old name.
+			return legacy
+		}
+		return path
 	}
 	return ""
 }
@@ -339,7 +368,7 @@ func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expecte
 	if err := os.MkdirAll(s.Layout.PendingDir(), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := filepath.Join(s.Layout.PendingDir(), blockID+".block.download")
+	tmp := s.pendingBlockPath(blockID) + ".download"
 	defer os.Remove(tmp)
 	if err := s.Transfer.DownloadFile(ctx, remotePath, tmp); err != nil {
 		return nil, err
@@ -352,7 +381,7 @@ func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expecte
 	if expectedSHA != "" && expectedSHA != sum {
 		return nil, fmt.Errorf("ImportNodeBlock: %s checksum mismatch", nodeID)
 	}
-	final := filepath.Join(s.Layout.PendingDir(), blockID+".block")
+	final := s.pendingBlockPath(blockID)
 	if err := os.Rename(tmp, final); err != nil {
 		return nil, err
 	}
@@ -440,7 +469,10 @@ func (s *Store) LoadConversationJSON(nodeID string) ([]byte, error) {
 	if err != nil || blockID == "" {
 		return nil, err
 	}
-	blockPath := filepath.Join(s.Layout.PendingDir(), blockID+".block")
+	blockPath := s.findLocalBlock(blockID)
+	if blockPath == "" {
+		return nil, nil
+	}
 	data, err := os.ReadFile(blockPath)
 	if err != nil {
 		return nil, nil
@@ -453,11 +485,14 @@ func (s *Store) LoadConversationJSON(nodeID string) ([]byte, error) {
 	if oid == "" {
 		return nil, nil
 	}
-	payload, err := os.ReadFile(s.Layout.ObjectPath(oid))
+	payload, err := s.ReadContentObject(oid)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	return payload, err
+	if err != nil {
+		return nil, err
+	}
+	return payload, nil
 }
 
 func (s *Store) log(ctx context.Context, level LogLevel, op, blockID, msg string) {

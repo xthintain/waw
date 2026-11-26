@@ -129,7 +129,16 @@ export async function runStart(): Promise<void> {
   await waitForHttp(`http://127.0.0.1:${gatewayPort}/health`, { timeoutMs: 90_000 })
   await waitForHttp(`http://127.0.0.1:${webPort}/`, { timeoutMs: 90_000 })
 
-  proxy = startEntryProxy({ entryPort, gatewayPort, agentPort, webPort })
+  proxy = startEntryProxy({
+    entryPort,
+    gatewayPort,
+    agentPort,
+    webPort,
+    onError: (err) => {
+      console.error(`[start] entry proxy on :${entryPort} failed: ${err.message}`)
+      void shutdown(1)
+    },
+  })
 
   const id = defaultPgIdentity()
   const shownUrl =

@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import { InMemorySessionStore } from '../src/business/session-store'
@@ -8,6 +8,11 @@ import { WorkspaceProjectsStore } from '../src/business/workspaces/workspace-pro
 import { createSwitchWorkspaceHandler } from '../src/business/tools/host/switch-workspace.tool'
 
 const baseCtx = { requestId: 'req-test', signal: new AbortController().signal }
+
+/** 工具把路径写进 JSON 文本：win32 反斜杠会被转义，断言要用同一编码。 */
+function jsonInText(value: string): string {
+  return JSON.stringify(value).slice(1, -1)
+}
 
 describe('switch_workspace tool', () => {
   let dir: string
@@ -54,7 +59,7 @@ describe('switch_workspace tool', () => {
       const text = result.content[0] && 'text' in result.content[0] ? result.content[0].text : ''
       expect(text).toContain('__waw_workspace_switch_approval_required__')
       expect(text).toContain('"mode":"set_global"')
-      expect(text).toContain(other)
+      expect(text).toContain(jsonInText(other))
       expect((await svc.get()).workspaceRoot).toBe(dir)
     })
 
@@ -116,7 +121,7 @@ describe('switch_workspace tool', () => {
       const result = await handler({ path: 'nested' }, baseCtx)
       expect(result.isError).toBeFalsy()
       const text = result.content[0] && 'text' in result.content[0] ? result.content[0].text : ''
-      expect(text).toContain(nested)
+      expect(text).toContain(jsonInText(nested))
       expect(text).toContain('__waw_workspace_switch_approval_required__')
     })
   })
@@ -138,7 +143,7 @@ describe('switch_workspace tool', () => {
       expect(pending.isError).toBeFalsy()
       const text = pending.content[0] && 'text' in pending.content[0] ? pending.content[0].text : ''
       expect(text).toContain('"mode":"move_workspace"')
-      expect(text).toContain(other)
+      expect(text).toContain(jsonInText(other))
       expect(text).toContain('"targetWorkspaceName":"我的新工作区"')
       // 未批准：不新建、不迁移
       expect((await projects.list('u1')).length).toBe(1)
@@ -184,7 +189,7 @@ describe('switch_workspace tool', () => {
       )
       expect(done.isError).toBeFalsy()
       const created = (await projects.list('u1')).find((p) => p.primaryRoot === other)!
-      expect(created.name).toBe(other.split('/').pop())
+      expect(created.name).toBe(basename(other))
       expect((await sessions.get('u1', session.id))!.workspaceId).toBe(created.id)
     })
 

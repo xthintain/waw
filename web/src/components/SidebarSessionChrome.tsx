@@ -5,6 +5,7 @@ import { useSessionSidebarActions } from './use-session-sidebar-actions'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@waw/shared-types'
 import { formatApiError, settingsApi, workspaceApi, workspacesApi } from '../services/api'
+import { fsPathName } from '../lib/fs-path'
 import { useUiStore } from '../stores/ui.store'
 import { useLiveRunsStore } from '../stores/live-runs.store'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -289,8 +290,7 @@ export function SidebarHistory() {
           const selected = p.id === activeWorkspaceId
           const list = grouped.byId.get(p.id) ?? []
           const expanded = isRootExpanded(p.id)
-          const folder =
-            p.name?.trim() || p.primaryRoot.split('/').filter(Boolean).pop() || p.primaryRoot
+          const folder = p.name?.trim() || fsPathName(p.primaryRoot)
           return (
             <div key={p.id} className="ws-project" data-selected={selected}>
               <div className="ws-row" data-selected={selected}>

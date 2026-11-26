@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -452,6 +452,27 @@ describe('desktop tool contracts match web-agent', () => {
     expect(res.isError).toBe(true)
     expect(text(res)).toContain('cannot remove workspace root')
   })
+
+  // Only Windows resolves `d:/workspace/waw` and `D:\workspace\waw` to the same
+  // directory; on POSIX the differently-cased path is a distinct nonexistent one.
+  it.skipIf(process.platform !== 'win32')(
+    'fs::remove refuses the workspace root when the drive letter case differs',
+    async () => {
+      const { c, ctx, dir } = await setup()
+      // `resolvePathAgainstRoots` returns `resolve()` of the caller's spelling, so
+      // the lower-case drive survives; a raw `===` against the root missed it.
+      const lowerDrive = dir.charAt(0).toLowerCase() + dir.slice(1)
+      const res = await c.executor.call(
+        'fs::remove',
+        { path: `${lowerDrive}/`, recursive: true },
+        ctx,
+      )
+      expect(res.isError).toBe(true)
+      expect(text(res)).toContain('cannot remove workspace root')
+      // And the directory is still there.
+      expect((await stat(dir)).isDirectory()).toBe(true)
+    },
+  )
 
   it('shell::disable refuses protected meta tools', async () => {
     const { c, ctx } = await setup()

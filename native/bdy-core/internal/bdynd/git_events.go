@@ -113,7 +113,11 @@ func preserveHook(hookPath string, data []byte) error {
 }
 
 func postCommitHook(r Repo) string {
-	hookPath := filepath.Join(r.Root, ".git", "hooks", "post-commit")
+	// Git for Windows runs hooks under Git Bash. A backslash path survives the
+	// quoted `%q` assignment but not the following pathname expansion, so the
+	// `"$hook".bdynd-original*` loop silently matches nothing. Slash paths
+	// (C:/…) are understood by Git Bash and by POSIX hosts alike.
+	hookPath := filepath.ToSlash(filepath.Join(r.Root, ".git", "hooks", "post-commit"))
 	return fmt.Sprintf(`#!/bin/sh
 # bdynd git event hook: runs the user's own hooks first, then records this
 # commit; never blocks a Git commit.
@@ -128,11 +132,11 @@ parent=$(git rev-list --parents -n 1 HEAD 2>/dev/null | cut -d' ' -f2-)
 branch=$(git branch --show-current 2>/dev/null || true)
 now=$(date +%%s000 2>/dev/null || true)
 printf '%%s\t%%s\t%%s\t%%s\n' "$sha" "$parent" "$branch" "$now" >> %q
-`, hookPath, r.Dir, r.GitEventsPath())
+`, hookPath, filepath.ToSlash(r.Dir), filepath.ToSlash(r.GitEventsPath()))
 }
 
 func branchHook(r Repo) string {
-	hookPath := filepath.Join(r.Root, ".git", "hooks", "reference-transaction")
+	hookPath := filepath.ToSlash(filepath.Join(r.Root, ".git", "hooks", "reference-transaction"))
 	return fmt.Sprintf(`#!/bin/sh
 # bdynd git branch hook: runs the user's own hooks first, then records newly
 # created local branches; never blocks Git.
@@ -157,7 +161,7 @@ while IFS=' ' read -r old new ref; do
 done < "${tmp:-/dev/null}"
 [ -n "$tmp" ] && rm -f "$tmp"
 exit 0
-`, hookPath, r.Dir, r.GitBranchesPath())
+`, hookPath, filepath.ToSlash(r.Dir), filepath.ToSlash(r.GitBranchesPath()))
 }
 
 // excludeBdyndFromGit keeps bdynd's local index, event queue, and timeline

@@ -4,10 +4,9 @@
 // 上翻稳定性：元素锚定还原 scroll，并避免影响消息行高度的内容延迟策略。
 import { useCallback, useEffect, useLayoutEffect, useRef, type UIEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import type { AttachmentRef } from '@waw/shared-types'
-import { AuthImage } from '../AuthImage'
 import { useChatMessages } from '../../stores/chat-messages.store'
 import { AssistantMessageBody } from './AssistantMessageBody'
+import { AttachmentChip } from './AttachmentChip'
 import { BtwCard } from './BtwCard'
 import { ensureBlocks } from '../../lib/assistant-blocks'
 import { parseBtwMessage } from '../../lib/btw'
@@ -329,28 +328,5 @@ function JumpToBottomButton({ onClick }: { onClick: () => void }) {
         />
       </svg>
     </button>
-  )
-}
-
-export function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }) {
-  const isImg = a.contentType.startsWith('image/')
-  return (
-    <a
-      href={a.url}
-      target="_blank"
-      rel="noreferrer"
-      className={
-        dark
-          ? 'chat-attach-chip chat-attach-chip--on-user'
-          : 'chat-attach-chip chat-attach-chip--on-assistant'
-      }
-    >
-      {isImg && a.thumbUrl ? (
-        <AuthImage src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
-      ) : (
-        <span>📄</span>
-      )}
-      <span className="max-w-[120px] truncate">{a.filename}</span>
-    </a>
   )
 }

@@ -7,11 +7,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 /**
  * The remote side of the edit ledger's line count.
  *
- * The command is POSIX sh, so `/bin/sh` here is the same interpreter the Go
- * agent uses on a host without bash. Running it for real is the point: the
- * count must match `tui/src/agent/file-edit-ledger.ts`'s `\r?\n` split, and an
- * off-by-one would show a remote write as one line shorter than the same write
- * made locally.
+ * The agent runs the command in the remote host's own shell: POSIX sh on
+ * Unix-like hosts, PowerShell on Windows. Running the matching flavor locally
+ * is the point: the count must match `tui/src/agent/file-edit-ledger.ts`'s
+ * `\r?\n` split, and an off-by-one would show a remote write as one line
+ * shorter than the same write made locally.
  */
 type LineCountModule = {
   LINE_COUNT_MAX_BYTES: number
@@ -36,12 +36,23 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+const IS_WINDOWS = process.platform === 'win32'
+
+/** Run a generated remote command on the same kind of local shell it targets. */
+function runLineCount(command: string): string {
+  return IS_WINDOWS
+    ? execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+    : execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' })
+}
+
 async function measure(path: string): Promise<{ lines: number } | { reason: string }> {
   const mod = await load()
-  const stdout = execFileSync('/bin/sh', ['-c', mod.lineCountCommand(path)], {
-    encoding: 'utf8',
-  })
-  return mod.parseLineCount(stdout)
+  return mod.parseLineCount(
+    runLineCount(mod.lineCountCommand(path, IS_WINDOWS ? 'windows' : 'posix')),
+  )
 }
 
 describe('lineCountCommand — Windows', () => {

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { readFile, writeFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import type { CallToolResult } from '../../types.js'
 import type { ToolRegistry } from '../../tool-registry.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
@@ -257,8 +257,15 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       const resolved = resolvePathAgainstRoots(workspaceRoot, target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      const base = workspaceRoot.replace(/[\\/]+$/, '') || workspaceRoot
-      if (resolved.path === base) {
+      // Canonical comparison: a raw `===` misses `d:/workspace/waw` vs the
+      // resolved `D:\workspace\waw` (case-insensitive Windows paths), and a
+      // caller-controlled case change would then recurse-delete the root.
+      // `relative` normalizes separators and compares case-insensitively on
+      // win32; "" means the target IS the root.
+      const base = resolve(workspaceRoot)
+      const targetAbs = resolve(resolved.path)
+      const relToRoot = relative(base, targetAbs)
+      if (relToRoot === '') {
         return jsonResult({ error: 'cannot remove workspace root' }, true)
       }
       try {

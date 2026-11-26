@@ -344,6 +344,25 @@ fn find_node() -> PathBuf {
   PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" })
 }
 
+/**
+ * Spawn without a console window on Windows.
+ *
+ * The app is a GUI-subsystem process, so CreateProcess hands every console
+ * child (node, tasklist, taskkill) a console of its own — that is the black
+ * window that popped up on every launch, and the watchdog's `tasklist` poll
+ * would flash one every few seconds. CREATE_NO_WINDOW hides the console
+ * without touching stdio (the host's output still goes to the log file).
+ */
+fn quiet(mut command: Command) -> Command {
+  #[cfg(windows)]
+  {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+  }
+  command
+}
+
 /** The single Node process we own: process group, port, stdio and log. */
 fn finish_command(mut command: Command) -> std::io::Result<Child> {
   // Its own process group: killing -pid also reaches anything Node spawns,
@@ -366,7 +385,7 @@ fn finish_command(mut command: Command) -> std::io::Result<Child> {
       command.stdout(Stdio::from(file)).stderr(Stdio::from(err));
     }
   }
-  command.spawn()
+  quiet(command).spawn()
 }
 
 fn spawn_bundle(bundle: &Path) -> std::io::Result<Child> {
@@ -780,7 +799,7 @@ fn process_alive(pid: u32) -> bool {
   {
     // CSV + an exact PID-field match: a plain substring test over the default
     // table matched pid 42 against 1242 (or a memory figure).
-    let mut cmd = Command::new("tasklist");
+    let mut cmd = quiet(Command::new("tasklist"));
     cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]);
     let wanted = pid.to_string();
     cmd.output()
@@ -849,7 +868,7 @@ fn terminate_pid(pid: u32) {
   }
   #[cfg(not(unix))]
   {
-    let mut cmd = Command::new("taskkill");
+    let mut cmd = quiet(Command::new("taskkill"));
     cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
     let _ = cmd.status();
   }
@@ -876,7 +895,7 @@ fn terminate_child(mut child: Child) {
   // survive it, so ask taskkill for the whole tree first.
   #[cfg(not(unix))]
   {
-    let mut cmd = Command::new("taskkill");
+    let mut cmd = quiet(Command::new("taskkill"));
     cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
     let _ = cmd.status();
   }

@@ -130,7 +130,11 @@ describe('kernelFeed — per conversations', () => {
     feed.subscribe((e) => events.push(e))
     feed.run('first', { sessionId: 'one' })
     feed.run('second', { sessionId: 'one' })
-    await wait(80)
+    // The refusal is synchronous (`state.controller` is set before the run's
+    // first await), but the first `state: 'run'` event only arrives once the
+    // async run loop starts — timing-dependent under a cold Windows suite, so
+    // wait for it instead of sleeping a fixed 80ms.
+    await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'run'))
     const requestIds = new Set(
       events.filter((e) => e.type === 'state' && e.state === 'run').map((e) => e.requestId),
     )

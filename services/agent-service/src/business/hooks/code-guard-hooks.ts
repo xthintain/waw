@@ -6,7 +6,11 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, isAbsolute } from 'node:path'
 import type { CallToolResult, ToolHookReport } from '@waw/shared-types'
 import type { ToolContext } from '../tools/surface/tool-registry'
-import { resolvePathAgainstRoots } from '../workspaces/resolve-execution-roots'
+import {
+  isPathInsideAnyRoot,
+  normalizeRootPath,
+  resolvePathAgainstRoots,
+} from '../workspaces/resolve-execution-roots'
 import { detectSyntaxLang, type SyntaxLang } from '../tools/host/syntax-check-languages'
 import { parseSourceInProcess } from '../tools/host/syntax-check-engine'
 import { hasErrorDiagnostic } from '../tools/host/syntax-check-parse'
@@ -185,7 +189,9 @@ function resolveTargetFile(
   const raw = extractWrittenPath(toolName, args, root)
   if (!raw) return null
   if (isAbsolute(raw)) {
-    return roots.some((r) => raw.startsWith(r.endsWith('/') ? r : `${r}/`)) ? raw : null
+    // 手拼 `${root}/` 在 win32 恒不匹配（分隔符是 `\`，且盘符大小写可能不同），
+    // 会让语法/行数守卫对绝对路径写入静默跳过。
+    return isPathInsideAnyRoot(roots, raw) ? normalizeRootPath(raw) : null
   }
   const resolved = resolvePathAgainstRoots(roots, root, raw)
   return resolved.ok ? resolved.path : null

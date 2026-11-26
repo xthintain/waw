@@ -8,8 +8,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NODE_BIN="${NODE_BIN:-$(command -v node || echo /usr/bin/node)}"
-# unit 模板里写死的历史仓库路径（搬家后由此校正到当前 ROOT）
-UNIT_STALE_ROOT="/home/xthintain/projects/webui-agent-workspace"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 LOGDIR=/tmp/waw-logs
 
@@ -80,8 +78,26 @@ if [[ ! -f "$TSX_CLI" ]]; then
 fi
 for u in waw-postgres.service waw-gateway.service waw-auth-service.service waw-agent-service.service; do
   # 仓库搬过家：模板里的绝对路径按当前 ROOT 校正，否则 WorkingDirectory 指向
-  # 一个不存在的目录，unit 直接 CHDIR 失败。
-  sed -i "s|$UNIT_STALE_ROOT|$ROOT|g" "$UNIT_DIR/$u"
+  # 一个不存在的目录，unit 直接 CHDIR 失败。仓库根从模板自身推导
+  # （每个 unit 都有 EnvironmentFile=-<repoRoot>/.env），不写死任何历史检出路径，
+  # 这样以后再搬家也不用改脚本。
+  TEMPLATE_ROOT=""
+  while IFS= read -r unit_line; do
+    # Windows 检出（autocrlf）下模板是 CRLF，去掉行尾 \r 才能匹配
+    unit_line="${unit_line%$'\r'}"
+    case "$unit_line" in
+      EnvironmentFile=-*/.env)
+        TEMPLATE_ROOT="${unit_line#EnvironmentFile=-}"
+        TEMPLATE_ROOT="${TEMPLATE_ROOT%/.env}"
+        break
+        ;;
+    esac
+  done <"$UNIT_DIR/$u"
+  if [[ -z "$TEMPLATE_ROOT" ]]; then
+    echo "[deploy] cannot derive repo root from $u (no EnvironmentFile=-<root>/.env)" >&2
+    exit 1
+  fi
+  sed -i "s|$TEMPLATE_ROOT|$ROOT|g" "$UNIT_DIR/$u"
   sed -i "s|/home/xthintain/.nvm/versions/node/[^/]*/bin/node|${NODE_BIN}|g" "$UNIT_DIR/$u"
   # 模板里的 PATH 写死了 nvm 目录；换成 node 所在目录 + pnpm 实际安装目录，
   # 否则 db-serve 里 `spawn pnpm` 找不到（pnpm 装在 ~/.npm-global/bin）。

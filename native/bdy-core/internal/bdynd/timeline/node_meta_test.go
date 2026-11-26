@@ -3,7 +3,6 @@ package timeline
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -22,7 +21,7 @@ func TestFlushNodeEmbedsMessageAndKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(store.Layout.PendingDir(), blockID+".block"))
+	data, err := os.ReadFile(store.pendingBlockPath(blockID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +59,7 @@ func TestFlushNodeEmbedsMergeSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(store.Layout.PendingDir(), blockID+".block"))
+	data, err := os.ReadFile(store.pendingBlockPath(blockID))
 	if err != nil {
 		t.Fatal(err)
 	}

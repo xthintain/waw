@@ -4,9 +4,9 @@
   "private": true,
   "description": "API 网关：路由、OAuth2 鉴权、WebSocket 接入",
   "scripts": {
-    "dev": "PORT=3000 nest start --watch",
+    "dev": "nest start --watch",
     "build": "nest build",
-    "start": "PORT=3000 node dist/main.js",
+    "start": "node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"

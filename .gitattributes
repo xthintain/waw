@@ -1,0 +1,4 @@
+# Shell scripts must stay LF so a Windows checkout can still run them in
+# bash / systemd / husky. Keep this list small and targeted.
+*.sh text eol=lf
+.husky/* text eol=lf

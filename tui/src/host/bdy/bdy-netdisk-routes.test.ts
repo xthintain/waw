@@ -291,7 +291,10 @@ describe('netdisk routes', () => {
       unknown
     >
     expect(stored['app_key']).toBe('app-abcdefgh')
-    expect((await stat(configPath(configDir))).mode & 0o777).toBe(0o600)
+    // 0600 is a POSIX mode; Windows carries the restriction in an ACL instead.
+    if (process.platform !== 'win32') {
+      expect((await stat(configPath(configDir))).mode & 0o777).toBe(0o600)
+    }
   })
 
   it('refuses to start a login without app credentials', async () => {

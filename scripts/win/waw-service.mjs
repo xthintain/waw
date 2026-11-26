@@ -9,6 +9,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodeRequestPath, resolveStaticFile } from './static-path.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LOG_DIR = path.join(ROOT, 'logs', 'win');
@@ -140,18 +141,50 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
 };
 
-function serveStatic(req, res) {
-  const pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  let file = path.join(WEB_DIST, pathname);
-  if (!file.startsWith(WEB_DIST)) {
-    res.writeHead(403).end('Forbidden');
+function sendPlain(res, status, body) {
+  if (res.headersSent) {
+    res.destroy();
     return;
   }
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    file = path.join(WEB_DIST, 'index.html'); // SPA fallback
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end(body);
+}
+
+function serveStatic(req, res) {
+  const pathname = decodeRequestPath(req.url);
+  if (pathname === null) {
+    sendPlain(res, 400, 'Bad Request');
+    return;
   }
-  res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
-  fs.createReadStream(file).pipe(res);
+  const resolved = resolveStaticFile(WEB_DIST, pathname);
+  if (resolved === null) {
+    sendPlain(res, 403, 'Forbidden');
+    return;
+  }
+  let file = resolved;
+  try {
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      file = path.join(WEB_DIST, 'index.html'); // SPA fallback
+    }
+  } catch {
+    file = path.join(WEB_DIST, 'index.html');
+  }
+  const stream = fs.createReadStream(file);
+  // A missing/unreadable file or a client reset must not be an unhandled
+  // 'error' event: it would take down the only entry process.
+  stream.on('error', () => {
+    if (!res.headersSent) sendPlain(res, 404, 'Not Found');
+    else res.destroy();
+  });
+  stream.once('open', () => {
+    if (res.headersSent || res.destroyed) {
+      stream.destroy();
+      return;
+    }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+    stream.pipe(res);
+  });
+  res.on('close', () => stream.destroy());
 }
 
 const server = http.createServer((req, res) => {
@@ -174,13 +207,17 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => upstream.destroy());
 });
 
+server.on('error', (err) => {
+  log(`[supervisor] http server error on :${WEB_PORT}: ${err.message}`);
+  shutdown(1);
+});
 server.listen(WEB_PORT, () => log(`[supervisor] web+proxy listening on :${WEB_PORT}`));
 
-function shutdown() {
+function shutdown(code = 0) {
   stopping = true;
   for (const state of children.values()) state.proc?.kill();
   server.close();
-  process.exit(0);
+  process.exit(code);
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));

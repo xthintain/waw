@@ -99,7 +99,8 @@ describe('a plain directory', () => {
 
   it('skips the heavy directories a project does not own', async () => {
     const dir = await tempDir('waw-plain-')
-    await run('mkdir -p node_modules/pkg && printf x > node_modules/pkg/index.js', { cwd: dir })
+    await mkdir(join(dir, 'node_modules', 'pkg'), { recursive: true })
+    await writeFile(join(dir, 'node_modules', 'pkg', 'index.js'), 'x')
     const before = await captureLocalManifest(dir, {})
     expect([...before.keys()]).toEqual([])
   })
@@ -111,13 +112,11 @@ describe('a git workspace', () => {
     const store = await tempDir('waw-store-')
     const snapshot = new LocalGitSnapshot(dir, undefined, store)
     await snapshot.begin()
-    // Not a redirect on a known path: a shell loop writing a new file.
-    await run(
-      `for i in 1 2 3; do echo "line $i"; done > from-shell.txt && ` +
-        `printf 'one\\ntwo\\nthree\\nfour\\n' > tracked.txt && ` +
-        `rm keep.txt`,
-      { cwd: dir },
-    )
+    // Not a redirect on a known path: a writer outside the tool's own edit path
+    // (a shell loop, here modelled with the same filesystem effect).
+    await writeFile(join(dir, 'from-shell.txt'), 'line 1\nline 2\nline 3\n')
+    await writeFile(join(dir, 'tracked.txt'), 'one\ntwo\nthree\nfour\n')
+    await rm(join(dir, 'keep.txt'))
     const rows = await snapshot.end()
     expect(rows).toEqual([
       { path: 'from-shell.txt', added: 3, removed: 0 },

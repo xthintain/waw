@@ -125,7 +125,7 @@ describe('workspace root', () => {
     try {
       process.chdir(built)
       writeFileSync(join(built, 'host-bundle.json'), '{}')
-      expect(resolveWorkspaceRoot({}, '/cfg')).toBe('/cfg/workspace')
+      expect(resolveWorkspaceRoot({}, '/cfg')).toBe(join('/cfg', 'workspace'))
       expect(resolveWorkspaceRoot({ WAW_WS_ROOT: '/srv/ws' }, '/cfg')).toBe('/srv/ws')
     } finally {
       process.chdir(original)

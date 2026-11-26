@@ -26,7 +26,7 @@ func TestIncrementImportsCommitsAfterAnchor(t *testing.T) {
 		t.Fatal("first commit has no sha")
 	}
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	r, err := c.ensureRepo(dir)
 	if err != nil {

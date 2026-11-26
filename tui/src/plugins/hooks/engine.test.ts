@@ -1,6 +1,6 @@
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   applyHookReports,
@@ -39,6 +39,9 @@ function tmpDir(): string {
   dirs.push(d)
   return d
 }
+
+/** A native absolute workspace root, so expectations match the platform resolver. */
+const ROOT = tmpdir()
 
 describe('isCodeEditCall', () => {
   it('hits edit tools and code-path writes', () => {
@@ -91,16 +94,16 @@ describe('extractWrittenPath', () => {
       '<svg/>',
       'EOF',
     ].join('\n')
-    expect(extractShellWriteFiles(cmd, '/ws')).toEqual([
-      '/ws/logo/animals/a.svg',
-      '/ws/logo/animals/b.svg',
+    expect(extractShellWriteFiles(cmd, ROOT)).toEqual([
+      resolve(ROOT, 'logo/animals/a.svg'),
+      resolve(ROOT, 'logo/animals/b.svg'),
     ])
   })
 
   it('leaves absolute targets alone and follows several cd steps', () => {
-    expect(extractShellWriteFiles('echo x > /tmp/out.log', '/ws')).toEqual(['/tmp/out.log'])
-    expect(extractShellWriteFiles('cd a && cd b && echo x > c.txt', '/ws')).toEqual([
-      '/ws/a/b/c.txt',
+    expect(extractShellWriteFiles('echo x > /tmp/out.log', ROOT)).toEqual(['/tmp/out.log'])
+    expect(extractShellWriteFiles('cd a && cd b && echo x > c.txt', ROOT)).toEqual([
+      resolve(ROOT, 'a/b/c.txt'),
     ])
   })
 
@@ -121,7 +124,9 @@ describe('extractWrittenPath', () => {
   it('falls back to the workspace root when the directory is a variable', () => {
     // The command may have written somewhere else entirely; the executor marks
     // the row unknown once this path turns out not to exist.
-    expect(extractShellWriteFiles('cd "$OUT" && echo x > c.txt', '/ws')).toEqual(['/ws/c.txt'])
+    expect(extractShellWriteFiles('cd "$OUT" && echo x > c.txt', ROOT)).toEqual([
+      resolve(ROOT, 'c.txt'),
+    ])
   })
 })
 

@@ -15,8 +15,12 @@ function primitives(calls: string[]): RemotePrimitives {
   return {
     async exec(command) {
       calls.push(command)
-      // The service only shells out for `mkdir -p` (and the adapter's rm, unused).
-      const match = /^mkdir -p -- '(.+)'$/.exec(command)
+      // The service only shells out to create a directory (and the adapter's rm,
+      // unused). The root here is a native temp path, so a Windows host asks for
+      // the PowerShell flavor; accept both spellings.
+      const match =
+        /^mkdir -p -- '(.+)'$/.exec(command) ??
+        /^\[IO\.Directory\]::CreateDirectory\('(.+)'\) \| Out-Null$/.exec(command)
       if (!match) return { stdout: '', stderr: 'unexpected command', exitCode: 1 }
       await mkdir(match[1]!, { recursive: true })
       return { stdout: '', stderr: '', exitCode: 0 }

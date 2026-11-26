@@ -1,5 +1,5 @@
 // 解析会话执行围栏：primary（默认 cwd/配置发现）+ writableRoots（shell/fs）。
-import { isAbsolute, normalize, relative, resolve } from 'node:path'
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('resolve-execution-roots', 'sys', 'basic')
@@ -32,8 +32,11 @@ export function normalizeRootPath(raw: string): string {
 export function isPathInsideRoot(root: string, candidate: string): boolean {
   // 用 path.relative 判定：win32 下自动处理反斜杠与大小写不敏感，避免硬编码 '/'
   // 前缀拼接导致 Windows 子路径误判 outside（Linux '/' 路径行为不变）。
+  // `..foo` 这类同名字段不是上跳，必须只认 `..` 或 `..` + 分隔符。
   const rel = relative(root, candidate)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  if (rel === '') return true
+  if (isAbsolute(rel)) return false
+  return rel !== '..' && !rel.startsWith(`..${sep}`)
 }
 
 /** candidate 是否落在任一 writable root 内 */

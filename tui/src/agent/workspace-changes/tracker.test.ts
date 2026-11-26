@@ -110,27 +110,34 @@ describe('a local directory that is not a repository', () => {
 })
 
 describe('a remote workspace', () => {
-  it('measures through the exec channel, whatever wrote the file', async () => {
-    const dir = await tempDir('waw-track-remote-')
-    await writeFile(join(dir, 'seed.txt'), 'x\n')
-    setSessionWorkspace('sess-remote', { kind: 'remote', sshHost: 'test-host', root: dir })
+  // The fake transport runs the snapshot scripts through `/bin/sh` and uses
+  // `sed`/`printf`; that POSIX seam does not exist on a Windows test host. The
+  // remote scripts are POSIX by contract (a Windows remote runs them in Git
+  // Bash), so this is exercised on POSIX CI.
+  it.skipIf(process.platform === 'win32')(
+    'measures through the exec channel, whatever wrote the file',
+    async () => {
+      const dir = await tempDir('waw-track-remote-')
+      await writeFile(join(dir, 'seed.txt'), 'x\n')
+      setSessionWorkspace('sess-remote', { kind: 'remote', sshHost: 'test-host', root: dir })
 
-    const changes = createWorkspaceChanges({
-      root: dir,
-      sessionId: 'sess-remote',
-      shell: localSh(await tempDir('waw-track-store-')),
-    })
-    await changes.begin()
+      const changes = createWorkspaceChanges({
+        root: dir,
+        sessionId: 'sess-remote',
+        shell: localSh(await tempDir('waw-track-store-')),
+      })
+      await changes.begin()
 
-    // A shell one-liner: the redirect scan sees this one; the point is that the
-    // snapshot sees it from the host's own state, with no local knowledge.
-    await sh(`sed -i 's/x/y/' seed.txt && printf '1\\n2\\n' > made.txt`, { cwd: dir })
+      // A shell one-liner: the redirect scan sees this one; the point is that the
+      // snapshot sees it from the host's own state, with no local knowledge.
+      await sh(`sed -i 's/x/y/' seed.txt && printf '1\\n2\\n' > made.txt`, { cwd: dir })
 
-    expect(await changes.finish()).toEqual([
-      { path: 'made.txt', added: 2, removed: 0 },
-      { path: 'seed.txt', added: 0, removed: 0 },
-    ])
-  })
+      expect(await changes.finish()).toEqual([
+        { path: 'made.txt', added: 2, removed: 0 },
+        { path: 'seed.txt', added: 0, removed: 0 },
+      ])
+    },
+  )
 })
 
 describe('a workspace the snapshot cannot capture', () => {

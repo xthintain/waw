@@ -154,6 +154,12 @@ func TestWrapPowerShellReportsFailures(t *testing.T) {
 	if !strings.Contains(script, "[Console]::OutputEncoding=[Text.Encoding]::UTF8") {
 		t.Fatal("output encoding is not forced")
 	}
+	if !strings.Contains(script, "$OutputEncoding = [Text.UTF8Encoding]::new($false)") {
+		t.Fatal("piping into a native command would use the ANSI code page")
+	}
+	if !strings.Contains(script, "[Console]::InputEncoding=[Text.Encoding]::UTF8") {
+		t.Fatal("stdin encoding is not forced")
+	}
 	if !strings.Contains(script, "$ProgressPreference = 'SilentlyContinue'") {
 		t.Fatal("progress records would be serialised as CLIXML on stderr")
 	}

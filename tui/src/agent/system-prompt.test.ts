@@ -148,6 +148,20 @@ describe('buildSystemPrompt', () => {
     expect(sh).toContain('set -e')
   })
 
+  it('never tells the in-box PowerShell 5.1 to write pwsh 7+ syntax', () => {
+    // D2 introduced a 5.1 target whose `flavor` is still pwsh; the shell rule used
+    // to key the version off the flavor, so the same prompt said "powershell 5.1"
+    // in one line and "pwsh 7+" in the next.
+    const p = buildSystemPrompt({
+      workspaceRoot: 'D:/ws',
+      shell: shellTarget('powershell', 'win32'),
+    })
+    expect(p).toContain('powershell 5.1')
+    expect(p).not.toContain('pwsh 7+')
+    expect(p).toContain('PowerShell 7 专有语法')
+    expect(p).toContain('??')
+  })
+
   it('carries the render hints so the model knows the layout it is writing for', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     for (const hint of ['##', '**加粗**', '> [!IMPORTANT]', '---', '标签：值'])

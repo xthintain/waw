@@ -141,7 +141,10 @@ describe('a plugin package', () => {
     // The entry's relative import resolved — that is the reason the package form
     // exists at all.
     expect(mounted[0]).toMatchObject({ plugin: 'pkg', title: 'from helper v1' })
-    expect(res.control.list()).toMatchObject([{ name: 'pkg', file: 'pkg/index.mjs' }])
+    // `file` is a path the loader later joins, so it carries the platform's
+    // separator (a package entry is `pkg/index.mjs` on POSIX, `pkg\index.mjs` on
+    // Windows) rather than a hard-coded forward slash.
+    expect(res.control.list()).toMatchObject([{ name: 'pkg', file: join('pkg', 'index.mjs') }])
   })
 
   it('refuses an entry that points outside the package', async () => {

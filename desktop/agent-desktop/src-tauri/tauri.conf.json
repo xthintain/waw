@@ -23,7 +23,7 @@
         "fullscreen": false,
         "decorations": false,
         "visible": false,
-        "shadow": false,
+        "shadow": true,
         "backgroundColor": "#ffffff"
       }
     ],

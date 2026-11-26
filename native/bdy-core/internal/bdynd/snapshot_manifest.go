@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -113,16 +115,19 @@ func ReadSnapshotManifest(store *timeline.Store, oid string) (SnapshotManifest, 
 	}
 	seen := make(map[string]struct{}, len(manifest.Files))
 	for _, entry := range manifest.Files {
-		if !safeSnapshotPath(entry.Path) {
-			return SnapshotManifest{}, fmt.Errorf("unsafe snapshot path %q", entry.Path)
+		if err := validateSnapshotPath(runtime.GOOS, entry.Path); err != nil {
+			return SnapshotManifest{}, fmt.Errorf("unsafe snapshot path %q: %w", entry.Path, err)
 		}
 		if entry.OID == "" || entry.SHA256 == "" || entry.Size < 0 {
 			return SnapshotManifest{}, fmt.Errorf("invalid snapshot entry %q", entry.Path)
 		}
-		if _, exists := seen[entry.Path]; exists {
+		// Windows paths are case-insensitive, so `a.txt` and `A.txt` are the
+		// same file and restoring both would silently drop one.
+		key := snapshotPathKey(runtime.GOOS, entry.Path)
+		if _, exists := seen[key]; exists {
 			return SnapshotManifest{}, fmt.Errorf("duplicate snapshot path %q", entry.Path)
 		}
-		seen[entry.Path] = struct{}{}
+		seen[key] = struct{}{}
 	}
 	return manifest, nil
 }
@@ -227,11 +232,64 @@ func RestoreWorkingTreeManifest(ctx context.Context, r Repo, store *timeline.Sto
 }
 
 func safeSnapshotPath(path string) bool {
-	if path == "" || filepath.IsAbs(path) {
-		return false
+	return validateSnapshotPath(runtime.GOOS, path) == nil
+}
+
+// validateSnapshotPath explains why a manifest path cannot be restored.
+//
+// The Windows rules are evaluated from the goos argument rather than the host,
+// so a manifest captured on POSIX is validated against what Windows can
+// actually create (a failure must be a clear error, not a half-restored
+// worktree), and tests can exercise both rule sets on any machine.
+func validateSnapshotPath(goos, path string) error {
+	if path == "" {
+		return errors.New("empty path")
 	}
-	clean := filepath.Clean(filepath.FromSlash(path))
-	return clean != "." && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
+	slash := strings.ReplaceAll(path, "\\", "/")
+	if strings.HasPrefix(slash, "/") || filepath.IsAbs(filepath.FromSlash(slash)) {
+		return errors.New("absolute path")
+	}
+	clean := filepath.Clean(filepath.FromSlash(slash))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return errors.New("path escapes the project root")
+	}
+	if goos != "windows" {
+		return nil
+	}
+	if len(slash) >= 2 && slash[1] == ':' {
+		return errors.New("drive-qualified path")
+	}
+	if strings.ContainsAny(slash, `<>:"|?*`) {
+		return errors.New("contains a character Windows forbids")
+	}
+	for _, segment := range strings.Split(slash, "/") {
+		if segment == "" {
+			continue
+		}
+		if strings.HasSuffix(segment, ".") || strings.HasSuffix(segment, " ") {
+			return fmt.Errorf("segment %q ends with a dot or space", segment)
+		}
+		base := segment
+		if dot := strings.IndexByte(base, '.'); dot >= 0 {
+			base = base[:dot]
+		}
+		switch strings.ToUpper(base) {
+		case "CON", "PRN", "AUX", "NUL",
+			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+			return fmt.Errorf("segment %q is a reserved device name", segment)
+		}
+	}
+	return nil
+}
+
+// snapshotPathKey is the identity of a restored path on the target host.
+func snapshotPathKey(goos, path string) string {
+	key := strings.ReplaceAll(path, "\\", "/")
+	if goos == "windows" {
+		key = strings.ToLower(key)
+	}
+	return key
 }
 
 func snapshotRegularFiles(root string, ignore IgnoreMatcher) (map[string]struct{}, error) {

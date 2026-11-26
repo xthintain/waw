@@ -34,7 +34,7 @@ func uploadProject(t *testing.T, c *core, dir string, xfer timeline.RemoteTransf
 func pullTarget(t *testing.T, source *core, sourceRoot string, xfer timeline.RemoteTransfer) (*core, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	c := newCore()
+	c := newTestCore(t)
 	r, err := c.ensureRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestPullRoundTripAndIdempotence(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	sourceDir := t.TempDir()
-	source := newCore()
+	source := newTestCore(t)
 	xfer := &listingXfer{memXfer{files: map[string][]byte{}}}
 	uploadProject(t, source, sourceDir, xfer, 2)
 
@@ -124,7 +124,7 @@ func TestPullDivergedKeepsBothSides(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	sourceDir := t.TempDir()
-	source := newCore()
+	source := newTestCore(t)
 	xfer := &listingXfer{memXfer{files: map[string][]byte{}}}
 	uploadProject(t, source, sourceDir, xfer, 2)
 
@@ -203,7 +203,7 @@ func TestPullFallsBackToLegacyBlocks(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	sourceDir := t.TempDir()
-	source := newCore()
+	source := newTestCore(t)
 	xfer := &listingXfer{memXfer{files: map[string][]byte{}}}
 	uploadProject(t, source, sourceDir, xfer, 1)
 
@@ -232,7 +232,7 @@ func TestPullDryRunDoesNotWrite(t *testing.T) {
 	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
 	t.Setenv("BDY_ACCESS_TOKEN", "")
 	sourceDir := t.TempDir()
-	source := newCore()
+	source := newTestCore(t)
 	xfer := &listingXfer{memXfer{files: map[string][]byte{}}}
 	uploadProject(t, source, sourceDir, xfer, 1)
 

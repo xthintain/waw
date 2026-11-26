@@ -2,6 +2,7 @@
 // 通过后端 /workspaces/browse 浏览目录；可在当前目录创建一个单层子目录。
 import { useEffect, useState } from 'react'
 import { formatApiError, workspacesApi } from '../services/api'
+import { isAbsoluteFsPath, localFsCrumbs, parentFsPath } from '../lib/fs-path'
 import { Modal } from './ui/Modal'
 
 interface DirectoryPickerProps {
@@ -21,7 +22,12 @@ export function DirectoryPicker({
   onConfirm,
   onClose,
 }: DirectoryPickerProps) {
-  const [path, setPath] = useState<string>(initialPath || '/')
+  // 空串表示「交给后端给出当前根」：不再硬编码 '/'（Windows 上 / 会落到当前盘根，
+  // 而不是用户可用的起点）。拿到响应后再把 path 对齐到后端返回的绝对路径。
+  const [path, setPath] = useState<string>(initialPath?.trim() ?? '')
+  // 可直接输入的绝对路径：面包屑 + 子目录只在已知根下导航，跨盘 / 跨树时没有入口。
+  // 用户输入后按回车或点「跳转」即 browsing 该绝对路径（后端 browse 支持任意绝对路径）。
+  const [pathDraft, setPathDraft] = useState<string>(initialPath?.trim() ?? '')
   const [dirs, setDirs] = useState<Array<{ path: string; name: string }>>([])
   const [parent, setParent] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -31,9 +37,16 @@ export function DirectoryPicker({
 
   useEffect(() => {
     if (!open) return
-    setPath(initialPath && initialPath !== '' ? initialPath : '/')
+    setPath(initialPath?.trim() ?? '')
     setNewDirectoryName('')
   }, [open, initialPath])
+
+  // 面包屑 / 上级 / 子目录改变 path 时，把输入框对齐到当前目录；
+  // 用户正在输入时 path 不变，草稿不会被覆盖。
+  useEffect(() => {
+    if (!open) return
+    setPathDraft(path)
+  }, [open, path])
 
   useEffect(() => {
     if (!open) return
@@ -41,7 +54,7 @@ export function DirectoryPicker({
     setLoading(true)
     setError(null)
     void workspacesApi
-      .browse(path)
+      .browse(path || undefined)
       .then((r) => {
         if (cancelled) return
         if (!r.ok) {
@@ -50,7 +63,11 @@ export function DirectoryPicker({
           return
         }
         setDirs(r.directories)
-        setParent(r.parent ?? null)
+        const current = r.path || path
+        // 父级优先本地计算：后端 parent 在 Windows 上曾拼出 `\D:`；本地 helper
+        // 同时支持盘符根（C:\）与 UNC，作为跨平台一致的兜底。
+        setParent(parentFsPath(current) ?? r.parent ?? null)
+        if (current && current !== path) setPath(current)
       })
       .catch((err) => {
         if (cancelled) return
@@ -64,6 +81,18 @@ export function DirectoryPicker({
       cancelled = true
     }
   }, [open, path])
+
+  function goToPath(raw: string): void {
+    const next = raw.trim()
+    if (!next) return
+    if (!isAbsoluteFsPath(next)) {
+      setError('请输入绝对路径，例如 /home/me/project 或 D:\\work\\project')
+      return
+    }
+    setError(null)
+    if (next === path) return
+    setPath(next)
+  }
 
   async function createDirectory(): Promise<void> {
     const name = newDirectoryName.trim()
@@ -83,8 +112,9 @@ export function DirectoryPicker({
 
   if (!open) return null
 
-  const crumbs = path.split('/').filter(Boolean)
-  const canCreateDirectory = Boolean(newDirectoryName.trim()) && !creatingDirectory && !loading
+  const crumbs = localFsCrumbs(path)
+  const canCreateDirectory =
+    Boolean(path) && Boolean(newDirectoryName.trim()) && !creatingDirectory && !loading
 
   return (
     <Modal
@@ -112,22 +142,47 @@ export function DirectoryPicker({
       }
     >
       <div className="space-y-3 text-sm">
-        <div className="flex flex-wrap items-center gap-1 font-mono text-xs text-gray-600">
-          <button type="button" className="hover:underline" onClick={() => setPath('/')}>
-            /
+        <div className="flex gap-2">
+          <input
+            aria-label="绝对路径"
+            className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 font-mono text-xs text-gray-900 outline-none focus:border-sky-400"
+            value={pathDraft}
+            placeholder="输入绝对路径后回车，如 D:\work\project"
+            onChange={(event) => setPathDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                goToPath(pathDraft)
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="shrink-0 rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+            disabled={loading || creatingDirectory || !pathDraft.trim()}
+            onClick={() => goToPath(pathDraft)}
+          >
+            跳转
           </button>
-          {crumbs.map((c, i) => {
-            const p = '/' + crumbs.slice(0, i + 1).join('/')
-            return i === crumbs.length - 1 ? (
-              <span key={p} className="font-medium text-gray-800">
-                {c}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 font-mono text-xs text-gray-600">
+          {crumbs.map((c, i) =>
+            i === crumbs.length - 1 ? (
+              <span key={c.path} className="font-medium text-gray-800">
+                {c.label}
               </span>
             ) : (
-              <button key={p} type="button" className="hover:underline" onClick={() => setPath(p)}>
-                {c}
+              <button
+                key={c.path}
+                type="button"
+                className="hover:underline"
+                onClick={() => setPath(c.path)}
+              >
+                {c.label}
               </button>
-            )
-          })}
+            ),
+          )}
         </div>
 
         {parent ? (

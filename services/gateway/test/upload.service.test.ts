@@ -122,6 +122,42 @@ describe('UploadService local', () => {
     rmSync(cacheFile, { recursive: true, force: true })
   })
 
+  it('重启后：多个附件的元数据都能从同一快照恢复', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw-up-'))
+    const cacheFile = join(tmpdir(), `waw-cache-${Math.random().toString(36).slice(2)}.json`)
+    const storage = createObjectStorage({ UPLOAD_LOCAL_DIR: dir }, pino({ level: 'silent' }))
+    const cache = new AttachmentCache(cacheFile)
+
+    const svc1 = new UploadService(storage, pino({ level: 'silent' }), '/api', cache)
+    const ids: string[] = []
+    for (const name of ['a.txt', 'b.txt']) {
+      const body = Buffer.from(`body-${name}`)
+      const init = svc1.init('u1', { filename: name, size: body.length, contentType: 'text/plain' })
+      await svc1.putDirect('u1', init.attachmentId, body, 'text/plain')
+      await svc1.complete('u1', init.attachmentId, {})
+      ids.push(init.attachmentId)
+    }
+
+    // 快照本身必须同时含两个 id：这是「合并写」修复的判定点。
+    expect(Object.keys(new AttachmentCache(cacheFile).load()).sort()).toEqual([...ids].sort())
+
+    // 删除磁盘对象，使 diskFallback 不可用（模拟 MinIO：findLocalByAttachmentId 恒 null），
+    // 从而只能凭缓存快照恢复元数据。
+    rmSync(dir, { recursive: true, force: true })
+
+    // 第二个“进程”：只凭快照恢复，两个附件都必须在
+    const svc2 = new UploadService(
+      storage,
+      pino({ level: 'silent' }),
+      '/api',
+      new AttachmentCache(cacheFile),
+    )
+    expect((await svc2.get('u1', ids[0] ?? '')).filename).toBe('a.txt')
+    expect((await svc2.get('u1', ids[1] ?? '')).filename).toBe('b.txt')
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(cacheFile, { recursive: true, force: true })
+  })
+
   it('缓存也丢（文件被清）时：本地盘扫描重建（disk fallback）', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-up-'))
     const storage = createObjectStorage({ UPLOAD_LOCAL_DIR: dir }, pino({ level: 'silent' }))

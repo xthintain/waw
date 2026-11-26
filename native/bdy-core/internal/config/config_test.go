@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -19,9 +20,16 @@ func TestSaveUsesConfigHomeAndMode0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("mode = %o, want 0600", got)
+	if !info.Mode().IsRegular() {
+		t.Fatalf("config is not a regular file: %v", info.Mode())
 	}
+	if runtime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("mode = %o, want 0600", got)
+		}
+	}
+	// Windows reports synthesized POSIX bits (0666) for every writable file;
+	// the ACL is what restricts access there. See config_windows_test.go.
 	loaded, err := Load()
 	if err != nil {
 		t.Fatal(err)

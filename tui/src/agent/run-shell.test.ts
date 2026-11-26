@@ -1,5 +1,9 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runShell, isWatchCommand, isBackgroundShellCommand, shellQuote } from './run-shell.js'
+import { shellTarget } from './shell-target.js'
 
 describe('runShell', () => {
   it('executes a command and returns stdout', async () => {
@@ -63,6 +67,30 @@ describe('runShell', () => {
       expect(r.stderr).toMatch(/truncated/i)
     },
     25_000,
+  )
+
+  it.runIf(process.platform === 'win32')(
+    'passes a cmd.exe command verbatim, so a quoted path with spaces survives',
+    async () => {
+      // Without windowsVerbatimArguments, libuv re-quotes and backslash-escapes
+      // the whole command string, which cmd.exe then fails to parse. The bug was
+      // most visible on a path containing a space.
+      const dir = await mkdtemp(join(tmpdir(), 'waw cmd space-'))
+      try {
+        const file = join(dir, 'hello world.txt')
+        await writeFile(file, 'verbatim-ok', 'utf8')
+        const r = await runShell({
+          command: `type "${file}"`,
+          shell: shellTarget('cmd', 'win32'),
+          timeoutMs: 10_000,
+        })
+        expect(r.exitCode).toBe(0)
+        expect(r.stdout).toContain('verbatim-ok')
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    15_000,
   )
 
   it.runIf(process.platform === 'win32')(

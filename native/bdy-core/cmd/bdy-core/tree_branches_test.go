@@ -24,7 +24,7 @@ func TestTreeInitSkipsMountAfterFirstRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	params, err := json.Marshal(treeInitParams{Root: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestBranchForksAreConsumedAndDriveSnapshotParents(t *testing.T) {
 	runTreeGit(t, dir, "add", "a.txt")
 	runTreeGit(t, dir, "commit", "-m", "seed")
 
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	first, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "main snapshot"})
 	if err != nil {

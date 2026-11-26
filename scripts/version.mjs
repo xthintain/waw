@@ -25,6 +25,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { replaceCargoLockVersion, replaceCargoTomlVersion } from './lib/version-manifests.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -122,7 +123,7 @@ function writeVersion(version) {
 
   const cargoPath = join(ROOT, CARGO_TOML)
   const cargo = readFileSync(cargoPath, 'utf8')
-  const cargoNext = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`)
+  const cargoNext = replaceCargoTomlVersion(cargo, version)
   if (cargoNext !== cargo) {
     writeFileSync(cargoPath, cargoNext)
     changed.push(CARGO_TOML)
@@ -133,10 +134,7 @@ function writeVersion(version) {
   try {
     const lockPath = join(ROOT, CARGO_LOCK)
     const lock = readFileSync(lockPath, 'utf8')
-    const lockNext = lock.replace(
-      /(\[\[package\]\]\nname = "agent-desktop"\nversion = ")[^"]+(")/,
-      `$1${version}$2`,
-    )
+    const lockNext = replaceCargoLockVersion(lock, version)
     if (lockNext !== lock) {
       writeFileSync(lockPath, lockNext)
       changed.push(CARGO_LOCK)

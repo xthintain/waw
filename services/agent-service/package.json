@@ -4,9 +4,9 @@
   "private": true,
   "description": "agent 运行时：WebSocket 流式 + agent 执行",
   "scripts": {
-    "dev": "pnpm --filter @waw/llm-compat build && pnpm --filter @waw/plan-core build && PORT=3001 nest start --watch",
+    "dev": "pnpm --filter @waw/llm-compat build && pnpm --filter @waw/plan-core build && nest start --watch",
     "build": "prisma generate && nest build",
-    "start": "PORT=3001 node dist/main.js",
+    "start": "node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",

@@ -6,7 +6,13 @@ export async function allocatePort(preferred?: number): Promise<number> {
   return getPort({ port: preferred })
 }
 
-export function isPortFree(port: number, host = '127.0.0.1'): Promise<boolean> {
+/**
+ * 探活必须与真实监听地址一致：Windows 允许在 0.0.0.0 被占用时再把
+ * 127.0.0.1 绑到同一端口，只探回环会误判端口空闲，随后 listen 失败。
+ */
+export const PROBE_HOST = '0.0.0.0'
+
+export function isPortFree(port: number, host = PROBE_HOST): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer()
     server.unref()

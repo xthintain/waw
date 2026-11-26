@@ -88,8 +88,12 @@ describe('credentials', () => {
     expect(state.hasApp).toBe(true)
     expect(state.appSource).toBe('file')
     expect(state.token.valid).toBe(true)
-    const mode = (await stat(configPath(dir))).mode & 0o777
-    expect(mode).toBe(0o600)
+    // Windows has no POSIX permission bits to assert; the Node side applies an
+    // ACL there (see the project's bdy notes), which this test cannot inspect.
+    if (process.platform !== 'win32') {
+      const mode = (await stat(configPath(dir))).mode & 0o777
+      expect(mode).toBe(0o600)
+    }
     expect((await stat(configHome(dir))).isDirectory()).toBe(true)
   })
 

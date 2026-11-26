@@ -166,6 +166,18 @@ func newCore() *core {
 	return c
 }
 
+// close releases every cached store. The daemon relies on process exit in
+// production; tests need the SQLite handles closed so Windows can remove the
+// temporary directories.
+func (c *core) close() {
+	unlock := c.lockStore()
+	defer unlock()
+	for root, store := range c.stores {
+		_ = store.Close()
+		delete(c.stores, root)
+	}
+}
+
 func (c *core) repo(root string) (*bdynd.Repo, error) {
 	unlock := c.lockRepos()
 	defer unlock()

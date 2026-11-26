@@ -19,7 +19,7 @@ func verifyFixture(t *testing.T) (*core, string, *listingXfer) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	if _, err := c.snapshotTree(context.Background(), snapshotParams{Root: dir, Message: "first"}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestRetrySchedulerFlushesDueItems(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := newCore()
+	c := newTestCore(t)
 	ctx := context.Background()
 	if _, err := c.snapshotTree(ctx, snapshotParams{Root: dir, Message: "first"}); err != nil {
 		t.Fatal(err)

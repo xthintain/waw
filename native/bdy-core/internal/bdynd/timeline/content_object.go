@@ -27,15 +27,58 @@ func (s *Store) WriteContentObject(payload []byte, blockID string) (ObjectRef, e
 	return ref, nil
 }
 
+// LocalObjectPath returns the existing local path for a content object, if any.
+// It prefers the encoded name and falls back to the raw `sha256:<hex>` name
+// written before LocalFileName existed, best-effort renaming that file to the
+// encoded name. It returns "" when no local object exists.
+func (s *Store) LocalObjectPath(oid string) string {
+	path := s.Layout.ObjectPath(oid)
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	legacy := s.Layout.LegacyObjectPath(oid)
+	if legacy == path {
+		return ""
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		return ""
+	}
+	if err := os.Rename(legacy, path); err != nil {
+		// Rename can fail while the legacy file is open elsewhere; the caller
+		// can still use it under its old name.
+		return legacy
+	}
+	return path
+}
+
 // ReadContentObject loads one timeline content-addressed object and verifies
 // its raw payload hash matches the object identifier.
+//
+// A store written on a POSIX host before LocalFileName existed names objects by
+// their raw `sha256:<hex>` id; that file is still readable and, once verified,
+// is migrated to the encoded name so the legacy layout drains naturally.
 func (s *Store) ReadContentObject(oid string) ([]byte, error) {
-	data, err := os.ReadFile(s.Layout.ObjectPath(oid))
+	path := s.Layout.ObjectPath(oid)
+	data, err := os.ReadFile(path)
+	legacyPath := ""
+	if os.IsNotExist(err) {
+		legacyPath = s.Layout.LegacyObjectPath(oid)
+		if legacyPath != path {
+			if legacy, legacyErr := os.ReadFile(legacyPath); legacyErr == nil {
+				data, err = legacy, nil
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	if ConversationObjectID(data) != oid {
 		return nil, fmt.Errorf("content object %s hash mismatch", oid)
+	}
+	if legacyPath != "" {
+		// Best-effort: the verified payload was already read, so a failed
+		// rename only means the next read falls back to the legacy name again.
+		_ = os.Rename(legacyPath, path)
 	}
 	return data, nil
 }
