@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 import {
   fetchGraphicsPrefs,
@@ -36,6 +37,11 @@ export function GraphicsRow() {
   }, [supported])
 
   if (!supported) {
+    // A browser dev session keeps the label-only placeholder (the preference
+    // lives in the shell, not in localStorage); the Windows shell hides the row
+    // outright, because WebView2 has no renderer to switch. Rust's `supported`
+    // is the authority once it answers.
+    if (isTauri()) return null
     return (
       <div className="settings-row">
         <div className="settings-row-copy">
@@ -44,6 +50,8 @@ export function GraphicsRow() {
       </div>
     )
   }
+
+  if (prefs?.supported === false) return null
 
   const enabled = prefs?.webkitDmabuf ?? false
   const locked = Boolean(prefs?.envOverride)

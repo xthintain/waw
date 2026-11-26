@@ -18,6 +18,8 @@ import {
 } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
 import { setProjectExpanded } from '../sidebar/prefs'
+import { isAbsoluteFsPath } from '../lib/fs-path'
+import { looksLikeWindows } from '../lib/platform'
 import { parseTreeProjectLocation } from '../lib/tree-project'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
@@ -25,6 +27,9 @@ import { FolderBrowser } from './FolderBrowser'
 
 export function TreeProjectDialog() {
   const { dispatch } = useDesktop()
+  // Drive and UNC paths only exist on Windows; the parser keeps its old
+  // rejections everywhere else, and the example follows the same rule.
+  const windows = looksLikeWindows(navigator.userAgent)
   const [path, setPath] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -33,7 +38,7 @@ export function TreeProjectDialog() {
   if (browsing) {
     return (
       <FolderBrowser
-        initialPath={path.startsWith('/') ? path : undefined}
+        initialPath={isAbsoluteFsPath(path) ? path : undefined}
         onCancel={() => setBrowsing(false)}
         onSelect={(selected) => {
           setPath(selected)
@@ -46,7 +51,7 @@ export function TreeProjectDialog() {
   }
 
   async function create() {
-    const parsed = parseTreeProjectLocation(path)
+    const parsed = parseTreeProjectLocation(path, { windows })
     if (!parsed.ok) {
       setError(parsed.error)
       return
@@ -98,7 +103,11 @@ export function TreeProjectDialog() {
             value={path}
             disabled={busy}
             onChange={(event) => setPath(event.target.value)}
-            placeholder="eng/demo 或 /home/me/repo"
+            placeholder={
+              windows
+                ? 'eng/demo、C:\\repos\\demo 或 \\\\server\\share\\repo'
+                : 'eng/demo 或 /home/me/repo'
+            }
             autoFocus
           />
           <button

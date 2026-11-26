@@ -48,7 +48,7 @@ export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: Fold
       setEntries(list)
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
-      const relative = sshHost ? !isAbsoluteRemotePath(path) : !path.startsWith('/')
+      const relative = sshHost ? !isAbsoluteRemotePath(path) : !isAbsoluteFsPath(path)
       const tip = relative
         ? `「${path}」不是绝对路径。`
         : raw.toLowerCase().includes('not found') || raw.includes('No such')
