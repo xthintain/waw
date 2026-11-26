@@ -230,6 +230,31 @@ export class PluginHub {
   }
 
   /**
+   * Take back every server whose declaring plugin is no longer installed.
+   *
+   * `removeServersOf` covers the ordinary case — a plugin is unloaded, its
+   * servers go with it. The hole it cannot cover is a plugin that is simply
+   * GONE: its declarations persist in the store with `declaredBy`, nothing
+   * unloads a file that is not there, and the rows would then sit in the plugin
+   * list forever with no tools behind them and nothing to explain them.
+   *
+   * The caller supplies the installed set (what the plugin loader found), and
+   * every owner outside it is pruned. A DISABLED or FAILED plugin is still in
+   * that set — only a missing file counts as uninstalled, so a broken plugin
+   * keeps its rows and therefore its explanation.
+   */
+  pruneOrphanServers(knownPlugins: Iterable<string>): string[] {
+    const known = new Set(knownPlugins)
+    const owners = new Set<string>()
+    for (const server of this.servers) {
+      if (server.declaredBy && !known.has(server.declaredBy)) owners.add(server.declaredBy)
+    }
+    const removed: string[] = []
+    for (const owner of owners) removed.push(...this.removeServersOf(owner))
+    return removed
+  }
+
+  /**
    * Declare one in-process tool. Server created on first call.
    *
    * The server exists from the first registration and is ACTIVE immediately,

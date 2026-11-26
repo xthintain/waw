@@ -147,6 +147,15 @@ export function createHostSession(
     for (const f of res.failed) {
       process.stderr.write(`[tui-host] plugin ${f.file} failed: ${f.error}\n`)
     }
+    // A plugin's declared servers are persisted with it. Uninstalling a plugin
+    // leaves nothing to unload, so without this its rows outlive it — forever,
+    // in a list that has no tool behind them.
+    const orphaned = feed.pruneOrphanPluginServers?.(res.control.list().map((e) => e.name))
+    if (orphaned && orphaned.length > 0) {
+      process.stderr.write(
+        `[tui-host] dropped servers of uninstalled plugins: ${orphaned.join(', ')}\n`,
+      )
+    }
     if (res.loaded.length > 0) {
       process.stderr.write(`[tui-host] plugins loaded: ${res.loaded.join(', ')}\n`)
     }

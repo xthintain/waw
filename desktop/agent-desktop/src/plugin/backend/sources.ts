@@ -65,8 +65,28 @@ async function fetchHostPluginNames(base: string): Promise<string[] | null> {
   }
 }
 
+/** No plugins at all — what a session without a reachable kernel offers. */
+const EMPTY_SOURCE: PluginSource = {
+  list: () => [],
+  async import(name) {
+    throw new Error(`no plugin named "${name}"`)
+  },
+}
+
 /**
- * Resolve the UI-half source: Vite for bundled demos, host ESM for drop-ins.
+ * Resolve the UI-half source.
+ *
+ * The KERNEL is the authority on which plugins are installed: `/plugin-files`
+ * reports the `.plugin.mjs` files the host actually found (its own config
+ * directory, then the install's extras). A module bundled under `src/plugins/`
+ * is only the BROWSER HALF of such a plugin — never an installation of its own.
+ * Listing bundled names unconditionally is what put plugins nobody installed
+ * into 设置 → 插件, so the two are no longer unioned.
+ *
+ * Bundling still matters where the browser half is needed: `remote-agent` draws
+ * its panel from app components (`../components/...`), which only resolve in the
+ * Vite graph. Installing it (copy its files into `~/.waw/tui/plugins`) makes the
+ * kernel report it, and this source then serves the bundled module.
  */
 export async function resolvePluginSource(): Promise<PluginSource> {
   const bundled = bundledSource()
@@ -74,12 +94,10 @@ export async function resolvePluginSource(): Promise<PluginSource> {
   const base = getTuiHostBase()
   const hostNames = await fetchHostPluginNames(base)
 
-  if (!hostNames) return bundled
-
-  const names = [...new Set([...bundled.list(), ...hostNames])].sort()
+  if (!hostNames) return EMPTY_SOURCE
 
   return {
-    list: () => names,
+    list: () => [...hostNames],
     async import(name, fresh) {
       // Bundled: Vite graph resolves `../components/...` and `@tauri-apps/*`.
       if (bundledSet.has(name)) {

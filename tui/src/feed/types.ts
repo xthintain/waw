@@ -589,6 +589,14 @@ export interface Feed {
    */
   dropPluginServers?(name: string): string[]
   /**
+   * Drop servers whose declaring plugin is no longer installed.
+   *
+   * Uninstall leaves no unload behind, so `dropPluginServers` never runs for it;
+   * the caller passes the plugin set the loader found and gets back the ids that
+   * outlived their plugin.
+   */
+  pruneOrphanPluginServers?(knownPlugins: readonly string[]): string[]
+  /**
    * Register the built-in modules into a registry the bootstrap owns.
    *
    * The bootstrap builds the registry, so it needs to know what the program is

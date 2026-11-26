@@ -9,7 +9,7 @@
 | tui-host `:5191`     | `tools` `modules` `servers` | `tools.register` / `addServer` / `insertStage`；`GET /tools` 为目录真相 |
 | 浏览器 agent-desktop | `ui` `extras`               | `mount` / `ui` / `css` / `command` / `settingsSection` / `backgrounds`  |
 
-作者按 flags 分支；禁止把浏览器里的 `tools.register` 当成已接入 agent。安装目录：`~/.waw/tui/plugins/`（及 bundled `desktop/agent-desktop/src/plugins/`）。Host：`GET /plugin-files`、`GET /plugin-source/:name`、`POST /plugins/control`。
+作者按 flags 分支；禁止把浏览器里的 `tools.register` 当成已接入 agent。**安装目录是 `~/.waw/tui/plugins/`，app 默认不装任何插件。** 内核（`GET /plugin-files`）报告的文件才算已安装；安装版只扫这个目录与 extras，从仓库起 host 时 checkout 的 `src/plugins/` 也算（开发方便）。`src/plugins/` 另外为需要 app 组件（`../components/…`）的插件提供浏览器半。Host：`GET /plugin-files`、`GET /plugin-source/:name`、`POST /plugins/control`。
 
 ## 注册入口（插件拿到的唯一对象）
 
@@ -256,11 +256,12 @@ export interface SettingsSectionContribution {
 - `onChange` 抛错会被吞掉，不影响设置页。
 - 插件注销时其设置节与存储键一并移除（存储键保留由实现决定，接口层不暴露删除 API）。
 
-## 演示插件
+## 演示插件（按需安装，不随 app 分发）
 
-`src/plugins/remote-agent.plugin.mjs`：按 `capabilities` 分支——host 注册 `remote::ping` / `remote::daemon`，浏览器挂面板 + 设置节 + 命令。兼作双运行时回归样例。
+两个插件都留在仓库里，但 `install-extras.mjs` 不再把它们装进 extras，前端也不再把 bundled 列表当成已安装——装与不装以宿主找到的文件为准，所以新装机的设置 → 插件里没有它们。需要时手动装：
 
-`src/plugins/wallpaper.plugin.mjs`：纯浏览器插件（host 侧空载返回），提供 13 张离线 SVG 壁纸、本地图片导入、轮换、命令/斜杠/设置栏目，并用 `api.css.set('wallpaper-ui', …)` 演示样式注入与卸载回退。设计见 `design/wallpaper-plugin.md`。
+- `src/plugins/remote-agent.plugin.mjs`：按 `capabilities` 分支——host 注册 `remote::ping` / `remote::daemon`，浏览器挂面板 + 设置节 + 命令。兼作双运行时回归样例。浏览器半依赖 app 组件，装它要在 `~/.waw/tui/plugins/` 放**整组文件**（`remote-agent.plugin.mjs` 与 `remote-os/exec/rpc/status/bridge.mjs`），UI 半仍由打包模块提供。
+- `src/plugins/wallpaper/entry.mjs`：纯浏览器插件（host 侧空载返回），提供 13 张离线 SVG 壁纸、本地图片导入、轮换、命令/斜杠/设置栏目，并用 `api.css.set('wallpaper-ui', …)` 演示样式注入与卸载回退。装它跑 `node scripts/build-wallpaper-dropin.mjs --install`（单文件 drop-in，照片内联）。设计见 `design/wallpaper-plugin.md`。
 
 ## 实现落点（现状）
 

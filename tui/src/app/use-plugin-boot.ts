@@ -134,6 +134,9 @@ export function usePluginBoot(deps: {
       // The loader's own list, mirrored into the reducer so the registry can draw
       // the plugins that have no other row: switched off, or broken.
       pluginControl.current = res.control
+      // Servers a plugin declared persist with it; a plugin file that was
+      // uninstalled is never unloaded, so take its leftover servers back here.
+      feed.pruneOrphanPluginServers?.(res.control.list().map((e) => e.name))
       dispatch({ type: 'pluginFiles', files: res.control.list() })
       for (const f of res.failed)
         dispatch({

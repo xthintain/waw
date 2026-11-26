@@ -92,10 +92,11 @@ if [[ "${WAW_SKIP_HOST_BUNDLE:-0}" != "1" ]]; then
 fi
 
 # ---- out-of-bundle runtime artifacts --------------------------------------
-# The desktop plugins, bdy-core and waw-remote-agent are deliberately NOT part
-# of the app bundle: they are built here and installed beside it, so a rebuilt
-# binary never requires repackaging the app. Resolution in the host is checkout
-# first, then $WAW_EXTRAS_DIR.
+# bdy-core and waw-remote-agent are deliberately NOT part of the app bundle:
+# they are built here and installed beside it, so a rebuilt binary never
+# requires repackaging the app. Resolution in the host is checkout first, then
+# $WAW_EXTRAS_DIR. No desktop plugin ships here — install one into
+# ~/.waw/tui/plugins/ when you want it.
 EXTRAS_DIR="${WAW_EXTRAS_DIR:-$HOME/.local/share/waw/extras}"
 if [[ "${WAW_SKIP_EXTRAS:-0}" != "1" ]]; then
   if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
@@ -147,7 +148,7 @@ fi
 echo "installed: $HOME/.local/bin/${APP_NAME}"
 echo "version:   ${VERSION} (${COMMIT}) sha256 ${SHA:0:12}"
 echo "host:      ${HOST_BUNDLE} $( [[ -f "$HOST_BUNDLE/host-bundle.json" ]] && echo '(bundled)' || echo '(source tree fallback)')"
-echo "extras:    ${EXTRAS_DIR} $( [[ -f "$EXTRAS_DIR/extras.json" ]] && echo '(plugins + native binaries)' || echo '(missing)')"
+echo "extras:    ${EXTRAS_DIR} $( [[ -f "$EXTRAS_DIR/extras.json" ]] && echo '(native binaries)' || echo '(missing)')"
 echo "manifest:  $HOME/.local/share/waw/install.json"
 echo "desktop:   $DESKTOP_FILE"
 echo "icons:     hicolor/*/apps/{${APP_NAME},${APP_ID}}.png"

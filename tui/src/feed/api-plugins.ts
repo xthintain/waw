@@ -43,6 +43,7 @@ export function pluginsApi(
   | 'pluginTools'
   | 'dropPluginStages'
   | 'dropPluginServers'
+  | 'pruneOrphanPluginServers'
   | 'registerBuiltinModules'
   | 'adoptModules'
   | 'modulesView'
@@ -125,6 +126,9 @@ export function pluginsApi(
     },
     dropPluginServers(name) {
       return ctx.kernel.plugins.removeServersOf(name)
+    },
+    pruneOrphanPluginServers(knownPlugins) {
+      return ctx.kernel.plugins.pruneOrphanServers(knownPlugins)
     },
     moduleApi<T>(id: string): T | undefined {
       // The registry is live: a module adopted after boot (the manager's set) is

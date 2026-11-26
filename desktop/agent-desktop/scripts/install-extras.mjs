@@ -3,10 +3,9 @@
  * Build and install the desktop's out-of-bundle runtime artifacts.
  *
  * The installed app runs its host from `~/.local/share/waw/host`, where the
- * repository layout no longer exists. Three things the host loads at runtime
- * are therefore kept OUTSIDE the app bundle and rebuilt here:
+ * repository layout no longer exists. The native binaries the host spawns are
+ * therefore kept OUTSIDE the app bundle and rebuilt here:
  *
- *   <extras>/plugins/*.mjs         desktop plugin files + their .mjs helpers
  *   <extras>/bin/bdy-core          project-timeline kernel (Go)
  *   <extras>/bin/waw-remote-agent  remote-workspace agent (Go)
  *
@@ -14,6 +13,8 @@
  * app, and reinstalling the app does not throw the binaries away. Resolution
  * order in the host is: checkout first (so `pnpm dev` uses current sources),
  * then `$WAW_EXTRAS_DIR` (default `~/.local/share/waw/extras`).
+ *
+ * No desktop plugin ships either way — see the plugin section below.
  *
  * Usage:
  *   node scripts/install-extras.mjs
@@ -96,37 +97,18 @@ rmSync(stagingDir, { recursive: true, force: true })
 mkdirSync(join(stagingDir, 'plugins'), { recursive: true })
 mkdirSync(join(stagingDir, 'bin'), { recursive: true })
 
-const pluginsSrc = join(desktopRoot, 'src', 'plugins')
-const pluginFiles = readdirSync(pluginsSrc)
-  .filter((file) => file.endsWith('.mjs'))
-  .sort()
-for (const file of pluginFiles) {
-  cpSync(join(pluginsSrc, file), join(stagingDir, 'plugins', file))
-}
-
 /**
- * The wallpaper plugin is a drop-in bundle, not a loose `src/plugins/*.mjs`: its
- * entry lives in `src/plugins/wallpaper/` and esbuild inlines every helper plus
- * the photo assets into one self-contained file. Build it here so a fresh
- * install ships a working wallpaper plugin without a Tauri rebuild — the whole
- * point of the drop-in layout. A failure is reported, not fatal: the rest of the
- * extras are still worth installing.
+ * No desktop plugins ship with the app.
+ *
+ * `remote-agent` (repo remote workspaces) and `wallpaper` (theme studio) are
+ * optional: they are visible capabilities with their own settings sections, so
+ * installing them unconditionally put rows in 设置 → 插件 that the user never
+ * asked for. The app now starts with none; to enable one, put its
+ * `<name>.plugin.mjs` (plus its helper `.mjs` siblings) in
+ * `~/.waw/tui/plugins/` — or, for wallpaper, run
+ * `node scripts/build-wallpaper-dropin.mjs --install`.
  */
-const dropinOut = join(desktopRoot, 'dist-dropin', 'wallpaper.plugin.mjs')
-try {
-  execFileSync(process.execPath, [join(desktopRoot, 'scripts', 'build-wallpaper-dropin.mjs')], {
-    stdio: 'inherit',
-  })
-  if (existsSync(dropinOut)) {
-    cpSync(dropinOut, join(stagingDir, 'plugins', 'wallpaper.plugin.mjs'))
-    pluginFiles.push('wallpaper.plugin.mjs')
-  }
-} catch (err) {
-  process.stderr.write(
-    `[extras] warning: wallpaper drop-in build failed (${err instanceof Error ? err.message : String(err)}); ` +
-      'the wallpaper plugin will be missing until you run scripts/build-wallpaper-dropin.mjs\n',
-  )
-}
+const pluginFiles = []
 
 const binaries = []
 for (const target of NATIVE) {

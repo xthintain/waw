@@ -266,3 +266,41 @@ describe('persisting one change keeps every other off-decision', () => {
     expect(next.listServers().find((s) => s.id === 'a')?.name).toBe('a renamed')
   })
 })
+
+describe('servers of an uninstalled plugin', () => {
+  /**
+   * Uninstalling a plugin file leaves nothing to unload, so `removeServersOf`
+   * never runs for it and its `declaredBy` rows would stay in the list forever,
+   * with no tool behind them and nothing to explain them. The loader knows which
+   * plugin files exist; this is what turns that into cleanup.
+   */
+  it('are taken back at boot, and the removal is persisted', () => {
+    const hub = createPluginHub(cfg())
+    hub.addServer({ ...srv('from-gone'), declaredBy: 'gone' })
+    hub.addServer({ ...srv('from-here'), declaredBy: 'here' })
+    hub.addServer(srv('hand-written'))
+
+    expect(hub.pruneOrphanServers(['here'])).toEqual(['from-gone'])
+    expect(
+      hub
+        .status()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['from-here', 'hand-written'])
+    expect(
+      new PluginStore(storePath())
+        .list()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['from-here', 'hand-written'])
+  })
+
+  it('keeps a disabled or broken plugin’s servers — only a missing file is uninstalled', () => {
+    const hub = createPluginHub(cfg())
+    hub.addServer({ ...srv('from-off'), declaredBy: 'off' })
+    // The loader lists a disabled or failed file all the same, so its name is
+    // still in the known set; nothing is pruned and the row keeps its reason.
+    expect(hub.pruneOrphanServers(['off', 'broken'])).toEqual([])
+    expect(hub.status().map((s) => s.id)).toEqual(['from-off'])
+  })
+})
