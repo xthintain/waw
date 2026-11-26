@@ -20,8 +20,11 @@
  *     service — the port belongs to this app);
  *   - quit: ask the host to dispose in-process (POST /shutdown), then, if it is
  *     still alive, terminate whatever we own: adopted hosts by pid, spawned
- *     ones by process group, so a wrapper (pnpm → node) cannot leave the real
- *     host behind.
+ *     ones by their platform unit of teardown (a POSIX process group, a Windows
+ *     job object), so a wrapper (pnpm → node) cannot leave the real host behind.
+ *
+ * Everything that differs between operating systems — how a child is isolated,
+ * how a pid is checked, how a tree is killed — lives in `platform/`.
  */
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -33,6 +36,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
+
+use crate::platform;
 
 const DEFAULT_HOST_PORT: u16 = 5191;
 /** Must match `tui/src/host/host-identity.ts`. */
@@ -189,21 +194,6 @@ fn health() -> Option<Health> {
   health_at(host_port())
 }
 
-/** Only a process running the TUI host is ours to kill (extra gate on Linux). */
-#[cfg(target_os = "linux")]
-fn is_host_process(pid: u32) -> bool {
-  fs::read(format!("/proc/{pid}/cmdline"))
-    .map(|raw| String::from_utf8_lossy(&raw).contains("http-host"))
-    .unwrap_or(false)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn is_host_process(_pid: u32) -> bool {
-  // Without /proc the service name in /health is the identity check; an older
-  // host that predates it is adopted only on Linux (cmdline gate above).
-  true
-}
-
 fn is_repo(path: &Path) -> bool {
   path.join("pnpm-workspace.yaml").is_file() && path.join("tui/package.json").is_file()
 }
@@ -344,34 +334,11 @@ fn find_node() -> PathBuf {
   PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" })
 }
 
-/**
- * Spawn without a console window on Windows.
- *
- * The app is a GUI-subsystem process, so CreateProcess hands every console
- * child (node, tasklist, taskkill) a console of its own — that is the black
- * window that popped up on every launch, and the watchdog's `tasklist` poll
- * would flash one every few seconds. CREATE_NO_WINDOW hides the console
- * without touching stdio (the host's output still goes to the log file).
- */
-fn quiet(mut command: Command) -> Command {
-  #[cfg(windows)]
-  {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-  }
-  command
-}
-
-/** The single Node process we own: process group, port, stdio and log. */
+/** The single Node process we own: isolation, port, stdio and log. */
 fn finish_command(mut command: Command) -> std::io::Result<Child> {
-  // Its own process group: killing -pid also reaches anything Node spawns,
-  // and a wrapper can no longer survive the app.
-  #[cfg(unix)]
-  {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-  }
+  // Platform isolation (POSIX process group / Windows job object): killing it
+  // also reaches anything Node spawns, and a wrapper cannot survive the app.
+  platform::isolate(&mut command);
   // Pass the port explicitly: the shell may have picked it from desktop.json,
   // and the host would otherwise fall back to 5191 and listen somewhere the
   // shell never checks.
@@ -385,7 +352,10 @@ fn finish_command(mut command: Command) -> std::io::Result<Child> {
       command.stdout(Stdio::from(file)).stderr(Stdio::from(err));
     }
   }
-  quiet(command).spawn()
+  let child = platform::quiet(command).spawn()?;
+  // Windows joins the child to the app's job here; POSIX has nothing to add.
+  platform::after_spawn(&child);
+  Ok(child)
 }
 
 fn spawn_bundle(bundle: &Path) -> std::io::Result<Child> {
@@ -534,7 +504,7 @@ fn adopt(app: &AppHandle) -> bool {
     ));
     return false;
   }
-  if !is_host_process(health.pid) {
+  if !platform::is_host_process(health.pid) {
     note(&format!(
       "port held by pid {}, not a TUI host process; leaving it alone",
       health.pid
@@ -547,6 +517,9 @@ fn adopt(app: &AppHandle) -> bool {
       health.pid, health.protocol
     ));
   }
+  // A host we did not spawn has to be pulled into the platform's unit of
+  // teardown, or a force-killed shell leaves it (and its children) running.
+  platform::attach(health.pid);
   match store(app, HostHandle::Pid(health.pid), true) {
     StoreOutcome::Stored => {
       note(&format!("adopted running host pid {}", health.pid));
@@ -689,7 +662,7 @@ fn reap_exited(app: &AppHandle) {
   };
   let exited = match slot.as_mut() {
     Some(HostHandle::Child(child)) => matches!(child.try_wait(), Ok(Some(_))),
-    Some(HostHandle::Pid(pid)) => !process_alive(*pid),
+    Some(HostHandle::Pid(pid)) => !platform::process_alive(*pid),
     None => false,
   };
   if exited {
@@ -758,72 +731,15 @@ pub fn watch_host(app: AppHandle) {
   });
 }
 
-#[cfg(unix)]
-fn signal(pid: i32, sig: i32) {
-  // Negative pid targets the whole process group led by `pid`. A host adopted
-  // from an older instance may not lead its own group; fall back to the pid so
-  // adoption still stops it.
-  unsafe {
-    if libc::kill(-pid, sig) != 0 {
-      libc::kill(pid, sig);
-    }
-  }
-}
-
-/** Field 3 of `/proc/<pid>/stat`, after the parenthesised (possibly spaced) command. */
-#[cfg(target_os = "linux")]
-fn stat_state(stat: &str) -> Option<char> {
-  let close = stat.rfind(')')?;
-  stat.get(close + 2..)?.chars().next()
-}
-
-fn process_alive(pid: u32) -> bool {
-  #[cfg(target_os = "linux")]
-  {
-    // A zombie still answers `kill(pid, 0)`. The desktop never reaps a host
-    // that exited on its own until the app quits, so the state field is the
-    // only honest answer here.
-    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
-      match stat_state(&stat) {
-        Some('Z') | Some('X') => return false,
-        Some(_) => return true,
-        None => {}
-      }
-    }
-  }
-  #[cfg(unix)]
-  unsafe {
-    libc::kill(pid as i32, 0) == 0
-  }
-  #[cfg(not(unix))]
-  {
-    // CSV + an exact PID-field match: a plain substring test over the default
-    // table matched pid 42 against 1242 (or a memory figure).
-    let mut cmd = quiet(Command::new("tasklist"));
-    cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]);
-    let wanted = pid.to_string();
-    cmd.output()
-      .map(|out| {
-        String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-          line.split(',')
-            .nth(1)
-            .map(|field| field.trim().trim_matches('"') == wanted)
-            .unwrap_or(false)
-        })
-      })
-      .unwrap_or(true)
-  }
-}
-
 fn wait_dead(pid: u32, timeout: Duration) -> bool {
   let deadline = Instant::now() + timeout;
   while Instant::now() < deadline {
-    if !process_alive(pid) {
+    if !platform::process_alive(pid) {
       return true;
     }
     std::thread::sleep(Duration::from_millis(40));
   }
-  !process_alive(pid)
+  !platform::process_alive(pid)
 }
 
 /**
@@ -858,19 +774,10 @@ fn terminate_pid(pid: u32) {
   if wait_dead(pid, TERM_GRACE) {
     return;
   }
-  #[cfg(unix)]
-  {
-    signal(pid as i32, libc::SIGTERM);
-    if !wait_dead(pid, TERM_GRACE) {
-      signal(pid as i32, libc::SIGKILL);
-      let _ = wait_dead(pid, Duration::from_millis(400));
-    }
-  }
-  #[cfg(not(unix))]
-  {
-    let mut cmd = quiet(Command::new("taskkill"));
-    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
-    let _ = cmd.status();
+  platform::kill_soft(pid);
+  if !wait_dead(pid, TERM_GRACE) {
+    platform::kill_hard(pid);
+    let _ = wait_dead(pid, Duration::from_millis(400));
   }
 }
 
@@ -886,19 +793,18 @@ fn terminate_child(mut child: Child) {
     }
     std::thread::sleep(Duration::from_millis(40));
   }
-  #[cfg(unix)]
-  {
-    signal(pid as i32, libc::SIGTERM);
-  }
-  // `Child::kill` only signals the process it spawned. On Windows the host can
-  // be a pnpm/node wrapper whose own children (bdy-core, remote workers) would
-  // survive it, so ask taskkill for the whole tree first.
-  #[cfg(not(unix))]
-  {
-    let mut cmd = quiet(Command::new("taskkill"));
-    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
-    let _ = cmd.status();
-  }
+  // `Child::kill` only signals the process it spawned. A host that came up
+  // through a wrapper has children of its own (bdy-core, remote workers), so
+  // the platform teardown asks for the whole tree first.
+  //
+  // On Windows that request must be FORCED: a plain `taskkill /T` cannot stop a
+  // console process, and `Child::kill` right after would end the root alone —
+  // the poll below then sees the exit and the hard kill this block exists for
+  // would never run, leaving grandchildren holding the pipes.
+  #[cfg(windows)]
+  platform::kill_hard(pid);
+  #[cfg(not(windows))]
+  platform::kill_soft(pid);
   let _ = child.kill();
   let deadline = Instant::now() + TERM_GRACE;
   while Instant::now() < deadline {
@@ -907,10 +813,7 @@ fn terminate_child(mut child: Child) {
     }
     std::thread::sleep(Duration::from_millis(40));
   }
-  #[cfg(unix)]
-  {
-    signal(pid as i32, libc::SIGKILL);
-  }
+  platform::kill_hard(pid);
   let _ = child.kill();
   let _ = child.wait();
 }
@@ -947,6 +850,12 @@ mod tests {
     std::thread::spawn(move || {
       for stream in listener.incoming() {
         let Ok(mut stream) = stream else { break };
+        // Drain the request first. Closing a socket that still holds unread
+        // received bytes resets the connection on Windows, and the reply — even
+        // though it was already written — is discarded before the client reads
+        // it.
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
         let _ = stream.write_all(body.as_bytes());
       }
     });
@@ -983,31 +892,8 @@ mod tests {
     assert!(health_at(port).is_none());
   }
 
-  /**
-   * The host usually IS a zombie when anything asks: it exited on its own and
-   * the shell reaps only when the app quits. Reading the state field is what
-   * keeps `wait_dead` and the restart supervisor from waiting on a corpse.
-   */
-  #[cfg(target_os = "linux")]
-  #[test]
-  fn stat_state_reads_field_three() {
-    assert_eq!(stat_state("1234 (node) S 1 1234 1234 0 -1"), Some('S'));
-    assert_eq!(stat_state("1234 (node) Z 1 1234 1234 0 -1"), Some('Z'));
-    // A command name may contain spaces and parentheses.
-    assert_eq!(stat_state("77 (my host (tui)) R 1"), Some('R'));
-    assert_eq!(stat_state("garbage"), None);
-  }
-
-  #[cfg(target_os = "linux")]
-  #[test]
-  fn process_alive_is_false_for_a_zombie() {
-    // A child that exited is a zombie until this process reaps it.
-    let mut child = Command::new("true").spawn().unwrap();
-    let pid = child.id();
-    std::thread::sleep(Duration::from_millis(150));
-    assert!(!process_alive(pid), "an exited child must not read as alive");
-    let _ = child.wait();
-  }
+  // `stat_state` and the zombie answer moved to `platform::proc_unix` with the
+  // code they test.
 
   #[test]
   fn terminate_pid_ends_a_process_group() {

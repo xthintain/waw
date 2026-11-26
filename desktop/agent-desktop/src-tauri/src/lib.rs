@@ -1,4 +1,5 @@
 mod fs_browse;
+mod platform;
 pub mod prefs;
 mod ssh_discover;
 mod tui_host;

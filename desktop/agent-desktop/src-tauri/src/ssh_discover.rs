@@ -359,11 +359,17 @@ Host *
     assert_eq!(hosts[0].host_name.as_deref(), Some("10.0.0.2"));
     assert_eq!(hosts[0].user.as_deref(), Some("oem"));
     assert_eq!(hosts[0].port, Some(2222));
-    assert!(hosts[0]
-      .identity_file
-      .as_ref()
-      .unwrap()
-      .ends_with("/.ssh/id_ed25519"));
+    // Path separators differ by platform: compare the file name and the
+    // directory the tilde expanded into, not a POSIX-shaped string.
+    let identity = hosts[0].identity_file.clone().unwrap();
+    assert_eq!(
+      Path::new(&identity).file_name().and_then(|name| name.to_str()),
+      Some("id_ed25519")
+    );
+    assert!(
+      Path::new(&identity).parent().is_some_and(|dir| dir.ends_with(".ssh")),
+      "{identity} is not under the home .ssh directory"
+    );
   }
 
   #[test]

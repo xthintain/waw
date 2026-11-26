@@ -29,5 +29,15 @@ dirs = "7.0.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The Windows half of `platform/` (job object, process identity and liveness).
+# Already in the lock file through tauri, so this adds no new crate to the tree.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }
+
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
