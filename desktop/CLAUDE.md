@@ -2,46 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> 作用域：仅 `desktop/`（三个并列子项目）。仓库整体规则（语言、Q74 计划先行、工具调用纪律、根端口/部署）见根 `CLAUDE.md` 与 `AGENTS.md`，此处不重复；冲突时以更严格者为准。
+> 作用域：仅 `desktop/`（两个并列子项目）。仓库整体规则（语言、Q74 计划先行、工具调用纪律、根端口/部署）见根 `CLAUDE.md` 与 `AGENTS.md`，此处不重复；冲突时以更严格者为准。
 
-## 三个子项目（均不在根 pnpm workspace）
+## 两个子项目（均不在根 pnpm workspace）
 
-| 目录                    | 角色                                                                       | 工具链                                                    | 现状                                           |
-| ----------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- |
-| `desktop/vscode`        | vendor 的微软 VS Code（上游 clone）+ 本项目 web-agent 集成；桌面端实际宿主 | **npm**（`package-lock.json`，非 pnpm），`.nvmrc` 24.18.0 | 上游占绝大多数；自研只在 webAgent 子树（见下） |
-| `desktop/agent-desktop` | 桌面前端壳：UI + TUI host 运行时（:5191）；模型目录在浏览器本地            | pnpm + Vite（`pnpm install --ignore-workspace`）          | `pnpm test`（vitest，纯映射/事件层）           |
-| `desktop/backend`       | 从 `services/agent-service` 按能力域拆出的 `@desktop/*` 包（插件化地基）   | 自带 `pnpm-workspace.yaml`（`modules/*` + `contracts`）   | 仅结构拆分，尚不可安装/运行（见下）            |
+| 目录                    | 角色                                                                     | 工具链                                                  | 现状                                 |
+| ----------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------ |
+| `desktop/agent-desktop` | 桌面前端壳：UI + TUI host 运行时（:5191）；模型目录在浏览器本地          | pnpm + Vite（`pnpm install --ignore-workspace`）        | `pnpm test`（vitest，纯映射/事件层） |
+| `desktop/backend`       | 从 `services/agent-service` 按能力域拆出的 `@desktop/*` 包（插件化地基） | 自带 `pnpm-workspace.yaml`（`modules/*` + `contracts`） | 仅结构拆分，尚不可安装/运行（见下）  |
 
-根 `pnpm -r`（`typecheck` / `build` / `test`）**不覆盖**这三个目录；根 `pnpm lint` / `format:check` 覆盖（例外见「Lint / 格式」）。
+根 `pnpm -r`（`typecheck` / `build` / `test`）**不覆盖**这两个目录；根 `pnpm lint` / `format:check` 覆盖（例外见「Lint / 格式」）。
 
-## desktop/vscode
-
-### 上游 vs 自研
-
-- 上游规则以 `desktop/vscode/AGENTS.md` → `.github/copilot-instructions.md` 为准：**tab 缩进**、`npm run typecheck-client`、`scripts/test.sh --grep <pattern>`、`npm run gulp compile-extensions`，仅在改动影响模块分层时跑 `npm run valid-layers-check`；避免把全量 typecheck 当完成仪式。与根 `.prettierrc`（空格、无分号）冲突时，**该目录以上游为准，勿用根 prettier 格式化上游代码**。
-- 本项目自研子树只有（根 `eslint.config.mjs` 精确纳入的就是这三处）：
-  - `src/vs/platform/webAgent/**` —— 配置、工具实现、子进程管理
-  - `src/vs/workbench/contrib/webAgent/**` —— Settings / Models 视图
-  - `src/vs/platform/agentHost/node/webAgent*.ts` —— `WebAgent` 适配 `IAgent`、工具协议映射
-
-  其余 `agentHost/`、`src/`、`extensions/` 为上游源码（本项目对其有少量接入补丁，如 agentHost 的接入点）——改动遵循上游 AGENTS.md 风格，不套仓库自研规则。
-
-- **不 vendor Copilot 模拟缓存（LFS）**：`extensions/copilot/test/simulation/cache/` 上游用 Git LFS 存 98 个 sqlite（约 259 MiB），本仓库刻意不启用 LFS——带 LFS 的客户端 clone 会请求这批对象并撞上账号 LFS 配额。这些指针文件已从仓库移除，`extensions/copilot/.gitattributes` 的 sqlite 规则改为直存（不再 `filter=lfs`），根 `.gitignore` 也忽略该目录；同步上游时不要把缓存加回来。
-
-### 运行时接线（UI 配置 → node → 子进程，三段一体）
-
-1. UI（`webAgentSettingsView` / `webAgentModelsView`）经 `WebAgentFileDataStore` 读写 `{userDataPath}/webagent/config.json`（workdir、shell 策略、provider/model 目录）。
-2. node 侧 `platform/webAgent/node/webAgentConfig.ts` 把配置折成 `WAW_LLM_*` env，**首次 spawn 时冻结**——改配置后需新开对话/重启实例才生效。
-3. `platform/agentHost/node/webAgent.ts` 惰性 spawn 子进程：`node <WAW_REPO_ROOT ?? cwd>/services/agent-service/dist/cli/stdin-server.js`（`ELECTRON_RUN_AS_NODE=1`）。工具面完全由子进程自足注册，父进程只发 `input`/`history`；事件按 `AgentStreamEvent` 子集映射回 VS Code Chat 协议。无 apiKey 时 `cli/llm-from-env.ts` 降级 StubLlm。
-
-**依赖前提**：子进程脚本是主仓库 `services/agent-service` 的构建产物，先 `pnpm --filter @waw/agent-service build`（或 `pnpm build`）。`WAW_REPO_ROOT` 需指向仓库根——Windows 用 `scripts/code-oss-dev.ps1`（自动注入）；`scripts/code.sh` 不注入且会 `cd` 到 vscode 目录，**启动前手动 `export WAW_REPO_ROOT=<仓库根>`**，否则子进程找不到 stdin-server。
-
-本目录内构建/运行：`npm install` → `npm run compile`（或 `npm run watch`）→ `scripts/code.sh`；单测 `scripts/test.sh --run <file>`（自动 preLaunch 编译）或 `npm run test-node`（mocha，需先 compile 出 `out/`）。调试 attach 配置见 `.vscode/launch.json`；隔离 profile + CDP 驱动见 `.agents/skills/launch/`。
-
-改集成前先读（现状与迁移事实）：
-
-- `docs/plans/consistency-review-embeddings/review.md` —— 主项目 vs 嵌入版功能矩阵（工具注册 60 vs 嵌入侧子集、事件 22 vs 8；HITL/工作流/远端/插件未迁移）
-- `docs/plans/full-migration/07-architecture-notes.md` —— 「子进程是唯一工具源」等架构事实
+> `desktop/vscode`（vendor 的微软 VS Code + webAgent 集成）已于 2026-11-25 整体移除（17,188 个跟踪文件）。需要它的代码时从 git 历史取：`git show <commit>:desktop/vscode/...`。
 
 ## desktop/agent-desktop
 
@@ -129,7 +101,7 @@ node desktop/backend/scripts/split-from-agent.mjs   # 重新从源拷贝；先 r
 
 ## Lint / 格式 / 测试对 desktop/ 的实际覆盖
 
-- **`pnpm lint`**：覆盖 `agent-desktop`、`backend`（含 `scripts/*.mjs` 的 Node 全局声明）与上述三个 webAgent 子树；`desktop/vscode` 其余上游树在 `eslint.config.mjs` ignores 中排除。
-- **`pnpm format:check`**：会扫描整个 `desktop/vscode` 上游树。**已知现状**：实测约 1.3 万个文件待重排（12,974 个在 `desktop/vscode`，tab/分号 vs 根 `.prettierrc`）+ 约 48 个文件解析失败（多为上游 fixture/文档），exit 2——不要用 `pnpm format` / `prettier --write .` 去「修」，上游风格以 `copilot-instructions.md` 为准。
-- **pre-commit（husky + lint-staged）**：对所有暂存 `*.ts/*.tsx` 跑 `eslint --fix` + `prettier --write`，**包括 desktop/vscode**（已实测整文件被按根风格重排）；提交 vscode 文件时注意会产生全文件 diff，按需取舍。
-- **`pnpm typecheck` / `pnpm build` / `pnpm test`**：`pnpm -r` 只达根 workspace 成员，**不覆盖 desktop/ 任何部分**；desktop 各走各的链（vscode：`npm run typecheck-client` + `scripts/test.sh`；backend：待接线；agent-desktop：`pnpm build` 内置 `tsc --noEmit`，另有 `pnpm test` 的 vitest 映射/事件层用例）。
+- **`pnpm lint`**：覆盖 `agent-desktop`、`backend`（含 `scripts/*.mjs` 的 Node 全局声明）。
+- **`pnpm format:check`**：`desktop/vscode` 已移除，不再有 1.3 万上游文件与解析失败；目前仍会报约 60 个既有的未格式化文件（多为 CSS/HTML/设计板/脚本），exit 1——只格式化自己改动的文件，不要全量 `prettier --write .`。Windows 检出（`core.autocrlf=true`）下 EOL 会让每个文本文件都误报，用 `npx prettier --check --end-of-line auto .` 复核真实差异。
+- **pre-commit（husky + lint-staged）**：对所有暂存 `*.ts/*.tsx` 跑 `eslint --fix` + `prettier --write`。
+- **`pnpm typecheck` / `pnpm build` / `pnpm test`**：`pnpm -r` 只达根 workspace 成员，**不覆盖 desktop/ 任何部分**；desktop 各走各的链（backend：待接线；agent-desktop：`pnpm build` 内置 `tsc --noEmit`，另有 `pnpm test` 的 vitest 映射/事件层用例）。

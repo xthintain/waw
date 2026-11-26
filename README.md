@@ -9,13 +9,12 @@ comments are in Chinese; this README is the English entry point.
 
 ## Ways to run it
 
-| Surface                                      | What it is                                                                                        | Entry                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| **Web platform** (`services/`, `web/`)       | Multi-user dashboard: chat with streaming runs, sessions, workflow canvas, plugins, settings      | `:8787` (`pnpm start:local`) / `:3000` (prod)                    |
-| **Terminal agent** (`tui/`, `@waw/tui`)      | Standalone CLI agent with its own in-process kernel — no backend service, talks to the LLM itself | `waw` (`pnpm --filter @waw/tui start`)                           |
-| **Desktop app** (`desktop/agent-desktop`)    | Tauri 2 shell whose backend is the TUI kernel host; browser-only dev UI available too             | `WAW` app / `http://127.0.0.1:5190/` + host `:5191`              |
-| **Remote agent** (`native/waw-remote-agent`) | UI-less Go tool plane for remote hosts: SSH-launched stdio, WS reverse-connect, HTTP long-poll    | `pnpm build:remote-agent`                                        |
-| **VS Code integration** (`desktop/vscode`)   | Vendored VS Code with a self-written `webAgent` subtree that drives the same agent over stdio     | `npm run compile` + `scripts/code.sh` (needs agent-service dist) |
+| Surface                                      | What it is                                                                                        | Entry                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| **Web platform** (`services/`, `web/`)       | Multi-user dashboard: chat with streaming runs, sessions, workflow canvas, plugins, settings      | `:8787` (`pnpm start:local`) / `:3000` (prod)       |
+| **Terminal agent** (`tui/`, `@waw/tui`)      | Standalone CLI agent with its own in-process kernel — no backend service, talks to the LLM itself | `waw` (`pnpm --filter @waw/tui start`)              |
+| **Desktop app** (`desktop/agent-desktop`)    | Tauri 2 shell whose backend is the TUI kernel host; browser-only dev UI available too             | `WAW` app / `http://127.0.0.1:5190/` + host `:5191` |
+| **Remote agent** (`native/waw-remote-agent`) | UI-less Go tool plane for remote hosts: SSH-launched stdio, WS reverse-connect, HTTP long-poll    | `pnpm build:remote-agent`                           |
 
 ## What is implemented
 
@@ -169,7 +168,6 @@ the workspace, so root `pnpm -r` does not build or test them.
 | `native/bdy-core`                 | Go engineering-tree / Netdisk kernel, spawned over stdin/stdout JSON-RPC                           |
 | `native/waw-remote-agent`         | Go remote tool plane (stdio, WS reverse-connect, HTTP long-poll; no LLM keys)                      |
 | `desktop/agent-desktop`           | Tauri 2 + Vite/React shell over the TUI kernel host                                                |
-| `desktop/vscode`                  | Vendored upstream VS Code (npm, own toolchain) + self-written `webAgent` subtree                   |
 | `desktop/backend`                 | `@desktop/*` capability packages split from agent-service — not installable or runnable yet        |
 | `scripts/`, `infra/`, `tools/pdb` | Deploy + smoke scripts, optional Docker/systemd/k8s, an interactive pty debugger                   |
 | `docs/`                           | Architecture, principles, deployments, TUI and plan documents (Chinese)                            |
@@ -193,10 +191,10 @@ the workspace, so root `pnpm -r` does not build or test them.
 
 Two caveats worth knowing before you trust a green run:
 
-- `pnpm test` does not reach the Go modules (`go -C native/bdy-core test ./...`) or `desktop/vscode`
-  (its own `npm run test-node` / `scripts/test.sh`). Workflow-runner tests want `WORKFLOW_INLINE=1`.
-- `pnpm format:check` is known-broken repo-wide: it scans the vendored `desktop/vscode` tree (~13k files,
-  plus parse failures) and exits 2. Do **not** run `pnpm format` to "fix" it — that rewrites upstream code.
+- `pnpm test` does not reach the Go modules (`go -C native/bdy-core test ./...`) or anything under
+  `desktop/` (each subproject has its own chain). Workflow-runner tests want `WORKFLOW_INLINE=1`.
+- `pnpm format:check` still finds ~60 pre-existing unformatted files (mostly CSS and HTML design boards).
+  Format the files you touched; do not run `prettier --write .` over the whole tree.
 
 ## Configuration
 
@@ -245,7 +243,7 @@ Restarting `pnpm start:local` children is enough for local changes.
 | [`docs/versioning.md`](docs/versioning.md)                 | SemVer policy, tags and what `scripts/version.mjs` rewrites                               |
 | [`docs/plans/`](docs/plans/)                               | Engineering plans and post-mortems                                                        |
 | [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md)         | Working rules: architecture, boundaries, testing and ports                                |
-| [`desktop/CLAUDE.md`](desktop/CLAUDE.md)                   | Scope rules for the three desktop subprojects                                             |
+| [`desktop/CLAUDE.md`](desktop/CLAUDE.md)                   | Scope rules for the two desktop subprojects                                               |
 
 ## Status and limits
 

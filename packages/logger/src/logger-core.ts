@@ -164,7 +164,7 @@ function buildDest(): TransportOpts | undefined {
 const dest = buildDest()
 
 /**
- * 日志去向：默认 stdout；子进程/stdio 桥接场景（如 vscode 桌面 agent 的 stdin 驱动）
+ * 日志去向：默认 stdout；子进程/stdio 桥接场景（如 TUI stdio 宿主）
  * 需把 stdout 让位给业务帧时设 LOG_DEST=stderr，日志改走 process.stderr。
  */
 const logDest = str(process.env.LOG_DEST)

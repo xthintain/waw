@@ -357,3 +357,18 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 **理由**：P1–P7 审计发现的问题集中在契约复制、层次倒挂、god-domain 与缺少可执行边界四类；仅靠文档约定会随时间失效，因此把边界做成 ESLint 规则 + 只读脚本，并把「模块隔离 / 方法隔离」作为改动时的默认动作。执行记录（基线 30 → 0、各阶段验证）见 `docs/plans/architecture-cleanup.md`。
 
 **偏离记录**：tui 仍保留 `agent/types.ts` 的内核契约（fork 自 agent-service，独立演进），但纯 wire 叶子类型改由 shared-types 提供；`normalize-markdown.ts` 等已漂移副本暂不合并，已在 `docs/architecture.md` 记录。
+
+## 四之十五、移除 desktop/vscode 桌面集成（2026-11-25 用户决定）
+
+**决策**：整体删除 `desktop/vscode`（vendor 的微软 VS Code 上游 clone + 本项目 webAgent 集成，17,188 个跟踪文件），代码从 git 历史可取；桌面形态只保留 `desktop/agent-desktop`（Tauri 2 壳 + TUI 内核宿主 :5191）。
+
+| 决策点     | 结论                                                                                       | 来源                     |
+| ---------- | ------------------------------------------------------------------------------------------ | ------------------------ |
+| 删除范围   | 上游树与自研 webAgent 子树一并删除（`src/vs/{platform,workbench}/**/webAgent`、agentHost） | 用户设定（明确要求）     |
+| 桌面形态   | `desktop/agent-desktop` 为唯一桌面端；VS Code 不再是交付面                                 | 用户设定                 |
+| 历史文档   | `docs/plans/` 下 vscode 相关计划/评审保留为历史记录，不再作为实现指引                      | 本次处理约定             |
+| stdio 入口 | `services/agent-service/src/cli/*` 失去内置消费者，暂保留给外部嵌入宿主，是否删除待定      | 本次处理约定（待用户定） |
+
+**理由**：上游 1.2 万+ 文件随上游漂移，任何集成改动都等于改上游树，rebase/diff 成本长期存在；而 webAgent 只是 TUI 内核能力的一个子集（事件 22→8，HITL/工作流/插件未迁移，见 `docs/plans/consistency-review-embeddings/review.md`），Tauri 壳 + TUI 宿主已覆盖桌面形态。移除后 `pnpm lint` / 边界扫描回到自研代码，`format:check` 不再整树误报。
+
+**影响**：root `CLAUDE.md`、`desktop/CLAUDE.md`、`README.md`、`eslint.config.mjs`、`.gitignore`、`docs/versioning.md` 已同步改为「两个子项目」；pre-commit 不再有上游全文件重排问题。

@@ -1,6 +1,6 @@
 # 桌面前端
 
-和 `desktop/vscode` 并列的桌面壳：Vite/React 界面 + **Tauri 2** 原生窗口。数据是本地演示，不连 gateway，也不进根 pnpm workspace。
+桌面壳：Vite/React 界面 + **Tauri 2** 原生窗口。数据是本地演示，不连 gateway，也不进根 pnpm workspace。
 
 窗口无系统标题栏，自绘标题栏复用前端主题 token（白底、正文色、`#eceff3` 分割线）。
 

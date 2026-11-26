@@ -93,8 +93,3 @@ tui/stream-ui-preview.html
 
 # Codex 本地配置（不入库）
 .codex/
-
-# Upstream's Copilot simulation cache is LFS-tracked (~259 MiB); this checkout
-# vendors without LFS, so do not add those pointers back (a clone would hit the
-# account LFS quota). See desktop/vscode/extensions/copilot/.gitattributes.
-desktop/vscode/extensions/copilot/test/simulation/cache/

@@ -77,31 +77,6 @@ export default tseslint.config(
       'commitlint.config.cjs',
       'eslint.config.mjs',
       '.husky/**',
-      // desktop/vscode 是内嵌的微软 VS Code 源码树（12000+ 文件，自有 lint 配置）。
-      // 本仓库规则（no-console / no-explicit-any 等）面向自研代码，套用上游会产出
-      // 两万+ 无意义报错，故排除上游；本项目自研的 webAgent 子树（见下方 webAgent 区块）保留。
-      //
-      // 注意：必须逐层用单星 `*` 忽略再 `!` 反转。flat config 里父目录写成 `/**` 会整树剪枝，
-      // 子级的 `!` 无法再反转回来（已实测）。因此这里层层收窄，只放行 webAgent 分支。
-      'desktop/vscode/*',
-      '!desktop/vscode/src',
-      'desktop/vscode/src/*',
-      '!desktop/vscode/src/vs',
-      'desktop/vscode/src/vs/*',
-      '!desktop/vscode/src/vs/platform',
-      '!desktop/vscode/src/vs/workbench',
-      'desktop/vscode/src/vs/platform/*',
-      '!desktop/vscode/src/vs/platform/webAgent',
-      '!desktop/vscode/src/vs/platform/agentHost',
-      'desktop/vscode/src/vs/workbench/*',
-      '!desktop/vscode/src/vs/workbench/contrib',
-      'desktop/vscode/src/vs/workbench/contrib/*',
-      '!desktop/vscode/src/vs/workbench/contrib/webAgent',
-      // agentHost 只保留 node/webAgent*.ts（本项目自研），同样逐层收窄
-      'desktop/vscode/src/vs/platform/agentHost/*',
-      '!desktop/vscode/src/vs/platform/agentHost/node',
-      'desktop/vscode/src/vs/platform/agentHost/node/*',
-      '!desktop/vscode/src/vs/platform/agentHost/node/webAgent*.ts',
     ],
   },
   eslint.configs.recommended,
@@ -164,21 +139,6 @@ export default tseslint.config(
       },
     },
     rules: { 'no-console': 'off' },
-  },
-  {
-    // desktop 内嵌 VS Code 中**本项目自研**的 webAgent 代码，纳入本仓库 lint 规则。
-    // 上游目录已在顶部 ignores 排除；这里按具体子树精确纳入，避免全树扫描。
-    files: [
-      'desktop/vscode/src/vs/platform/webAgent/**/*.ts',
-      'desktop/vscode/src/vs/workbench/contrib/webAgent/**/*.ts',
-      'desktop/vscode/src/vs/platform/agentHost/node/webAgent*.ts',
-    ],
-    rules: {
-      // 该子树为 VS Code 扩展实现，需与上游 API 签名保持一致，放宽两条：
-      // 1) 未使用参数常见于实现接口签名；2) 上游 JSON/protocol 边界必须用 any。
-      '@typescript-eslint/no-unused-vars': 'off',
-      '@typescript-eslint/no-explicit-any': 'off',
-    },
   },
   {
     // tui 插件示例 / desktop 插件（.mjs）：由 TUI 宿主在 Node 中加载，控制台即产品输出。

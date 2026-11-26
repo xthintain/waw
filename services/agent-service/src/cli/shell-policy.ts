@@ -1,10 +1,10 @@
 // cli/shell-policy：embed 子进程侧的 shell::exec 策略网关（轻量版）。
 // 原项目容器用 WorkspaceSettingsService.evaluateShellCommand（读工作区设置文件/DB），
-// embed 子进程不引导 Nest/不连 DB，故从 spawn env（vscode 侧 WAW_SHELL_POLICY / WAW_WS_ROOT）
+// embed 子进程不引导 Nest/不连 DB，故从 spawn env（宿主侧 WAW_SHELL_POLICY / WAW_WS_ROOT）
 // 折出策略，复用 business/settings/shell-policy.ts 的纯函数 evaluateShellPolicy 做
 // 黑名单/白名单判定，另补 cwd 落根校验。
 //
-// 三态（与 config.settings.shellPolicy 对齐，见 vscode webAgentConfigTypes.ts）：
+// 三态（与 config.settings.shellPolicy 对齐）：
 //   ask            → 黑名单拦截；cwd 强制 workspace root
 //   allowCustomCwd → 黑名单拦截；cwd 可自定义但须落在 root 内
 //   whitelist      → 拒绝所有 shell（UI deny 语义）

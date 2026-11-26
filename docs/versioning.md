@@ -43,7 +43,8 @@ Tauri 清单、宿主三者各报一个版本——正是 2026-11-09 稳定性�
 
 ## 已知边界
 
-- `desktop/vscode` 是 vendored 上游，`desktop/backend` 是尚不可运行的拆分，二者不参与产品版本。
+- `desktop/` 下两个子项目（`agent-desktop`、`backend`）都不进根 workspace，不参与产品版本；
+  `desktop/backend` 还是尚不可运行的拆分。
 - `tui` 欢迎页的 `v0.1.99` 是演示回放里的历史行（`EmptyState.tsx`），不是运行时版本；
   真实版本以 `tui/package.json` 为准。
 - 首次发版：仓库此前没有 tag，全部 444 个提交按一次 release 计算（215 feat / 123 fix /
