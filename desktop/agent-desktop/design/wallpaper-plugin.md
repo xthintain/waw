@@ -150,7 +150,7 @@ images[imageId] > groups[light|deep|local] > default > glass
 - 图片只画一次（`.desk`，`background-attachment: fixed`），三个面板只提供 tint，避免接缝错位与重复解码；`--waw-wallpaper-image` 只写一次，换主题不重写这个 350k 字符的 data URL。
 - `syncTheme` 的缓存 key 是 `imageId|fit|themeId`：图片不变但绑定/默认主题变化时也会重新注入；`'none'` 也在 key 里。
 - 优先用 O(1) 的 `builtinToneById` + `localIds` 解析分组，命中缓存后不扫 `allImages()`（后者会构造全部 SVG data URL）。2 s 轮询只做字符串比较。
-- `.chat-bg` / `.chat-scrim` 在主题开启时隐藏；主题关闭时恢复 core 层。焦点模式右侧 `.stage` 始终不透明（深字浅底），左侧保留 aurora。
+- `.chat-bg` / `.chat-scrim` 在主题开启时隐藏；主题关闭时恢复 core 层。聊天页的洗色 alpha 跟着设置里的「背景遮罩」缩放（`wallpaper/tint.ts`：更柔和 ×1、平衡 ×0.85、更清晰 ×0.62），因为 core 的遮罩被隐藏后，这个开关仍是「壁纸在聊天页里露多少」的唯一入口。专注模式右侧 `.stage` 用主题的完整洗色、不跟遮罩缩放（diff 与控制台需要最不透明的一档）。
 - `color-scheme` 只落在 `.chat-page` 与 `.settings-card`，不放到 `.desk`：否则 HITL / 命令弹窗会变成深底深字。
 - 宿主变量（`--surface` / `--muted` / `--think-*`）只声明在 `.nav` / `.chat-page` 上，不提升到 `.desk`。
 - 主题弹层里的选择器不使用 DOM id：画廊浮层关闭后仍挂载，设置页同时打开时会出现两套 `GalleryGrid`，id 会冲突。
@@ -202,5 +202,5 @@ images[imageId] > groups[light|deep|local] > default > glass
 - 主题依赖 `:has()` / `background-attachment: fixed` / `backdrop-filter`；WebKitGTK 旧版本缺 `backdrop-filter` 时只失去磨砂，不影响可读性。
 - 主题仅在本插件的壁纸被选中时存在；core 改选后最多 2 s 轮询延迟才恢复原界面。
 - 「组合/栏目」就是画廊的三列（浅色/深色/我的图片），不是用户自定义集合；自定义集合需要新的实体模型，未在本插件内引入。
-- 深色/浅色主题的可读性靠各自的洗色层：深色用高不透明度暗玻璃；`paper`/`porcelain` 用高不透明度浅洗色；白底优化六套（`daylight`/`blossom`/`meadow`/`lagoon`/`apricot`/`graphite`）用低不透明度彩色薄雾。设置里的「背景遮罩 弱/中/强」是 core 的 `.chat-scrim`，主题开启时被替换，不再影响主题观感。
+- 深色/浅色主题的可读性靠各自的洗色层：深色用高不透明度暗玻璃；`paper`/`porcelain` 用高不透明度浅洗色；白底优化六套（`daylight`/`blossom`/`meadow`/`lagoon`/`apricot`/`graphite`）用低不透明度彩色薄雾。设置里的「背景遮罩 更柔和/平衡/更清晰」在主题开启时仍作用于聊天页的洗色 alpha（缩放，不替换主题色相），侧栏、标题栏与专注模式 `.stage` 保持主题原值。
 - 主题条里的字体样例使用系统已装字体；缺少某套字体时按栈回退，布局不变。

@@ -14,6 +14,7 @@ import { bubblesCss } from './wallpaper/bubbles'
 import { chromeCss } from './wallpaper/chrome'
 import { fontCss } from './wallpaper/font'
 import { settingsCss } from './wallpaper/settings'
+import type { ScrimLevel } from './wallpaper/tint'
 
 export const THEME_VAR_KEY = 'wallpaper-theme-image'
 
@@ -39,9 +40,9 @@ export function wallpaperVarCss(url: string, fit = 'cover'): string {
   return `:root { --waw-wallpaper-image: url(${JSON.stringify(url)}); --waw-wallpaper-size: ${size}; --waw-wallpaper-repeat: ${repeat}; }`
 }
 
-export function themeCss(theme: WallpaperTheme): ThemeSheets {
+export function themeCss(theme: WallpaperTheme, scrim: ScrimLevel = 'mid'): ThemeSheets {
   return {
-    chrome: chromeCss(theme),
+    chrome: chromeCss(theme, scrim),
     bubbles: bubblesCss(theme),
     font: fontCss(theme),
     settings: settingsCss(theme),
