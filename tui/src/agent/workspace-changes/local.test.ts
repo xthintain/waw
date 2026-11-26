@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import { runShell } from '../run-shell.js'
 import { LocalGitSnapshot } from './git-local.js'
 import { captureLocalManifest, diffManifests } from './manifest.js'
 import { capRows } from './rows.js'
@@ -80,7 +81,14 @@ describe('a plain directory', () => {
     const dir = await tempDir('waw-plain-')
     await writeFile(join(dir, 'existing.txt'), 'a\nb\n')
     const before = await captureLocalManifest(dir, { signal: undefined })
-    await run(`printf 'one\\ntwo\\nthree\\n' > generated.txt && rm existing.txt`, { cwd: dir })
+    // Through the agent's own shell: the fixture is a script the snapshot cannot
+    // watch, and POSIX `printf`/`rm` only exist on a Windows host inside Git Bash.
+    const script =
+      process.platform === 'win32'
+        ? "Set-Content -Path generated.txt -Value @('one','two','three'); Remove-Item existing.txt"
+        : `printf 'one\\ntwo\\nthree\\n' > generated.txt && rm existing.txt`
+    const wrote = await runShell({ command: script, cwd: dir, timeoutMs: 30_000 })
+    expect(wrote.exitCode).toBe(0)
     const after = await captureLocalManifest(dir, {})
     expect(diffManifests(before, after)).toEqual([
       { path: 'generated.txt', added: 3, removed: 0 },

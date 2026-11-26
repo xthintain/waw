@@ -14,5 +14,10 @@ export default defineConfig({
     // Redirects TUI_CONFIG_DIR to a temp dir, so no test writes into the user's
     // real ~/.waw/tui (rendering the App used to persist panes there).
     setupFiles: ['test/setup.ts'],
+    // These cases spawn real shells and git, and under `pnpm test` (all packages
+    // in parallel) a 5s per-test cap turns CPU contention into failures. Measured
+    // single-package runs stay well under this bound.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 })

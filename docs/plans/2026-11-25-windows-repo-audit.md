@@ -74,7 +74,7 @@ Windows 专属：`services/{gateway,auth-service,agent-service}/package.json` �
 6. tui 的 fs 根保护、pwsh 回退、code::map；web 的 markdown/目录选择器。
 7. P2 与测试可移植性（写死 POSIX 路径的用例按平台 `skipIf`）。
 
-## 七、修复记录（2026-11-25，已全部落地，工作树未提交）
+## 七、修复记录（2026-11-25，已落地并提交：3d083e80 + 测试修复提交）
 
 规模：**127 个文件修改 + 30 个新增**（+2724 / −602）。修复按 7 个区域并行执行，每区由独立 agent 对抗复核，复核后统一回修一轮（复核抓出 5 处「假绿」：只在 Linux 分支成立的断言、把 `--locale=C` 误扩散到 Linux 的回归、部署脚本里失效的 sed、远端二进制环境变量回归、非真正级联的树杀）。
 
@@ -116,6 +116,15 @@ Windows 专属：`services/{gateway,auth-service,agent-service}/package.json` �
 ### 测试可移植性
 
 写死 POSIX 路径 / 断言 LF / 断言 JSON 未转义反斜杠 / 依赖家目录无全局 CLAUDE.md 的用例，统一改为按平台分支或 `skipIf`。`desktop/agent-desktop` 的 `remote-exec.test.ts` 在 win32 改用 powershell。
+
+补充（提交后复跑发现）：上一轮的「全绿」是从 Git Bash 启动时得到的——那一层的 PATH 自带 Git `usr/bin`，掩盖了另一类可移植性问题：
+
+- `run-shell-watch.test.ts` 用 `tail -f` 制造长驻命令；PowerShell 启动时找不到 `tail.exe`，命令立即退出，断言不到 `timedOut`。win32 改用 pwsh 的 `sleep` 别名（→ `Start-Sleep`，`isWatchCommand` 同样识别）。
+- `workspace-changes/local.test.ts`、`tracker.test.ts` 用 `printf … > f && rm g` 写夹具，经 `exec` 走的是 cmd.exe，`printf` 不存在。改为通过 tui 自身的 `runShell`（Windows 上是 pwsh）执行，win32 用 `Set-Content` / `Remove-Item`。
+- `workspace-changes/remote.test.ts` 探到了 Git 的 `sh.exe`，但非登录 `sh -c` 不会把 `<git>/usr/bin` 加进 PATH，`mkdir`/`rm` 报 `command not found`（`printf` 是内建所以看着像「部分可用」）。现在给探测到的 sh 前置它自己的 bin 目录，并用一次能力探测（`mkdir`/`printf`/`rm`）决定启用还是跳过。
+- tui 的 vitest 未设单测上限，默认 5s 在 `pnpm -r` 全包并行时被 CPU 争用打穿（失败点恰好停在 5006ms）；`tui/vitest.config.ts` 把 `testTimeout` / `hookTimeout` 提到 30s。
+
+修完后**从 PowerShell（不含 Git Bash PATH）**重跑 `pnpm test`：agent-service 116 文件 / 714 通过、tui 280 文件 / 2647 通过（34 跳过），全仓 exit 0。
 
 ### 最终验证矩阵（合并树，Windows 11 实机）
 

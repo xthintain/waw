@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearRemoteCapabilities, setRemoteCapabilities } from '../remote/capabilities.js'
+import { runShell } from '../run-shell.js'
 import { clearSessionWorkspaces, setSessionWorkspace } from '../session-workspace.js'
 import type { RemoteShell } from './remote.js'
 import { createWorkspaceChanges } from './tracker.js'
@@ -76,12 +77,14 @@ describe('a local git workspace', () => {
     const changes = createWorkspaceChanges({ root: dir })
     await changes.begin()
 
-    await sh(
-      `printf 'a\\nb\\nc\\n' > scripted.txt && printf 'one\\ntwo\\nthree\\n' > tracked.txt`,
-      {
-        cwd: dir,
-      },
-    )
+    // Through the agent's own shell (pwsh on Windows) — `printf` is not a command
+    // there, and the file has to be written by something the tracker never sees.
+    const script =
+      process.platform === 'win32'
+        ? "Set-Content -Path scripted.txt -Value @('a','b','c'); Set-Content -Path tracked.txt -Value @('one','two','three')"
+        : `printf 'a\\nb\\nc\\n' > scripted.txt && printf 'one\\ntwo\\nthree\\n' > tracked.txt`
+    const wrote = await runShell({ command: script, cwd: dir, timeoutMs: 30_000 })
+    expect(wrote.exitCode).toBe(0)
 
     expect(await changes.finish()).toEqual([
       { path: 'scripted.txt', added: 3, removed: 0 },

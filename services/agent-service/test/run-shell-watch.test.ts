@@ -23,13 +23,20 @@ describe('isWatchCommand', () => {
 })
 
 describe('runShell watch timeout', () => {
-  it('tail -f 在短超时内返回 timedOut，不阻塞到 30s', async () => {
+  it('长驻命令在短超时内返回 timedOut，不阻塞到 30s', async () => {
     const t0 = Date.now()
-    // 不传 timeoutMs → watch 检测触发短超时（5s），而非默认 30s
-    // 对一个存在的文件做 tail -f（持续阻塞），验证短超时终止（/tmp 在 Windows 不存在，用 os.tmpdir）
-    const logPath = join(tmpdir(), 'watch-test.log')
-    writeFileSync(logPath, 'x')
-    const r = await runShell({ command: `tail -f '${logPath}'` })
+    // 不传 timeoutMs → watch 检测触发短超时（5s），而非默认 30s。
+    // POSIX 对存在的文件 tail -f；Windows 用 pwsh 的 sleep 别名（→ Start-Sleep）——
+    // tail.exe 只在 Git Bash 的 PATH 上，从 PowerShell 启动的测试里解析不到，会立刻退出。
+    let command: string
+    if (process.platform === 'win32') {
+      command = 'sleep 60'
+    } else {
+      const logPath = join(tmpdir(), 'watch-test.log')
+      writeFileSync(logPath, 'x')
+      command = `tail -f '${logPath}'`
+    }
+    const r = await runShell({ command })
     const elapsed = Date.now() - t0
     expect(r.timedOut).toBe(true)
     expect(elapsed).toBeLessThan(10000)

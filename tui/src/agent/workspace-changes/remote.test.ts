@@ -9,10 +9,10 @@
  * of a repository still shows paths from its own root.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -65,7 +65,39 @@ function findPosixShell(): string | null {
   return candidates.find((candidate) => existsSync(candidate)) ?? null
 }
 
-const POSIX_SH = findPosixShell()
+/**
+ * The PATH a real Git Bash session has: `sh` lives in `<git>/usr/bin`, and a
+ * non-login `sh -c` does not add that directory itself — under PowerShell's
+ * PATH `mkdir`/`rm`/`sed` are then missing even though `printf` (a builtin) works.
+ */
+function shellEnvFor(shell: string): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  env.PATH = [dirname(shell), env.PATH].filter(Boolean).join(delimiter)
+  return env
+}
+
+/** A probed shell is only worth using if it can run the coreutils these fixtures need. */
+function canRunScripts(shell: string): boolean {
+  const dir = mkdtempSync(join(tmpdir(), 'waw-sh-probe-'))
+  try {
+    execFileSync(shell, ['-c', 'mkdir -p p && printf x > p/a && rm -r p'], {
+      cwd: dir,
+      env: shellEnvFor(shell),
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+}
+
+const POSIX_SH = (() => {
+  const shell = findPosixShell()
+  return shell !== null && canRunScripts(shell) ? shell : null
+})()
 
 /**
  * A path the shell can compare: MSYS prints `git rev-parse` output with forward
@@ -90,7 +122,7 @@ async function shRun(
   try {
     const { stdout, stderr } = await execFileAsync(POSIX_SH, ['-c', command], {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      env: { ...shellEnvFor(POSIX_SH), ...opts.env },
       timeout: opts.timeoutMs ?? 60_000,
       encoding: 'utf8',
       windowsHide: true,
