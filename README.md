@@ -26,7 +26,7 @@ comments are in Chinese; this README is the English entry point.
   `plugin::*`, `bdy::*`, `sandbox::envd`). Built-ins are always in `tools[]`; plugin and MCP tools enter a
   run only after `search_tools` → `load_tools`, so the prompt does not carry every installed tool. The TUI
   runs the same flow under the names `tool::search` / `tool::load`, and goes further by advertising only a
-  core built-in set (~37 of ~100 registered) with the rest loaded on demand.
+  core built-in set (~49 of ~111 registered) with the rest loaded on demand.
 - **Plugins, MCP and skills** — the Plugin Hub installs skill books (`SKILL.md`), MCP servers (stdio/http/sse)
   and plugin packages, classifies each by content, starts MCP processes lazily on first `load_tools` (the
   TUI's `tool::load`) and unloads them after 15 minutes idle. The desktop/TUI plugin contract is a dual-runtime `.plugin.mjs`
@@ -43,8 +43,8 @@ comments are in Chinese; this README is the English entry point.
   writes, idle-bucket unload after 30 minutes, run checkpoints, and context compaction at 90% of the
   model window.
 - **Plan and Goal** — a per-session plan state machine (`active`/`paused`/`done`/`cleared`, authoritative
-  file under `.waw/plans/`), HITL-gated edits, and goal continuation that takes priority over plan
-  continuation.
+  file under `.waw/plans/`), HITL-gated plan creation (`cmd::plan::create`; TODO edits apply directly), and
+  goal continuation that takes priority over plan continuation.
 - **Engineering tree** — in-place snapshots of a workspace with checkout switching between nodes, built on
   the `bdy-core` Go kernel and Baidu Netdisk as the authoritative store (stable `projectId`, resumable
   uploads, sync audit trail, transactional restore).
@@ -91,6 +91,8 @@ moved there.
 ## Quick start
 
 Requirements: Node.js >= 20 and pnpm >= 10. The TUI, the desktop shell and their hosts need Node >= 22.13.
+Building the desktop shell also needs Rust (`rustup`) and, on Linux, the Tauri system packages (webkit2gtk
+and friends); the Go kernels (`bdy-core`, `waw-remote-agent`) need a Go toolchain.
 
 ### Web platform (no Docker)
 
@@ -117,12 +119,17 @@ tool loop and UI still work. Sessions are JSONL under `~/.waw/tui/sessions/`; `/
 ### Desktop app
 
 ```bash
-# Linux: binary to ~/.local/bin/WAW, desktop entry, host bundle + native extras
+# Linux: build first — the installer only copies a finished release binary —
+# then install: binary to ~/.local/bin/WAW, desktop entry, host bundle + extras
+pnpm --dir desktop/agent-desktop install --ignore-workspace
+pnpm build:bdy-core
+pnpm --dir desktop/agent-desktop tauri:build:bin
 bash desktop/agent-desktop/scripts/install-local.sh
 ```
 
 ```powershell
-# Windows: WAW.exe to %LOCALAPPDATA%\Programs\WAW + Start Menu shortcut
+# Windows: builds extras, host bundle and shell, then WAW.exe to
+# %LOCALAPPDATA%\Programs\WAW + Start Menu shortcut
 pwsh -NoProfile -ExecutionPolicy Bypass -File desktop\agent-desktop\scripts\install-desktop-win.ps1
 ```
 
@@ -180,7 +187,7 @@ the workspace, so root `pnpm -r` does not build or test them.
 | `pnpm dev`                                                                      | Hot reload with fixed ports, needs an external Postgres                       |
 | `pnpm db:init` / `pnpm db:serve`                                                | Ensure Postgres + schema once / keep it running                               |
 | `pnpm build` / `pnpm build:backend`                                             | Build every workspace member / only shared types + backend services           |
-| `pnpm test`                                                                     | `pnpm -r test` (Vitest, workspace members only)                               |
+| `pnpm test`                                                                     | `pnpm -r test` — workspace members only; `@waw/dev-runtime` uses `node:test`  |
 | `pnpm lint` / `pnpm typecheck`                                                  | ESLint + module-boundary gate / `tsc` across the workspace                    |
 | `pnpm build:bdy-core[:win]` / `pnpm build:remote-agent[:win]`                   | Build the Go kernels (outputs under `native/*/dist/`)                         |
 | `pnpm deploy:domain`                                                            | Linux production: build + systemd user units, entry `:3000`                   |
@@ -191,10 +198,12 @@ the workspace, so root `pnpm -r` does not build or test them.
 
 Two caveats worth knowing before you trust a green run:
 
-- `pnpm test` does not reach the Go modules (`go -C native/bdy-core test ./...`) or anything under
-  `desktop/` (each subproject has its own chain). Workflow-runner tests want `WORKFLOW_INLINE=1`.
-- `pnpm format:check` still finds ~60 pre-existing unformatted files (mostly CSS and HTML design boards).
-  Format the files you touched; do not run `prettier --write .` over the whole tree.
+- `pnpm test` does not reach the Go modules (`go -C native/bdy-core test ./...`) or `desktop/`
+  (`agent-desktop` has its own vitest suite; `desktop/backend` has no runner yet). Workflow-runner tests
+  want `WORKFLOW_INLINE=1`.
+- `pnpm format:check` still flags roughly 60 pre-existing files: CSS under `web/src/styles` and
+  `desktop/agent-desktop/src`, smoke/build `.mjs` scripts under `scripts/`, and a few HTML design boards.
+  Format only the files you touched; do not run `prettier --write .` over the whole tree.
 
 ## Configuration
 
@@ -226,8 +235,9 @@ a layer (`http` `ws` `llm` `run` `tool` `remote` `plugin` `workflow` `db` `auth`
   `WAW-Agent-Stack`, which starts the stack without a window and restarts crashed dist processes; entry is
   `http://127.0.0.1:8080/`, logs under `logs/win/`.
 - **Containers (optional):** `docker compose -f infra/docker-compose.yml up -d` adds Postgres, Redis,
-  Nacos, MinIO and Unleash for development; the core register/login/chat path needs none of them. A
-  production compose file also exists under `infra/`. See [`infra/README.md`](infra/README.md).
+  Nacos, MinIO and Unleash for development. The core register/login/chat path needs a PostgreSQL database —
+  `pnpm start:local` embeds one — while Redis, Nacos, MinIO and Unleash stay optional. A production compose
+  file also exists under `infra/`. See [`infra/README.md`](infra/README.md).
 
 Deployment restarts the backend and drops WebSockets; wait for the run to finish or refresh afterwards.
 Restarting `pnpm start:local` children is enough for local changes.
