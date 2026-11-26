@@ -7,8 +7,11 @@
  * — the same file that holds `repoRoot` — and read it in `main()`.
  */
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
+#[cfg(target_os = "linux")]
+use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,7 @@ const APP_OVERRIDE_ENV: &str = "WAW_WEBKIT_DMABUF";
  * workaround" from "we chose it" — and a freshly enabled preference would
  * never take effect.
  */
+#[cfg(target_os = "linux")]
 const APP_SET_ENV: &str = "WAW_DMABUF_APPLIED";
 /**
  * NVIDIA's EGL platform switch. WebKit #324551: GTK3 creates the window's EGL
@@ -32,7 +36,9 @@ const APP_SET_ENV: &str = "WAW_DMABUF_APPLIED";
  * Error 71). Upstream lists this variable as the workaround that keeps the
  * DMA-BUF renderer and WebGL working; only explicit sync is dropped.
  */
+#[cfg(target_os = "linux")]
 const NVIDIA_EXPLICIT_SYNC_ENV: &str = "__NV_DISABLE_EXPLICIT_SYNC";
+#[cfg(target_os = "linux")]
 const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
 /**
  * Remembers that this machine's WebKit build cannot drive the DMABUF renderer.
@@ -40,16 +46,25 @@ const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
  * acceleration, and silently flipping their switch back is worse than telling
  * them the renderer is unavailable.
  */
+#[cfg(target_os = "linux")]
 const RENDERER_STATE_FILE: &str = "graphics-state.json";
 /** A launch older than this is not worth judging; treat it as stale. */
+#[cfg(target_os = "linux")]
 const LAUNCH_RECORD_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Why this process is not using DMABUF although it was asked to.
+#[cfg(target_os = "linux")]
 static FALLBACK_REASON: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphicsPrefs {
+  /**
+   * This platform has the renderer the switch controls (WebKitGTK's DMABUF
+   * path). False on Windows, where the setting cannot do anything — the UI
+   * hides the row instead of persisting a value nothing reads.
+   */
+  pub supported: bool,
   /// Stored preference: true = keep WebKit's DMABUF renderer enabled.
   pub webkit_dmabuf: bool,
   /// True when the current process actually has DMABUF enabled.
@@ -62,7 +77,24 @@ pub struct GraphicsPrefs {
   pub fallback: Option<String>,
 }
 
+/**
+ * The config dir the tests point at a temp tree.
+ *
+ * They used to set `XDG_CONFIG_HOME`, which `dirs::config_dir()` honours on
+ * Linux and ignores on Windows — the same test then rewrote the user's real
+ * `%APPDATA%\waw\desktop.json` and asserted against a file nobody read. An
+ * explicit seam says what the test meant and behaves the same on every OS.
+ */
+static CONFIG_DIR_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 fn config_path() -> Option<PathBuf> {
+  if let Some(dir) = CONFIG_DIR_OVERRIDE
+    .lock()
+    .ok()
+    .and_then(|slot| slot.clone())
+  {
+    return Some(dir.join("waw/desktop.json"));
+  }
   dirs::config_dir().map(|dir| dir.join("waw/desktop.json"))
 }
 
@@ -106,7 +138,14 @@ pub fn dmabuf_active() -> bool {
   std::env::var_os(DMABUF_DISABLE_ENV).is_none()
 }
 
-/** Proprietary NVIDIA driver on a Wayland session. */
+/**
+ * Proprietary NVIDIA driver on a Wayland session.
+ *
+ * WebKitGTK-only policy, like everything else in this Linux block: on Windows
+ * there is no `/proc/driver/nvidia` and no Wayland, and the Windows build must
+ * not carry code it can never run.
+ */
+#[cfg(target_os = "linux")]
 fn nvidia_wayland() -> bool {
   std::env::var_os("WAYLAND_DISPLAY").is_some()
     && (Path::new("/proc/driver/nvidia/version").is_file()
@@ -119,6 +158,7 @@ fn nvidia_wayland() -> bool {
  * Keep the DMA-BUF renderer usable on NVIDIA Wayland by dropping explicit
  * sync. Must run before GTK/EGL initialise, like the DMABUF choice itself.
  */
+#[cfg(target_os = "linux")]
 fn tame_nvidia_explicit_sync() {
   if std::env::var_os(NVIDIA_EXPLICIT_SYNC_ENV).is_some() || !nvidia_wayland() {
     return;
@@ -132,6 +172,7 @@ fn tame_nvidia_explicit_sync() {
 }
 
 /** Turn the renderer off for this process, remembering that we chose it. */
+#[cfg(target_os = "linux")]
 fn disable_dmabuf() {
   // Safety: only called from main() before GTK/Tauri start any thread.
   unsafe {
@@ -145,6 +186,7 @@ fn disable_dmabuf() {
  * the stored preference instead of inheriting this one's choice. A value the
  * user set explicitly has no sentinel and is left alone.
  */
+#[cfg(target_os = "linux")]
 pub fn release_graphics_env() {
   if std::env::var_os(APP_SET_ENV).is_none() {
     return;
@@ -158,6 +200,7 @@ pub fn release_graphics_env() {
 
 /** What the launch before this one left behind. */
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
 enum LaunchVerdict {
   /** No usable record: this is the first launch, or the last one was old. */
   Fresh,
@@ -168,6 +211,7 @@ enum LaunchVerdict {
 }
 
 #[derive(Deserialize, Serialize)]
+#[cfg(target_os = "linux")]
 struct LaunchRecord {
   pid: u32,
   #[serde(rename = "startedAt")]
@@ -182,21 +226,41 @@ struct LaunchRecord {
   confirmed: bool,
 }
 
+/**
+ * The state dir the guard tests point at a temp tree (same reason as
+ * `CONFIG_DIR_OVERRIDE` below): `set_webkit_dmabuf(true)` calls
+ * `clear_renderer_state()`, so without this seam the prefs test deletes the
+ * running user's real `graphics-state.json` on Linux.
+ */
+#[cfg(target_os = "linux")]
+static STATE_DIR_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
 fn state_dir() -> Option<PathBuf> {
+  if let Some(dir) = STATE_DIR_OVERRIDE
+    .lock()
+    .ok()
+    .and_then(|slot| slot.clone())
+  {
+    return Some(dir.join("waw"));
+  }
   dirs::state_dir()
     .or_else(dirs::data_local_dir)
     .map(|dir| dir.join("waw"))
 }
 
+#[cfg(target_os = "linux")]
 fn launch_guard_path() -> Option<PathBuf> {
   state_dir().map(|dir| dir.join(LAUNCH_GUARD_FILE))
 }
 
+#[cfg(target_os = "linux")]
 fn renderer_state_path() -> Option<PathBuf> {
   state_dir().map(|dir| dir.join(RENDERER_STATE_FILE))
 }
 
 #[derive(Deserialize, Serialize)]
+#[cfg(target_os = "linux")]
 struct RendererState {
   #[serde(default)]
   broken: bool,
@@ -220,11 +284,7 @@ fn webkit_version() -> String {
   format!("{major}.{minor}.{micro}")
 }
 
-#[cfg(not(target_os = "linux"))]
-fn webkit_version() -> String {
-  String::new()
-}
-
+#[cfg(target_os = "linux")]
 fn renderer_unusable_at(path: &Path, webkit: &str) -> bool {
   let Ok(raw) = fs::read_to_string(path) else {
     return false;
@@ -237,6 +297,7 @@ fn renderer_unusable_at(path: &Path, webkit: &str) -> bool {
 
 /// The renderer crashed this WebKit build on this machine: never try it again
 /// here until the build changes or the user re-enables it by hand.
+#[cfg(target_os = "linux")]
 fn remember_broken_renderer() {
   let Some(path) = renderer_state_path() else {
     return;
@@ -253,12 +314,18 @@ fn remember_broken_renderer() {
   }
 }
 
+#[cfg(target_os = "linux")]
 fn clear_renderer_state() {
   if let Some(path) = renderer_state_path() {
     let _ = fs::remove_file(path);
   }
 }
 
+/** No renderer state file exists off Linux, so there is nothing to forget. */
+#[cfg(not(target_os = "linux"))]
+fn clear_renderer_state() {}
+
+#[cfg(target_os = "linux")]
 fn note_fallback(reason: String) {
   if let Ok(mut slot) = FALLBACK_REASON.lock() {
     *slot = Some(reason);
@@ -266,10 +333,18 @@ fn note_fallback(reason: String) {
 }
 
 /// Why this launch did not use DMABUF although it was asked to, if it did not.
+#[cfg(target_os = "linux")]
 pub fn fallback_reason() -> Option<String> {
   FALLBACK_REASON.lock().ok().and_then(|slot| slot.clone())
 }
 
+/// There is no DMABUF renderer to fall back from off Linux.
+#[cfg(not(target_os = "linux"))]
+pub fn fallback_reason() -> Option<String> {
+  None
+}
+
+#[cfg(target_os = "linux")]
 fn now_millis() -> u128 {
   SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -277,17 +352,13 @@ fn now_millis() -> u128 {
     .unwrap_or(0)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn pid_alive(pid: u32) -> bool {
   // Safety: signal 0 only performs the existence/permission check.
   unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
-#[cfg(not(unix))]
-fn pid_alive(_pid: u32) -> bool {
-  false
-}
-
+#[cfg(target_os = "linux")]
 fn read_launch_record(path: &Path) -> Option<LaunchRecord> {
   let raw = fs::read_to_string(path).ok()?;
   serde_json::from_str(&raw).ok()
@@ -302,6 +373,7 @@ fn read_launch_record(path: &Path) -> Option<LaunchRecord> {
  * the user may relaunch a minute or an hour later, and the DMABUF crash still
  * means the same thing.
  */
+#[cfg(target_os = "linux")]
 fn launch_verdict_at(path: &Path) -> LaunchVerdict {
   let Some(record) = read_launch_record(path) else {
     return LaunchVerdict::Fresh;
@@ -321,6 +393,7 @@ fn launch_verdict_at(path: &Path) -> LaunchVerdict {
 }
 
 /** Leave a record that this process is starting with DMABUF on. */
+#[cfg(target_os = "linux")]
 fn mark_launch_started() {
   let Some(path) = launch_guard_path() else {
     return;
@@ -342,6 +415,7 @@ fn mark_launch_started() {
  * Mark this launch as working, once the webview has been up for a while.
  * Called from a delayed thread in `run()`.
  */
+#[cfg(target_os = "linux")]
 pub fn confirm_launch() {
   let Some(path) = launch_guard_path() else {
     return;
@@ -362,6 +436,7 @@ pub fn confirm_launch() {
  * Drop the launch record on a clean shutdown, so the next start is trusted.
  * Only removes the file when this process wrote it.
  */
+#[cfg(target_os = "linux")]
 pub fn note_clean_exit() {
   let Some(path) = launch_guard_path() else {
     return;
@@ -372,11 +447,22 @@ pub fn note_clean_exit() {
 }
 
 /**
+ * Off Linux there is no launch guard to keep: the file exists only to tell a
+ * DMABUF crash from a clean exit, and that renderer does not exist here.
+ */
+#[cfg(not(target_os = "linux"))]
+pub fn confirm_launch() {}
+
+#[cfg(not(target_os = "linux"))]
+pub fn note_clean_exit() {}
+
+/**
  * Apply the DMABUF choice before Tauri creates the webview.
  *
  * An explicit `WEBKIT_DISABLE_DMABUF_RENDERER` in the environment always wins:
  * a user who launched with the workaround must not get it silently removed.
  */
+#[cfg(target_os = "linux")]
 pub fn apply_graphics_env() {
   if std::env::var_os(DMABUF_DISABLE_ENV).is_some() {
     eprintln!("[graphics] DMABUF disabled by explicit WEBKIT_DISABLE_DMABUF_RENDERER");
@@ -449,6 +535,7 @@ pub fn snapshot() -> GraphicsPrefs {
     .and_then(serde_json::Value::as_bool);
   let fallback = fallback_reason();
   GraphicsPrefs {
+    supported: cfg!(target_os = "linux"),
     webkit_dmabuf: desired,
     dmabuf_active: dmabuf_active(),
     env_override: env_override(),
@@ -483,6 +570,7 @@ pub fn set_webkit_dmabuf(enabled: bool) -> Result<GraphicsPrefs, String> {
 mod tests {
   use super::*;
 
+  #[cfg(target_os = "linux")]
   fn guard_tmp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
       "waw-graphics-guard-{name}-{}",
@@ -493,6 +581,7 @@ mod tests {
     dir.join(LAUNCH_GUARD_FILE)
   }
 
+  #[cfg(target_os = "linux")]
   fn write_record(path: &Path, pid: u32, started_at: u128, confirmed: bool) {
     let record = LaunchRecord {
       pid,
@@ -503,6 +592,7 @@ mod tests {
   }
 
   /// A pid that cannot exist, so liveness checks read "the process is gone".
+  #[cfg(target_os = "linux")]
   fn dead_pid() -> u32 {
     let mut pid = 4_000_000u32;
     while pid_alive(pid) {
@@ -512,6 +602,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(target_os = "linux")]
   fn an_unconfirmed_launch_that_died_is_a_crash() {
     let path = guard_tmp("unconfirmed");
     write_record(&path, dead_pid(), now_millis().saturating_sub(500), false);
@@ -520,6 +611,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(target_os = "linux")]
   fn a_crash_is_still_recognised_after_a_long_relaunch_delay() {
     let path = guard_tmp("delay");
     // Ten minutes later — the user relaunched when they felt like it.
@@ -528,6 +620,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(target_os = "linux")]
   fn a_confirmed_launch_that_died_is_not_a_crash() {
     let path = guard_tmp("confirmed");
     write_record(&path, dead_pid(), now_millis().saturating_sub(60_000), true);
@@ -536,6 +629,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(target_os = "linux")]
   fn a_live_record_belongs_to_the_running_instance() {
     #[cfg(unix)]
     {
@@ -554,6 +648,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(target_os = "linux")]
   fn a_renderer_failure_only_counts_for_the_same_webkit_build() {
     let path = guard_tmp("renderer");
     fs::write(&path, r#"{"broken":true,"webkit":"2.54.1"}"#).unwrap();
@@ -578,9 +673,16 @@ mod tests {
     )
     .unwrap();
 
-    // Safety: this test is the only one touching process env and runs serially.
+    // This test is the only one touching the config/state seams or the process
+    // env, and all three are process-wide. The state dir is included because
+    // `set_webkit_dmabuf(true)` clears `graphics-state.json` on Linux.
+    *CONFIG_DIR_OVERRIDE.lock().unwrap() = Some(root.clone());
+    #[cfg(target_os = "linux")]
+    {
+      *STATE_DIR_OVERRIDE.lock().unwrap() = Some(root.clone());
+    }
+    // Safety: the only test that touches these variables.
     unsafe {
-      std::env::set_var("XDG_CONFIG_HOME", &root);
       std::env::remove_var(APP_OVERRIDE_ENV);
       std::env::remove_var(DMABUF_DISABLE_ENV);
     }
@@ -609,6 +711,11 @@ mod tests {
       std::env::remove_var(APP_OVERRIDE_ENV);
     }
 
+    *CONFIG_DIR_OVERRIDE.lock().unwrap() = None;
+    #[cfg(target_os = "linux")]
+    {
+      *STATE_DIR_OVERRIDE.lock().unwrap() = None;
+    }
     let _ = fs::remove_dir_all(&root);
   }
 }
