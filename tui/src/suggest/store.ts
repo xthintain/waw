@@ -8,8 +8,9 @@
  *
  * Whole-file tmp+rename: a new turn replaces the options, it never appends.
  */
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from '../local/atomic-rename.js'
 import { normalizeSuggestOptions, type Suggestion } from './types.js'
 
 export const SUGGESTIONS_DIR = '.waw/suggestions'
@@ -77,7 +78,7 @@ export async function writeSuggestion(
     updatedAt: suggestion.updatedAt,
   }
   await writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`, 'utf8')
-  await rename(tmp, file)
+  await renameWithRetry(tmp, file)
 }
 
 export async function removeSuggestion(workspaceRoot: string, sessionId?: string): Promise<void> {

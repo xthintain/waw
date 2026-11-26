@@ -1,6 +1,6 @@
 // local/history.ts — session JSONL store under configDir/sessions.
 import { createReadStream } from 'node:fs'
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
@@ -9,6 +9,7 @@ import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
 import type { ParallelTask } from '../feed/parallel/types.js'
 import { patchDiffOf } from '../agent/patch-diff.js'
+import { renameWithRetry } from './atomic-rename.js'
 import { llmUserText, type LlmMessage } from '@waw/llm-compat'
 
 /**
@@ -242,7 +243,7 @@ export async function saveSession(configDir: string, session: SessionFile): Prom
     encodeLines(session.meta, session.messages, session.blocks, session.draft),
     'utf8',
   )
-  await rename(tmp, target)
+  await renameWithRetry(tmp, target)
 }
 
 /**

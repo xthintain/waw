@@ -9,8 +9,9 @@
 // Why content-addressed: dedupe is then a property of the filesystem rather
 // than a table to keep in sync, and the same bytes can never be stored twice.
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { renameWithRetry } from './atomic-rename.js'
 
 /**
  * Upload policy, mirroring `UPLOAD_POLICY` in `@waw/shared-types`.
@@ -261,7 +262,7 @@ async function writeIndex(configDir: string, items: StoredAttachment[]): Promise
   const target = indexPath(configDir)
   const tmp = `${target}.${process.pid}.tmp`
   await writeFile(tmp, `${JSON.stringify({ version: 1, items }, null, 2)}\n`, 'utf8')
-  await rename(tmp, target)
+  await renameWithRetry(tmp, target)
 }
 
 /**

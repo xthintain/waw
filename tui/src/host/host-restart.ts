@@ -12,10 +12,11 @@
  * on purpose (runs, background tasks) is refused BEFORE the process goes down.
  */
 import { closeSync, openSync } from 'node:fs'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { HostRestartPort } from '../agent/desktop-ports/types.js'
+import { renameWithRetry } from '../local/atomic-rename.js'
 import type { RestartWakeInput, RestartWakeOutcome } from '../feed/types.js'
 
 export const RESTART_INTENT_VERSION = 1
@@ -60,7 +61,7 @@ export const hostRestartLogPath = (configDir: string): string => join(configDir,
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   const tmp = `${path}.tmp`
   await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-  await rename(tmp, path)
+  await renameWithRetry(tmp, path)
 }
 
 function parseIntent(raw: unknown): RestartIntent | null {
@@ -123,7 +124,7 @@ export async function claimRestartIntent(configDir: string): Promise<RestartClai
     return { status: 'unreadable' }
   }
   try {
-    await rename(intentPath(configDir), claimedPath(configDir))
+    await renameWithRetry(intentPath(configDir), claimedPath(configDir))
   } catch {
     return { status: 'none' }
   }

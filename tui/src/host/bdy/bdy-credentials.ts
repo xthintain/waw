@@ -15,8 +15,9 @@
  * Values never leave this module in clear text: the UI gets a masked tail, and
  * errors carry paths, not secrets.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from '../../local/atomic-rename.js'
 import { restrictToCurrentUser } from '../../local/fs-perms.js'
 
 /** Only the part of the core this module uses, so tests need no process. */
@@ -211,7 +212,7 @@ export function saveCredentials(
     await mkdir(configHome(configDir), { recursive: true, mode: 0o700 })
     const tmp = `${path}.tmp`
     await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
-    await rename(tmp, path)
+    await renameWithRetry(tmp, path)
     // mode 0600 is a no-op on Windows; pin the file to the current user's ACL.
     restrictToCurrentUser(path)
     return readCredentialState(configDir)

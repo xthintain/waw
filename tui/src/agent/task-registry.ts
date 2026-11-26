@@ -14,7 +14,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type {
@@ -24,6 +24,7 @@ import type {
   TuiTaskSummary,
   TuiTaskWakeState,
 } from '@waw/shared-types'
+import { renameWithRetry } from '../local/atomic-rename.js'
 import type { ShellJob } from './run-shell.js'
 import { formatWakeText } from './task-notice.js'
 
@@ -530,7 +531,7 @@ export class TaskRegistry {
       const path = join(this.dir, `${task.id}.json`)
       const tmp = `${path}.tmp`
       await writeFile(tmp, JSON.stringify(task, null, 2), 'utf8')
-      await rename(tmp, path)
+      await renameWithRetry(tmp, path)
     } catch {
       // Best effort: an unwritable task dir must not break the conversation.
     }

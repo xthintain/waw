@@ -13,7 +13,8 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { renameWithRetry } from '../../local/atomic-rename.js'
+import { copyFile, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { FileEditDelta } from '../file-edit-ledger.js'
@@ -329,10 +330,10 @@ export class LocalGitSnapshot {
   private async installIndex(tmp: string): Promise<void> {
     const target = join(this.store, 'index')
     try {
-      await rename(tmp, target)
+      await renameWithRetry(tmp, target)
     } catch {
       await rm(target, { force: true }).catch(() => undefined)
-      await rename(tmp, target).catch(() => undefined)
+      await renameWithRetry(tmp, target).catch(() => undefined)
     }
   }
 

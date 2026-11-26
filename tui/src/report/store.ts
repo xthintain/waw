@@ -7,8 +7,9 @@
  * whole (tmp + rename) rather than appended — a report block is replaced, never
  * appended to.
  */
-import { readdir, readFile, mkdir, rename, writeFile, unlink } from 'node:fs/promises'
+import { readdir, readFile, mkdir, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from '../local/atomic-rename.js'
 import type { Report } from './types.js'
 
 export const REPORTS_DIR = '.waw/reports'
@@ -56,7 +57,7 @@ export async function writeReports(
   const tmp = `${file}.${process.pid}.tmp`
   const body: ReportFileBody = { version: 1, sessionId: sessionKey(sessionId), reports }
   await writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`, 'utf8')
-  await rename(tmp, file)
+  await renameWithRetry(tmp, file)
 }
 
 export async function removeReports(workspaceRoot: string, sessionId: string): Promise<void> {

@@ -12,8 +12,9 @@
 // apps also refuse to drive one root at the same time (one would overwrite the
 // other's `.bdynd` refs).
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from '../../local/atomic-rename.js'
 import type { SessionFile } from '../../local/history.js'
 
 export const TUI_SAGA_FILE = 'tui-restore-saga.json'
@@ -76,7 +77,7 @@ export async function writeSaga(root: string, saga: TuiRestoreSaga): Promise<voi
   await mkdir(join(root, '.bdynd'), { recursive: true })
   const tmp = `${path}.tmp`
   await writeFile(tmp, `${JSON.stringify(saga)}\n`, { mode: 0o600 })
-  await rename(tmp, path)
+  await renameWithRetry(tmp, path)
 }
 
 export async function removeSaga(root: string): Promise<void> {
@@ -100,7 +101,7 @@ export async function writeBackup(
   }
   const tmp = `${path}.tmp`
   await writeFile(tmp, JSON.stringify(file), 'utf8')
-  await rename(tmp, path)
+  await renameWithRetry(tmp, path)
 }
 
 export async function readBackup(

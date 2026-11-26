@@ -5,8 +5,9 @@
 // copy over the very conversation the user is in. The node's own conversation
 // is recorded here, in `<configDir>/tree-sessions.json`, and restore targets
 // that id — or a fresh one when there is no row yet.
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from '../../local/atomic-rename.js'
 
 export const BINDINGS_FILE = 'tree-sessions.json'
 
@@ -61,7 +62,7 @@ async function mutate(configDir: string, change: (file: BindingsFile) => void): 
     const path = pathOf(configDir)
     const tmp = `${path}.tmp`
     await writeFile(tmp, `${JSON.stringify(file, null, 2)}\n`, 'utf8')
-    await rename(tmp, path)
+    await renameWithRetry(tmp, path)
   })
   chains.set(
     configDir,

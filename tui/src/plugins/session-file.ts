@@ -8,8 +8,9 @@
  * silently overwritten. Those three things live here; the schemas live with
  * their own domain.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from '../local/atomic-rename.js'
 
 /**
  * Session ids are UUIDs; fall back to 'current' when a handler is invoked
@@ -43,7 +44,7 @@ export async function readJsonQuarantining<T>(file: string): Promise<T | null> {
   try {
     return JSON.parse(text) as T
   } catch {
-    await rename(file, `${file}.corrupt-${Date.now()}`).catch(() => {
+    await renameWithRetry(file, `${file}.corrupt-${Date.now()}`).catch(() => {
       /* quarantine is best-effort; never fail the read because of it */
     })
     return null
@@ -55,5 +56,5 @@ export async function writeJsonAtomic(file: string, value: unknown): Promise<voi
   await mkdir(join(file, '..'), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
   await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-  await rename(tmp, file)
+  await renameWithRetry(tmp, file)
 }
