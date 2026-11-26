@@ -170,6 +170,27 @@ export default tseslint.config(
     },
     rules: { 'no-console': 'off' },
   },
+  {
+    // `windows/**` holds Windows-only work kept out of the shared sources (see
+    // windows/README.md). It mixes both halves of a plugin (Node host +
+    // browser) with a CLI installer, so it needs Node globals AND the DOM ones,
+    // and the installer prints to the console as its result.
+    files: ['windows/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        console: 'readonly',
+        URL: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+        window: 'readonly',
+        document: 'readonly',
+      },
+    },
+    rules: { 'no-console': 'off' },
+  },
   // —— 模块边界（docs/architecture.md §2.1）——
   // 这里只放“目录 → 目录”的静态方向；解析后的路径判定与基线走
   // scripts/check-boundaries.mjs。现状已干净的规则直接 error，存量债务先 warn，
