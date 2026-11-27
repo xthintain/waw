@@ -41,11 +41,28 @@ describe('remote-agent-binary', () => {
     expect(resolveLocalRemoteAgentBin([base])).toBe(expected)
   })
 
-  it('上传固定选无后缀的 Linux 交叉产物，即使只有 .exe 也不回退', () => {
+  it('上传优先选带目标名的 Linux 交叉产物，即使只有 .exe 也不回退', () => {
     writeFileSync(`${base}.exe`, 'win32')
     const upload = resolveUploadRemoteAgentBin([base])
-    expect(upload).toBe(base)
+    expect(upload).toBe(`${base}-linux-amd64`)
     expect(upload.endsWith('.exe')).toBe(false)
+  })
+
+  // 无后缀的那份是**本机目标**产物：只有 linux/amd64 宿主上它才是 Linux 二进制。
+  // 其它宿主（macOS = Mach-O、arm64 Linux = arm64）绝不能把它当上传候选。
+  it('没有带目标名的产物时，只有 linux/amd64 宿主才回退无后缀', () => {
+    writeFileSync(base, 'host-target')
+    writeFileSync(`${base}.exe`, 'win32')
+    const hostIsLinuxAmd64 = process.platform === 'linux' && process.arch === 'x64'
+    expect(resolveUploadRemoteAgentBin([base])).toBe(
+      hostIsLinuxAmd64 ? base : `${base}-linux-amd64`,
+    )
+  })
+
+  it('带目标名的产物优先于无后缀（前者才是目标明确的交叉产物）', () => {
+    writeFileSync(base, 'posix')
+    writeFileSync(`${base}-linux-amd64`, 'linux')
+    expect(resolveUploadRemoteAgentBin([base])).toBe(`${base}-linux-amd64`)
   })
 
   it.skipIf(process.platform === 'win32')(
@@ -65,7 +82,7 @@ describe('remote-agent-binary', () => {
       writeFileSync(`${base}.exe`, 'win32')
       process.env.WAW_REMOTE_AGENT_BIN = `${base}.exe`
       expect(resolveLocalRemoteAgentBin([base])).toBe(resolve(`${base}.exe`))
-      expect(resolveUploadRemoteAgentBin([base])).toBe(base)
+      expect(resolveUploadRemoteAgentBin([base])).toBe(`${base}-linux-amd64`)
     },
   )
 
@@ -84,9 +101,10 @@ describe('remote-agent-binary', () => {
     expect(resolveUploadRemoteAgentBin([base])).toBe(resolve(linux))
   })
 
-  it('缺失提示给出 GOOS=linux 构建方法且不指向 .exe', () => {
+  it('缺失提示给出构建 linux/amd64 的方法且不指向 .exe', () => {
     const msg = uploadRemoteAgentMissingMessage(base)
-    expect(msg).toContain('GOOS=linux')
+    expect(msg).toContain('WAW_REMOTE_TARGETS')
+    expect(msg).toContain('linux/amd64')
     expect(msg).toContain('WAW_REMOTE_AGENT_LINUX_BIN')
     expect(msg).not.toContain('.exe')
   })

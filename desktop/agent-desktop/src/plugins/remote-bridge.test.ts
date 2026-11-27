@@ -27,15 +27,25 @@ const load = async (): Promise<Bridge> => (await import('./remote-bridge.mjs' as
 const local = { osName: 'linux', arch: 'amd64' }
 
 describe('remote agent binary names', () => {
-  it('names both Windows arches, and only offers the legacy exe to amd64', async () => {
+  it('names both Windows arches, and offers the unversioned exe only to the desktop’s own target', async () => {
     const { binaryNamesFor } = await load()
+    // The unversioned .exe is the host-target build, so a POSIX desktop never
+    // offers it — it does not even exist there.
     expect(binaryNamesFor('windows', { arch: 'amd64' }, local)).toEqual([
       'waw-remote-agent-windows-amd64.exe',
-      'waw-remote-agent.exe',
     ])
-    expect(binaryNamesFor('windows', { arch: 'arm64' }, local)).toEqual([
-      'waw-remote-agent-windows-arm64.exe',
-    ])
+    // A windows/amd64 desktop's own build is exactly that amd64 exe.
+    expect(
+      binaryNamesFor('windows', { arch: 'amd64' }, { osName: 'windows', arch: 'amd64' }),
+    ).toEqual(['waw-remote-agent-windows-amd64.exe', 'waw-remote-agent.exe'])
+    // ...but a Windows-on-ARM desktop's is arm64, so it must not be handed to an
+    // amd64 remote, and it is the right fallback for an arm64 one.
+    expect(
+      binaryNamesFor('windows', { arch: 'amd64' }, { osName: 'windows', arch: 'arm64' }),
+    ).toEqual(['waw-remote-agent-windows-amd64.exe'])
+    expect(
+      binaryNamesFor('windows', { arch: 'arm64' }, { osName: 'windows', arch: 'arm64' }),
+    ).toEqual(['waw-remote-agent-windows-arm64.exe', 'waw-remote-agent.exe'])
     // PROCESSOR_ARCHITECTURE spellings are normalised, not passed through.
     expect(binaryNamesFor('windows', { arch: 'ARM64' }, local)[0]).toBe(
       'waw-remote-agent-windows-arm64.exe',

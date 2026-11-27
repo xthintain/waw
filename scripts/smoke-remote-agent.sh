@@ -10,9 +10,17 @@ IMAGE="${SMOKE_IMAGE:-debian:bookworm-slim}"
 NAME="${SMOKE_NAME:-waw-ra-smoke}"
 PORT="${SMOKE_PORT:-5299}"
 NETWORK="${SMOKE_NETWORK:-host}"
-BIN="$ROOT/native/waw-remote-agent/dist/waw-remote-agent"
+# 容器里跑的是 **Linux** 二进制：无后缀的 dist/waw-remote-agent 是本机目标产物
+# （macOS 上是 Mach-O、Windows 上是 .exe），不能挂进去。用带目标名的那份，并显式
+# 要求构建包含 linux/amd64（默认矩阵含它，用户覆盖 WAW_REMOTE_TARGETS 时补回来）。
+BIN="$ROOT/native/waw-remote-agent/dist/waw-remote-agent-linux-amd64"
+PLATFORM="${SMOKE_PLATFORM:-linux/amd64}"
 
-bash "$ROOT/native/waw-remote-agent/build.sh" >/dev/null
+WAW_REMOTE_TARGETS=linux/amd64 bash "$ROOT/native/waw-remote-agent/build.sh" >/dev/null
+if [[ ! -f "$BIN" ]]; then
+  echo "missing $BIN (retry: WAW_REMOTE_TARGETS=linux/amd64 native/waw-remote-agent/build.sh)" >&2
+  exit 1
+fi
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 
 if [[ "$NETWORK" == "bridge" ]]; then
@@ -30,7 +38,7 @@ SMOKE_BIND="$BIND" SMOKE_PORT="$PORT" \
 HARNESS=$!
 
 sleep 2
-docker run -d --name "$NAME" "${NET_ARGS[@]}" \
+docker run -d --name "$NAME" --platform "$PLATFORM" "${NET_ARGS[@]}" \
   -e WAW_SMOKE_MARKER=container \
   -v "$BIN:/usr/local/bin/waw-remote-agent:ro" \
   "$IMAGE" \

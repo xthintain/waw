@@ -63,10 +63,17 @@ export function resolveLocalRemoteAgentBin(bases: string[] = defaultRemoteAgentB
 }
 
 /**
- * scp 上传到 Linux 远端用：只认 Linux 交叉产物（无后缀），绝不选用 `.exe`。
+ * scp 上传到 Linux 远端用：只认带目标名的 Linux 交叉产物
+ * （`waw-remote-agent-linux-amd64`，任何平台的默认构建都包含它）。绝不选用 `.exe`。
+ *
+ * 无后缀的 `dist/waw-remote-agent` 是**本机目标**产物（build.sh / build.ps1 都这么
+ * 复制），因此只有 linux/amd64 宿主上它才等同于 `-linux-amd64`；macOS 上是 darwin
+ * Mach-O、arm64 Linux 上是 arm64 —— 都不能上传给 Linux 远端。其它宿主直接返回带
+ * 目标名的候选，让调用方报「Linux 二进制缺失」，而不是把错架构的二进制 scp 过去。
+ *
  * 覆盖顺序：`WAW_REMOTE_AGENT_LINUX_BIN` → `WAW_REMOTE_AGENT_BIN`。
  * 后者是文档里的老覆盖方式（同一平台产物），非 win32 直接沿用；win32 上它可能指向本机
- * .exe，只有目标不是 .exe（用户显式指向 GOOS=linux 交叉产物）时才采用。
+ * .exe，只有目标不是 .exe（用户显式指向 Linux 交叉产物）时才采用。
  */
 export function resolveUploadRemoteAgentBin(bases: string[] = defaultRemoteAgentBases()): string {
   const linux = process.env.WAW_REMOTE_AGENT_LINUX_BIN?.trim()
@@ -76,7 +83,9 @@ export function resolveUploadRemoteAgentBin(bases: string[] = defaultRemoteAgent
     const isExe = shared.toLowerCase().endsWith('.exe')
     if (process.platform !== 'win32' || !isExe) return resolve(shared)
   }
-  return firstExisting(bases)
+  const versioned = bases.map((base) => `${base}-linux-amd64`)
+  const hostIsLinuxAmd64 = process.platform === 'linux' && process.arch === 'x64'
+  return firstExisting(hostIsLinuxAmd64 ? [...versioned, ...bases] : versioned)
 }
 
 export function localRemoteAgentMissingMessage(bin: string): string {
@@ -88,7 +97,7 @@ export function localRemoteAgentMissingMessage(bin: string): string {
 export function uploadRemoteAgentMissingMessage(bin: string): string {
   const how =
     process.platform === 'win32'
-      ? '$env:GOOS="linux"; native/waw-remote-agent/build.ps1 (or pnpm build:remote-agent:win with GOOS=linux)'
-      : 'GOOS=linux native/waw-remote-agent/build.sh'
+      ? '$env:WAW_REMOTE_TARGETS="linux/amd64"; native/waw-remote-agent/build.ps1 (or pnpm build:remote-agent:win)'
+      : 'WAW_REMOTE_TARGETS=linux/amd64 native/waw-remote-agent/build.sh'
   return `Linux waw-remote-agent binary missing: ${bin} (build it for the SSH remote with ${how}; override with WAW_REMOTE_AGENT_LINUX_BIN)`
 }
