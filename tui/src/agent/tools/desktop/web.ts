@@ -1,5 +1,5 @@
 import type { ToolRegistry } from '../../tool-registry.js'
-import { runShell, shellQuote } from '../../run-shell.js'
+import { curlBinary, runShell, shellQuote } from '../../run-shell.js'
 import { jsonResult, textResult } from '../_result.js'
 import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
@@ -23,14 +23,14 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoo
         required: ['url'],
       },
       usage:
-        '已是完整 URL、只想把那一页/接口的文本取回来时用（GET 一条就走，自动跟随跳转）；要找资料先 web::search，正文超 2000 字符会被截断，长文用 shell::exec 里的 curl 分段取。',
+        '已是完整 URL、只想把那一页/接口的文本取回来时用（GET 一条就走，自动跟随跳转）；要找资料先 web::search，正文超 2000 字符会被截断，长文用 shell::exec 分段取（Windows 写 curl.exe，裸 curl 在 5.1 是 Invoke-WebRequest 别名）。',
       source: 'builtin',
       category: 'web',
     },
     async (args, ctx) => {
       const url = String(args.url ?? '').trim()
       if (!url) return textResult('url is required', true)
-      const command = `curl -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
+      const command = `${curlBinary()} -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
       const result = await runShell({
         command,
         cwd: resolveDesktopRoot(root, ctx.sessionId),

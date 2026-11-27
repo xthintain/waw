@@ -1,6 +1,6 @@
 // http_fetch：统一经 runShell 调用 curl（与 shell_exec / browser_use 同执行底层）。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
-import { runShell, shellQuote } from '../../../shared/run-shell'
+import { curlBinary, runShell, shellQuote } from '../../../shared/run-shell'
 import type { ToolHandler } from '../surface/tool-registry'
 import { layerLogger } from '../../../shared/logger'
 
@@ -41,8 +41,9 @@ export const httpFetchHandler: ToolHandler = async (args, ctx): Promise<CallTool
     return { content: [{ type: 'text', text: 'url is required' }], isError: true }
   }
   try {
-    // -sS：静默但保留错误；-L：跟随重定向；-w 把状态码打到 stdout 末尾
-    const command = `curl -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
+    // -sS：静默但保留错误；-L：跟随重定向；-w 把状态码打到 stdout 末尾。
+    // Windows 走 curl.exe（PowerShell 5.1 的裸 curl 是 Invoke-WebRequest 别名）。
+    const command = `${curlBinary()} -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
     const result = await runShell({
       command,
       signal: ctx.signal,

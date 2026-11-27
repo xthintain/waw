@@ -16,6 +16,7 @@ import {
 } from '../business/plans/plan-approval-policy'
 import type { ToolContext } from '../business/tools/surface/tool-registry'
 import { layerLogger } from '../shared/logger'
+import { shellKindHint } from '../shared/run-shell'
 
 const log = layerLogger('tool-approval-hitl', 'run', 'basic')
 
@@ -33,8 +34,9 @@ type Gate = {
 
 function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
   // POSIX 侧是 /bin/sh（见 business/tools/shell-exec.tool.ts 的同类说明）：审批
-  // 弹窗要报真正会执行这条命令的 shell，写 bash 会让人按 bash 语义去判断风险。
-  const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux POSIX sh'
+  // 弹窗要报真正会执行这条命令的 shell，写 bash 会让人按 bash 语义去判断风险；
+  // Windows 同理，没装 PS7 时跑的是内置 5.1。
+  const shellEnv = shellKindHint()
   const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」（执行环境：${shellEnv}），是否允许越权执行？\n\n${approval.command}`
   return {
     hitl: {

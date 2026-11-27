@@ -1,6 +1,6 @@
 // shell_exec：本机或（会话绑定远程时）远端 Go agent 执行。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
-import { runShell } from '../../../shared/run-shell'
+import { runShell, shellKindHint } from '../../../shared/run-shell'
 import type { WorkspaceSettingsService } from '../../settings/workspace-settings.service'
 import type { SshRemoteService } from '../../remote/ssh-remote.service'
 import {
@@ -23,10 +23,11 @@ const SHELL_EXAMPLES = isWin
 /**
  * 执行环境提示。POSIX 侧写 `/bin/sh` 而非 `bash`：`runShell` 的 POSIX 分支走
  * `spawn(cmd, { shell: true })`，Node 用的是 `/bin/sh`（多数发行版指向 dash），
- * 数组、`[[ ]]`、`function` 等 bash 扩展在此不可用。描述必须说真正在跑的那个
- * shell —— 说 bash 会让模型写出执行不了的语法。
+ * 数组、`[[ ]]`、`function` 等 bash 扩展在此不可用。Windows 侧同理不能钉死 pwsh 7+：
+ * 没装 PS7 的机器会回退到内置 5.1，描述必须说真正在跑的那个 shell，否则模型会写出
+ * `&&` / `??` 这类 5.1 直接解析失败的语法。
  */
-const SHELL_KIND_HINT = isWin ? 'Windows 走 pwsh 7+（无窗口）' : 'Linux 走 POSIX sh'
+const SHELL_KIND_HINT = shellKindHint()
 
 export const shellExecTool: ToolDefinition = {
   name: 'shell::exec',

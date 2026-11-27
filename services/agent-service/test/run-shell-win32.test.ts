@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runShell } from '../src/shared/run-shell'
+import { pickWindowsShell, probeOnPath } from '../src/shared/windows-shell'
 
 const isWin = process.platform === 'win32'
 
@@ -29,19 +32,24 @@ describe.skipIf(!isWin)('runShell win32 pwsh 原生', () => {
     spawnCalls.length = 0
   })
 
-  it('spawn 形状：pwsh.exe + -EncodedCommand(UTF-16LE) + windowsHide，无 shell/detached', async () => {
+  it('spawn 形状：本机 PowerShell + -EncodedCommand(UTF-16LE) + windowsHide，无 shell/detached', async () => {
     const r = await runShell({ command: 'echo win32-shape', timeoutMs: 5000 })
     expect(r.exitCode).toBe(0)
     expect(r.stdout.trim()).toBe('win32-shape')
 
-    const call = spawnCalls.find((c) => c.command === 'pwsh.exe')
+    // pwsh 7 优先，没有时回退内置 5.1 —— 两者共用同一个 spawn 形状。
+    const call = spawnCalls.find((c) => /(pwsh|powershell)\.exe$/i.test(c.command))
     expect(call).toBeDefined()
     const idx = call!.args.indexOf('-EncodedCommand')
     expect(idx).toBeGreaterThan(-1)
-    // 校验 wrapper 三件套
+    // 默认分支就是本机实际解析出来的那个 PowerShell（pwsh 缺失时是内置 5.1）。
+    const expected = pickWindowsShell(process.env, (exe) => probeOnPath(exe, process.env))
+    expect(call!.command).toBe(expected)
+    // 校验 wrapper 四件套
     const script = Buffer.from(call!.args[idx + 1] as string, 'base64').toString('utf16le')
     expect(script).toContain('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
     expect(script).toContain("$ErrorActionPreference = 'Stop'")
+    expect(script).toContain("$ProgressPreference = 'SilentlyContinue'")
     expect(script.trimEnd().endsWith('exit $LASTEXITCODE')).toBe(true)
     expect(script).toContain('echo win32-shape')
     // 无窗口/无 shell 拼接/无 detached（实测 detached 会丢 pwsh 管道输出）
@@ -49,6 +57,29 @@ describe.skipIf(!isWin)('runShell win32 pwsh 原生', () => {
     expect(call!.options.shell).toBeUndefined()
     expect(call!.options.detached).toBeUndefined()
   })
+
+  it('内置 PowerShell 5.1 跑同一套包裹：-EncodedCommand 与 UTF-8 输出都成立', async () => {
+    const exe = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    )
+    if (!existsSync(exe)) return
+    // 中文走一遍，证明 5.1 下 [Console]::OutputEncoding=UTF8 真的把管道输出转成了 UTF-8。
+    const r = await runShell({
+      command: 'echo 中文-ps51',
+      timeoutMs: 10_000,
+      env: { WAW_SHELL_EXECUTABLE: exe },
+    })
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout.trim()).toBe('中文-ps51')
+    // 5.1 会把「Preparing modules for first use」进度写成 CLIXML 打上 stderr；
+    // $ProgressPreference 必须把它压掉，否则成功命令也被模型读成有错误输出。
+    expect(r.stderr).toBe('')
+    expect(spawnCalls.some((c) => c.command === exe)).toBe(true)
+  }, 15_000)
 
   it('WAW_SHELL_EXECUTABLE=cmd 时走 cmd 兜底（仍无窗口）', async () => {
     const r = await runShell({

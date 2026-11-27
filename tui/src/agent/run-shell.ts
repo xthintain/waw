@@ -155,6 +155,18 @@ export function shellQuote(value: string, flavor: ShellFlavor = isWin ? 'pwsh' :
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
+/**
+ * The curl to call on this platform.
+ *
+ * Windows PowerShell 5.1 resolves a bare `curl` to the `Invoke-WebRequest`
+ * alias, which understands none of `-sS -L --max-time`. Windows 10 1803+ ships
+ * the real thing as `System32\curl.exe`; naming the `.exe` makes one command
+ * line work under both 5.1 and 7.x.
+ */
+export function curlBinary(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'curl.exe' : 'curl'
+}
+
 /** pwsh prelude: UTF-8 output, stop on cmdlet error, keep last native exit code. */
 function wrapPwshCommand(command: string): string {
   return [

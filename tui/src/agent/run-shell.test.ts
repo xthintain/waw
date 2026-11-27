@@ -2,7 +2,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { runShell, isWatchCommand, isBackgroundShellCommand, shellQuote } from './run-shell.js'
+import {
+  runShell,
+  isWatchCommand,
+  isBackgroundShellCommand,
+  shellQuote,
+  curlBinary,
+} from './run-shell.js'
 import { shellTarget } from './shell-target.js'
 
 describe('runShell', () => {
@@ -225,5 +231,13 @@ describe('shellQuote', () => {
     // Same host, two answers: the escape is decided by the shell that will read it.
     expect(shellQuote("a'b", 'pwsh')).toBe(`'a''b'`)
     expect(shellQuote("a'b", 'posix')).toBe(`'a'\\''b'`)
+  })
+})
+
+describe('curlBinary', () => {
+  it('names curl.exe on Windows, where a bare curl is the Invoke-WebRequest alias', () => {
+    expect(curlBinary('win32')).toBe('curl.exe')
+    expect(curlBinary('linux')).toBe('curl')
+    expect(curlBinary('darwin')).toBe('curl')
   })
 })
