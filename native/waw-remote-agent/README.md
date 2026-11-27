@@ -21,14 +21,17 @@ HTTP 是 `register → poll → reply`，响应由后台 goroutine 提交，处�
 - **逐条选择 shell**：`exec` 与 `job_start` 接受可选 `shell`（`auto`/`powershell`/`gitbash`/`posix`）。同一台 Windows 主机上两种 shell 都可用时，由调用方按命令语法选择；主机没有的那个会返回可用列表，不会静默换 shell。`ping` 回报 `os` / `shell` / `shells` / `posixShell` / `capabilities`（`posixScripts` 有 Git Bash 即为真）。
 - 协议号 6：Windows 主机必须用 6，POSIX 仍接受 5。
 - **Windows 上的进程树**：`proc_windows.go` 用 `taskkill /T /F` 结束整棵树（`job_kill` 与 exec 超时共用），daemon 的停止也走 `terminateProcess`。
-- 构建（在 Linux 上交叉编译，桌面桥接按探测到的远端 OS/arch 上传对应那份）：
+- **残留进程回收分三端**：Linux 读 `/proc`（`stray_linux.go`），macOS 没有 procfs，改问 `/bin/ps -axo pid=,command=`（`stray_darwin.go`，解析在 `stray_ps.go`），Windows 按镜像名 + 命令行过滤（`stray_windows.go`）。三端都只回收同二进制的非 `--daemon` 进程；daemon 的直接子进程由 `stopWorker` 处理。
+- 构建（本机那份供桌面 spawn，其余按探测到的远端 OS/arch 上传；macOS 主机因此产 darwin 而不是 Linux 二进制）：
 
 ```bash
-./build.sh   # linux/amd64 + windows/amd64 + windows/arm64（默认 WAW_REMOTE_TARGETS）
-WAW_REMOTE_TARGETS=linux/amd64 ./build.sh   # 只要本机用的那份
-WAW_REMOTE_TARGETS=linux/amd64,linux/arm64,windows/amd64,windows/arm64 ./build.sh
+./build.sh   # 本机目标（自动识别 linux/darwin/windows × amd64/arm64）+ linux/amd64 + windows/amd64 + windows/arm64
+./build.sh --all                            # linux / darwin / windows × amd64 / arm64
+WAW_REMOTE_TARGETS=linux/amd64 ./build.sh   # 只多产指定的那份（本机目标始终补入）
 pwsh -File build.ps1                        # Windows 本机构建
 ```
+
+`dist/waw-remote-agent[.exe]`（不带 os/arch）永远是**本机目标**的产物：宿主默认路径、e2e 与 smoke 都按这个名字取本地 pipe 用的二进制。
 
 ## 两种运行模式
 

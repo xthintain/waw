@@ -83,8 +83,24 @@ const ensureInflight = new Map()
 const toolCache = new Map()
 const toolInflight = new Map()
 
-const CM_DIR = join(homedir() || tmpdir(), '.waw', 'ssh-cm')
-const ASKPASS_PATH = join(CM_DIR, 'askpass.sh')
+/**
+ * Where the SSH ControlMaster sockets live.
+ *
+ * macOS caps `sockaddr_un.sun_path` at 104 bytes, and OpenSSH adds its own
+ * suffix when binding on top of the 40-character `%C` hash — a long home
+ * directory pushes `~/.waw/ssh-cm/<hash>` past that and every ssh call fails
+ * with "path too long for Unix domain socket". Fall back to a short /tmp path
+ * there (the uid keeps two accounts on one machine apart). Linux has no such
+ * limit; Windows never asks for a control socket at all.
+ */
+export function resolveControlMasterDir(platform = process.platform, home = homedir()) {
+  const preferred = join(home || tmpdir(), '.waw', 'ssh-cm')
+  if (platform === 'darwin' && join(preferred, 'x'.repeat(40)).length > 84) {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 'u'
+    return `/tmp/waw-cm-${uid}`
+  }
+  return preferred
+}
 
 /** In-memory key passphrase (from desktop via tui-host). Never logged. */
 let sshPassphrase = ''
@@ -112,17 +128,26 @@ function remoteSh(script) {
   return `/bin/sh -c ${shQuote(script)}`
 }
 
-function ensureAskpassScript() {
+function ensureAskpassScript(platform = process.platform, home = homedir()) {
+  const dir = resolveControlMasterDir(platform, home)
   try {
-    mkdirSync(CM_DIR, { recursive: true })
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
   } catch {
     /* */
   }
   // Prints WAW_SSH_ASKPASS_PASS — set only for the ssh/scp child env, not process-wide.
-  writeFileSync(ASKPASS_PATH, '#!/bin/sh\nprintf \'%s\\n\' "$WAW_SSH_ASKPASS_PASS"\n', {
+  // Windows' OpenSSH never runs a `#!/bin/sh` script: it needs a .cmd (or an
+  // executable) to read the passphrase back.
+  if (platform === 'win32') {
+    const cmdPath = join(dir, 'askpass.cmd')
+    writeFileSync(cmdPath, '@echo off\r\necho %WAW_SSH_ASKPASS_PASS%\r\n', { mode: 0o700 })
+    return cmdPath
+  }
+  const shPath = join(dir, 'askpass.sh')
+  writeFileSync(shPath, '#!/bin/sh\nprintf \'%s\\n\' "$WAW_SSH_ASKPASS_PASS"\n', {
     mode: 0o700,
   })
-  return ASKPASS_PATH
+  return shPath
 }
 
 /** Env for ssh/scp: when passphrase is set, force askpass (BatchMode would ignore it). */
@@ -137,9 +162,17 @@ function sshChildEnv() {
   return env
 }
 
-function multiplexArgs() {
+/**
+ * Multiplex SSH so probe + spawn share one TCP handshake (comfort: cold path).
+ *
+ * Windows' OpenSSH has no Unix-domain control sockets; asking for one only earns
+ * a warning on every call, so the plain connect timeout is the whole list there.
+ */
+export function multiplexArgs(platform = process.platform, home = homedir()) {
+  if (platform === 'win32') return ['-o', 'ConnectTimeout=15']
+  const cmDir = resolveControlMasterDir(platform, home)
   try {
-    mkdirSync(CM_DIR, { recursive: true })
+    mkdirSync(cmDir, { recursive: true, mode: 0o700 })
   } catch {
     /* */
   }
@@ -149,7 +182,7 @@ function multiplexArgs() {
     '-o',
     'ControlMaster=auto',
     '-o',
-    `ControlPath=${CM_DIR}/%C`,
+    `ControlPath=${cmDir}/%C`,
     '-o',
     'ControlPersist=120',
   ]

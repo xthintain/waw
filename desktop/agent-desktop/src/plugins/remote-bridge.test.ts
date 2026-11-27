@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -15,6 +18,8 @@ type Bridge = {
     info?: { osName?: string; arch?: string },
     local?: { osName: string; arch: string },
   ): string[]
+  resolveControlMasterDir(platform: string, home: string): string
+  multiplexArgs(platform: string, home: string): string[]
 }
 
 const load = async (): Promise<Bridge> => (await import('./remote-bridge.mjs' as string)) as Bridge
@@ -60,5 +65,42 @@ describe('remote agent binary names', () => {
     expect(binaryNamesFor('posix', { arch: 'x86_64' }, local)[0]).toBe(
       'waw-remote-agent-linux-amd64',
     )
+  })
+})
+
+/**
+ * The SSH control socket, which is the one part of the bridge macOS and Windows
+ * each break in their own way: macOS caps `sockaddr_un.sun_path` at 104 bytes,
+ * and Windows OpenSSH has no control sockets at all.
+ */
+describe('ssh multiplexing', () => {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'u'
+
+  it('moves the control socket to /tmp only when the macOS path cannot fit', async () => {
+    const { resolveControlMasterDir } = await load()
+    // A long account name is what used to fail every ssh call: ~/.waw/ssh-cm/
+    // <40-char hash> leaves no room for OpenSSH's own suffix under 104 bytes.
+    const longHome = '/Users/avery.very.long.account.name.here'
+    expect(resolveControlMasterDir('darwin', longHome)).toBe(`/tmp/waw-cm-${uid}`)
+    // A short home still fits, and Linux is not capped at all — stay put.
+    expect(resolveControlMasterDir('darwin', '/home/u')).toBe(join('/home/u', '.waw', 'ssh-cm'))
+    expect(resolveControlMasterDir('linux', longHome)).toBe(join(longHome, '.waw', 'ssh-cm'))
+  })
+
+  it('asks Windows OpenSSH for no control socket at all', async () => {
+    const { multiplexArgs } = await load()
+    expect(multiplexArgs('win32', 'C:\\Users\\alice')).toEqual(['-o', 'ConnectTimeout=15'])
+  })
+
+  it('points ControlPath at the directory it resolved, and creates it', async () => {
+    const { multiplexArgs } = await load()
+    const home = mkdtempSync(join(tmpdir(), 'waw-cm-'))
+    try {
+      const dir = join(home, '.waw', 'ssh-cm')
+      expect(multiplexArgs('linux', home)).toContain(`ControlPath=${dir}/%C`)
+      expect(existsSync(dir)).toBe(true)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })

@@ -1,0 +1,78 @@
+# 回迁 macOS 支持：从 waw-plugin-remote-agent 镜像取回 waw 缺的那部分
+
+## 背景
+
+用户要求「同步」同级目录 `D:\workspace\waw-plugin-remote-agent`（remote-agent 插件的可单独安装镜像）。
+核对结果：
+
+- 镜像本地已与 GitHub 一致（`main` = `origin/main` = `2cabe39`，今天 06:35 推送），`git pull` 是空操作。
+- 镜像多出的提交 `d026be4`「适配 macOS / Linux / Windows 三端并补充实机校验与 CI」，是在 **2026-11-20 的旧快照**上做的：
+  它把 waw 在 11-24/25 已经落地的 Windows 能力改了回去 —— 协议号 6→5、删 `shellSet` 与 `exec`/`job_start` 的 `shell` 参数、
+  删 `taskkill /T /F` 进程树与 `armCancel`、删 daemon worker 的 Job Object、e2e 不认 `.exe`。
+- 镜像真正**领先** waw 的只有 macOS 侧（以及 win32 OpenSSH 的细节），与 waw 的较新实现在不同文件/不同位置，可单独取回。
+
+方向已与用户确认：**回迁 macOS 支持，不采纳镜像里降低 Windows 能力的那批**；完成后按文档方向（waw → 镜像）重建镜像。
+
+## 目标
+
+1. waw 的远端 agent 在 macOS 上功能完整：残留进程回收真的生效、SSH 控制套接字不超过 `sun_path` 上限、`build.sh` 产出本机可执行的 darwin 二进制。
+2. Windows / Linux 现有行为不变（协议号、shell 选择、进程树、Job Object 全保留）。
+3. 有单测覆盖新增的平台判断，`go test` 与插件 vitest 在本机（Windows）通过。
+
+## 改动
+
+### Go（`native/waw-remote-agent/`）
+
+- 删 `stray_unix.go`（`//go:build !windows`，在 macOS 上读 `/proc` 只会失败静默返回）。
+- 新增 `stray_linux.go`（`//go:build linux`）：沿用原实现，补 `realPath` 双向比较（`self` 可能是软链）。
+- 新增 `stray_darwin.go`（`//go:build darwin`）：`/bin/ps -axo pid=,command=` 找出同二进制的非 daemon 进程，SIGTERM + 2s 后 Kill。
+- 新增 `stray_ps.go`（无 build tag）：解析 BSD `ps` 输出；命令行未加引号且路径可能含空格，先按已知拼写做前缀匹配，再退回「首词的 real path」比较。
+- 新增 `stray_ps_test.go`：镜像里的两条用例（普通路径、含空格路径）。
+- 新增 `stray_other.go`（`//go:build !linux && !darwin && !windows`）：静默空实现，保证其它 GOOS 仍可编译（原来的 `!windows` 覆盖面由这三个文件补回）。
+- `stray_windows.go` 不动。
+
+### 插件（`desktop/agent-desktop/src/plugins/remote-bridge.mjs`）
+
+- 新增并导出 `resolveControlMasterDir(platform, home)`：macOS 下 `~/.waw/ssh-cm/<40 位 hash>` 逼近 104 字节 `sun_path` 上限时改落 `/tmp/waw-cm-<uid>`。
+- `multiplexArgs(platform, home)`：win32 的 OpenSSH 没有 Unix 域控制套接字，只给 `ConnectTimeout`；其余平台走原 `ControlMaster` 参数，并 `mkdir` 解析出的目录（`0700`）。
+- `ensureAskpassScript(platform, home)`：win32 写 `askpass.cmd`（`@echo off` + `echo %WAW_SSH_ASKPASS_PASS%`），POSIX 仍是 `askpass.sh`。
+- 删除模块级 `CM_DIR` / `ASKPASS_PATH` 常量，避免它们绕过上面的解析。
+
+### 构建脚本（`native/waw-remote-agent/build.sh`）
+
+- 主机探测（`uname -s` / `uname -m`）+ `--all`（六目标）。
+- 默认矩阵仍是 `linux/amd64,windows/amd64,windows/arm64`，但**本机目标始终补入**；`dist/waw-remote-agent[.exe]` 改为复制本机目标（原来固定复制 linux 产物，macOS 上等于给本机装了个跑不了的二进制）。
+- `WAW_REMOTE_TARGETS` 语义保留；PATH 补 `/opt/homebrew/bin`（Apple Silicon Homebrew）。
+
+### 文档
+
+- `native/waw-remote-agent/README.md`：平台一节补 macOS（`ps` 回收、`/tmp` 控制套接字）、构建一节补 `--all` 与「不带后缀 = 本机目标」。
+
+## 不采纳（镜像里有，但会回退 waw）
+
+协议号改回 5、去掉 `shellSet` 与逐命令 `shell`、去掉 Windows 进程树 / `armCancel` / Job Object、e2e 去掉 `.exe`、`build.ps1` 改写、`.github/workflows/ci.yml`（本仓库按 Q 决策没有 CI）、`scripts/verify-macos.sh`（校的是镜像自己的根目录布局与 `install.sh`，waw 没有这两样）。
+
+## 影响面与回滚
+
+- 只动 `native/waw-remote-agent/` 与两个插件文件；不触碰协议、shared-types、宿主路由。
+- 行为差异面：macOS（新增）、Windows SSH 调用（不再带 ControlMaster 选项、askpass 改 `.cmd`）、`dist/` 里不带后缀那份的含义。Linux 完全等价。
+- 回滚：`git revert` 单次提交即可（`stray_unix.go` 也随之恢复）。
+
+## 验证
+
+1. `go vet ./...` + `go test ./...`（含新的 `stray_ps_test.go`）。
+2. 交叉编译 `darwin/amd64`、`darwin/arm64`、`linux/amd64`、`windows/amd64` —— 证明 macOS 分支真的能编译。
+3. 实跑 `./build.sh --all`，确认产出六个带后缀文件 + 本机目标的无后缀副本。
+4. `pnpm --dir desktop/agent-desktop test -- remote-bridge`（新增三条用例）。
+5. `node scripts/check-boundaries.mjs` + 改动文件的 eslint / prettier（`--end-of-line auto`）。
+6. 镜像侧：改完 waw 后再跑 `sync-from-web-agent.sh`（需先修它 `read` 的 CRLF 问题，见「结果」），让镜像回到投影状态。
+
+## 结果（2026-11-26）
+
+- Go：`go vet ./...` 无输出；`go test ./...` 全绿（新增两条 `findStrayPIDsFromPS` 用例）。
+- 交叉编译通过：`darwin/amd64`、`darwin/arm64`、`linux/amd64`、`windows/amd64` 四个目标均产出二进制（darwin 分支只在 macOS 上编译，交叉编译是唯一本机可做的验证；实机 `ps` 行为未验证）。
+- `./build.sh --all`：六个目标 + 本机 `dist/waw-remote-agent.exe` 副本，正常。
+- 插件：`pnpm --dir desktop/agent-desktop test -- remote-bridge` 通过（三条新用例一起跑）。
+- 边界与 lint：`check-boundaries.mjs` 无新增（1578 文件、基线 0）；改动文件 eslint 通过。`remote-bridge.mjs` 在 HEAD 就不符合 prettier（5 处既有行，与本改动无关），新增代码本身是格式化的 —— 只格式化自己的改动，不重排既有行。
+- 桌面壳全量 `pnpm test`：125 文件 / 929 用例通过。
+- 镜像仓库未改动：`sync-from-web-agent.sh` 在本机（`core.autocrlf=true`）会把清单行读成带 `\r`，所有文件都报 `missing source`；要重建镜像需先在 POSIX 检出上跑，或先修该脚本的 `read`（另立议题）。

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build linux
 
 package main
 
@@ -17,13 +17,17 @@ func killStrayRemoteAgents(self string) {
 	if err != nil {
 		return
 	}
+	// `self` is the path the daemon was started as and may itself be a link
+	// (nix store, /usr/local/bin, a symlinked workspace); /proc/<pid>/exe is the
+	// resolved image. Compare both forms so neither spelling misses the other.
+	realSelf := realPath(self)
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
 		exe, err := os.Readlink("/proc/" + entry.Name() + "/exe")
-		if err != nil || exe != self {
+		if err != nil || (exe != self && realPath(exe) != realSelf) {
 			continue
 		}
 		raw, err := os.ReadFile("/proc/" + entry.Name() + "/cmdline")
