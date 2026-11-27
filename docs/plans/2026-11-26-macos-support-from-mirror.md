@@ -81,7 +81,7 @@
 
 ## 镜像重建（2026-11-26，后续单独完成）
 
-镜像仓库 `waw-plugin-remote-agent` 已按本页结论重建，提交 `32734f8`（`2cabe39..32734f8`，已推送），作为 waw `d53372bd` 的逐字节投影。
+镜像仓库 `waw-plugin-remote-agent` 已按本页结论重建，提交 `32734f8`（`2cabe39..32734f8`，已推送），作为 waw `d53372bd` 的逐字节投影；随后的 `build.ps1` 对齐（waw `ada8389f`）已再次同步为镜像 `64a0a3f`。
 
 - 文件：6 个运行期 `.mjs` 与 `native/waw-remote-agent/` 全部 Go 源码/测试/构建脚本按 `scripts/sync-manifest.txt` 同步；`remote-rpc.test.ts`、`remote-status.test.ts`、`macos-cross-platform-support.patch`、`BINARY-README.md` 删除。
 - 镜像自有件重写：`install.sh`（按宿主机选 `WAW_REMOTE_AGENT_WIN_BIN`/`_BIN`；仓库 `dist/` 产物不再当成「装好就能用」，改为打印 `export` 或复制进 extras 的指引）、`scripts/sync-from-web-agent.sh`（CRLF 容忍、copy 模式失败退出非零、`--check` 双向检查漏登记）、`test/`（remote-os 规则、协议号、SSH 控制套接字、镜像不变量）、`scripts/verify-macos.sh`、`.github/workflows/ci.yml`（Windows 上 Go 步骤用 bash，`go vet` 失败不再被测试通过掩盖）、README、`package.json`（`upstream.commit: d53372bd`）。
