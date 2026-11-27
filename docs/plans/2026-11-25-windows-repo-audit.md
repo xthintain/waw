@@ -154,6 +154,15 @@ Windows 专属：`services/{gateway,auth-service,agent-service}/package.json` �
 | P1             | agent-service `fs::remove` 的根保护是 `===` 逐字符比较（TUI 早已改 `relative`）                                          | `resolve-execution-roots.ts` 新增 `isSamePath`（`relative(a,b) === ''`，win32 大小写/分隔符安全）                                                                                                                                                                                                        | `test/workspace-fs-remove.test.ts`（根/带尾分隔符/win32 盘符大小写/子路径仍可删）      |
 | P1（复审追加） | TUI 的 `detached: true` 在 Windows 上让 cmd 拉起的外部程序（git / node / where）stdout 全空，内建 `echo` / `type` 正常   | 仅 POSIX 传 detached；Windows 树杀本来就走 `taskkill /T`，不依赖进程组                                                                                                                                                                                                                                   | 「以引号路径开头」用例在 cmd 下断言真实 stdout（去掉该修复即失败）                     |
 
-未做（P2）：win32 shell 黑名单覆盖缺口 —— `Remove-Item -r` / `ri`、`Format-Volume`、`Clear-Disk`、`takeown`、无 `/q` 的 `del /s`。
+P2（同日接着修完）：win32 shell 黑名单覆盖缺口 —— `Remove-Item -r` / `ri`、`Format-Volume`、`Clear-Disk`、`takeown`、无 `/q` 的 `del /s`。整行 glob 表达不了「参数在任意位置」，两包各加一层 `matchBuiltinDestructiveRule`（按 `;` / `&&` / `||` / `|` / 换行切段，只看每段**第一个词**）：递归删除动词 + `-r`…`-Recurse` / `/s` / `-rf` / `--recursive`、磁盘类 cmdlet（`Format-Volume` / `Clear-Disk` / `Initialize-Disk` / `Remove-Partition`）、`takeown`，命中记 `builtin:*` 走同一条 HITL 越权路径；`git rm -r --cached .`、`echo del /s /q x` 不误伤。TUI 的这条规则**不受** `shellPolicy.blacklist` 为空影响（此前开箱状态没有任何黑名单）。
 
-验证：`@waw/agent-service` 118 文件 729 通过 / 3 跳过；`@waw/tui` 281 文件 2661 通过 / 34 跳过；两包 `tsc --noEmit` 干净；改动文件 ESLint 干净；`check-boundaries` 1581 文件 0 新增。
+实现后第三轮对抗复审（18 agent：3 维 finder + 逐条反驳，跑真实函数复现）确认 6 条，均已修：
+
+1. 包装里的脚本原来「只剥不切」：`pwsh -Command "cd x; Remove-Item -Recurse C:\tmp"` 剥完只看得到 `cd` → 剥出的原文**再切一次段**（包装最多剥两层）。
+2. `splitShellSegments` 把落单的 `'` 当开引号：cmd 路径 `C:\Users\O'Brien && del /s /q *` 整行被吞成一段 → 撇号总数为奇数时按字面字符处理（cmd 的语义），成对时仍当引号。
+3. 包装标记只认裸 `-c`：`bash -lc` / `sh -ec` / `zsh -ic` 漏掉 → 接受 POSIX 短参数集合内的合并写法（`-ConfigurationName` 这类长参数不算），并补上 cmd 的 `/k`。
+4. TUI 原来从 shell flavor 推规则族：`/config` 切到 cmd / Git Bash 后 flavor 是 `posix`，所有 win32 动词失效 → 规则族改按**宿主平台**（与 agent-service 一致），`evaluateShellPolicy` 新增 `family` 选项。
+5. 动态注册工具（`shell::register`）命中黑名单只回 `isError`：`rm --recursive build` 这类原本能跑的命令被永久封死、用户没有越权入口（`sandbox::e2b` 同缺口）→ 抽出 `tools/host/shell-approval-result.ts` 统一回审批标记，`detectToolApproval` 的 shell 门改为**按 payload 认**（`'*'`，不再绑 `shell::exec`）。
+6. 文档与工具描述过期：`/config` 面板没有黑名单项、「名单为空直接执行」也不再成立 → `docs/tui.md`、`docs/tui-implementation-map.md`、两包 `shell::exec` 描述按实际行为改写。
+
+验证：`@waw/agent-service` 119 文件 771 通过 / 3 跳过；`@waw/tui` 281 文件 2701 通过 / 34 跳过；两包 `tsc --noEmit` 干净；改动文件 ESLint 干净；`check-boundaries` 1582 文件 0 新增；改动文件 prettier 干净。

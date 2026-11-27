@@ -6,6 +6,7 @@ import { isBuiltinToolDef } from './run-tool-surface'
 import type { WorkspaceSettingsService } from '../../settings/workspace-settings.service'
 import type { SshRemoteService } from '../../remote/ssh-remote.service'
 import { buildProxyEnv, runCommandInToolContext } from '../host/run-command-in-context'
+import { shellApprovalRequiredResult } from '../host/shell-approval-result'
 import type { SessionToolDisableStore } from './session-tool-disables'
 import { isReadImageToolName, READ_IMAGE_TOOL_NAME } from './session-tool-disables'
 import { layerLogger } from '../../../shared/logger'
@@ -256,6 +257,15 @@ export function registerToolManagementTools(
         bypassBlacklist: Boolean(callCtx.bypassShellBlacklist),
       })
       if (!decision.ok) {
+        // 与 shell::exec 一样：黑名单命中先回审批标记，用户批准后带 bypassShellBlacklist
+        // 重试。只回 isError 等于把一条能跑的命令永久封死，用户也没有越权入口。
+        if (
+          decision.kind === 'blacklist' &&
+          decision.matchedRule &&
+          !callCtx.bypassShellBlacklist
+        ) {
+          return shellApprovalRequiredResult(command, decision.matchedRule, decision.reason)
+        }
         return textResult({ error: decision.reason, command }, true)
       }
       try {

@@ -565,10 +565,15 @@ hooks 引擎、file-edit ledger、syntax-check、`toolDescription()` 是工具�
    的闭包不读 `ctx.workspaceRoot`，所以 `workspace::switch` 后仍写旧目录；desktop 版才按
    session 现取（`composition.ts:751-752` vs `desktop/fs.ts:256`）。`shell::exec` 用的是
    `ctx.workspaceRoot`。
-3. **默认 shell 黑名单是空的**：`config/index.ts:441-445` 只读 `config.json` 的
-   `shellPolicy.blacklist`；`DEFAULT_BLACKLIST`/`defaultBlacklistFor` 在运行时零调用。
-   开箱状态下 `rm -rf /` 不会触发 HITL。且黑名单是**整行锚定 glob**，
-   `echo hi && rm -rf /` 不命中。
+3. **配置的 shell 黑名单默认是空的**：`config/index.ts:464-467` 只读 `config.json` 的
+   `shellPolicy.blacklist`（`/config` 面板没有这一项）；`DEFAULT_BLACKLIST`/`defaultBlacklistFor`
+   在运行时零调用（只是给用户参考的规则表）。兜底靠**内置结构规则**
+   `matchBuiltinDestructiveRule`（`shell-policy.ts`）：按段切分、只看词首，认
+   `Remove-Item -r/-Recurse`、`ri`、`del /s`、`rd /s`、`rm -r/--recursive`、`Format-Volume`、
+   `Clear-Disk`、`takeown` 等；包装（`cmd /c`、`pwsh -Command`、`bash -c/-lc`）剥掉后
+   **再切一次段**。规则族按**宿主平台**取，不随选中的 shell 变，所以 Windows 上开箱状态里
+   `rm -rf /`、`echo hi && rm -rf /`、`del /s /q *` 都会触发 HITL。用户配置的 glob 仍是
+   **整行锚定**的，`echo hi && <自定义规则>` 不命中。
 4. **`ask_human` 完全绕过 toolCall 流水线**：runner 按**原始名字**在 executor 之前拦截
    （`runner.ts:417`），所以工具黑名单、并行写锁、任何 stage 都不适用于它；模型把名字
    写成变体就会落到兜底 handler 得到 `ask_human must be intercepted by the runner`。

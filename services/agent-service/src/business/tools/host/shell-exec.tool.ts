@@ -3,11 +3,8 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import { runShell, shellKindHint } from '../../../shared/run-shell'
 import type { WorkspaceSettingsService } from '../../settings/workspace-settings.service'
 import type { SshRemoteService } from '../../remote/ssh-remote.service'
-import {
-  SHELL_APPROVAL_REQUIRED,
-  type ShellApprovalRequiredPayload,
-} from '../../settings/shell-policy'
 import type { ToolHandler, ToolRegistry } from '../surface/tool-registry'
+import { shellApprovalRequiredResult } from './shell-approval-result'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../surface/builtin-ids'
 import { runCommandInToolContext } from './run-command-in-context'
 import { buildProxyEnv } from './run-command-in-context'
@@ -31,7 +28,7 @@ const SHELL_KIND_HINT = shellKindHint()
 
 export const shellExecTool: ToolDefinition = {
   name: 'shell::exec',
-  description: `在工作区默认 cwd 下执行 shell（会话绑定远程则在远端；${SHELL_KIND_HINT}）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell（按平台解释语法）；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY 环境变量。`,
+  description: `在工作区默认 cwd 下执行 shell（会话绑定远程则在远端；${SHELL_KIND_HINT}）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell（按平台解释语法）；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单与内置破坏性规则约束；命中会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY 环境变量。`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -50,23 +47,6 @@ export const shellExecTool: ToolDefinition = {
   usage: `执行 shell 命令（${SHELL_KIND_HINT}）。command 写原样 shell（勿把 JSON 的 " 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。`,
   source: 'builtin',
   category: 'shell',
-}
-
-function approvalRequiredResult(
-  command: string,
-  matchedRule: string,
-  reason: string,
-): CallToolResult {
-  const payload: ShellApprovalRequiredPayload = {
-    [SHELL_APPROVAL_REQUIRED]: true,
-    command,
-    matchedRule,
-    reason,
-  }
-  return {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-    isError: false,
-  }
 }
 
 export function createShellExecHandler(
@@ -108,7 +88,7 @@ export function createShellExecHandler(
           { requestId, event: 'shell.exec.pending_approval', ms: Date.now() - t0 },
           'shell::exec approval required',
         )
-        return approvalRequiredResult(command, decision.matchedRule, decision.reason)
+        return shellApprovalRequiredResult(command, decision.matchedRule, decision.reason)
       }
       log.warn(
         { requestId, event: 'shell.exec.failed', ms: Date.now() - t0, reason: decision.reason },

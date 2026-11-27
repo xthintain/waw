@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   evaluateShellPolicy,
+  matchBuiltinDestructiveRule,
   matchShellGlob,
   isShellApprovalRequiredPayload,
   defaultBlacklistFor,
@@ -74,6 +75,130 @@ describe('evaluateShellPolicy', () => {
   })
   it('allows whitelisted commands', () => {
     expect(evaluateShellPolicy('ls -la', policy, { flavor: 'posix' }).ok).toBe(true)
+  })
+})
+
+describe('builtin destructive rules — the spellings a whole-line glob cannot name', () => {
+  // A glob can only spell one arrangement. The flag moves, is abbreviated, is an alias,
+  // or the command arrives wrapped in cmd /c.
+  const blockedWindows: Array<[string, string]> = [
+    ['Remove-Item -Recurse C:\\tmp', 'builtin:recursive-remove'],
+    ['remove-item C:\\tmp -recurse', 'builtin:recursive-remove'],
+    ['Remove-Item -r C:\\tmp', 'builtin:recursive-remove'],
+    ['Remove-Item -Recurse:$true C:\\tmp', 'builtin:recursive-remove'],
+    ['ri -Recurse C:\\tmp', 'builtin:recursive-remove'],
+    ['rd /s C:\\tmp', 'builtin:recursive-remove'],
+    ['del /s C:\\tmp\\*', 'builtin:recursive-remove'],
+    ['del /f /s /q C:\\tmp\\*', 'builtin:recursive-remove'],
+    ['erase /s C:\\tmp', 'builtin:recursive-remove'],
+    ['rmdir /s /q C:\\tmp', 'builtin:recursive-remove'],
+    ['cmd /c del /s /q C:\\tmp\\*', 'builtin:recursive-remove'],
+    ['cmd /k del /s /q C:\\tmp\\*', 'builtin:recursive-remove'],
+    ['pwsh -NoProfile -Command "Remove-Item -Recurse C:\\tmp"', 'builtin:recursive-remove'],
+    // The wrapped argument is a whole script: it has to be split again, or only the
+    // first word (cd/echo) is judged and the tail slips through.
+    ['pwsh -NoProfile -Command "cd x; Remove-Item -Recurse C:\\tmp"', 'builtin:recursive-remove'],
+    ['cmd /c "cd x && del /s /q *"', 'builtin:recursive-remove'],
+    ['cmd /c "echo O\'Brien && del /s /q *"', 'builtin:recursive-remove'],
+    // cmd.exe does not quote with `'`: a lone apostrophe must not hide the `&&` after it.
+    ["cd C:\\Users\\O'Brien && del /s /q *", 'builtin:recursive-remove'],
+    // Combined short options (-lc / -ec) run a script exactly like a bare -c.
+    ['bash -lc "rm -rf /tmp/x"', 'builtin:recursive-remove'],
+    ['sh -ec "rm -rf /tmp/x"', 'builtin:recursive-remove'],
+    ['bash -c "echo hi && rm -rf /tmp/x"', 'builtin:recursive-remove'],
+    // A long option containing `c` must not hide the real -Command marker further along.
+    [
+      'pwsh -ConfigurationName Microsoft.Exchange -Command "Remove-Item -Recurse C:\\tmp"',
+      'builtin:recursive-remove',
+    ],
+    ['cd build && del /s /q *', 'builtin:recursive-remove'],
+    ['Format-Volume -DriveLetter D', 'builtin:disk-destructive'],
+    ['Clear-Disk -Number 1 -RemoveData', 'builtin:disk-destructive'],
+    ['takeown /f C:\\Windows\\System32 /r', 'builtin:takeown'],
+  ]
+  it.each(blockedWindows)('blocks %s', (command, rule) => {
+    expect(matchBuiltinDestructiveRule(command, 'win32')?.rule).toBe(rule)
+  })
+
+  const allowedWindows = [
+    'Remove-Item C:\\tmp\\a.txt',
+    'Get-ChildItem -Recurse C:\\work',
+    'git rm -r --cached .',
+    'dir C:\\work',
+    'echo del /s /q x',
+    'npm run build',
+    'cmd /c dir',
+    'pwsh -NoProfile -Command "Get-ChildItem -Recurse C:\\work"',
+    'bash -lc "echo hi"',
+    'echo "it\'s fine" && dir',
+  ]
+  it.each(allowedWindows)('leaves %s alone', (command) => {
+    expect(matchBuiltinDestructiveRule(command, 'win32')).toBeNull()
+  })
+
+  it('reads rm with POSIX spelling on every family (Git Bash on Windows)', () => {
+    for (const command of [
+      'rm --recursive build',
+      'rm -f -r build',
+      'rm -Rv build',
+      'rm -r build',
+    ]) {
+      expect(matchBuiltinDestructiveRule(command, 'posix')?.rule, command).toBe(
+        'builtin:recursive-remove',
+      )
+      expect(matchBuiltinDestructiveRule(command, 'win32')?.rule, command).toBe(
+        'builtin:recursive-remove',
+      )
+    }
+  })
+
+  it('unwraps and re-splits a scripted wrapper in the POSIX family too', () => {
+    for (const command of [
+      'bash -c "echo hi && rm -rf /tmp/x"',
+      "bash -lc 'rm -rf /tmp/x'",
+      "sh -ec 'rm -rf /tmp/x'",
+      "zsh -ic 'rm -rf /tmp/x'",
+    ]) {
+      expect(matchBuiltinDestructiveRule(command, 'posix')?.rule, command).toBe(
+        'builtin:recursive-remove',
+      )
+    }
+    expect(matchBuiltinDestructiveRule('bash -lc "git status"', 'posix')).toBeNull()
+    // A long option is not a script marker just because it contains a `c`.
+    expect(
+      matchBuiltinDestructiveRule('pwsh -ConfigurationName Microsoft.Exchange', 'posix'),
+    ).toBeNull()
+  })
+
+  it('keeps Windows verbs and disk cmdlets out of the POSIX family', () => {
+    expect(matchBuiltinDestructiveRule('rm build/a.txt', 'posix')).toBeNull()
+    expect(matchBuiltinDestructiveRule('git rm -r --cached .', 'posix')).toBeNull()
+    expect(matchBuiltinDestructiveRule('del /s x', 'posix')).toBeNull()
+    expect(matchBuiltinDestructiveRule('Format-Volume -DriveLetter D', 'posix')).toBeNull()
+  })
+
+  it('takes the rule family from the host, not from the shell flavor', () => {
+    // cmd.exe's flavor is 'posix' (that is how glob matching spells case sensitivity), so
+    // deriving the family from it left every Windows verb unguarded the moment /config
+    // switched the shell to cmd.
+    const onWindows = process.platform === 'win32'
+    const policy = { whitelist: [] as string[], blacklist: [] as string[] }
+    expect(evaluateShellPolicy('del /s /q C:\\tmp\\*', policy, { flavor: 'posix' }).ok).toBe(
+      !onWindows,
+    )
+  })
+
+  it('evaluateShellPolicy treats a builtin hit as a blacklist hit (HITL can still approve)', () => {
+    const policy = { whitelist: [] as string[], blacklist: [] as string[] }
+    const blocked = evaluateShellPolicy('del /s C:\\tmp', policy, { family: 'win32' })
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) {
+      expect(blocked.kind).toBe('blacklist')
+      expect(blocked.matchedRule).toBe('builtin:recursive-remove')
+    }
+    expect(
+      evaluateShellPolicy('del /s C:\\tmp', policy, { family: 'win32', bypassBlacklist: true }),
+    ).toEqual({ ok: true })
   })
 })
 

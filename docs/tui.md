@@ -1031,7 +1031,7 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
 - `WAW_SHELL_EXECUTABLE` / `WAW_PWSH_PATH` 可覆盖；cmd 兜底分支（`/d /s /c`）。
 - 脚本前导：`[Console]::OutputEncoding=UTF8`（防中文 GBK 乱码）+ `$ErrorActionPreference='Stop'` + `exit $LASTEXITCODE`（退出码保真）。
 - 超时/中断树杀 `taskkill /PID <pid> /T /F`（先于 child.kill，防孙进程持有管道死锁）。
-- shell 黑名单取 `defaultBlacklistFor('pwsh')`：Windows 规则 + POSIX 规则（Git Bash 存在时 `rm -rf *` 同样危险）。
+- shell 黑名单 = `config.json` 的 `shellPolicy.blacklist`（默认空；只能改 `config.json`，`/config` 面板没有这一项）+ 内置结构规则（见「两平台共同」；`defaultBlacklistFor('pwsh')` 只是给用户参考的一份 Windows + POSIX 规则表）。
 - 失败命令的 stderr 是 `#< CLIXML` 序列化文档，由 `shell-output.ts` 解开（见「已知边界」）。
 
 **Linux / macOS（flavor = posix）**：
@@ -1042,8 +1042,9 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
   所以面板改完对**下一次工具调用**即刻生效（无需重开 run）。
 - 超时/中断 `process.kill(-pid, SIGTERM)` 整组杀，500ms 后 `SIGKILL` 补刀（孤儿进程持有
   管道会让 `close` 永不触发、Promise 挂死）。
-- shell 黑名单取 `defaultBlacklistFor('posix')`：`sudo`/`doas`/`mkfs`/`dd if=`+`dd of=`/
-  `rm -rf|fr|r|R`/`shutdown`/`reboot`/`poweroff`/`halt`/`init 0|6`/`history -c`/fork bomb。
+- shell 黑名单 = `config.json` 的 `shellPolicy.blacklist`（同上，默认空，`/config` 面板没有这一项）+ 内置结构规则；
+  `defaultBlacklistFor('posix')` 里的规则表（`sudo`/`doas`/`mkfs`/`dd if=`+`dd of=`/
+  `rm -rf|fr|r|R`/`shutdown`/`reboot`/`poweroff`/`halt`/`init 0|6`/`history -c`/fork bomb）
   **不含** Windows 规则——`del`/`diskpart` 在 POSIX 只是普通词，列了也永不命中，只会让
   清单看起来比实际更长。
 - glob 匹配**大小写敏感**（Windows 侧不敏感）：`RM -RF /` 对 POSIX shell 是与 `rm -rf /`
@@ -1057,6 +1058,16 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
 - `isWatchCommand` 按 flavor 取超时名单：POSIX 认 `tail -f`/`watch`/`journalctl -f`，
   pwsh 认 `Get-Content -Wait`/`Wait-Process`。此前只认前者，pwsh 下 `Get-Content -Wait`
   会占满整个 30s 默认超时。
+- **内置结构规则** `matchBuiltinDestructiveRule`（`shell-policy.ts`）：整行 glob 表达不了
+  「参数出现在任意位置」，所以按每段命令（`;` / `&&` / `||` / `|` / 换行切开）的**第一个词**
+  判定——`Remove-Item`/`ri`/`rm`/`rd`/`rmdir`/`del`/`erase` 带递归参数（`-r`…`-Recurse`、
+  `/s`，`rm` 另认 `-rf`/`--recursive`）、磁盘类 `Format-Volume`/`Clear-Disk`/`Initialize-Disk`/
+  `Remove-Partition`、`takeown`；`cmd /c|/k …`、`pwsh -Command|-c …`、`bash -c / -lc / -ec …`
+  这类包装先剥掉，里面那段**再切一次段**（`-Command "cd x; Remove-Item -Recurse C:\tmp"`
+  的尾巴也算）。规则族按**宿主平台**取（Windows 上 cmd/Git Bash 一样认 `del`/`rd`），
+  不随 `/config` 选的 shell 变。只认词首，`git rm -r --cached .`、`echo del /s /q x` 不误伤。
+  命中记作 `builtin:*`，与黑名单走同一条 HITL 越权路径；**不受** `shellPolicy.blacklist`
+  是否为空影响。
 - `shell::exec` 的 `cwd` 参数解析失败时**返回错误**而不是静默回落工作区根——静默换目录
   会让命令成功、模型以为跑在它要的目录里，之后推导的每条路径都错一层。
 

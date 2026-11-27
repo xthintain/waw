@@ -6,7 +6,7 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from '../surface/tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../surface/builtin-ids'
 import type { WorkspaceSettingsService } from '../../settings/workspace-settings.service'
-import { SHELL_APPROVAL_REQUIRED } from '../../settings/shell-policy'
+import { shellApprovalRequiredResult } from './shell-approval-result'
 import {
   E2bSandboxConnector,
   loadE2bSandboxConfig,
@@ -112,27 +112,6 @@ function textResult(data: unknown, isError = false): CallToolResult {
   }
 }
 
-function approvalRequiredResult(
-  command: string,
-  matchedRule: string,
-  reason: string,
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify({
-          [SHELL_APPROVAL_REQUIRED]: true,
-          command,
-          matchedRule,
-          reason,
-        }),
-      },
-    ],
-    isError: false,
-  }
-}
-
 /** 构建 handler：connector 可注入（单测传 fake connector），缺省用自托管连接器。 */
 export function createE2bSandboxHandler(
   settings: WorkspaceSettingsService,
@@ -182,7 +161,7 @@ export function createE2bSandboxHandler(
             },
             'sandbox::e2b run_command approval required',
           )
-          return approvalRequiredResult(command, decision.matchedRule, decision.reason)
+          return shellApprovalRequiredResult(command, decision.matchedRule, decision.reason)
         }
         log.warn(
           {

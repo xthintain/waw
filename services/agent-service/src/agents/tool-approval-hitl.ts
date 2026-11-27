@@ -27,6 +27,7 @@ export interface ToolApprovalRequest {
 }
 
 type Gate = {
+  /** '*' = the payload alone decides, whatever tool produced it (dynamic shell tools have arbitrary names). */
   tool: string
   match: (payload: unknown) => boolean
   build: (callId: string, payload: unknown) => ToolApprovalRequest
@@ -118,7 +119,10 @@ function planGate(callId: string, approval: PlanApprovalRequiredPayload): ToolAp
 
 const GATES: Gate[] = [
   {
-    tool: 'shell::exec',
+    // 按 payload 认，不按工具名：shell::exec、sandbox::e2b 和 shell::register 注册的动态工具
+    // 都从 evaluateShellCommand 拿这个标记，动态工具的名字是模型起的（'*' 才能覆盖）。
+    // 标记只由过 shell 策略的工具产生，工具名绑定只会漏掉后面这些。
+    tool: '*',
     match: isShellApprovalRequiredPayload,
     build: (callId, payload) => shellGate(callId, payload as ShellApprovalRequiredPayload),
   },
@@ -141,7 +145,7 @@ export function detectToolApproval(
   callId: string,
   payload: unknown,
 ): ToolApprovalRequest | null {
-  const gate = GATES.find((g) => g.tool === tool && g.match(payload))
+  const gate = GATES.find((g) => (g.tool === '*' || g.tool === tool) && g.match(payload))
   if (gate) {
     log.info({ tool, callId, event: 'approval.detected' }, 'tool approval gate matched')
   }
