@@ -152,11 +152,16 @@ function spawnWindowsShell(command: string, env: NodeJS.ProcessEnv, cwd?: string
     name.endsWith('\\cmd.exe') ||
     name.endsWith('/cmd.exe')
   ) {
-    // cmd 兜底（用户显式选择）：/d /s /c 与原 shell:true 行为一致
-    return spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], {
+    // cmd 兜底（用户显式选择）：/d /s /c，与 Node 的 shell:true 同形——命令整串再套一层引号，
+    // 因为 /s 规则会剥掉命令串的首尾引号：命令本身以 `"C:\Program Files\node.exe" -e …` 开头时，
+    // 不套外层就被剥掉它自己的引号，只剩 `C:\Program` 去执行。套上后 /s 剥掉的正是这对外层。
+    // 同时命令必须原样传给 cmd（windowsVerbatimArguments）：让 libuv 再转义一遍会把
+    // `"C:\Program Files\x"` 改成 `\"C:\Program Files\x\"`，cmd 不认反斜杠转义，引号里的路径直接坏掉。
+    return spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${command}"`], {
       cwd,
       env,
       windowsHide: true,
+      windowsVerbatimArguments: true,
     })
   }
   if (

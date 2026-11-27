@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   isPathInsideAnyRoot,
+  isSamePath,
   multiWorkspaceEnabled,
   normalizeRootPath,
   resolveExecutionRoots,
@@ -88,6 +89,24 @@ describe('path fence', () => {
     const root = abs('/repo')
     expect(isPathInsideAnyRoot([root], resolve(root, '..foo', 'x'))).toBe(true)
     expect(isPathInsideAnyRoot([root], resolve(root, '..', 'x'))).toBe(false)
+  })
+})
+
+describe('isSamePath', () => {
+  it('treats separators and trailing separators as the same path', () => {
+    const root = abs('/repo/app')
+    expect(isSamePath(root, `${root}/`)).toBe(true)
+    expect(isSamePath(root, root)).toBe(true)
+    expect(isSamePath(root, abs('/repo/other'))).toBe(false)
+    // A child is inside the root, not the root itself.
+    expect(isSamePath(root, abs('/repo/app/src'))).toBe(false)
+  })
+
+  // Windows paths are case-insensitive and `path.relative` knows it; a raw `===`
+  // guard let `d:\waw` through to a recursive delete of `D:\waw`.
+  it.skipIf(process.platform !== 'win32')('ignores drive and segment case on win32', () => {
+    expect(isSamePath('C:\\Work\\App', 'c:\\work\\app')).toBe(true)
+    expect(isSamePath('C:/Work/App/', 'c:\\work\\app')).toBe(true)
   })
 })
 

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runShell } from '../src/shared/run-shell'
@@ -93,7 +94,38 @@ describe.skipIf(!isWin)('runShell win32 pwsh 原生', () => {
     const call = spawnCalls.find((c) => c.command.toLowerCase().endsWith('cmd.exe'))
     expect(call).toBeDefined()
     expect(call!.options.windowsHide).toBe(true)
+    // 命令串原样交给 cmd：再让 libuv 转义一遍会把 `"C:\a b\x"` 变成 `\"…\"`。
+    expect(call!.options.windowsVerbatimArguments).toBe(true)
   })
+
+  it('cmd 兜底：带空格的引号路径原样交给 cmd', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw cmd quoting-'))
+    const file = join(dir, 'hello world.txt')
+    try {
+      writeFileSync(file, 'quoted-ok\n')
+      const r = await runShell({
+        command: `type "${file}"`,
+        timeoutMs: 5000,
+        env: { WAW_SHELL_EXECUTABLE: 'cmd' },
+      })
+      expect(r.exitCode).toBe(0)
+      expect(r.stdout).toContain('quoted-ok')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('cmd 兜底：命令以引号路径开头时不丢它自己的引号', async () => {
+    // cmd 的 /s 规则剥掉命令串的首尾引号：命令本身是 `"<exe>" -e …` 时，没有外层补的那对
+    // 就会被剥掉自己的引号，只剩 `C:\Program` 去执行。
+    const r = await runShell({
+      command: `"${process.execPath}" -e "console.log('quoted-exe-ok')"`,
+      timeoutMs: 10_000,
+      env: { WAW_SHELL_EXECUTABLE: 'cmd' },
+    })
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout).toContain('quoted-exe-ok')
+  }, 15_000)
 
   it('超时：长驻命令快速 timedOut（树杀生效，不挂 30s）', async () => {
     const t0 = Date.now()

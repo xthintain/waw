@@ -14,7 +14,7 @@ import type { WorkspaceSettingsService } from '../../settings/workspace-settings
 import type { SshRemoteService } from '../../remote/ssh-remote.service'
 import type { ToolHandler, ToolRegistry } from '../surface/tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../surface/builtin-ids'
-import { resolvePathAgainstRoots } from '../../workspaces/resolve-execution-roots'
+import { isSamePath, resolvePathAgainstRoots } from '../../workspaces/resolve-execution-roots'
 import { layerLogger } from '../../../shared/logger'
 
 const log = layerLogger('workspace-fs', 'tool', 'basic')
@@ -525,7 +525,9 @@ export function registerWorkspaceFsTools(
     const { primary, roots } = localRoots(ctx, settings)
     const resolved = resolvePathAgainstRoots(roots, primary, pathRaw)
     if (!resolved.ok) return textResult({ error: resolved.error }, true)
-    if (resolved.path === primary.replace(/\/+$/, '') || resolved.path === primary) {
+    // 规范化比较：裸 `===` 漏掉 `d:/waw` 对 `D:\waw`（Windows 路径大小写不敏感）与
+    // 尾部分隔符差异，调用方改个大小写就能递归删掉工作区根。
+    if (isSamePath(primary, resolved.path)) {
       return textResult({ error: 'cannot remove workspace root' }, true)
     }
     try {

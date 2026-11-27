@@ -29,6 +29,14 @@ export function normalizeRootPath(raw: string): string {
   return normalize(resolve(raw.trim()))
 }
 
+/**
+ * a 与 b 是否指向同一路径。`path.relative` 自带平台语义：win32 下大小写不敏感、
+ * 分隔符无关，POSIX 下逐字比较——用来做「这就是工作区根」这类守卫，而不是裸 `===`。
+ */
+export function isSamePath(a: string, b: string): boolean {
+  return relative(a, b) === ''
+}
+
 export function isPathInsideRoot(root: string, candidate: string): boolean {
   // 用 path.relative 判定：win32 下自动处理反斜杠与大小写不敏感，避免硬编码 '/'
   // 前缀拼接导致 Windows 子路径误判 outside（Linux '/' 路径行为不变）。

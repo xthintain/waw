@@ -198,7 +198,12 @@ function spawnInShell(
   cwd?: string,
 ): ChildProcess {
   if (target.flavor === 'posix') {
-    return spawn(target.executable, [...target.argv, command], {
+    // cmd's /S rule strips the first and last quote of the command string, so a command
+    // that itself starts with a quoted path (`"C:\Program Files\node.exe" -e …`) loses
+    // its own quotes and only `C:\Program` gets executed. Adding one outer pair — what
+    // Node's own shell:true does — gives /S something to strip.
+    const wrapped = target.name === 'cmd' ? `"${command}"` : command
+    return spawn(target.executable, [...target.argv, wrapped], {
       cwd,
       env,
       windowsHide: true,
@@ -209,7 +214,13 @@ function spawnInShell(
       // Its own process group, so a timeout can kill the whole tree: without it, an
       // orphan (a `tail -f` the command left behind) holds the stdout pipe and
       // `close` never fires, hanging the promise until the timeout that already ran.
-      detached: true,
+      //
+      // POSIX only: on Windows a detached `cmd.exe` starts without a console, and any
+      // program it launches (git, node, where — every external command) then writes
+      // to a console instead of the pipe, so the output arrives empty while `echo` and
+      // `type` still work. Windows kills the tree with `taskkill /T` instead, which
+      // does not need a process group.
+      detached: !isWin,
     })
   }
   return spawn(

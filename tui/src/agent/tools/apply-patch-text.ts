@@ -1,6 +1,7 @@
 /** apply_patch 入参规范化：协议过转义 + Codex/git 两种补丁识别。TUI-local copy (must not import agent-service). */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, normalize, relative, resolve } from 'node:path'
+import { decodeTextFile, encodeTextFile, type DecodedTextFile } from './text-file-encoding.js'
 
 export function looksLikeCodexPatch(text: string): boolean {
   return /^\*\*\*\s*Begin Patch/m.test(text) || /^\*\*\*\s+(Add|Update|Delete) File:/m.test(text)
@@ -48,6 +49,22 @@ function assertInsideRoot(root: string, rel: string): string {
     throw new Error(`patch path escapes workspace: ${rel}`)
   }
   return abs
+}
+
+/**
+ * Read a file for patching in the encoding it can be written back in.
+ *
+ * A file this tool cannot round-trip (GB18030, BOM-less UTF-16, binary) is
+ * refused by name: writing it back as UTF-8 would destroy it, and a hunk that
+ * silently fails to match hides the reason.
+ */
+function readTextForPatch(abs: string, label: string): DecodedTextFile {
+  try {
+    return decodeTextFile(readFileSync(abs))
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    throw new Error(`${label}: ${reason}`)
+  }
 }
 
 function applyHunk(content: string, hunkBody: string[]): string {
@@ -143,7 +160,8 @@ export function applyCodexPatch(root: string, text: string): string[] {
       done.push(`added ${op.path}`)
       continue
     }
-    let content = readFileSync(abs, 'utf8')
+    const file = readTextForPatch(abs, op.path)
+    let content = file.text
     const hunks: string[][] = []
     let buf: string[] = []
     for (const line of op.lines) {
@@ -160,7 +178,7 @@ export function applyCodexPatch(root: string, text: string): string[] {
       if (h.every((l) => !l.trim())) continue
       content = applyHunk(content, h)
     }
-    writeFileSync(abs, content, 'utf8')
+    writeFileSync(abs, encodeTextFile(content, file.encoding))
     done.push(`updated ${op.path}`)
   }
   return done

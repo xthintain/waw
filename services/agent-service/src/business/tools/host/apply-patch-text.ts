@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, normalize, resolve } from 'node:path'
 import { isPathInsideRoot } from '../../workspaces/resolve-execution-roots'
+import { decodeTextFile, encodeTextFile, type DecodedTextFile } from './text-file-encoding'
 
 export function looksLikeCodexPatch(text: string): boolean {
   return /^\*\*\*\s*Begin Patch/m.test(text) || /^\*\*\*\s+(Add|Update|Delete) File:/m.test(text)
@@ -63,6 +64,19 @@ function detectDominantEol(raw: string): '\r\n' | '\n' {
     else lf++
   }
   return crlf > lf ? '\r\n' : '\n'
+}
+
+/**
+ * 按「能原样写回」的编码读文件。GB18030 / 无 BOM 的 UTF-16 / 二进制一律拒绝，
+ * 并带上补丁里的路径：以 UTF-8 写回会毁掉整份文件，静默匹配失败又看不出原因。
+ */
+function readTextForPatch(abs: string, label: string): DecodedTextFile {
+  try {
+    return decodeTextFile(readFileSync(abs))
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    throw new Error(`${label}: ${reason}`)
+  }
 }
 
 function applyHunk(content: string, hunkBody: string[]): string {
@@ -146,12 +160,12 @@ export function applyCodexPatch(root: string, text: string): string[] {
       done.push(`added ${op.path}`)
       continue
     }
-    const raw = readFileSync(abs, 'utf8')
+    const file = readTextForPatch(abs, op.path)
     // hunk 上下文用 LF 拼接匹配；含 CRLF 的工作副本先规范化，写回时按主导行尾还原，
     // 否则多行 hunk 永远 indexOf 不到。不能「出现一次 CRLF 就整份 CRLF」——
     // 那会把 LF 主体的混合行尾文件一次单行补丁改成整文件 CRLF。
-    const eol = detectDominantEol(raw)
-    let content = raw.replace(/\r\n/g, '\n')
+    const eol = detectDominantEol(file.text)
+    let content = file.text.replace(/\r\n/g, '\n')
     const hunks: string[][] = []
     let buf: string[] = []
     for (const line of op.lines) {
@@ -168,7 +182,10 @@ export function applyCodexPatch(root: string, text: string): string[] {
       if (h.every((l) => !l.trim())) continue
       content = applyHunk(content, h)
     }
-    writeFileSync(abs, eol === '\r\n' ? content.replace(/\n/g, '\r\n') : content, 'utf8')
+    writeFileSync(
+      abs,
+      encodeTextFile(eol === '\r\n' ? content.replace(/\n/g, '\r\n') : content, file.encoding),
+    )
     done.push(`updated ${op.path}`)
   }
   return done

@@ -100,6 +100,23 @@ describe('runShell', () => {
   )
 
   it.runIf(process.platform === 'win32')(
+    'keeps the quotes of a command whose first token is a quoted executable',
+    async () => {
+      // cmd /S strips the first and last quote of the command string. A command that
+      // already starts with `"<exe>"` therefore loses its own quotes and only
+      // `C:\Program` runs — the outer pair added for cmd is what /S strips instead.
+      const r = await runShell({
+        command: `"${process.execPath}" -e "console.log('quoted-exe-ok')"`,
+        shell: shellTarget('cmd', 'win32'),
+        timeoutMs: 10_000,
+      })
+      expect(r.exitCode).toBe(0)
+      expect(r.stdout).toContain('quoted-exe-ok')
+    },
+    15_000,
+  )
+
+  it.runIf(process.platform === 'win32')(
     'aborts at the first failing cmdlet, and says so',
     async () => {
       // Documented behaviour, pinned so it is not mistaken for a lost error: with
