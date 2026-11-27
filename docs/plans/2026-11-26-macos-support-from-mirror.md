@@ -78,3 +78,16 @@
 - 镜像仓库未改动，两个原因：
   1. `sync-from-web-agent.sh` 在本机（`core.autocrlf=true`）会把清单行读成带 `\r`，所有文件都报 `missing source`；要跑得先在 POSIX 检出上执行，或先修该脚本的 `read`。
   2. 更实质的一条：镜像不只是文件投影，它有自己的一套 harness —— `test/remote-bridge.test.mjs`（`node --test test/`）与 `install.sh` 里的二进制发现，都写的是 **旧版 bridge 的导出**（`normalizeRemoteOs` / `hostTargetPlatform` / `extrasDirs` / `resolveLocalBinary`）。waw 现在的 `remote-bridge.mjs` 把这些拆去了 `remote-os.mjs` / 宿主侧，并改用 `binaryNamesFor`。所以「从 waw 重建镜像」= 同步文件 + 重写镜像的测试与安装脚本 + 更新清单（补 `remote-os.mjs`、`shell.go`、`stray_windows*.go` 等上游有、清单没列的文件）+ 处理档案里那份旧 patch。这是另一件独立的事，未在本轮做。
+
+## 镜像重建（2026-11-26，后续单独完成）
+
+镜像仓库 `waw-plugin-remote-agent` 已按本页结论重建，提交 `32734f8`（`2cabe39..32734f8`，已推送），作为 waw `d53372bd` 的逐字节投影。
+
+- 文件：6 个运行期 `.mjs` 与 `native/waw-remote-agent/` 全部 Go 源码/测试/构建脚本按 `scripts/sync-manifest.txt` 同步；`remote-rpc.test.ts`、`remote-status.test.ts`、`macos-cross-platform-support.patch`、`BINARY-README.md` 删除。
+- 镜像自有件重写：`install.sh`（按宿主机选 `WAW_REMOTE_AGENT_WIN_BIN`/`_BIN`；仓库 `dist/` 产物不再当成「装好就能用」，改为打印 `export` 或复制进 extras 的指引）、`scripts/sync-from-web-agent.sh`（CRLF 容忍、copy 模式失败退出非零、`--check` 双向检查漏登记）、`test/`（remote-os 规则、协议号、SSH 控制套接字、镜像不变量）、`scripts/verify-macos.sh`、`.github/workflows/ci.yml`（Windows 上 Go 步骤用 bash，`go vet` 失败不再被测试通过掩盖）、README、`package.json`（`upstream.commit: d53372bd`）。
+- 验证：镜像内 `node --test test/` 20 通过；`sync --check` 报 up to date；`bash -n` + `node --check` 全过；`go vet`/`go test -count=1` 通过；`install.sh` 在隔离 `TUI_CONFIG_DIR` 下复制 6 个文件并给出二进制指引；copy 模式在源缺失时以 1 退出；`--check` 对上游新增未登记文件报错（用临时上游副本验证）。
+- 交叉审查（4 路复核 + 逐条反驳）确认并已修：`install.sh` 误报仓库 `dist` 可用、环境变量按目标 OS 选错、`--build` 提示缺 `.exe`、测试里的同模块自证（`PS_PRELUDE`）、ControlPath 用例在真实文件系统外 `mkdir`、协议号正则未匹配时 `Number(undefined)` 也能相等、copy 模式不传失败、`--check` 只看一个方向、grep 里 `\r` 不是转义。
+- 未在镜像修（属上游、改了会破坏投影），留作 waw 侧的独立改动：
+  1. `native/waw-remote-agent/build.ps1` 与 `build.sh` 不对齐：`GOARCH` 固定 `amd64`，无 `-All`/`WAW_REMOTE_TARGETS`；且 `$IsWindows` 在 Windows PowerShell 5.1 下未定义（README 已要求用 `pwsh`，镜像 README 记了 `$env:GOARCH` 这个绕法）。
+  2. POSIX 侧 `armCancel` 是空实现：`exec` 超时只杀掉直接子进程（`bash`），孙进程可能继续持有 stdout 管道。Windows 侧已有 `taskkill /T /F` + Job Object。
+  3. `go vet`/`go test` 可能按 `-mod=mod` 重写 `go.mod` 的 `// indirect`（历史上发生过一次），镜像 README 已写明「跑完 Go 命令先 `sync` 再提交」。
