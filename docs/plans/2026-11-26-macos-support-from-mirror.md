@@ -75,4 +75,6 @@
 - 插件：`pnpm --dir desktop/agent-desktop test -- remote-bridge` 通过（三条新用例一起跑）。
 - 边界与 lint：`check-boundaries.mjs` 无新增（1578 文件、基线 0）；改动文件 eslint 通过。`remote-bridge.mjs` 在 HEAD 就不符合 prettier（5 处既有行，与本改动无关），新增代码本身是格式化的 —— 只格式化自己的改动，不重排既有行。
 - 桌面壳全量 `pnpm test`：125 文件 / 929 用例通过。
-- 镜像仓库未改动：`sync-from-web-agent.sh` 在本机（`core.autocrlf=true`）会把清单行读成带 `\r`，所有文件都报 `missing source`；要重建镜像需先在 POSIX 检出上跑，或先修该脚本的 `read`（另立议题）。
+- 镜像仓库未改动，两个原因：
+  1. `sync-from-web-agent.sh` 在本机（`core.autocrlf=true`）会把清单行读成带 `\r`，所有文件都报 `missing source`；要跑得先在 POSIX 检出上执行，或先修该脚本的 `read`。
+  2. 更实质的一条：镜像不只是文件投影，它有自己的一套 harness —— `test/remote-bridge.test.mjs`（`node --test test/`）与 `install.sh` 里的二进制发现，都写的是 **旧版 bridge 的导出**（`normalizeRemoteOs` / `hostTargetPlatform` / `extrasDirs` / `resolveLocalBinary`）。waw 现在的 `remote-bridge.mjs` 把这些拆去了 `remote-os.mjs` / 宿主侧，并改用 `binaryNamesFor`。所以「从 waw 重建镜像」= 同步文件 + 重写镜像的测试与安装脚本 + 更新清单（补 `remote-os.mjs`、`shell.go`、`stray_windows*.go` 等上游有、清单没列的文件）+ 处理档案里那份旧 patch。这是另一件独立的事，未在本轮做。
