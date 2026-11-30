@@ -168,9 +168,19 @@ export async function handleRunRoutes(
   }
 
   if (req.method === 'POST' && path === '/queue') {
-    const body = (await readJson(req)) as { text?: string; sessionId?: string }
+    const body = (await readJson(req)) as {
+      text?: string
+      sessionId?: string
+      attachmentIds?: unknown
+    }
     const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
-    feed.queue(body.text ?? '', sessionId)
+    // Files travel with the interjection, exactly like a normal run's
+    // `attachmentIds`. Without them the queued turn reached the model as text
+    // only while the desktop's bubble showed a thumbnail.
+    const attachmentIds = Array.isArray(body.attachmentIds)
+      ? body.attachmentIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : []
+    feed.queue(body.text ?? '', sessionId, attachmentIds)
     sendJson(res, 200, { ok: true })
     return true
   }

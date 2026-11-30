@@ -111,14 +111,12 @@ export function chromeCss(theme: WallpaperTheme): string {
   display: none;
 }
 
+/* 品牌位现在是真实图片（public/waw-logo.webp），不是 currentColor 描边字形：
+   底色与文字色都盖不到它，只保留一层与壁纸同一套变量的外描边阴影。 */
 .desk .focus-chat .focus-mark {
-  background: ${ui.accent};
-  color: ${ui.accentInk};
-  box-shadow: 0 8px 20px -12px ${ui.border};
-}
-
-.desk .focus-chat .focus-mark .mark {
-  color: ${ui.accentInk};
+  box-shadow:
+    inset 0 0 0 1px ${ui.borderSoft},
+    0 8px 20px -12px ${ui.border};
 }
 
 .desk .focus-chat .focus-mode-label,
@@ -377,13 +375,9 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-/* No filter here. A drop-shadow on a currentColor SVG puts the icon in its
-   own offscreen layer; WebKitGTK re-rasterises that layer on every partial
-   repaint (hovering the sidebar is enough) and paints a black, blurred version
-   of the mark for a frame. inkStrong already carries the contrast. */
-.desk .nav .mark {
-  color: ${ui.inkStrong};
-}
+/* 侧栏品牌位是图片，文字色对它无效，所以这里不再设 color。仍然不加 filter：
+   任何给品牌位加投影/滤镜的写法都会让它进独立合成层，WebKitGTK 在局部重绘时
+   会闪一帧黑块。 */
 
 .desk .nav .pin-dot {
   background: ${ui.accent};
@@ -461,16 +455,28 @@ export function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   color: ${ui.muted};
+  /* 拼图接缝的槽要与条底色同色，缺口才读作被切掉的一块。 */
+  --puzzle-gap-bg: ${ui.panelBg};
 }
 
 .desk .chat-page .run-status-label {
   color: ${ui.inkStrong};
 }
 
-.desk .chat-page .run-status-step,
-.desk .chat-page .run-status-time,
-.desk .chat-page .run-status-arrow {
+.desk .chat-page .run-status-piece,
+.desk .chat-page .run-status-time {
   color: ${ui.muted};
+}
+
+.desk .chat-page .run-status-piece {
+  background: ${ui.surface};
+  box-shadow: inset 0 0 0 1px ${ui.border};
+}
+
+.desk .chat-page .run-status-piece[data-current='1'] {
+  background: ${ui.surfaceMuted};
+  box-shadow: inset 0 0 0 1px ${ui.accent};
+  color: ${ui.inkStrong};
 }
 
 .desk .chat-page .log-jump {

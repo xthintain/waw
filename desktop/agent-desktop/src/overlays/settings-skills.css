@@ -196,7 +196,7 @@
 }
 
 .bskill-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   font-weight: 600;
   color: inherit;
@@ -238,7 +238,7 @@
   min-height: 220px;
   padding: 10px 12px;
   border-radius: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   line-height: 1.6;
   tab-size: 2;

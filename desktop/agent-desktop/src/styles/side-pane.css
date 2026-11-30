@@ -420,7 +420,7 @@
   border-radius: 8px;
   background: var(--surface-muted, #f5f6f8);
   color: var(--muted, #5c6572);
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -665,7 +665,7 @@
   overflow: hidden;
   color: var(--faint, #8a929e);
   font-size: 10px;
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--app-font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

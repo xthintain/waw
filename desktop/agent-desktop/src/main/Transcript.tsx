@@ -13,6 +13,7 @@ import { getStreamSnapshot, subscribeStream, type StreamSnapshot } from '../agen
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, useDesktop } from '../store'
 import { AttachmentChips } from './AttachmentChips'
+import { BrandMark } from './BrandMark'
 import { ContextCard } from './ContextCard'
 import { ParallelCards } from './ParallelCard'
 import { SlashTurn } from './SlashTurn'
@@ -133,9 +134,12 @@ export function Transcript() {
               <strong>{session.title}</strong>
               <span>{project?.name}</span>
             </div>
-            <UiSlot id="chat.context">
-              <ContextCard />
-            </UiSlot>
+            <div className="thread-head-side">
+              <UiSlot id="chat.context">
+                <ContextCard />
+              </UiSlot>
+              <BrandMark />
+            </div>
           </div>
         </UiSlot>
         <UiSlot id="chat.goal">

@@ -246,7 +246,7 @@
   border-radius: 10px;
   background: var(--surface-muted);
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;

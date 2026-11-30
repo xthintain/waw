@@ -10,6 +10,7 @@ import type {
   InstallCustomInput,
   InstallFromPresetInput,
   ModelCapabilities,
+  ModelOrigin,
   ReasoningDialect,
   ReasoningEffort,
   UpdateModelInput,
@@ -62,6 +63,12 @@ function normalizeCapabilities(raw?: Partial<ModelCapabilities> | null): ModelCa
   }
 }
 
+function normalizeOrder(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n) || n < 0) return 0
+  return Math.floor(n)
+}
+
 function normalizeModel(
   raw: Partial<DesktopModel> & { id: string; providerId: string },
 ): DesktopModel {
@@ -91,6 +98,11 @@ function normalizeModel(
     modelId,
     label: (raw.label ?? '').trim() || modelId,
     enabled: raw.enabled !== false,
+    order: normalizeOrder(raw.order),
+    // 老数据没有 origin：同步进来的（历史行为）与手动加的无法区分，一律按
+    // upstream 处理，让第一次「从上游同步」能把真正失效的条目清掉；用户手动
+    // 添加/编辑过的模型在 addModel/updateModel 里会被标成 manual。
+    origin: raw.origin === 'manual' ? 'manual' : 'upstream',
     capabilities: normalizeCapabilities(raw.capabilities),
     contextTokens,
     compressThresholdTokens: Math.min(
@@ -111,14 +123,60 @@ function normalizeModel(
 }
 
 function normalizeHub(parsed: DesktopLlmHub): DesktopLlmHub {
+  const providers = Array.isArray(parsed.providers) ? parsed.providers : []
+  const models = (Array.isArray(parsed.models) ? parsed.models : []).map((item) =>
+    normalizeModel(item as Partial<DesktopModel> & { id: string; providerId: string }),
+  )
   return {
     version: 1,
-    providers: Array.isArray(parsed.providers) ? parsed.providers : [],
-    models: (Array.isArray(parsed.models) ? parsed.models : []).map((item) =>
-      normalizeModel(item as Partial<DesktopModel> & { id: string; providerId: string }),
-    ),
+    providers,
+    // 老数据没有 order：按它在文件里的位置补一个，等于把当时的列表顺序固定下来。
+    models: assignMissingOrder(models),
     activeModelId: parsed.activeModelId ?? null,
   }
+}
+
+/**
+ * 同一提供商内，order 有重复或全为 0 时按当前位置重排。
+ *
+ * 只修「说不清顺序」的那些行，已经有明确 order 的保持不动——升级一次不该把
+ * 用户调好的顺序打乱。
+ */
+function assignMissingOrder(models: DesktopModel[]): DesktopModel[] {
+  const byProvider = new Map<string, DesktopModel[]>()
+  for (const model of models) {
+    const list = byProvider.get(model.providerId) ?? []
+    list.push(model)
+    byProvider.set(model.providerId, list)
+  }
+  const orderById = new Map<string, number>()
+  for (const list of byProvider.values()) {
+    const seen = new Set<number>()
+    let needsRepair = false
+    for (const model of list) {
+      if (seen.has(model.order)) {
+        needsRepair = true
+        break
+      }
+      seen.add(model.order)
+    }
+    list.forEach((model, index) => {
+      orderById.set(model.id, needsRepair ? index : model.order)
+    })
+  }
+  return models.map((model) => {
+    const order = orderById.get(model.id) ?? model.order
+    return order === model.order ? model : { ...model, order }
+  })
+}
+
+/** 该提供商下一个可用的启用顺序。 */
+export function nextModelOrder(hub: DesktopLlmHub, providerId: string): number {
+  const orders = hub.models
+    .filter((item) => item.providerId === providerId)
+    // 老数据 / 手工构造的条目可能没有 order；按 0 处理，否则 Math.max 得 NaN。
+    .map((item) => normalizeOrder(item.order))
+  return orders.length === 0 ? 0 : Math.max(...orders) + 1
 }
 
 function readRaw(): DesktopLlmHub {
@@ -223,6 +281,10 @@ function makeModel(
   opts: {
     label?: string
     enabled?: boolean
+    /** 同一提供商内的启用顺序；省略时排到末尾 */
+    order?: number
+    /** 省略时按 manual 处理（手动添加/预设安装） */
+    origin?: ModelOrigin
     capabilities?: Partial<ModelCapabilities>
     presetId?: string
     wireFormat?: DesktopProvider['wireFormat']
@@ -248,6 +310,10 @@ function makeModel(
     modelId,
     label: opts.label?.trim() || modelId,
     enabled: opts.enabled ?? true,
+    // 省略时排到该提供商末尾：新建的行不该和已有的第 0 号撞在一起，
+    // 否则「先启用的在前」在第一次安装后就不成立了。
+    order: opts.order ?? nextModelOrder(hub, providerId),
+    origin: opts.origin ?? 'manual',
     capabilities: normalizeCapabilities(opts.capabilities ?? DEFAULT_MODEL_CAPABILITIES),
     contextTokens: opts.contextTokens ?? defaults.contextTokens,
     compressThresholdTokens: opts.compressThresholdTokens ?? defaults.compressThresholdTokens,
@@ -435,6 +501,9 @@ export async function addModel(
     const model = makeModel(provider.id, modelId, {
       label: input.label,
       enabled: input.enabled,
+      order: input.order ?? nextModelOrder(hub, provider.id),
+      // 手动添加的模型上游列表里可能根本没有（别名、私有部署），同步时不能删。
+      origin: input.origin ?? 'manual',
       capabilities: input.capabilities,
       presetId: provider.presetId,
       wireFormat: provider.wireFormat,
@@ -468,6 +537,13 @@ export type ProviderImportPlan = {
   added: string[]
   /** IDs that already existed for this provider. */
   duplicated: string[]
+  /**
+   * 上游列表里已经没有、且来源是 upstream 的本地条目。
+   *
+   * 只清 upstream：手动添加的（别名 / 私有部署 / 网关别名）上游本来就查不到，
+   * 清掉等于删用户配置。当前默认模型永不清理——同步不该让对话失去模型。
+   */
+  removed: string[]
 }
 
 /**
@@ -485,13 +561,15 @@ export function planProviderImport(
   opts?: { enabled?: boolean },
 ): ProviderImportPlan {
   const provider = base.providers.find((item) => item.id === providerId)
-  if (!provider) return { models: [], added: [], duplicated: [] }
+  if (!provider) return { models: [], added: [], duplicated: [], removed: [] }
 
   const existing = new Set(
     base.models.filter((item) => item.providerId === providerId).map((item) => item.modelId),
   )
   const models: DesktopModel[] = []
   const duplicated: string[] = []
+  const upstream = new Set(ids.map((raw) => raw.trim()).filter(Boolean))
+  let order = nextModelOrder(base, providerId)
 
   for (const raw of ids) {
     const modelId = raw.trim()
@@ -506,11 +584,23 @@ export function planProviderImport(
         presetId: provider.presetId,
         wireFormat: provider.wireFormat,
         enabled: opts?.enabled ?? false,
+        order: order++,
+        origin: 'upstream',
       }),
     )
   }
 
-  return { models, added: models.map((item) => item.modelId), duplicated }
+  const removed = base.models
+    .filter(
+      (item) =>
+        item.providerId === providerId &&
+        item.origin === 'upstream' &&
+        !upstream.has(item.modelId) &&
+        item.id !== base.activeModelId,
+    )
+    .map((item) => item.id)
+
+  return { models, added: models.map((item) => item.modelId), duplicated, removed }
 }
 
 /**
@@ -523,30 +613,43 @@ export async function importModels(
   providerId: string,
   ids: string[],
   opts?: { enabled?: boolean },
-): Promise<{ ok: boolean; added: string[]; duplicated: string[]; reason?: string }> {
+): Promise<{
+  ok: boolean
+  added: string[]
+  duplicated: string[]
+  removed: string[]
+  reason?: string
+}> {
   const provider = hub.providers.find((item) => item.id === providerId)
-  if (!provider) return { ok: false, added: [], duplicated: [], reason: '供应商不存在' }
+  if (!provider) {
+    return { ok: false, added: [], duplicated: [], removed: [], reason: '供应商不存在' }
+  }
 
   const plan = planProviderImport(hub, providerId, ids, opts)
-  if (plan.models.length === 0) {
-    return { ok: true, added: [], duplicated: plan.duplicated }
+  const removedSet = new Set(plan.removed)
+  const kept =
+    removedSet.size === 0 ? hub.models : hub.models.filter((item) => !removedSet.has(item.id))
+  if (plan.models.length === 0 && removedSet.size === 0) {
+    return { ok: true, added: [], duplicated: plan.duplicated, removed: [] }
   }
 
   // A provider with every model hidden would be selectable but unusable.
-  const providerHasEnabled = hub.models.some(
-    (item) => item.providerId === providerId && item.enabled,
-  )
+  const providerHasEnabled = kept.some((item) => item.providerId === providerId && item.enabled)
   const models =
     providerHasEnabled || plan.models.some((item) => item.enabled)
       ? plan.models
       : plan.models.map((item, index) => (index === 0 ? { ...item, enabled: true } : item))
 
+  const nextActive =
+    hub.activeModelId && !removedSet.has(hub.activeModelId)
+      ? hub.activeModelId
+      : (kept[0]?.id ?? models.find((item) => item.enabled)?.id ?? null)
   write({
     ...hub,
-    models: [...hub.models, ...models],
-    activeModelId: hub.activeModelId ?? models.find((item) => item.enabled)?.id ?? null,
+    models: [...kept, ...models],
+    activeModelId: nextActive,
   })
-  return { ok: true, added: plan.added, duplicated: plan.duplicated }
+  return { ok: true, added: plan.added, duplicated: plan.duplicated, removed: plan.removed }
 }
 
 export async function updateModel(modelId: string, patch: UpdateModelInput): Promise<MutateResult> {
@@ -572,6 +675,9 @@ export async function updateModel(modelId: string, patch: UpdateModelInput): Pro
       modelId: nextModelId,
       label: patch.label !== undefined ? patch.label.trim() || nextModelId : current.label,
       enabled: patch.enabled ?? current.enabled,
+      order: patch.order ?? current.order,
+      // 改过请求 ID 的行已经不等于上游那条了（别名 / 网关别名），上游同步不该删它。
+      origin: patch.modelId && nextModelId !== current.modelId ? 'manual' : current.origin,
       capabilities:
         patch.capabilities !== undefined
           ? normalizeCapabilities({ ...current.capabilities, ...patch.capabilities })
@@ -595,6 +701,34 @@ export async function updateModel(modelId: string, patch: UpdateModelInput): Pro
 }
 
 /**
+ * 按给定顺序重排某提供商的模型。
+ *
+ * 只写 `order`（0…n-1），不动 enabled、不动其它提供商：调用方传的是它刚刚
+ * 展示给用户的那一份顺序，所以「上移 / 下移」就是所见即所得。
+ */
+export async function reorderModels(
+  providerId: string,
+  orderedIds: string[],
+): Promise<MutateResult> {
+  if (orderedIds.length === 0) return { ok: true }
+  const wanted = new Set(orderedIds)
+  if (!hub.models.some((item) => item.providerId === providerId && wanted.has(item.id))) {
+    return { ok: true }
+  }
+  const stamp = now()
+  const rank = new Map(orderedIds.map((id, index) => [id, index]))
+  const models = hub.models.map((item) => {
+    if (item.providerId !== providerId) return item
+    const order = rank.get(item.id)
+    // 不在这次顺序里的行（比如被搜索藏住的）排到末尾，保持它们彼此原有先后。
+    if (order === undefined) return item
+    return item.order === order ? item : { ...item, order, updatedAt: stamp }
+  })
+  write({ ...hub, models })
+  return { ok: true }
+}
+
+/**
  * Batch enable/hide in one write.
  *
  * The model list exposes 全部启用 / 全部隐藏 over a filtered view; routing that
@@ -608,8 +742,20 @@ export async function setModelsEnabled(
   const wanted = new Set(modelIds)
   if (!hub.models.some((item) => wanted.has(item.id))) return { ok: true }
   const stamp = now()
+  // 新启用的行排到该提供商末尾：顺序是「用户启用它的先后」，不是文件里的位置。
+  const nextByProvider = new Map<string, number>()
+  for (const item of hub.models) {
+    const current = nextByProvider.get(item.providerId) ?? 0
+    nextByProvider.set(item.providerId, Math.max(current, item.order + 1))
+  }
   const models = hub.models.map((item) =>
-    wanted.has(item.id) && item.enabled !== enabled ? { ...item, enabled, updatedAt: stamp } : item,
+    wanted.has(item.id) && item.enabled !== enabled
+      ? (() => {
+          const order = enabled ? (nextByProvider.get(item.providerId) ?? 0) : item.order
+          if (enabled) nextByProvider.set(item.providerId, order + 1)
+          return { ...item, enabled, order, updatedAt: stamp }
+        })()
+      : item,
   )
   write({ ...hub, models })
   return { ok: true }

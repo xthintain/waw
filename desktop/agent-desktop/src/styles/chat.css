@@ -6,7 +6,15 @@
   /* 绝对定位子项（.parallel-rail）的 right 以 padding box 为准，避让右侧面板
      时要把这段内边距算进去，所以两边共用一个变量。 */
   --chat-pad-inline: 18px;
-  margin: 0 12px 12px 0;
+  /*
+   * 右缘不留外边距：卡片左边贴着侧栏，右边必须同样贴到窗口内沿。
+   *
+   * 原来是 `margin: 0 12px 12px 0`——左边 0、右边 12px。侧栏是白底、桌面也是
+   * 白底，于是卡片右边漏出一条 12px 的白缝（实测 1428→1440），既像没对齐，
+   * 又在右侧栏展开时变成两张面板之间的一条竖缝。底部 12px 保留：卡片像浮在
+   * 桌面上，这条下边距是有意的呼吸位，且不与任何邻居相邻。
+   */
+  margin: 0 0 12px 0;
   border-radius: 18px;
   /* 与浅色主题的 #f5f6f8 同一个值；深色主题下随 --surface-muted 变深，
      工具卡（--surface）、输入框与右栏才不会浮在浅色底上。 */
@@ -39,6 +47,36 @@
 .thread-head .who {
   padding: 0;
   min-width: 0;
+}
+
+/*
+ * 标题行右侧：上下文计量 + 品牌图。
+ *
+ * 两者在同一行里竖排居中，计量文字仍靠右对齐；品牌图是最后一项，于是它贴在
+ * 聊天卡右上角（侧栏收起时窗口右上角也只剩它）。gap 取 10px——与
+ * `.run-status` 的条内间距同档，读起来是同一套节奏。
+ */
+.thread-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* 品牌图：源图 1024×1024，缩到 26px 见方；圆角与设置面板的品牌位（8px）一致。 */
+.thread-brand-mark {
+  display: block;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  object-fit: contain;
+  user-select: none;
+  /* 源图无透明通道（白底），深色主题下需要一圈内描边才不显得浮在卡片上。
+     用 outline + 负 offset：inset box-shadow 画在替换元素的内容之下，图片上
+     看不见。 */
+  outline: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  outline-offset: -1px;
 }
 
 .who {
@@ -335,7 +373,7 @@
 
 .slash-turn-cmd {
   flex: none;
-  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-family: var(--app-font-mono);
   font-weight: 600;
   color: var(--accent);
 }

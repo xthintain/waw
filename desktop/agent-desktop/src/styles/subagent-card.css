@@ -58,7 +58,7 @@
 }
 
 .subagent-id {
-  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   color: #5c6570;
 }

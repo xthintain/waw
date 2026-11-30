@@ -262,7 +262,7 @@
   border-radius: 5px;
   background: var(--surface-muted, #f1f1f6);
   color: var(--muted, #6b6b76);
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--app-font-mono);
   font-size: 10px;
 }
 

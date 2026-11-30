@@ -146,8 +146,18 @@ export async function tuiFetchHistory(
     return null
   }
 }
-export async function tuiQueue(text: string, sessionId?: string): Promise<boolean> {
-  const r = await post('/queue', { text, ...(sessionId ? { sessionId } : {}) })
+export async function tuiQueue(
+  text: string,
+  sessionId?: string,
+  attachmentIds: string[] = [],
+): Promise<boolean> {
+  const r = await post('/queue', {
+    text,
+    ...(sessionId ? { sessionId } : {}),
+    // Same field `/run` uses: the host resolves them from its attachment store,
+    // so a queued screenshot reaches the model instead of vanishing.
+    ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+  })
   return r.ok
 }
 export async function tuiRespond(id: string, answer: string, sessionId?: string): Promise<boolean> {

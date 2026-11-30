@@ -60,7 +60,7 @@
 .tool-batch-name {
   flex: none;
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11.5px;
 }
 

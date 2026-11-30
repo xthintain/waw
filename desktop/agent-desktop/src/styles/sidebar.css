@@ -11,11 +11,25 @@
   padding: 14px 10px;
 }
 
+/*
+ * 品牌图：源图是 1024×1024 的方图，缩到 84px 见方。原来那枚描边字是 84×59
+ * 的横向字形，换成方图后高度不再由 viewBox 撑开，必须显式给宽高（否则 img
+ * 会按原始尺寸铺开）；object-fit 保证非方形源图也不变形。
+ */
 .nav .mark {
+  display: block;
   width: 84px;
-  height: 59px;
+  height: 84px;
   margin: 8px auto 0;
-  color: var(--ink);
+  object-fit: contain;
+  border-radius: 16px;
+  user-select: none;
+  /* 源图是不带透明通道的白底方图：深色主题下它是一块白色圆角板，没有描边会
+     像贴上去的补丁。一圈极淡的内描边把它收进主题里（深色下同时压掉白边）。
+     必须用 outline + 负 offset：inset box-shadow 画在替换元素内容之下，img 上
+     看不见。 */
+  outline: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  outline-offset: -1px;
 }
 
 /* 收起侧栏：压在 logo 行右上角，静止时很淡，悬停/键盘聚焦才实心化。 */
@@ -242,7 +256,7 @@
 .session-count {
   flex: none;
   color: var(--faint);
-  font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -389,7 +403,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   font-weight: 400;
   line-height: 1.3;

@@ -901,10 +901,23 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     queue: (override) => {
       const text = (override ?? session.draft).trim()
       if (!text || !tuiLiveRef.current) return
+      // The files staged in the composer belong to this turn, queued or not.
+      // The bubble drew them only for a normal send, so a queued screenshot
+      // disappeared the moment the host accepted the text — and the model never
+      // saw it either, because only `text` crossed the wire.
+      const attachments = state.attachmentsBySession[session.id] ?? []
       dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+      dispatch({
+        type: 'user',
+        sessionId: session.id,
+        id: crypto.randomUUID(),
+        text,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      })
+      // Cleared AFTER the bubble took its copy: the reducer keeps the chips on
+      // the message, so the preview URL stays referenced by the transcript.
       dispatch({ type: 'attachments-clear', sessionId: session.id })
-      dispatch({ type: 'user', sessionId: session.id, id: crypto.randomUUID(), text })
-      void tuiQueue(text, session.id)
+      void tuiQueue(text, session.id, attachments.map((item) => item.id).filter(Boolean))
     },
     sendParallel: async (override) => {
       const text = (override ?? session.draft).trim()

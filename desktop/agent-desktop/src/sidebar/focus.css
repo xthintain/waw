@@ -93,25 +93,19 @@
   flex: none;
   display: grid;
   place-items: center;
+  /* 品牌图自带配色：外面这层渐变小方块会把 logo 压成一块脏色，所以只留圆角
+     与一圈极淡的描边，让图片本身当主体。 */
   border-radius: 13px;
-  color: #fff;
-  background: conic-gradient(
-    from 210deg,
-    var(--f-azure),
-    var(--f-iris),
-    var(--f-coral),
-    var(--f-azure)
-  );
-  box-shadow:
-    0 8px 20px -6px rgb(122 120 255 / 0.6),
-    inset 0 1px 0 rgb(255 255 255 / 0.55);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .focus-mark .mark {
-  width: 24px;
-  height: 17px;
+  width: 100%;
+  height: 100%;
   margin: 0;
-  color: #fff;
+  object-fit: cover;
+  user-select: none;
 }
 
 .focus-head-copy {

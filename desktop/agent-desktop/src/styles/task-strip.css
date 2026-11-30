@@ -239,7 +239,7 @@
 }
 
 .bgt-notice-body p:first-child {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   color: var(--faint);
 }

@@ -80,6 +80,21 @@ export type DesktopModel = {
   label: string
   /** 是否在对话页可选 */
   enabled: boolean
+  /**
+   * 同一提供商内的启用顺序（升序）。
+   *
+   * 只对 enabled 的模型有意义：对话页的模型选择器按它排，而不是按发现时间，
+   * 所以「先启用哪个」是用户指定的，不是同步顺序的副产品。
+   */
+  order: number
+  /**
+   * 模型来自哪里。
+   *
+   * `upstream` = 从上游模型列表同步进来的，上游不再提供时可以被清理；
+   * `manual` = 手动添加或安装预设时带来的，上游列表里没有也永远保留
+   * （自建网关、别名模型、私有部署都走这条路）。
+   */
+  origin: ModelOrigin
   /** 多模态能力 */
   capabilities: ModelCapabilities
   contextTokens: number
@@ -105,6 +120,8 @@ export type DesktopLlmHub = {
   models: DesktopModel[]
   activeModelId: string | null
 }
+
+export type ModelOrigin = 'upstream' | 'manual'
 
 export type ProviderPreset = {
   id: string
@@ -153,6 +170,10 @@ export type AddModelInput = {
   modelId: string
   label?: string
   enabled?: boolean
+  /** 省略时排在该提供商末尾 */
+  order?: number
+  /** 省略时为 manual */
+  origin?: ModelOrigin
   capabilities?: Partial<ModelCapabilities>
   contextTokens?: number
   compressThresholdTokens?: number
@@ -168,6 +189,7 @@ export type UpdateModelInput = {
   label?: string
   modelId?: string
   enabled?: boolean
+  order?: number
   capabilities?: Partial<ModelCapabilities>
   contextTokens?: number
   compressThresholdTokens?: number

@@ -257,8 +257,13 @@ export interface Feed {
    * drains the queue at its next turn, batching consecutive entries into one
    * merged request, so the interjection is answered within the same run instead
    * of being dropped (web-agent's `type:'queue'` semantics).
+   *
+   * `attachmentIds` are the host's stored ids for the files sent with it. They
+   * are resolved here rather than by the caller: only the host knows the
+   * attachment store, and an id that no longer resolves is dropped instead of
+   * failing the interjection.
    */
-  queue(text: string, sessionId?: string): void
+  queue(text: string, sessionId?: string, attachmentIds?: string[]): void
   /**
    * Reply to a pending HITL question. `sessionId` disambiguates when two
    * conversations ask at once; omitted means "whichever one owns this id".

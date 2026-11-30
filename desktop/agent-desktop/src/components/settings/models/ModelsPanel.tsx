@@ -143,12 +143,14 @@ export function ModelsPanel() {
         }
         const imported = await importModels(provider.id, ids)
         setBusy(false)
+        const removedNote =
+          imported.removed.length > 0 ? ` · 已清理 ${imported.removed.length} 个上游已下架模型` : ''
         setNote({
           providerId: provider.id,
           text:
             imported.added.length > 0
-              ? `新导入 ${imported.added.length} 个（默认隐藏）· 已存在 ${imported.duplicated.length} 个`
-              : `上游 ${ids.length} 个模型均已在本地`,
+              ? `新导入 ${imported.added.length} 个（默认隐藏）· 已存在 ${imported.duplicated.length} 个${removedNote}`
+              : `上游 ${ids.length} 个模型均已在本地${removedNote}`,
         })
       })
       .catch((syncError) => {

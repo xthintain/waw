@@ -1,17 +1,15 @@
+/**
+ * The project mark.
+ *
+ * It used to be a hand-drawn outline of the letters W-A-W in `currentColor`.
+ * That glyph carried no identity beyond "three strokes", so the shell now ships
+ * the real brand image (`waw-logo.webp`, copied from the repo root into
+ * `public/`). Served from `public/` rather than imported, so the same URL works
+ * in the browser dev shell and inside the Tauri bundle.
+ *
+ * `alt` is the product name: the sidebar renders it once, at the top, and a
+ * screen reader announcing "WAW" is the truthful reading of a logo.
+ */
 export function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 40 28" aria-hidden="true">
-      <g
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M1.6 7.2 6.4 23 10.6 12.2 16.8 23" />
-        <path d="M12.2 23 20 5 27.8 23" />
-        <path d="M23.2 23 29.4 12.2 33.6 23 38.4 7.2" />
-      </g>
-    </svg>
-  )
+  return <img className="mark" src="/waw-logo.webp" alt="WAW" draggable={false} />
 }

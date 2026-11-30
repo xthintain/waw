@@ -121,19 +121,16 @@ export function RunStatus() {
             )
           ) : (
             trail.map((step, i) => (
-              <span key={step.id} className="run-status-step-wrap">
-                {i > 0 ? (
-                  <span className="run-status-arrow" aria-hidden>
-                    →
-                  </span>
-                ) : null}
-                <span
-                  className="run-status-step"
-                  data-current={i === trail.length - 1 && ownsRun ? '1' : undefined}
-                  title={step.label}
-                >
-                  {step.label}
-                </span>
+              // One puzzle piece per step. The seam between two pieces carries
+              // the interlocking knob (CSS `::before`), so the trail reads as
+              // pieces fitted together instead of "A → B → C".
+              <span
+                key={step.id}
+                className="run-status-piece"
+                data-current={i === trail.length - 1 && ownsRun ? '1' : undefined}
+                title={step.label}
+              >
+                <span className="run-status-piece-label">{step.label}</span>
               </span>
             ))
           )}

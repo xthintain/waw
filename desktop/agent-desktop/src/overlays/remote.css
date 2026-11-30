@@ -152,7 +152,7 @@
 .remote-host-line {
   font-size: 12px;
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

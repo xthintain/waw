@@ -49,7 +49,7 @@
 
 .diff-pane {
   padding: 0 0 24px;
-  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
 }
 
@@ -249,7 +249,7 @@
   margin: 0;
   padding: 0 20px 24px;
   list-style: none;
-  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
 }
 
