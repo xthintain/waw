@@ -21,52 +21,54 @@
 
 ### `ALL_NODE_KINDS` 固定顺序
 
-1. InputText  
-2. InputJson  
-3. InputInt  
-4. InputFloat  
-5. InputBoolean  
-6. Agent  
-7. Tool  
-8. Output  
-9. TextCombine  
-10. TextTemplate  
-11. JsonGet  
-12. Switch  
-13. Note  
+1. InputText
+2. InputJson
+3. InputInt
+4. InputFloat
+5. InputBoolean
+6. Agent
+7. Tool
+8. Output
+9. TextCombine
+10. TextTemplate
+11. JsonGet
+12. Switch
+13. Note
 
 ## File map
 
-| Path | Responsibility |
-|------|----------------|
-| `services/agent-service/src/workflow/nodes/kind.ts` | `NodeKind` / `defineNode` |
-| `services/agent-service/src/workflow/nodes/kinds/inputs.ts` | 五个 Input* kind（fillable） |
-| `services/agent-service/src/workflow/nodes/kinds/agent.ts` | Agent |
-| `services/agent-service/src/workflow/nodes/kinds/tool.ts` | Tool |
-| `services/agent-service/src/workflow/nodes/kinds/output.ts` | Output |
-| `services/agent-service/src/workflow/nodes/kinds/text-combine.ts` | TextCombine |
-| `services/agent-service/src/workflow/nodes/kinds/text-template.ts` | TextTemplate |
-| `services/agent-service/src/workflow/nodes/kinds/json-get.ts` | JsonGet |
-| `services/agent-service/src/workflow/nodes/kinds/switch.ts` | Switch |
-| `services/agent-service/src/workflow/nodes/kinds/note.ts` | Note |
-| `services/agent-service/src/workflow/nodes/kinds/index.ts` | `ALL_NODE_KINDS` + fillable 辅助 |
-| `services/agent-service/src/workflow/nodes/catalog.ts` | 薄封装，从 ALL 派生 |
-| `services/agent-service/src/workflow/nodes/registry.ts` | 薄封装，从 ALL 派生 |
-| `services/agent-service/src/workflow/graph/fill-slots.ts` | 用 fillable 派生，去掉硬编码 Set |
-| `services/agent-service/test/workflow-node-kinds.test.ts` | 对齐锁 + fillable 完整性 |
-| 删除 | `agent.node.ts` `input.node.ts` `output.node.ts` `tool.node.ts` `utility.node.ts` |
-| 可选 | `docs/architecture.md` 一句 NodeKind 说明 |
+| Path                                                               | Responsibility                                                                    |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `services/agent-service/src/workflow/nodes/kind.ts`                | `NodeKind` / `defineNode`                                                         |
+| `services/agent-service/src/workflow/nodes/kinds/inputs.ts`        | 五个 Input* kind（fillable）                                                      |
+| `services/agent-service/src/workflow/nodes/kinds/agent.ts`         | Agent                                                                             |
+| `services/agent-service/src/workflow/nodes/kinds/tool.ts`          | Tool                                                                              |
+| `services/agent-service/src/workflow/nodes/kinds/output.ts`        | Output                                                                            |
+| `services/agent-service/src/workflow/nodes/kinds/text-combine.ts`  | TextCombine                                                                       |
+| `services/agent-service/src/workflow/nodes/kinds/text-template.ts` | TextTemplate                                                                      |
+| `services/agent-service/src/workflow/nodes/kinds/json-get.ts`      | JsonGet                                                                           |
+| `services/agent-service/src/workflow/nodes/kinds/switch.ts`        | Switch                                                                            |
+| `services/agent-service/src/workflow/nodes/kinds/note.ts`          | Note                                                                              |
+| `services/agent-service/src/workflow/nodes/kinds/index.ts`         | `ALL_NODE_KINDS` + fillable 辅助                                                  |
+| `services/agent-service/src/workflow/nodes/catalog.ts`             | 薄封装，从 ALL 派生                                                               |
+| `services/agent-service/src/workflow/nodes/registry.ts`            | 薄封装，从 ALL 派生                                                               |
+| `services/agent-service/src/workflow/graph/fill-slots.ts`          | 用 fillable 派生，去掉硬编码 Set                                                  |
+| `services/agent-service/test/workflow-node-kinds.test.ts`          | 对齐锁 + fillable 完整性                                                          |
+| 删除                                                               | `agent.node.ts` `input.node.ts` `output.node.ts` `tool.node.ts` `utility.node.ts` |
+| 可选                                                               | `docs/architecture.md` 一句 NodeKind 说明                                         |
 
 ---
 
 ### Task 1: `kind.ts` + 对齐失败测试
 
 **Files:**
+
 - Create: `services/agent-service/src/workflow/nodes/kind.ts`
 - Create: `services/agent-service/test/workflow-node-kinds.test.ts`
 - Create: `services/agent-service/src/workflow/nodes/kinds/index.ts`（先导出空数组，测试驱动后续任务填满）
 
 **Interfaces:**
+
 - Produces: `NodeKind`, `defineNode(kind: NodeKind): NodeKind`, `ALL_NODE_KINDS: NodeKind[]`
 
 - [ ] **Step 1: 写 `kind.ts`**
@@ -103,9 +105,7 @@ export function fillableClassTypes(): Set<string> {
   return new Set(listFillableKinds().map((k) => k.def.class_type))
 }
 
-export function fillValueTypeFor(
-  classType: string,
-): NodeKind['fillValueType'] | undefined {
+export function fillValueTypeFor(classType: string): NodeKind['fillValueType'] | undefined {
   const kind = ALL_NODE_KINDS.find((k) => k.def.class_type === classType)
   return kind?.fillable ? kind.fillValueType : undefined
 }
@@ -117,11 +117,7 @@ export function fillValueTypeFor(
 import { describe, expect, it } from 'vitest'
 import { listNodeDefinitions } from '../src/workflow/nodes/catalog'
 import { getNodeExecutor } from '../src/workflow/nodes/registry'
-import {
-  ALL_NODE_KINDS,
-  fillableClassTypes,
-  fillValueTypeFor,
-} from '../src/workflow/nodes/kinds'
+import { ALL_NODE_KINDS, fillableClassTypes, fillValueTypeFor } from '../src/workflow/nodes/kinds'
 import { extractFillSlots } from '../src/workflow/graph/fill-slots'
 import type { WorkflowPrompt } from '@waw/shared-types'
 
@@ -176,7 +172,7 @@ describe('NodeKind unify', () => {
 Run:
 
 ```bash
-cd /home/xthintain/projects/webui-agent-workspace/services/agent-service && pnpm test -- test/workflow-node-kinds.test.ts
+cd <repo>/services/agent-service && pnpm test -- test/workflow-node-kinds.test.ts
 ```
 
 Expected: FAIL（`ALL_NODE_KINDS` 为空，或 catalog/executor 尚未派生）
@@ -195,10 +191,12 @@ git commit -m "test: add NodeKind unify alignment tests"
 ### Task 2: 迁入五个 Input* kinds
 
 **Files:**
+
 - Create: `services/agent-service/src/workflow/nodes/kinds/inputs.ts`
 - Modify: `services/agent-service/src/workflow/nodes/kinds/index.ts`
 
 **Interfaces:**
+
 - Consumes: `defineNode` from `../kind`
 - Produces: `InputText`, `InputJson`, `InputInt`, `InputFloat`, `InputBoolean`（均 `NodeKind`）
 
@@ -206,13 +204,13 @@ git commit -m "test: add NodeKind unify alignment tests"
 
 从 `catalog.ts` 拷贝五个 Input* 的 `def`；从 `input.node.ts` + `utility.node.ts` 拷贝对应 `execute`。五个均设 `fillable: true` 与：
 
-| class_type | fillValueType |
-|------------|---------------|
-| InputText | `'string'` |
-| InputJson | `'json'` |
-| InputInt | `'number'` |
-| InputFloat | `'number'` |
-| InputBoolean | `'boolean'` |
+| class_type   | fillValueType |
+| ------------ | ------------- |
+| InputText    | `'string'`    |
+| InputJson    | `'json'`      |
+| InputInt     | `'number'`    |
+| InputFloat   | `'number'`    |
+| InputBoolean | `'boolean'`   |
 
 `InputText` 示例（其余同构，def/execute 原样）：
 
@@ -246,24 +244,12 @@ export const InputText = defineNode({
 `InputFloat.execute`：有限数否则 `0`  
 `InputBoolean.execute`：boolean / `'true'|'1'` 字符串 / `Boolean(v)`（与 `utility.node.ts` 一致）
 
-- [ ] **Step 2: 把五个 Input* 挂进 `ALL_NODE_KINDS` 前五位**
+- [ ] _*Step 2: 把五个 Input* 挂进 `ALL_NODE_KINDS` 前五位_*
 
 ```ts
-import {
-  InputBoolean,
-  InputFloat,
-  InputInt,
-  InputJson,
-  InputText,
-} from './inputs'
+import { InputBoolean, InputFloat, InputInt, InputJson, InputText } from './inputs'
 
-export const ALL_NODE_KINDS: NodeKind[] = [
-  InputText,
-  InputJson,
-  InputInt,
-  InputFloat,
-  InputBoolean,
-]
+export const ALL_NODE_KINDS: NodeKind[] = [InputText, InputJson, InputInt, InputFloat, InputBoolean]
 ```
 
 - [ ] **Step 3: 暂不改 catalog/registry**（本任务仅落地 kinds 文件；全量对齐在 Task 5）
@@ -280,10 +266,12 @@ git commit -m "refactor: add Input* NodeKinds"
 ### Task 3: 迁入 Agent / Tool / Output
 
 **Files:**
+
 - Create: `kinds/agent.ts`, `kinds/tool.ts`, `kinds/output.ts`
 - Modify: `kinds/index.ts` — 追加到 `ALL_NODE_KINDS` 位置 6–8
 
 **Interfaces:**
+
 - Produces: `Agent`, `Tool`, `Output` NodeKinds（均非 fillable）
 
 - [ ] **Step 1: `kinds/agent.ts`**
@@ -316,10 +304,12 @@ git commit -m "refactor: add Agent/Tool/Output NodeKinds"
 ### Task 4: 迁入 TextCombine / TextTemplate / JsonGet / Switch / Note
 
 **Files:**
+
 - Create: `kinds/text-combine.ts`, `text-template.ts`, `json-get.ts`, `switch.ts`, `note.ts`
 - Modify: `kinds/index.ts` — 追加位置 9–13，此时 `ALL_NODE_KINDS.length === 13`
 
 **Interfaces:**
+
 - Produces: 五个 utility NodeKinds；逻辑分别来自 `utility.node.ts` 对应函数
 
 - [ ] **Step 1: 逐文件迁入**
@@ -348,12 +338,14 @@ git commit -m "refactor: add remaining utility NodeKinds"
 ### Task 5: catalog / registry / fill-slots 改为派生 + 删除旧文件
 
 **Files:**
+
 - Modify: `services/agent-service/src/workflow/nodes/catalog.ts`
 - Modify: `services/agent-service/src/workflow/nodes/registry.ts`
 - Modify: `services/agent-service/src/workflow/graph/fill-slots.ts`
 - Delete: `agent.node.ts`, `input.node.ts`, `output.node.ts`, `tool.node.ts`, `utility.node.ts`
 
 **Interfaces:**
+
 - Consumes: `ALL_NODE_KINDS`, `fillableClassTypes`, `fillValueTypeFor`
 - Produces: 对外 `listNodeDefinitions` / `getNodeDefinition` / `knownClassTypes` / `getNodeExecutor` 签名不变
 
@@ -363,9 +355,7 @@ git commit -m "refactor: add remaining utility NodeKinds"
 import type { WorkflowNodeDefinition } from './comfy-schema'
 import { ALL_NODE_KINDS } from './kinds'
 
-export const NODE_DEFINITIONS: WorkflowNodeDefinition[] = ALL_NODE_KINDS.map(
-  (k) => k.def,
-)
+export const NODE_DEFINITIONS: WorkflowNodeDefinition[] = ALL_NODE_KINDS.map((k) => k.def)
 
 const byType = new Map(NODE_DEFINITIONS.map((d) => [d.class_type, d]))
 
@@ -418,7 +408,7 @@ Expected: 无匹配（或仅文档）。
 - [ ] **Step 5: 跑对齐测试 + 相关回归**
 
 ```bash
-cd /home/xthintain/projects/webui-agent-workspace/services/agent-service && \
+cd <repo>/services/agent-service && \
   pnpm test -- test/workflow-node-kinds.test.ts \
     test/workflow-catalog.test.ts \
     test/workflow-graph.test.ts \
@@ -442,6 +432,7 @@ git commit -m "refactor: unify workflow node catalog and executors via NodeKind"
 ### Task 6: 文档一句 + 全量 agent-service workflow 测试
 
 **Files:**
+
 - Modify: `docs/architecture.md`（工作流图引擎小节，加一句「内置节点以 `NodeKind`/`ALL_NODE_KINDS` 为唯一源」）
 - Modify: `docs/superpowers/specs/2026-08-13-workflow-node-kind-unify-design.md` 状态改为「已批准并实现」（若本任务完成时已落地）
 
@@ -454,7 +445,7 @@ git commit -m "refactor: unify workflow node catalog and executors via NodeKind"
 - [ ] **Step 2: 跑 agent-service 全部 workflow 相关测试**
 
 ```bash
-cd /home/xthintain/projects/webui-agent-workspace/services/agent-service && \
+cd <repo>/services/agent-service && \
   pnpm test -- test/workflow-
 ```
 
@@ -471,17 +462,17 @@ git commit -m "docs: note NodeKind as single source for workflow nodes"
 
 ## Spec coverage check
 
-| Spec 要求 | Task |
-|-----------|------|
-| `NodeKind` / `defineNode` | 1 |
-| `ALL_NODE_KINDS` 唯一清单 | 2–4 填满，5 派生 |
-| catalog / registry 薄封装 | 5 |
-| fill-slots 用 fillable | 5 |
-| 删除旧 `*.node.ts` | 5 |
-| 对齐 + fillable 测试 | 1 写测，5 跑绿 |
-| 零行为 / 顺序稳定 | Global + 各迁移任务 |
-| architecture 一句 | 6 |
-| 不做新节点 / 插件 / 前端 | 全计划未包含 |
+| Spec 要求                 | Task                |
+| ------------------------- | ------------------- |
+| `NodeKind` / `defineNode` | 1                   |
+| `ALL_NODE_KINDS` 唯一清单 | 2–4 填满，5 派生    |
+| catalog / registry 薄封装 | 5                   |
+| fill-slots 用 fillable    | 5                   |
+| 删除旧 `*.node.ts`        | 5                   |
+| 对齐 + fillable 测试      | 1 写测，5 跑绿      |
+| 零行为 / 顺序稳定         | Global + 各迁移任务 |
+| architecture 一句         | 6                   |
+| 不做新节点 / 插件 / 前端  | 全计划未包含        |
 
 ## Placeholder scan
 

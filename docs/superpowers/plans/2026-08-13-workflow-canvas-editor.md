@@ -76,7 +76,7 @@ export interface WorkflowNode {
 
 - [ ] **Step 2: 类型检查**
 
-Run: `cd /home/xthintain/projects/webui-agent-workspace && pnpm --filter @waw/shared-types exec tsc --noEmit`  
+Run: `cd <repo> && pnpm --filter @waw/shared-types exec tsc --noEmit`  
 （若该包无单独 script，则 `pnpm --filter @waw/web typecheck` 在后续任务再跑。）  
 Expected: 无因该改动产生的错误。
 
@@ -104,7 +104,7 @@ EOF
 Run:
 
 ```bash
-cd /home/xthintain/projects/webui-agent-workspace && pnpm add @comfyorg/litegraph@0.17.2 --filter @waw/web
+cd <repo> && pnpm add @comfyorg/litegraph@0.17.2 --filter @waw/web
 ```
 
 Expected: `web/package.json` 出现 `"@comfyorg/litegraph": "0.17.2"`（尽量精确版本）。
@@ -278,7 +278,7 @@ describe('prompt-graph', () => {
 
 - [ ] **Step 2: 跑测确认失败**
 
-Run: `cd /home/xthintain/projects/webui-agent-workspace/web && pnpm test -- test/workflow-prompt-graph.test.ts`  
+Run: `cd <repo>/web && pnpm test -- test/workflow-prompt-graph.test.ts`  
 Expected: FAIL（模块不存在）。
 
 - [ ] **Step 3: 实现 `object-info.ts` / `types.ts` / `prompt-graph.ts`**

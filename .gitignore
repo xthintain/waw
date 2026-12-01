@@ -16,6 +16,8 @@ generated/
 .env
 .env.local
 .env.*.local
+# Docker 正式环境变量：模板是 infra/docker.env.example，本地文件带真实密钥
+infra/docker.env
 
 # 日志
 *.log
