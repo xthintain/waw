@@ -110,7 +110,7 @@ export const GLASS: WallpaperTheme = {
     navHoverBg: 'rgba(44,95,151,.08)',
     navRadius: '8px',
     textShadow: 'none',
-    sans: '"Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif',
+    sans: CJK_SANS,
     mono: MONO,
   },
 }
@@ -297,9 +297,9 @@ export const NOIR: WallpaperTheme = {
     hairline: 'rgba(244,242,238,.12)',
   },
   fonts: {
-    sans: 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", serif',
-    heading: 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", serif',
-    mono: '"Courier New", "Noto Sans Mono CJK SC", monospace',
+    sans: 'Georgia, "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", serif',
+    heading: 'Georgia, "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", serif',
+    mono: '"Courier New", "Noto Sans Mono CJK SC", "Noto Sans SC", "Microsoft YaHei UI", monospace',
     size: '16px',
     line: '1.78',
     codeSize: '12px',
@@ -335,8 +335,8 @@ export const NOIR: WallpaperTheme = {
     navHoverBg: 'rgba(201,179,126,.08)',
     navRadius: '0',
     textShadow: 'none',
-    sans: 'Georgia, "Noto Serif CJK SC", serif',
-    mono: '"Courier New", "Noto Sans Mono CJK SC", monospace',
+    sans: 'Georgia, "Noto Serif SC", "Noto Serif CJK SC", serif',
+    mono: '"Courier New", "Noto Sans Mono CJK SC", "Noto Sans SC", "Microsoft YaHei UI", monospace',
   },
 }
 

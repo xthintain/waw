@@ -1,11 +1,12 @@
 /**
  * The automatic mount, its failure policy and its retry triggers.
  *
- * The cases worth pinning are the ones the user asked for by name: a project
- * becomes `tree` without a dialog, a failed stage opens a repair conversation
- * instead of an error, the retry runs when that repair ends, and the whole
- * thing stops after two attempts. "Busy" is the other half: a running turn must
- * not be raced, and the retry waits for it.
+ * The cases worth pinning are the ones the user asked for by name: opening a
+ * plain local project must leave it plain, an explicit conversion turns it into
+ * `tree`, a failed stage opens a repair conversation instead of an error, the
+ * retry runs when that repair ends, and the whole thing stops after two
+ * attempts. "Busy" is the other half: a running turn must not be raced, and the
+ * retry waits for it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -94,7 +95,18 @@ afterEach(() => {
 })
 
 describe('bootstrapProject', () => {
-  it('marks a local project as a tree and attaches the first-snapshot chat', async () => {
+  it('never mounts a plain local project just because it was opened', async () => {
+    setState({ projects: [project('p-open')] })
+
+    const out = await bootstrapProject(project('p-open'), 'open')
+
+    expect(out.phase).toBe('idle')
+    expect(out.blockedReason).toBe('not-tree')
+    expect(tuiTreeBootstrap).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'project-kind' }))
+  })
+
+  it('marks a local project as a tree on the explicit conversion', async () => {
     setState({ projects: [project('p-b1')] })
     vi.mocked(tuiTreeBootstrap).mockResolvedValue({
       ok: true,
@@ -105,7 +117,7 @@ describe('bootstrapProject', () => {
       nodeCount: 1,
     })
 
-    const out = await bootstrapProject(project('p-b1'), 'open')
+    const out = await bootstrapProject(project('p-b1'), 'convert')
 
     expect(out.phase).toBe('ready')
     expect(out.firstSnapshot).toBe(true)
@@ -140,11 +152,11 @@ describe('bootstrapProject', () => {
       root: '/tmp/app',
     } as never)
 
-    const first = await bootstrapProject(project('p-b3'), 'open')
+    const first = await bootstrapProject(project('p-b3'), 'convert')
     expect(first.phase).toBe('idle')
     expect(first.note).toMatch(/任务在运行/)
 
-    const second = await bootstrapProject(project('p-b3'), 'open')
+    const second = await bootstrapProject(project('p-b3'), 'convert')
     expect(second.blockedReason).toBe('cooldown')
     expect(tuiTreeBootstrap).toHaveBeenCalledTimes(1)
   })
@@ -157,7 +169,7 @@ describe('bootstrapProject', () => {
       message: 'bdy-core 未构建',
     } as never)
 
-    const out = await bootstrapProject(project('p-b4'), 'open')
+    const out = await bootstrapProject(project('p-b4'), 'convert')
 
     expect(out.phase).toBe('degraded')
     expect(out.available).toBe(false)
@@ -173,7 +185,7 @@ describe('bootstrapProject', () => {
       message: '快照失败',
     } as never)
 
-    const first = await bootstrapProject(project('p-b5'), 'open')
+    const first = await bootstrapProject(project('p-b5'), 'convert')
     expect(first.phase).toBe('repairing')
     expect(first.attempts).toBe(1)
     expect(tuiTreeRepair).toHaveBeenCalledWith({
@@ -219,7 +231,7 @@ describe('bootstrapProject', () => {
       message: '不能用主目录做项目时间线',
     } as never)
 
-    const out = await bootstrapProject(project('p-b6'), 'open')
+    const out = await bootstrapProject(project('p-b6'), 'convert')
     expect(out.phase).toBe('degraded')
     expect(out.note).toMatch(/主目录/)
     expect(tuiTreeRepair).not.toHaveBeenCalled()

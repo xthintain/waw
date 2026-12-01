@@ -26,8 +26,10 @@ export const FONT_FAMILY_CSS: Record<FontFamilyId, string> = {
   system: "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', sans-serif",
   // Noto 一档仍可用：装了 Noto Sans SC（字重全）就整屏 Noto，与默认栈的中文一致。
   noto: "'Noto Sans SC', 'Noto Sans CJK SC', 'Noto Sans', 'Segoe UI', sans-serif",
+  // 中文衬线先给 Google 名（Windows 装的是这个），CJK 名留给 Linux；再退
+  // Songti / SimSun 保证任何 Windows 都有真衬线，而不是掉到无衬线的 serif。
   serif:
-    "'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, 'Times New Roman', serif",
+    "'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', SimSun, Georgia, 'Times New Roman', serif",
   mono: "'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', ui-monospace, Consolas, monospace",
 }
 
@@ -42,7 +44,8 @@ export const FONT_FAMILY_DISPLAY: Record<FontFamilyId, string> = {
     "'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans SC', 'Microsoft YaHei UI', system-ui, sans-serif",
   system: "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', sans-serif",
   noto: "'Noto Sans SC', 'Noto Sans CJK SC', 'Noto Sans', 'Segoe UI', sans-serif",
-  serif: "'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, serif",
+  serif:
+    "'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', SimSun, Georgia, serif",
   mono: "'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', ui-monospace, Consolas, monospace",
 }
 

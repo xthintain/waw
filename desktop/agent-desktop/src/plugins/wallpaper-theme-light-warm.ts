@@ -74,7 +74,7 @@ export const PAPER: WallpaperTheme = {
   fonts: {
     sans: CJK_SERIF,
     heading: CJK_SANS,
-    mono: '"JetBrains Mono", "Noto Sans Mono CJK SC", "Courier New", monospace',
+    mono: '"JetBrains Mono", "Noto Sans Mono CJK SC", "Courier New", "Noto Sans SC", monospace',
     size: '16px',
     line: '1.86',
     codeSize: '12.5px',
@@ -111,7 +111,7 @@ export const PAPER: WallpaperTheme = {
     navRadius: '4px',
     textShadow: 'none',
     sans: CJK_SERIF,
-    mono: '"JetBrains Mono", "Noto Sans Mono CJK SC", "Courier New", monospace',
+    mono: '"JetBrains Mono", "Noto Sans Mono CJK SC", "Courier New", "Noto Sans SC", monospace',
   },
 }
 

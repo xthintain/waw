@@ -1,7 +1,8 @@
 /**
  * The guards around automatic bootstrap. Each case here is a way the feature
- * could mount a tree somewhere it must not: the default project (no directory),
- * a remote project, an archived one, or twice within a minute.
+ * could mount a tree somewhere it must not: a plain local project (opening one
+ * must not convert it), the default project (no directory), a remote project,
+ * an archived one, or twice within a minute.
  */
 import { describe, expect, it } from 'vitest'
 import { BOOTSTRAP_COOLDOWN_MS, bootstrapDecision, isTreeProject } from './bootstrap-policy'
@@ -15,17 +16,34 @@ const project = (
   ...over,
 })
 
+const tree = (over: Parameters<typeof project>[0] = {}) => project({ kind: 'tree', ...over })
+
 describe('bootstrapDecision', () => {
-  it('runs for a local project with a directory', () => {
+  it('refuses a plain local project on every automatic trigger', () => {
+    for (const trigger of ['hydrate', 'open', 'create'] as const) {
+      expect(bootstrapDecision({ project: project(), trigger, isRunning: false, now: 0 })).toEqual({
+        run: false,
+        reason: 'not-tree',
+      })
+    }
+  })
+
+  it('runs for a tree project with a directory', () => {
     expect(
-      bootstrapDecision({ project: project(), trigger: 'open', isRunning: false, now: 0 }),
+      bootstrapDecision({ project: tree(), trigger: 'open', isRunning: false, now: 0 }),
+    ).toEqual({ run: true })
+  })
+
+  it('converts a local project only when the user asked for it', () => {
+    expect(
+      bootstrapDecision({ project: project(), trigger: 'convert', isRunning: false, now: 0 }),
     ).toEqual({ run: true })
   })
 
   it('refuses the default project, which has no directory of its own', () => {
     expect(
       bootstrapDecision({
-        project: project({ location: '  ' }),
+        project: tree({ location: '  ' }),
         trigger: 'open',
         isRunning: false,
         now: 0,
@@ -47,7 +65,7 @@ describe('bootstrapDecision', () => {
   it('skips an archived project unless the user asks by hand', () => {
     expect(
       bootstrapDecision({
-        project: project({ archived: true }),
+        project: tree({ archived: true }),
         trigger: 'hydrate',
         isRunning: false,
         now: 0,
@@ -55,7 +73,7 @@ describe('bootstrapDecision', () => {
     ).toEqual({ run: false, reason: 'archived' })
     expect(
       bootstrapDecision({
-        project: project({ archived: true }),
+        project: tree({ archived: true }),
         trigger: 'manual',
         isRunning: false,
         now: 0,
@@ -65,7 +83,7 @@ describe('bootstrapDecision', () => {
 
   it('never races a live run', () => {
     expect(
-      bootstrapDecision({ project: project(), trigger: 'open', isRunning: true, now: 0 }),
+      bootstrapDecision({ project: tree(), trigger: 'open', isRunning: true, now: 0 }),
     ).toEqual({ run: false, reason: 'busy' })
   })
 
@@ -74,7 +92,7 @@ describe('bootstrapDecision', () => {
     const now = lastAttemptAt + BOOTSTRAP_COOLDOWN_MS - 1
     expect(
       bootstrapDecision({
-        project: project(),
+        project: tree(),
         trigger: 'hydrate',
         isRunning: false,
         lastAttemptAt,
@@ -83,7 +101,7 @@ describe('bootstrapDecision', () => {
     ).toEqual({ run: false, reason: 'cooldown' })
     expect(
       bootstrapDecision({
-        project: project(),
+        project: tree(),
         trigger: 'repair-retry',
         isRunning: false,
         lastAttemptAt,
@@ -92,7 +110,7 @@ describe('bootstrapDecision', () => {
     ).toEqual({ run: true })
     expect(
       bootstrapDecision({
-        project: project(),
+        project: tree(),
         trigger: 'idle-retry',
         isRunning: false,
         lastAttemptAt,
@@ -104,9 +122,9 @@ describe('bootstrapDecision', () => {
 
 describe('isTreeProject', () => {
   it('accepts only a tree project with a location', () => {
-    expect(isTreeProject(project({ kind: 'tree' }))).toBe(true)
-    expect(isTreeProject(project({ kind: 'tree', location: '' }))).toBe(false)
-    expect(isTreeProject(project({ kind: 'local' }))).toBe(false)
+    expect(isTreeProject(tree())).toBe(true)
+    expect(isTreeProject(tree({ location: '' }))).toBe(false)
+    expect(isTreeProject(project())).toBe(false)
     expect(isTreeProject(null)).toBe(false)
   })
 })
