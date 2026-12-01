@@ -278,6 +278,70 @@ describe('run status trail', () => {
     expect(state.lastRun?.sessionId).toBe('c')
   })
 
+  it('settles the step a finished tool closes, with the kernel’s duration', () => {
+    let state = reducer(baseState(), {
+      type: 'run-trail-push',
+      sessionId: 'a',
+      label: '执行命令',
+      callId: 'c1',
+    })
+    expect(state.runTrailBySession.a![0]!.startedAt).toBeTypeOf('number')
+
+    state = reducer(state, {
+      type: 'run-trail-settle',
+      sessionId: 'a',
+      callId: 'c1',
+      durationMs: 61_000,
+    })
+    expect(state.runTrailBySession.a![0]!.endedAt).toBeTypeOf('number')
+    // The kernel's own measurement wins over the client-side clock.
+    expect(state.runTrailBySession.a![0]!.durationMs).toBe(61_000)
+  })
+
+  it('keeps two identical tool labels apart but drops a replayed call', () => {
+    let state = reducer(baseState(), {
+      type: 'run-trail-push',
+      sessionId: 'a',
+      label: '执行命令',
+      callId: 'c1',
+    })
+    state = reducer(state, {
+      type: 'run-trail-settle',
+      sessionId: 'a',
+      callId: 'c1',
+      durationMs: 1_200,
+    })
+    // Replaying the same call must not append its step again…
+    state = reducer(state, {
+      type: 'run-trail-push',
+      sessionId: 'a',
+      label: '执行命令',
+      callId: 'c1',
+    })
+    // …but a second real call with the same label is its own step.
+    state = reducer(state, {
+      type: 'run-trail-push',
+      sessionId: 'a',
+      label: '执行命令',
+      callId: 'c2',
+    })
+
+    expect(steps(state, 'a')).toEqual(['执行命令', '执行命令'])
+  })
+
+  it('closes an in-flight step when the run ends mid-tool', () => {
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, {
+      type: 'run-trail-push',
+      sessionId: 'a',
+      label: '执行命令',
+      callId: 'c1',
+    })
+    state = reducer(state, { type: 'running', running: false, sessionId: 'a' })
+
+    expect(state.runTrailBySession.a![0]!.endedAt).toBeTypeOf('number')
+  })
+
   it('starts a new trail only for the conversation whose run begins', () => {
     let state = reducer(baseState(), { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
     state = reducer(state, { type: 'run-trail-push', sessionId: 'b', label: '读取文件' })

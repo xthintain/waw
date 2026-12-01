@@ -76,6 +76,50 @@ describe('run trail from the event stream', () => {
     expect(steps()).toEqual([])
   })
 
+  it('closes the step with the finished block’s own duration', () => {
+    resetTuiFeedMapSeq()
+    const { actions, dispatch, ctx } = harness()
+
+    dispatchTuiAgentEvent(
+      {
+        type: 'block',
+        sessionId: 'a',
+        block: {
+          kind: 'tool',
+          name: 'shell::exec',
+          status: 'run',
+          intent: '执行一分钟的命令',
+          callId: 'call-1',
+        },
+      },
+      dispatch,
+      ctx,
+    )
+    dispatchTuiAgentEvent(
+      {
+        type: 'block',
+        sessionId: 'a',
+        block: {
+          kind: 'tool',
+          name: 'shell::exec',
+          status: 'done',
+          intent: '执行一分钟的命令',
+          callId: 'call-1',
+          durationMs: 60_007,
+          output: 'ok',
+        },
+      },
+      dispatch,
+      ctx,
+    )
+
+    expect(actions.find((action) => action.type === 'run-trail-settle')).toMatchObject({
+      sessionId: 'a',
+      callId: 'call-1',
+      durationMs: 60_007,
+    })
+  })
+
   it('marks a question as a step, so a parked run is visible from another chat', () => {
     resetTuiFeedMapSeq()
     const { dispatch, ctx, steps } = harness()

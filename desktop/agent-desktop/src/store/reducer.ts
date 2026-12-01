@@ -45,6 +45,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'running':
     case 'run-phase':
     case 'run-trail-push':
+    case 'run-trail-settle':
     case 'run-timing':
     case 'run-outcome':
       return reduceRuns(state, action)

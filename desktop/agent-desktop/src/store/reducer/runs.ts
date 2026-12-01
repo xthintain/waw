@@ -15,6 +15,7 @@ type RunsAction = Extract<
       | 'running'
       | 'run-phase'
       | 'run-trail-push'
+      | 'run-trail-settle'
       | 'run-timing'
       | 'run-outcome'
   }
@@ -181,10 +182,26 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
               session.id === owner ? { ...session, avgTokPerSec: rate } : session,
             )
       const active = owner ? state.activeSessionId === owner : true
+      // A run can end mid-tool (interrupt, host quit). Nothing will ever settle
+      // that step, so close it here or the strip would keep it open forever.
+      const trail = owner ? state.runTrailBySession[owner] : undefined
+      const hasOpen = trail?.some((step) => step.startedAt != null && step.endedAt == null)
+      const runTrailBySession =
+        !owner || !trail || !hasOpen
+          ? state.runTrailBySession
+          : {
+              ...state.runTrailBySession,
+              [owner]: trail.map((step) =>
+                step.startedAt != null && step.endedAt == null
+                  ? { ...step, endedAt: Date.now() }
+                  : step,
+              ),
+            }
       return {
         ...state,
         runsBySession: rest,
         sessions,
+        runTrailBySession,
         ...(active
           ? { running: false, runningSessionId: null, runStartedAt: null, runPhase: null }
           : {}),
@@ -217,15 +234,57 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
     }
     case 'run-trail-push': {
       const prev = state.runTrailBySession[action.sessionId] ?? []
+      const last = prev[prev.length - 1]
       // Streaming events repeat a phase many times a second; a step is a
       // CHANGE of what the run is doing, not another tick of the same label.
-      if (prev[prev.length - 1]?.label === action.label) return state
+      // Tool steps dedupe by callId instead: two identical labels back to back
+      // are two real calls, and either may have cost the user a minute.
+      const replay = action.callId != null && last?.callId === action.callId
+      const samePhase =
+        action.callId == null && last?.callId == null && last?.label === action.label
+      if (replay || samePhase) return state
       return {
         ...state,
         runTrailBySession: {
           ...state.runTrailBySession,
-          [action.sessionId]: [...prev, { id: `t${prev.length + 1}`, label: action.label }],
+          [action.sessionId]: [
+            ...prev,
+            {
+              id: `t${prev.length + 1}`,
+              label: action.label,
+              // Only tool steps carry a clock; a phase's time is the model's.
+              ...(action.callId != null ? { startedAt: Date.now(), callId: action.callId } : {}),
+            },
+          ],
         },
+      }
+    }
+    case 'run-trail-settle': {
+      const prev = state.runTrailBySession[action.sessionId]
+      if (!prev?.length) return state
+      // Settle the newest still-open step of this call. A done block can arrive
+      // for a card whose run block this client never saw (late join); without a
+      // callId the newest open step is still the only candidate — the loop runs
+      // one tool at a time.
+      let idx = -1
+      for (let i = prev.length - 1; i >= 0; i -= 1) {
+        const step = prev[i]!
+        if (step.endedAt != null) continue
+        if (action.callId == null || step.callId === action.callId) {
+          idx = i
+          break
+        }
+      }
+      if (idx < 0) return state
+      const rest = [...prev]
+      rest[idx] = {
+        ...prev[idx]!,
+        endedAt: Date.now(),
+        ...(action.durationMs != null ? { durationMs: Math.max(0, action.durationMs) } : {}),
+      }
+      return {
+        ...state,
+        runTrailBySession: { ...state.runTrailBySession, [action.sessionId]: rest },
       }
     }
     case 'run-timing': {

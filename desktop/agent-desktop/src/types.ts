@@ -356,4 +356,19 @@ export type SessionRunState = {
 export type RunTrailStep = {
   id: string
   label: string
+  /**
+   * When the step began — the tool's run block arrived. Phase steps have no
+   * clock: their work is the model's next turn, not a timer of their own.
+   */
+  startedAt?: number
+  /** When the step settled; absent while it is still in flight. */
+  endedAt?: number
+  /**
+   * The tool's own measured wall time (the finished block's `durationMs`).
+   * Preferred over `endedAt - startedAt`, which a replayed transcript collapses
+   * to almost nothing because both blocks arrive in the same tick.
+   */
+  durationMs?: number
+  /** Pairs a tool step with its call, so a replay cannot append it twice. */
+  callId?: string
 }
