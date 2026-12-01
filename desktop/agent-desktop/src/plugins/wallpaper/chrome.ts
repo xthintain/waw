@@ -115,7 +115,7 @@ export function chromeCss(theme: WallpaperTheme): string {
 .desk .focus-chat .slot small,
 .desk .focus-chat .focus-hint-list li,
 .desk .focus-chat .modes,
-.desk .focus-chat .dock-gear {
+.desk .focus-chat .dock-settings {
   background: ${ui.surfaceMuted};
   box-shadow: inset 0 0 0 1px ${ui.borderSoft};
   color: ${ui.muted};
@@ -339,7 +339,7 @@ export function chromeCss(theme: WallpaperTheme): string {
 .desk .nav .row:hover,
 .desk .nav .group.project-head:hover,
 .desk .nav .arrange-trigger:hover,
-.desk .nav .dock-gear:hover {
+.desk .nav .dock-settings:hover {
   background: ${ui.hover};
   color: ${ui.inkStrong};
 }
@@ -363,7 +363,7 @@ export function chromeCss(theme: WallpaperTheme): string {
 }
 
 .desk .nav .acts button,
-.desk .nav .dock-gear {
+.desk .nav .dock-settings {
   color: ${ui.muted};
 }
 

@@ -237,8 +237,24 @@
   min-height: 0;
   overflow: auto;
   padding: 4px 12px 12px 14px;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(120 128 160 / 0.3) transparent;
+}
+
+/*
+ * 专注模式不显示滚动条：左列只有 1/6 宽、舞台是一整块留白，8px 的轨道会
+ * 在版面里切出一道竖线。滚动本身不变——滚轮 / 触控板 / PageUp·PageDown
+ * 都照常，控制台还有自己的「↓ 最新」回底按钮。两个引擎各写一条。
+ */
+.focus-log,
+.focus-body .stage-surface,
+.focus-body .console-scroll {
+  scrollbar-width: none;
+}
+
+.focus-log::-webkit-scrollbar,
+.focus-body .stage-surface::-webkit-scrollbar,
+.focus-body .console-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .focus-thread {
@@ -668,23 +684,18 @@
   box-shadow: 0 3px 10px -3px rgb(120 110 255 / 0.7);
 }
 
-.focus-chat .dock-gear {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
+.focus-chat .dock-settings {
+  margin-top: 8px;
   background: rgb(255 255 255 / 0.5);
   box-shadow: inset 0 0 0 1px var(--f-line);
   color: var(--f-muted);
+  backdrop-filter: blur(8px);
 }
 
 [data-theme='dark'] .focus-mode-label,
 [data-theme='dark'] .focus-hint-list li,
 [data-theme='dark'] .focus-chat .modes,
-[data-theme='dark'] .focus-chat .dock-gear {
+[data-theme='dark'] .focus-chat .dock-settings {
   background: rgb(255 255 255 / 0.06);
 }
 

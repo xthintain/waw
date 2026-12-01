@@ -114,17 +114,18 @@ export function ModeDock() {
             ) : null}
           </button>
         </Tip>
-        <Tip label="设置">
-          <button
-            type="button"
-            className="dock-gear"
-            aria-label="设置"
-            onClick={() => dispatch({ type: 'dialog', dialog: 'settings' })}
-          >
-            <GearIcon />
-          </button>
-        </Tip>
       </div>
+      {/* Settings keeps its words: it is a global entry, and when it was an
+          icon-only gear next to the mode toggle it read as a brightness
+          control, so the only people who found it knew Ctrl+,. */}
+      <button
+        type="button"
+        className="dock-settings"
+        onClick={() => dispatch({ type: 'dialog', dialog: 'settings' })}
+      >
+        <GearIcon />
+        <span>设置</span>
+      </button>
     </div>
   )
 }
