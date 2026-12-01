@@ -568,11 +568,27 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
   }> {
     const session = await this.sessions.get(userId, sessionId)
-    const hubModelId =
-      overrides.hubModelId ??
-      session?.activeModelId ??
-      (await this.llmHub.snapshot()).activeModelId ??
-      undefined
+    // 显式 run 模型优先；否则会话绑定 → Hub active。绑定失效时回退 active，
+    // 但不能把「显式给了却找不到」的模型悄悄换成别的（见 resolveRunModelRef）。
+    const resolvedModel = await this.llmHub.resolveRunModelRef(
+      overrides.hubModelId,
+      session?.activeModelId,
+    )
+    if (resolvedModel.missingRequested) {
+      throw new Error(`LLM model not found: ${resolvedModel.missingRequested}`)
+    }
+    if (resolvedModel.staleSessionModel) {
+      log.warn(
+        {
+          sessionId,
+          userId,
+          staleModelId: resolvedModel.staleSessionModel,
+          fallbackModelId: resolvedModel.hubModelId,
+        },
+        'session-bound model no longer exists; falling back to hub active model',
+      )
+    }
+    const hubModelId = resolvedModel.hubModelId
     const reasoningEffort = await this.llmHub.resolveReasoningEffort(
       hubModelId ?? '',
       session?.reasoningEffort,
@@ -595,8 +611,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     sessionId: string,
     userId: string,
   ): Promise<SessionRuntimeMeta | undefined> {
-    const hubModelId =
-      session?.activeModelId ?? (await this.llmHub.snapshot()).activeModelId ?? undefined
+    const hubModelId = (await this.llmHub.resolveRunModelRef(undefined, session?.activeModelId))
+      .hubModelId
     const model = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
     const reasoning =
       session?.reasoningEffort ??

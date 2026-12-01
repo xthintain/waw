@@ -45,8 +45,29 @@ export async function handleResume(
     return
   }
 
+  // 与 handleRun 同一条解析规则：显式模型找不到就报错，绝不静默改投 active。
+  const resolvedModel = await svc.deps.llmHub.resolveRunModelRef(modelId, session.activeModelId)
+  if (resolvedModel.missingRequested) {
+    svc.send(client, {
+      type: 'error',
+      message: `模型不存在：${resolvedModel.missingRequested}。请在模型选择器中重新选择。`,
+      requestId: requestIdHint ?? '',
+    })
+    return
+  }
+  if (resolvedModel.staleSessionModel) {
+    log.warn(
+      {
+        sessionId: session.id,
+        userId,
+        staleModelId: resolvedModel.staleSessionModel,
+        fallbackModelId: resolvedModel.hubModelId,
+      },
+      'session-bound model no longer exists; falling back to hub active model',
+    )
+  }
   const llmOpts = await svc.resolveLlmOptionsForRun(userId, session.id, {
-    hubModelId: modelId,
+    hubModelId: resolvedModel.hubModelId,
     reasoningEffort,
     persistMeta: true,
   })
@@ -186,11 +207,27 @@ export async function handleRegenerate(
   if (uiTrimmed) svc.deps.memory.setUiMessages(session.id, userId, uiTrimmed)
   svc.deps.memory.clearCheckpoint(session.id, userId)
 
-  const hubModelId =
-    modelId ??
-    session.activeModelId ??
-    (await svc.deps.llmHub.snapshot()).activeModelId ??
-    undefined
+  const resolvedModel = await svc.deps.llmHub.resolveRunModelRef(modelId, session.activeModelId)
+  if (resolvedModel.missingRequested) {
+    svc.send(client, {
+      type: 'error',
+      message: `模型不存在：${resolvedModel.missingRequested}。请在模型选择器中重新选择。`,
+      requestId: '',
+    })
+    return
+  }
+  if (resolvedModel.staleSessionModel) {
+    log.warn(
+      {
+        sessionId: session.id,
+        userId,
+        staleModelId: resolvedModel.staleSessionModel,
+        fallbackModelId: resolvedModel.hubModelId,
+      },
+      'session-bound model no longer exists; falling back to hub active model',
+    )
+  }
+  const hubModelId = resolvedModel.hubModelId
   const modelEntry = hubModelId ? await svc.deps.llmHub.getModelEntry(hubModelId) : null
   const resolvedReasoning = await svc.deps.llmHub.resolveReasoningEffort(
     hubModelId ?? '',

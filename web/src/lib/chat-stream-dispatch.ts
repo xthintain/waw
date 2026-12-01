@@ -125,7 +125,7 @@ export interface ChatStreamCtx {
   runStartedAt: { current: number | null }
   llm: {
     selected?: { model: { contextTokens?: number; compressThresholdTokens?: number } } | null
-    applySessionMeta: (meta?: SessionRuntimeMeta) => void
+    applySessionMeta: (meta?: SessionRuntimeMeta, sessionId?: string) => void
   }
   setActiveSessionId: (id: string | null) => void
   bumpSessionList: () => void
@@ -293,7 +293,7 @@ const handlers: HandlerMap = {
     if (!keepLocalStream) {
       ctx.setCheckpoint(event.checkpoint)
     }
-    ctx.llm.applySessionMeta(event.sessionMeta)
+    ctx.llm.applySessionMeta(event.sessionMeta, event.sessionId)
     {
       const meta = event.sessionMeta
       const live = event.activeRun
