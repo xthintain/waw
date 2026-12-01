@@ -36,14 +36,16 @@ function Invoke-In([string]$dir, [scriptblock]$action) {
 }
 
 # 已有的目标二进制是否比它的输入旧：壳把编译后的前端（dist）打进 exe，
-# 所以源码、tauri 配置、Cargo 清单或 dist 的任何一处更新都要重建 ——
+# 所以源码、tauri 配置、图标、Cargo 清单或 dist 的任何一处更新都要重建 ——
 # 否则「重新安装」会安静地装回旧壳。显式 -SkipBuild 才跳过这个判断。
 function Test-StaleBinary([string]$exe, [string]$root) {
 	if (-not (Test-Path $exe)) { return $true }
 	$built = (Get-Item $exe).LastWriteTimeUtc
 	$inputs = @(
 		(Join-Path $root 'src'),
+		(Join-Path $root 'public'),
 		(Join-Path $root 'src-tauri\src'),
+		(Join-Path $root 'src-tauri\icons'),
 		(Join-Path $root 'src-tauri\tauri.conf.json'),
 		(Join-Path $root 'src-tauri\Cargo.toml'),
 		(Join-Path $root 'package.json'),

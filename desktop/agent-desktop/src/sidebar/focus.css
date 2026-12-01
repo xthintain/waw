@@ -87,24 +87,30 @@
   padding: 16px 14px 12px;
 }
 
+/* 品牌位：线结是 accent 蒙版（侧栏的 .mark 原样复用），图形自己就是主体，
+   外面不再需要一层方砖、圆角或描边 —— 那些只会在线结周围画出一个空框。 */
 .focus-mark {
   width: 38px;
   height: 38px;
   flex: none;
   display: grid;
   place-items: center;
-  /* 品牌图自带配色：外面这层渐变小方块会把 logo 压成一块脏色，所以只留圆角
-     与一圈极淡的描边，让图片本身当主体。 */
-  border-radius: 13px;
-  overflow: hidden;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .focus-mark .mark {
   width: 100%;
   height: 100%;
   margin: 0;
-  object-fit: cover;
+  background-color: var(--accent);
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url('/waw-mark.png');
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
   user-select: none;
 }
 

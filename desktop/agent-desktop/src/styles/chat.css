@@ -63,20 +63,24 @@
   flex: none;
 }
 
-/* 品牌图：源图 1024×1024，缩到 26px 见方；圆角与设置面板的品牌位（8px）一致。 */
+/* 品牌位：与侧栏同一枚 alpha 蒙版（public/waw-mark.png），26px 见方，填充
+   --accent —— 浅/深主题与壁纸主题都由此跟随，不再有白底方板。 */
 .thread-brand-mark {
   display: block;
   width: 26px;
   height: 26px;
   flex: none;
-  border-radius: 8px;
-  object-fit: contain;
+  background-color: var(--accent);
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url('/waw-mark.png');
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
   user-select: none;
-  /* 源图无透明通道（白底），深色主题下需要一圈内描边才不显得浮在卡片上。
-     用 outline + 负 offset：inset box-shadow 画在替换元素的内容之下，图片上
-     看不见。 */
-  outline: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-  outline-offset: -1px;
 }
 
 .who {

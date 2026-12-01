@@ -111,14 +111,6 @@ export function chromeCss(theme: WallpaperTheme): string {
   display: none;
 }
 
-/* 品牌位现在是真实图片（public/waw-logo.webp），不是 currentColor 描边字形：
-   底色与文字色都盖不到它，只保留一层与壁纸同一套变量的外描边阴影。 */
-.desk .focus-chat .focus-mark {
-  box-shadow:
-    inset 0 0 0 1px ${ui.borderSoft},
-    0 8px 20px -12px ${ui.border};
-}
-
 .desk .focus-chat .focus-mode-label,
 .desk .focus-chat .slot small,
 .desk .focus-chat .focus-hint-list li,
@@ -375,9 +367,9 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-/* 侧栏品牌位是图片，文字色对它无效，所以这里不再设 color。仍然不加 filter：
-   任何给品牌位加投影/滤镜的写法都会让它进独立合成层，WebKitGTK 在局部重绘时
-   会闪一帧黑块。 */
+/* 侧栏品牌位是 accent 蒙版（public/waw-mark.png），颜色由 --accent 决定，
+   这里不需要再设 color。仍然不加 filter/投影：任何给品牌位加滤镜的写法都会
+   让它进独立合成层，WebKitGTK 在局部重绘时会闪一帧黑块。 */
 
 .desk .nav .pin-dot {
   background: ${ui.accent};
