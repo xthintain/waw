@@ -7,6 +7,7 @@ import {
 import { batchSummary, batchTone } from '../lib/tool-batch-summary'
 import { batchHookBadge } from '../lib/tool-hooks'
 import { WORKFLOW_STATUS_LABEL, workflowProgress, workflowTone } from '../lib/workflow-format'
+import { useAppSettings } from '../settings/app-settings'
 import { useDesktop } from '../store'
 import type { ToolCard } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
@@ -67,6 +68,7 @@ function useBatchWorkflow(tools: ToolCard[]) {
 
 function ToolBatch({ tools }: { tools: ToolCard[] }) {
   const { session } = useDesktop()
+  const [settings] = useAppSettings()
   const workflow = useBatchWorkflow(tools)
   // A fan-out or a workflow run is the point of the turn, not a detail behind
   // "ran N tools": open the batch so the card (and its progress) is visible
@@ -91,7 +93,11 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
   const wfProgress = workflow ? workflowProgress(workflow) : null
 
   return (
-    <div className={`tool-batch${tone === 'run' ? ' is-run' : ''}${open ? ' is-open' : ''}`}>
+    <div
+      className={`tool-batch${tone === 'run' ? ' is-run' : ''}${open ? ' is-open' : ''}`}
+      data-style={settings.toolCardStyle}
+      data-tone={tone}
+    >
       <button
         type="button"
         className="tool-batch-head"

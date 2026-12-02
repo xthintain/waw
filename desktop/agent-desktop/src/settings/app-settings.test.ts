@@ -67,4 +67,9 @@ describe('normalizeAppSettings', () => {
     expect(next.uiZoom).toBeGreaterThan(1)
     expect(next.toolCardStyle).toBe('web')
   })
+
+  it('accepts the ambient tool card style', () => {
+    const next = normalizeAppSettings({ toolCardStyle: 'ambient' })
+    expect(next.toolCardStyle).toBe('ambient')
+  })
 })

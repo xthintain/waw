@@ -460,28 +460,51 @@ export function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   color: ${ui.muted};
-  /* 拼图接缝的槽要与条底色同色，缺口才读作被切掉的一块。 */
-  --puzzle-gap-bg: ${ui.panelBg};
 }
 
 .desk .chat-page .run-status-label {
   color: ${ui.inkStrong};
 }
 
-.desk .chat-page .run-status-piece,
+.desk .chat-page .run-status-spin {
+  background-color: ${ui.accent};
+}
+
+.desk .chat-page .run-status-step {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .run-status-step-time,
 .desk .chat-page .run-status-time {
   color: ${ui.muted};
 }
 
-.desk .chat-page .run-status-piece {
-  background: ${ui.surface};
-  box-shadow: inset 0 0 0 1px ${ui.border};
+.desk .chat-page .run-status-steps-btn {
+  background: ${ui.chipBg};
+  border-color: ${ui.chipLine};
+  color: ${ui.chipInk};
 }
 
-.desk .chat-page .run-status-piece[data-current='1'] {
+.desk .chat-page .run-status-drawer {
+  background: ${ui.panelBg};
+  border-color: ${ui.borderSoft};
+  color: ${ui.ink};
+  box-shadow: ${ui.shadowPanel};
+  backdrop-filter: ${w.blur};
+}
+
+.desk .chat-page .run-status-drawer-item {
+  color: ${ui.muted};
+}
+
+.desk .chat-page .run-status-drawer-item[data-current='1'] {
   background: ${ui.surfaceMuted};
-  box-shadow: inset 0 0 0 1px ${ui.accent};
   color: ${ui.inkStrong};
+}
+
+.desk .chat-page .run-status-drawer-idx,
+.desk .chat-page .run-status-drawer-time {
+  color: ${ui.muted};
 }
 
 .desk .chat-page .log-jump {
@@ -551,6 +574,11 @@ export function chromeCss(theme: WallpaperTheme): string {
   box-shadow: none;
 }
 
+.desk .chat-page .tool-batch[data-style='ambient'] {
+  background: transparent;
+  border-color: transparent;
+}
+
 .desk .chat-page .tool-batch-head:hover,
 .desk .chat-page .think-batch-head:hover,
 .desk .chat-page .think-card-head:hover {
@@ -574,6 +602,11 @@ export function chromeCss(theme: WallpaperTheme): string {
   border-color: ${ui.borderSoft};
   box-shadow: none;
   border-radius: ${ui.radiusPanel};
+}
+
+.desk .chat-page .tool-card.card-ambient {
+  background: transparent;
+  border-color: transparent;
 }
 
 .desk .chat-page .b-state,

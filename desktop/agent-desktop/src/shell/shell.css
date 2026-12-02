@@ -21,6 +21,26 @@
   color: #1c212b;
 }
 
+/* The titlebar reuses the sidebar mark at icon size. It is decorative here
+   (the "WAW" text next to it is the readable name). */
+.titlebar-title .mark {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  background-color: var(--accent);
+  mask-image: url('/waw-mark.png');
+  mask-mode: alpha;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+}
+
 .titlebar-controls {
   display: flex;
   align-items: center;

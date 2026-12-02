@@ -143,3 +143,70 @@
 .tool-batch-wf[data-tone='err'] {
   color: var(--danger);
 }
+
+/* —— 融入态（toolCardStyle = ambient）：去方块外框与实底，融入画布和壁纸 —— */
+.tool-batch[data-style='ambient'] {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 8px;
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-head {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  transition: background-color 140ms ease;
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-head:hover {
+  background: var(--hover);
+}
+
+.tool-batch[data-style='ambient'] .tool-chevron {
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-head:hover .tool-chevron {
+  background: transparent;
+  color: var(--ink);
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-name {
+  color: var(--muted);
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-desc {
+  font-weight: 450;
+  color: var(--ink);
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-more {
+  background: color-mix(in srgb, var(--surface-muted) 72%, transparent);
+  color: var(--muted);
+}
+
+.tool-batch[data-style='ambient'] .tool-badge {
+  padding: 0 2px;
+  background: transparent;
+  font-weight: 500;
+}
+
+.tool-batch[data-style='ambient'] .tool-batch-body {
+  margin: 2px 0 4px 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--border);
+  gap: 2px;
+}
+
+.tool-batch[data-style='ambient'] .block-tail {
+  border-top: 0;
+  margin-left: 12px;
+  justify-content: flex-start;
+  padding-left: 12px;
+}

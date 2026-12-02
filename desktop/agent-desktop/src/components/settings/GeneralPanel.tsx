@@ -33,11 +33,12 @@ const GENERAL_FIELDS: SettingsField[] = [
     id: 'toolCardStyle',
     label: '工具卡样式',
     options: [
+      { value: 'ambient', label: '融入' },
       { value: 'beats', label: '两拍卡' },
       { value: 'web', label: '网页版' },
       { value: 'line', label: '单行' },
     ],
-    default: 'beats',
+    default: 'ambient',
   },
 ]
 
