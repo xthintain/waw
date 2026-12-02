@@ -8,7 +8,7 @@
 import type { ChatMessage, Session, Surface, ToolCard } from '../types'
 
 /** Higher wins when a pane becomes ready while another is on screen. */
-const RANK: Record<Surface, number> = { diff: 2, console: 1, tasks: 0 }
+const RANK: Record<Surface, number> = { diff: 2, console: 1, tasks: 0, overview: -1 }
 
 /** A tool card belongs to the code-changes pane only if it carries a patch. */
 export function surfaceOfTool(card: Pick<ToolCard, 'diff'>): Surface {

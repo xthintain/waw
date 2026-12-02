@@ -110,10 +110,10 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .focus-chat {
   background-color: transparent;
-  background-image: ${w.nav};
+  background-image: linear-gradient(90deg, ${ui.surfaceMuted} 0%, transparent 100%);
   color: ${ui.ink};
   color-scheme: ${theme.mode};
-  box-shadow: inset -1px 0 0 ${ui.borderSoft};
+  box-shadow: none;
   --f-ink: ${ui.ink};
   --f-muted: ${ui.muted};
   --f-faint: ${ui.faint};
@@ -226,7 +226,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   background-image: ${w.chat};
   color: ${ui.ink};
   color-scheme: ${theme.mode};
-  box-shadow: inset 1px 0 0 ${ui.borderSoft};
+  box-shadow: none;
 }
 
 .desk .stage .tabs button {
@@ -235,6 +235,10 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .stage .tabs button.on {
   color: ${ui.inkStrong};
+}
+
+.desk .stage .tabs button.on::after {
+  background: ${ui.inkStrong};
 }
 
 .desk .stage .path,

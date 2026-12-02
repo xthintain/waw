@@ -22,13 +22,11 @@ export type DialogKind =
 export type { BackgroundSelection, Scrim }
 
 /**
- * The focus-mode stage's panes. Only surfaces the host can actually fill:
+ * The focus-mode stage's panes: project architecture overview (resting home),
  * code changes (from an apply-patch call), console (every tool call), and the
  * task panel (workflow runs + scheduled tasks).
- * A browser/model pane had no data source at all and was deleted rather than
- * shown with a fixture.
  */
-export type Surface = 'diff' | 'console' | 'tasks'
+export type Surface = 'overview' | 'diff' | 'console' | 'tasks'
 
 export type Project = {
   id: string

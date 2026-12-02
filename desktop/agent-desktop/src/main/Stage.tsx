@@ -14,8 +14,10 @@ import { ScheduledTasks } from './ScheduledTasks'
 import { TasksPanel } from './TasksPanel'
 import { ConsoleSurface } from './surfaces/ConsoleSurface'
 import { DiffSurface } from './surfaces/DiffSurface'
+import { FocusOverviewSurface } from './surfaces/FocusOverviewSurface'
 
 const TABS: { id: Surface; label: string }[] = [
+  { id: 'overview', label: '概览' },
   { id: 'diff', label: '代码更改' },
   { id: 'console', label: '控制台' },
   { id: 'tasks', label: '任务' },
@@ -23,10 +25,13 @@ const TABS: { id: Surface; label: string }[] = [
 
 export function Stage() {
   const { session, dispatch } = useDesktop()
-  const active = session.activeSurface ?? 'console'
-  // Tasks and console are always available; diff lights up with a patch.
+  const active = session.activeSurface ?? 'overview'
+  // Overview, console, and tasks are always available; diff lights up with a patch.
   const ready = (surface: Surface): boolean =>
-    surface === 'console' || surface === 'tasks' || session.readySurfaces.includes(surface)
+    surface === 'overview' ||
+    surface === 'console' ||
+    surface === 'tasks' ||
+    session.readySurfaces.includes(surface)
 
   return (
     <UiSlot id="stage">
@@ -56,6 +61,11 @@ export function Stage() {
         </UiSlot>
         <UiSlot id="stage.surface">
           <div className="stage-surface">
+            {active === 'overview' ? (
+              <UiSlot id="stage.overview">
+                <FocusOverviewSurface />
+              </UiSlot>
+            ) : null}
             {active === 'diff' ? (
               <UiSlot id="stage.diff">
                 <DiffSurface />
