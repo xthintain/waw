@@ -82,6 +82,19 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
 }
 
+.desk .nodetree-panel {
+  border-left-color: ${ui.hairline};
+}
+
+.desk .nodetree-full {
+  background-color: transparent;
+  background-image: ${w.chat};
+  /* Only the full-screen layer blurs: the panel variant is the containing
+     block for the merge sheet's fixed backdrop, and a filter there would
+     trap that backdrop inside the 320-480px column. */
+  backdrop-filter: ${w.blur};
+}
+
 .desk .btn.solid:not(:disabled) {
   color: ${ui.accentInk};
 }
