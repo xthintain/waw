@@ -1,6 +1,6 @@
 {
   "name": "@waw/agent-desktop",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "桌面版前端壳：标准模式工作区 + 专注模式单槽说明。不进入 pnpm workspace。",

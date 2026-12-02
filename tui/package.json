@@ -1,6 +1,6 @@
 {
   "name": "@waw/tui",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "独立 CLI agent 前端（Ink + React）—— design board 落地；与 service 接口延后设计",
   "type": "module",
   "bin": {
