@@ -12,8 +12,9 @@
     "tui-host": "pnpm --dir ../../tui host",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "node scripts/check-bdy-core.mjs && tauri build",
-    "tauri:build:bin": "node scripts/check-bdy-core.mjs && tauri build --no-bundle",
+    "tauri:build": "node scripts/check-bdy-core.mjs && node scripts/build-host-resource.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "tauri:build:bin": "node scripts/check-bdy-core.mjs && node scripts/clear-target-host.mjs && tauri build --no-bundle",
+    "build:host-resource": "node scripts/build-host-resource.mjs",
     "pack:tui-host": "node scripts/pack-tui-host.mjs",
     "install:extras": "node scripts/install-extras.mjs"
   },

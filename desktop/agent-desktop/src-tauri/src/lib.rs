@@ -1,4 +1,5 @@
 mod fs_browse;
+mod host_locate;
 mod platform;
 pub mod prefs;
 mod ssh_discover;

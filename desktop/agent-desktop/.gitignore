@@ -1,0 +1,2 @@
+# Node runtime archives downloaded while building the installer host payload
+.node-cache/

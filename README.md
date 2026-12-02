@@ -131,7 +131,9 @@ pnpm --dir desktop/agent-desktop dev                          # http://127.0.0.1
 pnpm --filter @waw/tui host                                   # 内核宿主 :5191
 ```
 
-安装后的应用从 `~/.local/share/waw/host` 运行自包含宿主 bundle，Go 二进制在 `~/.local/share/waw/extras/bin`，不依赖源码检出。
+**官方安装包**（deb / rpm / pacman / NSIS / MSI）自带完整的 TUI 宿主与 Node 运行时：装完即可用，不需要系统 Node、不需要仓库检出，也不写 `~/.local/share/waw/host`。Linux 装到 `/usr/lib/WAW/resources/host`，Windows 装到安装目录下的 `resources\host`。
+
+上面的 `install-local.sh` / `install-desktop-win.ps1` 是开发路径：它们把同一套宿主 bundle 装到 `~/.local/share/waw/host`（用系统 Node），Go 二进制在 `~/.local/share/waw/extras/bin`，同样不依赖源码检出。
 
 ### 远端 Agent
 
@@ -234,7 +236,7 @@ pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。`desktop/`
 - 本地账号 + JWT 是当前可用的鉴权路径；OAuth2 供应商为 stub。
 - `workspace-service` 是占位空壳，`desktop/backend` 尚不可安装或运行。
 - `desktop/` 与 `native/` 不在 pnpm workspace 内，需要单独构建与测试。
-- 桌面端 TUI 宿主 bundle 在 Windows 上不可随意搬迁（宿主按自身位置解析资源）。
+- 安装包体积因此明显增大（每个约 50–90 MB，宿主 bundle 约 1.05 万文件）；这是自带 Node 与生产依赖的代价。
 
 ## 文档
 
