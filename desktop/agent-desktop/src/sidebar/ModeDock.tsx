@@ -7,6 +7,7 @@ import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { closeNodeTree, getTreeVersion, nodeTreeUi, subscribeTree } from '../agent/tree-store'
 import { Icon, type IconName } from '../components/ui/Icon'
 import { Tip } from '../components/ui/Tip'
+import { getPluginPanes, getPlugins, subscribePlugins } from '../plugin/registry'
 import { GearIcon } from './GearIcon'
 import { useDesktop } from '../store'
 import type { Mode } from '../types'
@@ -18,6 +19,8 @@ export function ModeDock() {
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
   useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
+  const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
+  const dockPanes = getPluginPanes(plugins).filter((pane) => pane.dock)
   // Design nodes waiting for the user are not "unread content": they need an
   // answer. They ride the same badge, and the label says which it is.
   const tree = designTreeForSession(session.id)
@@ -114,6 +117,22 @@ export function ModeDock() {
             ) : null}
           </button>
         </Tip>
+        {dockPanes.map((pane) => (
+          <Tip key={pane.id} label={pane.label}>
+            <button
+              type="button"
+              className="dock-tasks"
+              aria-label={pane.label}
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent('waw-open-pane', { detail: { paneId: pane.id } }),
+                )
+              }}
+            >
+              <Icon name={(pane.icon ?? 'globe') as IconName} />
+            </button>
+          </Tip>
+        ))}
       </div>
       {/* Settings keeps its words: it is a global entry, and when it was an
           icon-only gear next to the mode toggle it read as a brightness

@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react'
 import type {
   BackgroundImage,
   BackgroundSelection,
@@ -85,6 +86,8 @@ export function upsertPlugin(plugin: DesktopPlugin): void {
         commands: plugin.commands ?? current.commands,
         slash: plugin.slash ?? current.slash,
         settingsSections: plugin.settingsSections ?? current.settingsSections,
+        panes: plugin.panes ?? current.panes,
+        surfaces: plugin.surfaces ?? current.surfaces,
       }
     : plugin
   plugins = current
@@ -202,6 +205,74 @@ export function resolveBackground(
 
 export function getSettingsSections(list: DesktopPlugin[] = plugins) {
   return list.flatMap((plugin) => plugin.settingsSections ?? [])
+}
+
+export type RegisteredPane = {
+  /** Namespaced as `pane:<pluginId>:<id>`; safe as a persisted tab value. */
+  id: string
+  pluginId: PluginId
+  pluginName: string
+  label: string
+  component: ComponentType
+  dock: boolean
+  icon: string | null
+  order: number
+}
+
+export type RegisteredSurface = {
+  /** Namespaced as `plugin:<pluginId>:<id>`; safe as a stage surface id. */
+  id: string
+  pluginId: PluginId
+  pluginName: string
+  label: string
+  component: ComponentType
+  order: number
+}
+
+/** Right-rail tabs from every plugin, namespaced so ids cannot collide. */
+export function getPluginPanes(list: DesktopPlugin[] = plugins): RegisteredPane[] {
+  const seen = new Set<string>()
+  const out: RegisteredPane[] = []
+  for (const plugin of list) {
+    for (const pane of plugin.panes ?? []) {
+      const id = `pane:${plugin.id}:${pane.id}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      out.push({
+        id,
+        pluginId: plugin.id,
+        pluginName: plugin.name,
+        label: pane.label,
+        component: pane.component,
+        dock: pane.dock ?? false,
+        icon: pane.icon ?? null,
+        order: pane.order ?? 0,
+      })
+    }
+  }
+  return out.sort((a, b) => a.order - b.order)
+}
+
+/** Focus-stage tabs from every plugin, namespaced by plugin id. */
+export function getPluginSurfaces(list: DesktopPlugin[] = plugins): RegisteredSurface[] {
+  const seen = new Set<string>()
+  const out: RegisteredSurface[] = []
+  for (const plugin of list) {
+    for (const surface of plugin.surfaces ?? []) {
+      const id = `plugin:${plugin.id}:${surface.id}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      out.push({
+        id,
+        pluginId: plugin.id,
+        pluginName: plugin.name,
+        label: surface.label,
+        component: surface.component,
+        order: surface.order ?? 0,
+      })
+    }
+  }
+  return out.sort((a, b) => a.order - b.order)
 }
 
 const STORE_PREFIX = 'waw:plugin:settings:'

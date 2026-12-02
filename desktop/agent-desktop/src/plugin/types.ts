@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 
 export type PluginId = string
 
@@ -120,6 +120,29 @@ export type SlashContribution = {
   run: (args: string) => void | string | Promise<void | string>
 }
 
+/**
+ * A pane a plugin adds to the standard-mode right rail. `dock: true` puts an
+ * entry in the mode dock; the pane itself is a tab beside 设计树 / 任务与汇报.
+ */
+export type PaneContribution = {
+  id: string
+  label: string
+  component: ComponentType
+  dock?: boolean
+  /** Icon name from the shell set; unknown names fall back to the globe. */
+  icon?: string
+  /** Lower comes first; ties keep registration order. */
+  order?: number
+}
+
+/** A pane a plugin adds to the focus-mode stage's tab strip. */
+export type SurfaceContribution = {
+  id: string
+  label: string
+  component: ComponentType
+  order?: number
+}
+
 export type DesktopPlugin = {
   id: PluginId
   name: string
@@ -127,4 +150,6 @@ export type DesktopPlugin = {
   commands?: CommandContribution[]
   slash?: SlashContribution[]
   settingsSections?: SettingsSectionContribution[]
+  panes?: PaneContribution[]
+  surfaces?: SurfaceContribution[]
 }

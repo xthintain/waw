@@ -7,9 +7,43 @@
  * `requestDesignPaneFocus` 是模式坞的一次性请求：坞不能直接渲染副栏，只能
  * 请它打开设计树页签，并定位到指定节点（通常是第一个待确认节点）。
  */
-export type SidePaneTab = 'design' | 'feed'
+export type PaneTab = `pane:${string}`
+
+/** A tab id: the two built-ins plus any plugin pane (`pane:<plugin>:<id>`). */
+export type SidePaneTab = 'design' | 'feed' | PaneTab
 
 const TAB_KEY_PREFIX = 'waw.sidePaneTab.'
+
+/** Stored values are untrusted: reject empties, whitespace and unbounded ids. */
+export function isPaneTab(value: string | null): value is PaneTab {
+  if (!value || !value.startsWith('pane:')) return false
+  return value.length > 'pane:'.length && value.length <= 200 && !/\s/.test(value)
+}
+
+export type SidePaneTabContext = {
+  /** The reader's stored choice, if any. */
+  stored: SidePaneTab | null
+  hasTree: boolean
+  hasItems: boolean
+  /** Namespaced ids of the plugin panes that are registered right now. */
+  panes: readonly string[]
+}
+
+/**
+ * Which tab the pane should show. A stored choice wins while it still exists;
+ * otherwise the tree shows when there is one, and the rest feed is the
+ * resting view. Plugin panes are never picked automatically: their entry
+ * points (dock, command, slash) store the tab above, so pressing the
+ * 任务与汇报 control must not mount an arbitrary plugin instead.
+ */
+export function resolveSidePaneTab(context: SidePaneTabContext): SidePaneTab {
+  const { stored, hasTree, panes } = context
+  if (stored === 'design' && hasTree) return 'design'
+  if (stored === 'feed') return 'feed'
+  if (stored && isPaneTab(stored) && panes.includes(stored)) return stored
+  if (hasTree) return 'design'
+  return 'feed'
+}
 
 const tabs = new Map<string, SidePaneTab>()
 let version = 0
@@ -46,8 +80,8 @@ export function getPaneTabVersion(): number {
 export function sidePaneTab(sessionId: string): SidePaneTab | null {
   const cached = tabs.get(sessionId)
   if (cached) return cached
-  const stored = storage()?.getItem(`${TAB_KEY_PREFIX}${sessionId}`)
-  if (stored === 'design' || stored === 'feed') {
+  const stored = storage()?.getItem(`${TAB_KEY_PREFIX}${sessionId}`) ?? null
+  if (stored === 'design' || stored === 'feed' || isPaneTab(stored)) {
     tabs.set(sessionId, stored)
     return stored
   }
@@ -62,6 +96,12 @@ export function setSidePaneTab(sessionId: string, tab: SidePaneTab): void {
   } catch {
     /* a preference is a nicety; blocked storage must not break the pane */
   }
+  emit()
+}
+
+/** Open a plugin pane tab (the dock/command path). */
+export function requestPaneTab(sessionId: string, tab: PaneTab): void {
+  setSidePaneTab(sessionId, tab)
   emit()
 }
 

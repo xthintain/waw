@@ -22,11 +22,24 @@ export type DialogKind =
 export type { BackgroundSelection, Scrim }
 
 /**
- * The focus-mode stage's panes: project architecture overview (resting home),
- * code changes (from an apply-patch call), console (every tool call), and the
- * task panel (workflow runs + scheduled tasks).
+ * The focus-mode stage's built-in panes: project architecture overview (resting
+ * home), code changes (from an apply-patch call), console (every tool call),
+ * and the task panel (workflow runs + scheduled tasks).
  */
-export type Surface = 'overview' | 'diff' | 'console' | 'tasks'
+export type BuiltinSurface = 'overview' | 'diff' | 'console' | 'tasks'
+
+/**
+ * A stage tab contributed by a plugin (`plugin:<pluginId>:<surfaceId>`).
+ * Only `activeSurface` may hold one: auto-focus rules know nothing about
+ * plugin panes, so they are never picked for the user.
+ */
+export type PluginSurface = `plugin:${string}`
+
+export type Surface = BuiltinSurface | PluginSurface
+
+export function isPluginSurface(value: string): value is PluginSurface {
+  return value.startsWith('plugin:')
+}
 
 export type Project = {
   id: string
@@ -196,7 +209,9 @@ export type Session = {
   slot: Slot | null
   streamText: string
   streamFading: boolean
-  readySurfaces: Surface[]
+  /** Panes the transcript can fill; plugin surfaces are not part of this. */
+  readySurfaces: BuiltinSurface[]
+  /** Includes plugin stage tabs the user picked by hand. */
   activeSurface: Surface | null
   /**
    * The user picked a tab by hand. Auto-focus stops after that: a new pane may

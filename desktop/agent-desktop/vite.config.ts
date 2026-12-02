@@ -38,6 +38,11 @@ export default defineConfig({
     port: 5190,
     strictPort: true,
     hmr: host ? { protocol: 'ws', host, port: 5190 } : undefined,
+    watch: {
+      // Cargo locks DLLs under src-tauri/target while `tauri dev` compiles;
+      // watching them makes Vite die with EBUSY on Windows.
+      ignored: ['**/.git/**', '**/node_modules/**', '**/src-tauri/target/**'],
+    },
     proxy: {
       '/tui-host': {
         target: tuiHostTarget,

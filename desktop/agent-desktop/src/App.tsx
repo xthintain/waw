@@ -29,15 +29,42 @@ import { FocusSidebar } from './sidebar/FocusSidebar'
 import { PluginOverlays } from './sidebar/PluginSlot'
 import { StandardSidebar } from './sidebar/StandardSidebar'
 import { getTreeVersion, nodeTreeUi, subscribeTree } from './agent/tree-store'
+import { requestPaneTab, type PaneTab } from './agent/pane-tab-store'
+import { getPluginSurfaces } from './plugin/registry'
 import { useDesktop } from './store'
 import { UiSlot } from './plugin/UiSlot'
+import type { Surface } from './types'
 
 /** Sidebar divider + card margins + the chat card's own inline padding. */
 const SHELL_CHROME = 68
 
 export function App() {
-  const { state } = useDesktop()
+  const { state, dispatch, setMode } = useDesktop()
   useEffect(() => startAppearanceSync(), [])
+  // A plugin pane asks the shell to reveal it (mode dock, command, slash).
+  // Standard mode opens the right rail on that tab; focus mode switches to the
+  // matching stage tab when one exists.
+  useEffect(() => {
+    const onOpenPane = (event: Event) => {
+      const paneId = (event as CustomEvent<{ paneId?: string }>).detail?.paneId
+      if (!paneId || !paneId.startsWith('pane:')) return
+      const surfaceId = `plugin:${paneId.slice('pane:'.length)}` as Surface
+      const hasSurface = getPluginSurfaces().some((item) => item.id === surfaceId)
+      if (state.mode === 'focus' && hasSurface) {
+        dispatch({
+          type: 'active-surface',
+          sessionId: state.activeSessionId,
+          surface: surfaceId,
+        })
+        return
+      }
+      if (state.mode === 'focus') setMode('standard')
+      dispatch({ type: 'side-pane', open: true })
+      requestPaneTab(state.activeSessionId, paneId as PaneTab)
+    }
+    window.addEventListener('waw-open-pane', onOpenPane)
+    return () => window.removeEventListener('waw-open-pane', onOpenPane)
+  }, [state.mode, state.activeSessionId, dispatch, setMode])
   // Subscribed by version: `nodeTreeUi()` returns a fresh object, which
   // `useSyncExternalStore` would read as "changed" on every render.
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)

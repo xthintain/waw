@@ -56,6 +56,8 @@ export const UI_SLOT_IDS = [
   'chat.tasks',
   // 标准模式右侧的任务分栏（打开时才有内容）
   'chat.side-pane',
+  /* 内置浏览器的侧栏实例（BrowserPane 只在浏览器页签下渲染） */
+  'chat.side-pane.browser',
   'chat.log',
   'chat.jump',
   'chat.run-status',
@@ -90,9 +92,13 @@ export const UI_SLOT_IDS = [
   'stage',
   'stage.tabs',
   'stage.surface',
+  /* 专注模式的概览主页（项目架构与工作区状态） */
+  'stage.overview',
   'stage.diff',
   'stage.console',
   'stage.tasks',
+  /* 内置浏览器的专注页实例 */
+  'stage.browser',
 
   // Modals and overlays
   'dialogs',

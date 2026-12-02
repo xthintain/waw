@@ -1,6 +1,10 @@
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { initBrowserBridge } from './browser/browser-store'
+// Registers the built-in browser plugin before the first render, so its pane,
+// stage tab, command, slash and settings section exist from boot.
+import './browser/register'
 import { installFocusModality } from './lib/focus-modality'
 import { applyAppearanceTheme } from './settings/apply-appearance'
 import { isTauriRuntime } from './shell/isTauri'
@@ -13,6 +17,9 @@ import './shell/shell.css'
 // Apply zoom/theme before first paint so uiZoom>1 cannot clip the composer.
 applyAppearanceTheme()
 installFocusModality()
+// A page reload leaves the native browser child alive; hide it and reconcile
+// its address before the new UI paints.
+initBrowserBridge()
 // The rounded window frame is a Tauri-window shape (styles/app-shell.css);
 // plain-browser dev keeps the square viewport.
 if (isTauriRuntime()) document.documentElement.dataset.tauri = ''

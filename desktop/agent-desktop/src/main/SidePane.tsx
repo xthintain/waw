@@ -36,9 +36,12 @@ import {
 } from '../agent/side-pane-store'
 import {
   getPaneTabVersion,
+  isPaneTab,
+  resolveSidePaneTab,
   setSidePaneTab,
   sidePaneTab,
   subscribePaneTab,
+  type PaneTab,
   type SidePaneTab,
 } from '../agent/pane-tab-store'
 import { isTuiHostConnected, tuiCancelWorkflowRun } from '../agent/tui-host-api'
@@ -58,6 +61,8 @@ import {
   workflowProgress,
 } from '../lib/workflow-format'
 import { stageDurationMs, stageView } from '../lib/workflow-stages'
+import { getPluginPanes, getPlugins, subscribePlugins } from '../plugin/registry'
+import { PluginRender } from '../plugin/PluginRender'
 import { useDesktop } from '../store'
 import { DesignTreePane } from './DesignTreePane'
 import { MarkdownBody } from './MarkdownBody'
@@ -204,14 +209,22 @@ export function SidePane({ onClose }: { onClose: () => void }) {
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
   useSyncExternalStore(subscribePaneTab, getPaneTabVersion, getPaneTabVersion)
+  const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
 
   const items = sidePaneItems(session.id)
   const designTree = designTreeForSession(session.id)
+  const panes = useMemo(() => getPluginPanes(plugins), [plugins])
   const awaiting = designTree
     ? designTree.nodes.filter((node) => node.status === 'awaiting_confirmation').length
     : 0
-  // No stored choice: a conversation with a tree opens on it.
-  const tab: SidePaneTab = designTree ? (sidePaneTab(session.id) ?? 'design') : 'feed'
+  // A stored choice wins while it still exists; otherwise content decides.
+  const tab: SidePaneTab = resolveSidePaneTab({
+    stored: sidePaneTab(session.id),
+    hasTree: designTree !== null,
+    hasItems: items.length > 0,
+    panes: panes.map((pane) => pane.id),
+  })
+  const pane = isPaneTab(tab) ? (panes.find((item) => item.id === tab) ?? null) : null
   const error = sidePaneError()
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState<string | null>(null)
@@ -262,27 +275,31 @@ export function SidePane({ onClose }: { onClose: () => void }) {
     }
   }, [])
 
-  if (!designTree && items.length === 0) return null
+  if (!designTree && items.length === 0 && panes.length === 0) return null
 
   const live = items.filter(isLiveItem).length
   const isOpen = (id: string): boolean => overrides[id] ?? defaults.has(id)
   const meta = live > 0 ? `${live} 进行中` : `${items.length} 块`
+  // With no design tree the strip used to be absent; a plugin pane needs it.
+  const showTabs = designTree !== null || panes.length > 0
 
   return (
-    <aside className="side-pane" aria-label={designTree ? '设计树与任务汇报' : '任务与汇报'}>
-      <header className="side-pane-head" data-tabs={designTree ? 'true' : undefined}>
-        {designTree ? (
+    <aside className="side-pane" aria-label={showTabs ? '副栏内容' : '任务与汇报'}>
+      <header className="side-pane-head" data-tabs={showTabs ? 'true' : undefined}>
+        {showTabs ? (
           <div className="side-pane-tabs" role="tablist" aria-label="副栏内容">
-            <button
-              type="button"
-              role="tab"
-              className="side-pane-tab"
-              aria-selected={tab === 'design'}
-              onClick={() => setSidePaneTab(session.id, 'design')}
-            >
-              设计树
-              {awaiting > 0 ? <span className="side-pane-tab-count">{awaiting}</span> : null}
-            </button>
+            {designTree ? (
+              <button
+                type="button"
+                role="tab"
+                className="side-pane-tab"
+                aria-selected={tab === 'design'}
+                onClick={() => setSidePaneTab(session.id, 'design')}
+              >
+                设计树
+                {awaiting > 0 ? <span className="side-pane-tab-count">{awaiting}</span> : null}
+              </button>
+            ) : null}
             <button
               type="button"
               role="tab"
@@ -292,6 +309,18 @@ export function SidePane({ onClose }: { onClose: () => void }) {
             >
               任务与汇报
             </button>
+            {panes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                className="side-pane-tab"
+                aria-selected={tab === item.id}
+                onClick={() => setSidePaneTab(session.id, item.id as PaneTab)}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
         ) : (
           <>
@@ -314,11 +343,15 @@ export function SidePane({ onClose }: { onClose: () => void }) {
         <div className="side-pane-design" role="tabpanel" aria-label="设计树">
           <DesignTreePane sessionId={session.id} />
         </div>
+      ) : pane ? (
+        <div className="side-pane-plugin" role="tabpanel" aria-label={pane.label}>
+          <PluginRender key={pane.id} component={pane.component} />
+        </div>
       ) : (
         <div
           className="side-pane-list"
-          role={designTree ? 'tabpanel' : undefined}
-          aria-label={designTree ? '任务与汇报' : undefined}
+          role={showTabs ? 'tabpanel' : undefined}
+          aria-label={showTabs ? '任务与汇报' : undefined}
         >
           {items.map((item) => (
             <SideBlock

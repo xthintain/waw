@@ -10,6 +10,7 @@ import { getDesignTreeVersion, subscribeDesignTrees } from '../agent/design-tree
 import { getReportsVersion, subscribeReports } from '../agent/report-store'
 import { getSidePaneVersion, sidePaneItems, subscribeSidePane } from '../agent/side-pane-store'
 import { designTreeForSession } from '../lib/design-tree-source'
+import { getPluginPanes, getPlugins, subscribePlugins } from '../plugin/registry'
 import { UiSlot } from '../plugin/UiSlot'
 import { ColumnResizer } from '../shell/ColumnResizer'
 import {
@@ -29,8 +30,11 @@ export function SidePaneRail({ width }: { width: number }) {
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
   useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
+  const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
   const designTree = designTreeForSession(session.id)
-  const show = state.sidePaneOpen && (designTree !== null || sidePaneItems(session.id).length > 0)
+  const hasPanes = getPluginPanes(plugins).length > 0
+  const show =
+    state.sidePaneOpen && (designTree !== null || sidePaneItems(session.id).length > 0 || hasPanes)
   if (!show) return null
 
   return (

@@ -1,0 +1,194 @@
+/*
+ * Built-in browser — the DOM chrome around a native child webview.
+ *
+ * The page itself is not DOM: it is an OS child view painted above this
+ * document at .browser-viewport's exact rectangle. The viewport therefore stays
+ * empty (only the fallback notice lives inside it) and owns no scrollbars. The
+ * view is hidden while an overlay covers the shell, because no z-index can put
+ * DOM above a native child.
+ */
+
+.browser-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface, #fff);
+}
+
+.browser-chrome {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-muted, #f7f8fa);
+}
+
+.browser-nav {
+  display: flex;
+  flex: none;
+  gap: 1px;
+}
+
+.browser-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #5c6572);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-btn:hover,
+.browser-btn:focus-visible {
+  background: var(--surface, #fff);
+  color: var(--ink, #1c212b);
+}
+
+.browser-address {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--ink, #1c212b);
+  font: inherit;
+  font-size: 12px;
+}
+
+.browser-address:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent, #2c5f97) 55%, var(--border, #e2e8f0));
+}
+
+.browser-go {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent, #2c5f97);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.browser-go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.browser-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+}
+
+/* Only the non-Tauri / not-yet-created fallback is drawn here. */
+.browser-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 24px;
+  color: var(--faint, #8a929e);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.browser-empty strong {
+  color: var(--muted, #5c6572);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.browser-empty span {
+  max-width: 34em;
+  line-height: 1.6;
+}
+
+.browser-error {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--danger, #b42318) 10%, transparent);
+  color: var(--danger, #b42318);
+  font-size: 11px;
+}
+
+/* Side-pane host: full height, no padding, so the native rect is flush. */
+.side-pane-plugin {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.side-pane-plugin > * {
+  min-height: 0;
+}
+
+/* Focus stage: a browser surface fills the stage and does not scroll; the
+   native view owns the viewport's area. */
+.stage-surface:has(> .browser-pane) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Settings → 浏览器 */
+.browser-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  color: var(--muted, #5c6572);
+  font-size: 12px;
+}
+
+.browser-settings-note {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.browser-settings-grid {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.browser-settings-grid > div {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.browser-settings-grid dt {
+  color: var(--faint, #8a929e);
+}
+
+.browser-settings-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink, #1c212b);
+}

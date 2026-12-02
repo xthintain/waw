@@ -5,19 +5,29 @@
  * without building a whole store, and so the answer to "why is this tab
  * disabled?" has exactly one definition.
  */
-import type { ChatMessage, Session, Surface, ToolCard } from '../types'
+import {
+  isPluginSurface,
+  type BuiltinSurface,
+  type ChatMessage,
+  type Session,
+  type ToolCard,
+} from '../types'
 
-/** Higher wins when a pane becomes ready while another is on screen. */
-const RANK: Record<Surface, number> = { diff: 2, console: 1, tasks: 0, overview: -1 }
+/**
+ * Higher wins when a pane becomes ready while another is on screen. The
+ * overview page is the resting home, so it ranks below every working pane and
+ * is never picked over one.
+ */
+const RANK: Record<BuiltinSurface, number> = { diff: 2, console: 1, tasks: 0, overview: -1 }
 
 /** A tool card belongs to the code-changes pane only if it carries a patch. */
-export function surfaceOfTool(card: Pick<ToolCard, 'diff'>): Surface {
+export function surfaceOfTool(card: Pick<ToolCard, 'diff'>): BuiltinSurface {
   return card.diff ? 'diff' : 'console'
 }
 
 /** Every pane a message list can fill. */
-export function surfacesFromMessages(messages: ChatMessage[]): Surface[] {
-  const ready = new Set<Surface>()
+export function surfacesFromMessages(messages: ChatMessage[]): BuiltinSurface[] {
+  const ready = new Set<BuiltinSurface>()
   for (const message of messages) {
     for (const tool of message.tools) ready.add(surfaceOfTool(tool))
   }
@@ -25,8 +35,8 @@ export function surfacesFromMessages(messages: ChatMessage[]): Surface[] {
 }
 
 /** The pane a conversation should show when the user has not chosen one. */
-export function preferredSurface(ready: Surface[]): Surface | null {
-  let best: Surface | null = null
+export function preferredSurface(ready: BuiltinSurface[]): BuiltinSurface | null {
+  let best: BuiltinSurface | null = null
   for (const surface of ready) {
     if (!best || RANK[surface] > RANK[best]) best = surface
   }
@@ -45,11 +55,16 @@ type SurfaceState = Pick<Session, 'readySurfaces' | 'activeSurface' | 'surfacePi
  */
 export function noteSurface(
   session: SurfaceState,
-  surface: Surface,
+  surface: BuiltinSurface,
 ): Pick<Session, 'readySurfaces' | 'activeSurface'> {
   const known = session.readySurfaces.includes(surface)
   const readySurfaces = known ? session.readySurfaces : [...session.readySurfaces, surface]
   if (session.activeSurface === null) return { readySurfaces, activeSurface: surface }
+  // A plugin tab has no rank and never yields to a newly ready built-in pane;
+  // picking it already pinned the stage, but keep this explicit.
+  if (isPluginSurface(session.activeSurface)) {
+    return { readySurfaces, activeSurface: session.activeSurface }
+  }
   if (session.surfacePinned || known) return { readySurfaces, activeSurface: session.activeSurface }
   return {
     readySurfaces,
