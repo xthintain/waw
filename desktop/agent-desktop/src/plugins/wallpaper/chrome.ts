@@ -696,6 +696,12 @@ export function chromeCss(theme: WallpaperTheme): string {
   border-radius: ${ui.radiusPanel};
 }
 
+.desk .chat-page .think-batch[data-style='ambient'],
+.desk .chat-page .think-card[data-style='ambient'] {
+  background: transparent;
+  border-color: transparent;
+}
+
 .desk .chat-page .think-card {
   background: transparent;
 }
@@ -705,10 +711,26 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.thinkFg};
 }
 
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-head,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-label,
+.desk .chat-page .think-card[data-style='ambient'] .think-card-title {
+  color: ${ui.muted};
+}
+
 .desk .chat-page .think-batch-meta,
 .desk .chat-page .think-card-time,
 .desk .chat-page .think-card-preview {
   color: ${ui.thinkFgSoft};
+}
+
+.desk .chat-page .think-card[data-style='ambient'] .think-card-preview {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .think-card[data-style='ambient'] .think-card-body {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 65%, transparent);
+  border-left-color: ${ui.borderSoft};
+  color: ${ui.ink};
 }
 
 .desk .chat-page .think-card-chevron {
