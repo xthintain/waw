@@ -4,7 +4,6 @@ import { getTasksVersion, subscribeTasks, taskById } from '../agent/task-store'
 import { openTaskPanel } from '../agent/task-panel-store'
 import { TASK_STATUS_LABEL, taskTone } from '../lib/task-format'
 import { formatToolArgs } from '../lib/tool-args-format'
-import { toolLabel } from '../fixtures'
 import type { TuiTaskStatus } from '../agent/tui-types'
 import { useAppSettings } from '../settings/app-settings'
 import { UiSlot } from '../plugin/UiSlot'
@@ -47,7 +46,7 @@ function useCardFacts(tool: ToolCard) {
   const failed = tool.status === 'error'
   const done = tool.status === 'done' || failed
   const { summary, command } = cardCopy(tool)
-  const displayName = toolLabel(tool.name)
+  const displayName = tool.name
   const reasoning = (tool.thinking ?? '').trim()
   const state = running ? '调用中' : failed ? '失败' : '完成'
   const tone = running ? 'run' : failed ? 'err' : 'ok'
