@@ -735,6 +735,11 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
 }
 
+.desk .chat-page .think-card[data-style='ambient'] .think-card-time,
+.desk .chat-page .think-card[data-style='ambient'] .think-card-chevron {
+  color: ${ui.faint};
+}
+
 .desk .chat-page .think-card[data-style='ambient'] .think-card-body {
   background: color-mix(in srgb, ${ui.surfaceMuted} 65%, transparent);
   border-left-color: ${ui.borderSoft};
@@ -795,7 +800,14 @@ export function chromeCss(theme: WallpaperTheme): string {
 .desk .chat-page .tool-card.card-ambient .tool-think {
   background: transparent;
   border-left-color: ${ui.borderSoft};
+}
+
+.desk .chat-page .tool-card.card-ambient .tool-think-label {
   color: ${ui.muted};
+}
+
+.desk .chat-page .tool-card.card-ambient .tool-think-text {
+  color: ${ui.ink};
 }
 
 .desk .chat-page .tool-batch[data-style='ambient'] .block-tail,
