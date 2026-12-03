@@ -146,8 +146,10 @@
 
 /* —— 融入态（toolCardStyle = ambient）：去方块外框与实底，融入画布和壁纸 —— */
 .tool-batch[data-style='ambient'] {
+  border: 0;
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
   border-radius: 8px;
 }
 

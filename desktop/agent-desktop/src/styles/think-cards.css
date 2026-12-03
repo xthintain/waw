@@ -193,8 +193,10 @@
 
 .think-batch[data-style='ambient'],
 .think-card[data-style='ambient'] {
+  border: 0;
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
   border-radius: 8px;
 }
 

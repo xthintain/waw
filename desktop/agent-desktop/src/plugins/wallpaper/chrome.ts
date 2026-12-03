@@ -572,7 +572,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
 }
 
-.desk .chat-page .tool-batch {
+.desk .chat-page .tool-batch:not([data-style='ambient']) {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   box-shadow: none;
@@ -580,7 +580,9 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .chat-page .tool-batch[data-style='ambient'] {
   background: transparent;
+  border: 0;
   border-color: transparent;
+  box-shadow: none;
 }
 
 .desk .chat-page .tool-batch-head:hover,
@@ -601,7 +603,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-.desk .chat-page .tool-card {
+.desk .chat-page .tool-card:not(.card-ambient) {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   box-shadow: none;
@@ -610,7 +612,10 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .chat-page .tool-card.card-ambient {
   background: transparent;
+  border: 0;
   border-color: transparent;
+  box-shadow: none;
+  border-radius: 7px;
 }
 
 .desk .chat-page .b-state,
@@ -690,7 +695,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-.desk .chat-page .think-batch {
+.desk .chat-page .think-batch:not([data-style='ambient']) {
   background: ${ui.thinkBg};
   border-color: ${ui.thinkBorder};
   border-radius: ${ui.radiusPanel};
@@ -699,10 +704,13 @@ export function chromeCss(theme: WallpaperTheme): string {
 .desk .chat-page .think-batch[data-style='ambient'],
 .desk .chat-page .think-card[data-style='ambient'] {
   background: transparent;
+  border: 0;
   border-color: transparent;
+  box-shadow: none;
+  border-radius: 8px;
 }
 
-.desk .chat-page .think-card {
+.desk .chat-page .think-card:not([data-style='ambient']) {
   background: transparent;
 }
 
@@ -735,6 +743,75 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .chat-page .think-card-chevron {
   color: ${ui.thinkFgFaint};
+}
+
+/* ── ambient tool & thinking cards over wallpaper ─────────────────────── */
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-chevron,
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-head:hover .tool-chevron,
+.desk .chat-page .think-batch[data-style='ambient'] .tool-chevron,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-head:hover .tool-chevron {
+  background: transparent;
+  color: ${ui.faint};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-head:hover .tool-chevron,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-head:hover .tool-chevron {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-name,
+.desk .chat-page .tool-card.card-ambient .ta-name {
+  color: ${ui.muted};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-desc,
+.desk .chat-page .tool-card.card-ambient .ta-desc {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-more {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 65%, transparent);
+  color: ${ui.muted};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-badge {
+  background: transparent;
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-body,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-body {
+  border-left-color: ${ui.borderSoft};
+}
+
+.desk .chat-page .tool-card.card-ambient .ta-toggle:hover {
+  background: ${ui.hover};
+}
+
+.desk .chat-page .tool-card.card-ambient .ta-body {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 60%, transparent);
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-card.card-ambient .tool-think {
+  background: transparent;
+  border-left-color: ${ui.borderSoft};
+  color: ${ui.muted};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .block-tail,
+.desk .chat-page .think-batch[data-style='ambient'] .block-tail,
+.desk .chat-page .think-card[data-style='ambient'] .block-tail {
+  border-top: 0;
+  border-top-color: transparent;
+  background: transparent;
+  color: ${ui.faint};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .block-tail:hover,
+.desk .chat-page .think-batch[data-style='ambient'] .block-tail:hover,
+.desk .chat-page .think-card[data-style='ambient'] .block-tail:hover {
+  background: ${ui.hover};
+  color: ${ui.inkStrong};
 }
 ${theme.extraCss ?? ''}
 `
