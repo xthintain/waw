@@ -5,11 +5,8 @@ export function chromeCss(theme: WallpaperTheme): string {
   const { wallpaper: w, ui } = theme
   return `
 .desk {
-  background-image: ${w.frame};
-  background-blend-mode: ${w.blend};
-  background-size: var(--waw-wallpaper-size, cover);
-  background-position: center;
-  background-repeat: var(--waw-wallpaper-repeat, no-repeat);
+  position: relative;
+  isolation: isolate;
   background-color: ${w.frameColor};
   color: ${ui.ink};
   color-scheme: ${theme.mode};
@@ -37,6 +34,24 @@ export function chromeCss(theme: WallpaperTheme): string {
   --think-fg: ${ui.thinkFg};
   --think-fg-soft: ${ui.thinkFgSoft};
   --think-fg-faint: ${ui.thinkFgFaint};
+}
+
+/* Paint the wallpaper image on a dedicated backdrop pseudo-element inside the
+   isolated .desk stacking context so --waw-wallpaper-opacity dims ONLY the
+   wallpaper image without affecting text, glass panes, or overlays. */
+.desk::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: ${w.frame};
+  background-blend-mode: ${w.blend};
+  background-size: var(--waw-wallpaper-size, cover);
+  background-position: center;
+  background-repeat: var(--waw-wallpaper-repeat, no-repeat);
+  opacity: var(--waw-wallpaper-opacity, 1);
+  transition: opacity 80ms linear;
 }
 
 .desk .titlebar {

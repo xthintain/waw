@@ -341,6 +341,8 @@ export interface RunRuntimeOverrides {
   compactionMode?: 'summary' | 'extractive'
   contextSummary?: ContextSummaryPort
   hardLimitThreshold?: number
+  /** Provider-calibrated multiplier shared with the feed's context meter. */
+  contextCalibration?: number
   /** The history entering this run is already summarized. */
   contextCompressed?: boolean
   onSessionTitle?: (title: string) => void

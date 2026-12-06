@@ -5,15 +5,19 @@ import type { BackgroundSelection } from './types'
 const BASE: BackgroundSelection = { pluginId: 'wallpaper', imageId: 'aurora', scrim: 'mid' }
 
 describe('normalizeBackground', () => {
-  it('keeps a valid selection and its optional fields', () => {
+  it('keeps a valid selection and its optional fields including opacity', () => {
     expect(
       normalizeBackground({
         ...BASE,
         fit: 'tile',
         motion: 'drift',
         position: '20% 40%',
+        opacity: 0.65,
       }),
-    ).toEqual({ ...BASE, fit: 'tile', motion: 'drift', position: '20% 40%' })
+    ).toEqual({ ...BASE, fit: 'tile', motion: 'drift', position: '20% 40%', opacity: 0.65 })
+    expect(normalizeBackground({ ...BASE, opacity: 0 })?.opacity).toBe(0.05)
+    expect(normalizeBackground({ ...BASE, opacity: 1.5 })?.opacity).toBe(1)
+    expect(normalizeBackground({ ...BASE, opacity: Number.NaN })?.opacity).toBeUndefined()
   })
 
   it('rejects values that would break the scrim or the CSS url', () => {
@@ -53,10 +57,12 @@ describe('effectiveBackground', () => {
       motion: 'none',
       position: 'center',
       tileSize: '640px',
+      opacity: 1,
     })
-    expect(effectiveBackground({ ...BASE, fit: 'tile' }, image)).toMatchObject({
+    expect(effectiveBackground({ ...BASE, fit: 'tile', opacity: 0.42 }, image)).toMatchObject({
       fit: 'tile',
       tileSize: '640px',
+      opacity: 0.42,
     })
   })
 

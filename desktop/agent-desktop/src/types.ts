@@ -221,15 +221,30 @@ export type Session = {
   draft: string
 }
 
+export type CompactionReceipt = {
+  seq: number
+  beforeTokens: number
+  afterTokens: number
+  savedTokens: number
+  reason?: string
+  at: number
+}
+
 /** Authoritative context accounting, mirrored from the TUI host's context_stats. */
 export type ContextStats = {
+  /** Monotonic per-session sequence number from the host. */
+  seq?: number
   usedTokens: number
   limitTokens: number
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
-  /** 对话正停在这一步等压缩完成（后台摘要开始跑时不算）。 */
+  /** 对话正停在这一步等压缩完成（显式阻塞压缩期间为 true）。 */
   blocking?: boolean
+  phase?: 'idle' | 'compacting' | 'done'
+  beforeTokens?: number
+  savedTokens?: number
+  reason?: string
   enabled?: boolean
   /** The host's endpoint reported the count instead of estimating it. */
   measured?: boolean
@@ -237,6 +252,8 @@ export type ContextStats = {
   promptTokens?: number
   toolTokens?: number
   historyTokens?: number
+  /** Latest completed compaction receipt preserved across subsequent run frames. */
+  lastCompact?: CompactionReceipt
   updatedAt: number
 }
 

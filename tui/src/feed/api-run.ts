@@ -160,26 +160,28 @@ export function runApi(
       }
 
       const runPromise = (async () => {
-        // A summary started by the previous run belongs to the history this run
-        // is about to send. Wait for it to finish (abortable) before taking the
-        // snapshot — the conversation continues once compaction is done.
-        await ctx.consumeSummary(state, runController.signal)
-        if (runController.signal.aborted) return
-        ctx.startSummary(state, prompt)
-        // No `usedTokens` override: the snapshot adds prompt, tool schemas and
-        // history itself. Handing it an override without the overhead (the old
-        // shape of this call) made the meter DROP at run start by more than the
-        // system prompt and every advertised tool schema cost together.
+        // Unified timeline step 1: publish the pre-compact context reading for this turn.
         ctx.emitStats(
           state,
           {
             compressed: state.compressed,
-            compressing: ctx.summaryActive(state),
+            compressing: false,
+            blocking: false,
+            phase: 'idle',
             reason: 'run-start',
           },
           runRequestId,
           prompt,
         )
+        // Unified timeline step 2: explicit blocking compaction if this turn crosses
+        // the threshold, so THIS run sends the compacted history immediately.
+        await ctx.compactBlocking(state, {
+          prompt,
+          signal: runController.signal,
+          forRequest: runRequestId,
+          llm: scoped?.provider,
+        })
+        if (runController.signal.aborted) return
         // The run's own model is worth stating: the header otherwise shows the
         // session default while this run talks to something else.
         if (scoped && (runOpts.model || runOpts.modelId || runOpts.provider)) {
@@ -287,6 +289,7 @@ export function runApi(
           runtime: {
             ...(scoped ? { llm: scoped.provider } : {}),
             contextSummary: ctx.summaryPortFor(state),
+            contextCalibration: state.calibration,
             contextCompressed: state.compressed,
             fileEdits: state.editLedger,
             onSessionTitle: (title) => ctx.setSessionTitle(state, title),
@@ -346,15 +349,18 @@ export function runApi(
                 : 0
             const trusted = ratio >= MEASURED_PROMPT_MIN_RATIO && ratio <= 8
             if (trusted) state.calibration = ratio
+            const isBlocking = Boolean(e.blocking ?? e.compressing)
+            state.compacting = isBlocking
+            if (e.compressed) state.compressed = true
             ctx.emitStats(
               state,
               {
                 compressed: e.compressed,
-                // The frame's own flag wins: a hard-limit pass in progress must
-                // not be reported as idle just because no background summary is
-                // running (and vice versa).
-                compressing: e.compressing ?? ctx.summaryActive(state),
-                blocking: e.blocking ?? false,
+                compressing: isBlocking,
+                blocking: isBlocking,
+                ...(e.phase ? { phase: e.phase } : { phase: isBlocking ? 'compacting' : 'idle' }),
+                ...(typeof e.beforeTokens === 'number' ? { beforeTokens: e.beforeTokens } : {}),
+                ...(typeof e.savedTokens === 'number' ? { savedTokens: e.savedTokens } : {}),
                 ...(e.reason ? { reason: e.reason } : {}),
                 ...(trusted && e.estimatedTokens
                   ? { measured: true, estimatedTokens: e.estimatedTokens }
@@ -362,6 +368,15 @@ export function runApi(
               },
               runRequestId,
             )
+            continue
+          }
+          if (e.type === 'metrics' && e.metrics.ctxUsed !== undefined) {
+            // `context_stats` is the single calibrated authority for context fill;
+            // forward only non-context metrics so uncalibrated `ctxUsed` cannot fight it.
+            const { ctxUsed: _dropped, ...rest } = e.metrics
+            if (Object.keys(rest).length > 0) {
+              ctx.emit({ type: 'metrics', metrics: rest }, runSessionId, runRequestId)
+            }
             continue
           }
           if (e.type === 'block' && e.block.kind === 'tool') {

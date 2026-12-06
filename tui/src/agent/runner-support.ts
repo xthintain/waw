@@ -15,21 +15,10 @@ import {
 
 import type { LlmProvider } from './llm.js'
 
-import {
-  compactNote,
-  compactToTarget,
-  mergeCompactReports,
-  MEASURED_PROMPT_MIN_RATIO,
-  tokenCount,
-  type CompactReport,
-} from './context.js'
+import { compactNote, MEASURED_PROMPT_MIN_RATIO, type CompactReport } from './context.js'
 
-import {
-  applyModelSummary,
-  compressContextExtractively,
-  HARD_LIMIT_RATIO,
-  type ContextSummaryPort,
-} from './context-summary.js'
+import type { ContextSummaryPort } from './context-summary.js'
+import { runTurnCompaction } from './turn-compaction.js'
 
 import type { ToolExecutor } from './tool-executor.js'
 
@@ -164,6 +153,8 @@ export interface RunnerDeps {
   contextSummary?: ContextSummaryPort
   /** Fraction of the window that forces a synchronous pass (default 0.9). */
   hardLimitThreshold?: number
+  /** Provider-calibrated multiplier shared with the feed's context meter. */
+  calibration?: number
   /** True when the history entering this run is already summarized. */
   compressedAtStart?: boolean
   /**
@@ -318,133 +309,31 @@ export async function* llmTurn(
 > {
   const limit = deps.contextTokens
   const threshold = deps.compactThreshold ?? 0.85
-  const thresholdTokens = Math.max(0, Math.floor(limit * threshold))
-  const hardAt = Math.floor(limit * (deps.hardLimitThreshold ?? HARD_LIMIT_RATIO))
-  // Two switches, both must be on: the user's config (`autoCompact`) and the
-  // module registry (the panel can turn compaction off mid-session). Reading the
-  // connector alone made `autoCompact:false` a no-op whenever the module existed.
-  const enabled = deps.autoCompact !== false && (deps.compaction ? deps.compaction.enabled() : true)
   const overhead = Math.max(0, deps.overheadTokens ?? 0)
-  let used = tokenCount(messages) + overhead
-  let compressedThisTurn = false
-
-  // The POLICY seam. Eligibility is computed here from the hard guards; the
-  // chain decides which eligible pass actually runs, so a plugin can defer or
-  // downgrade compaction without re-implementing the thresholds. The guards stay
-  // in the calls below: a stage that says `hard` when it is not eligible must not
-  // be able to loop the hard pass forever.
-  const hardEligible =
-    enabled && limit > 0 && used > hardAt && !hardLimit.stalled && hardLimit.passes < 3
-  const softEligible = enabled && deps.compactionMode !== 'summary'
-  const policy = deps.compactionPolicy
-    ? deps.compactionPolicy.run({ used, limit, threshold, hard: hardEligible, soft: softEligible })
-    : hardEligible
-      ? 'hard'
-      : softEligible
-        ? 'soft'
-        : 'skip'
-
-  // ── Hard limit: web-agent-style synchronous fallback inside the run ──────
-  // At 90% there is no time to wait for the next run: fold older history into a
-  // summary (a completed background summary if one is ready, otherwise an
-  // extractive one) and keep going. The array is mutated in place so the feed's
-  // `history` reference stays valid.
-  if (hardEligible && policy === 'hard') {
-    // The pass itself is synchronous, but the composer's strip still opens on
-    // this frame: the run is held here until the fold is done, and the UI should
-    // say why instead of looking stuck between two rounds.
-    yield {
-      type: 'context_stats',
-      usedTokens: used,
-      limitTokens: limit,
-      thresholdTokens,
-      compressed: false,
-      compressing: true,
-      blocking: true,
-      enabled,
-      reason: 'hard-limit',
-    }
-    const before = used
-    const taken = deps.contextSummary?.take()
-    let report: CompactReport | null = taken
-      ? applyModelSummary(messages, taken.summary, {
-          recentStart: taken.recentStart,
-          contextLimitTokens: limit,
-          hardLimit: true,
-        })
-      : null
-    if (!report) {
-      // No usable background summary: any pending task was built against the
-      // pre-splice array, so drop it before folding history synchronously.
-      deps.contextSummary?.invalidate()
-      report = deps.compaction?.extract
-        ? deps.compaction.extract(messages, limit, threshold, { hardLimit: true })
-        : compressContextExtractively(messages, {
-            thresholdTokens,
-            contextLimitTokens: limit,
-            hardLimit: true,
-          })
-    }
-    if (report) {
-      compactAcc.current = mergeCompactReports(compactAcc.current, report)
-      hardLimit.passes += 1
-      compressedThisTurn = true
-      used = tokenCount(messages) + overhead
-      const reduction = before > 0 ? (before - used) / before : 0
-      if (reduction < 0.05) hardLimit.stalled = true
-      yield {
-        type: 'context_stats',
-        usedTokens: used,
-        limitTokens: limit,
-        thresholdTokens,
-        compressed: true,
-        compressing: false,
-        blocking: false,
-        enabled,
-        reason: 'hard-limit',
-      }
-    } else if (!hardLimit.warned) {
-      hardLimit.warned = true
-      hardLimit.stalled = true
-      const warning: StreamBlock = {
-        kind: 'meta',
-        metaKind: 'compaction',
-        text: '上下文已达 90% 硬上限，但没有可压缩的内容；本轮继续。',
-      }
-      blocks.push(warning)
-      yield { type: 'block', block: warning }
-    }
+  const calibration = deps.calibration && deps.calibration > 0 ? deps.calibration : 1
+  const compacted = yield* runTurnCompaction({
+    messages,
+    blocks,
+    signal: params.signal,
+    llm: deps.llm,
+    limit,
+    threshold,
+    hardLimitThreshold: deps.hardLimitThreshold,
+    overhead,
+    calibration,
+    autoCompact: deps.autoCompact,
+    compactionMode: deps.compactionMode,
+    compressedAtStart: deps.compressedAtStart,
+    compaction: deps.compaction,
+    contextSummary: deps.contextSummary,
+    compactionPolicy: deps.compactionPolicy,
+    compactAcc,
+    hardLimit,
+  })
+  if (compacted.aborted) {
+    return { calls: [], text: '', thinking: '', held: [] }
   }
-
-  // ── Soft pass ────────────────────────────────────────────────────────────
-  // In `summary` mode the background task owns this; running the legacy trim
-  // here would delete tool bodies before the summarizer ever saw them. Keyless
-  // sessions keep the old per-turn trim — no model, so no summary to wait for.
-  if (softEligible && !compressedThisTurn && (policy === 'soft' || policy === 'hard')) {
-    const report = deps.compaction
-      ? deps.compaction.compact(messages, limit, deps.compactThreshold)
-      : compactToTarget(messages, limit, deps.compactThreshold)
-    if (report) {
-      compactAcc.current = mergeCompactReports(compactAcc.current, report)
-      compressedThisTurn = true
-      used = tokenCount(messages) + overhead
-    }
-  }
-
-  // Report the context actually being sent this turn so the metrics chip tracks
-  // real usage (the demo baseline is no longer the only source).
-  yield { type: 'metrics', metrics: { ctxUsed: used } }
-  yield {
-    type: 'context_stats',
-    usedTokens: used,
-    limitTokens: limit,
-    thresholdTokens,
-    compressed: Boolean(deps.compressedAtStart || compressedThisTurn),
-    compressing: false,
-    blocking: false,
-    enabled,
-    reason: compressedThisTurn ? 'hard-limit' : 'run',
-  }
+  const { rawUsed, used, thresholdTokens, enabled, compressedThisTurn } = compacted
 
   const calls: PendingToolCall[] = []
   // Provider-reported accounting for THIS LLM call. Endpoints that never send a
@@ -576,7 +465,7 @@ export async function* llmTurn(
   // something else; keep the estimate and say nothing measured.
   const measuredPrompt = measuredUsage?.promptTokens
   const measuredIsPromptSize =
-    measuredPrompt != null && measuredPrompt >= used * MEASURED_PROMPT_MIN_RATIO
+    measuredPrompt != null && measuredPrompt >= Math.min(used, rawUsed) * MEASURED_PROMPT_MIN_RATIO
   if (measuredPrompt != null && measuredIsPromptSize) {
     yield { type: 'metrics', metrics: { ctxUsed: measuredPrompt } }
     yield {
@@ -586,10 +475,12 @@ export async function* llmTurn(
       thresholdTokens,
       compressed: Boolean(deps.compressedAtStart || compressedThisTurn),
       compressing: false,
+      blocking: false,
+      phase: 'idle',
       enabled,
       reason: 'run',
       measured: true,
-      estimatedTokens: Math.max(1, used),
+      estimatedTokens: Math.max(1, rawUsed),
     }
   }
 

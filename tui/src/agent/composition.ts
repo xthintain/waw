@@ -247,6 +247,8 @@ export interface RuntimeConfig {
   contextSummary?: ContextSummaryPort
   /** Fraction of the window that forces a synchronous pass (default 0.9). */
   hardLimitThreshold?: number
+  /** Provider-calibrated multiplier shared with the feed's context meter. */
+  contextCalibration?: number
   /** True when the history entering this run is already summarized. */
   contextCompressed?: boolean
   /**
@@ -1083,6 +1085,9 @@ export function createComposition(
           compactionMode: rt?.compactionMode ?? 'extractive',
           contextSummary: rt?.contextSummary,
           hardLimitThreshold: rt?.hardLimitThreshold ?? 0.9,
+          ...(rt?.contextCalibration && rt.contextCalibration > 0
+            ? { calibration: rt.contextCalibration }
+            : {}),
           surface,
           ...(rt?.onSessionTitle ? { onSessionTitle: rt.onSessionTitle } : {}),
           compressedAtStart: rt?.contextCompressed ?? false,

@@ -68,16 +68,46 @@ export function reduceSurfaces(state: AppState, action: SurfacesAction): AppStat
         }),
         // Tool args are not model generation — exclude from tok/s.
       }
-    case 'usage-metrics':
-      // Routed by the run's own session, not by what is on screen: the host
-      // keeps streaming a background run while the user reads another chat.
+    case 'usage-metrics': {
+      // Routed by the run's own session, not by what is on screen. Once
+      // authoritative `context_stats` exists for this session, keep its
+      // calibrated `ctxUsed` intact so raw metrics frames cannot fight it.
+      const hasAuthStats = Boolean(state.contextBySession[action.sessionId])
       return withUsage(state, action.sessionId, (usage) => ({
         ...usage,
-        ctxUsed: action.ctxUsed ?? usage.ctxUsed,
+        ctxUsed: hasAuthStats ? usage.ctxUsed : (action.ctxUsed ?? usage.ctxUsed),
         ctxCap: action.ctxCap ?? usage.ctxCap,
       }))
+    }
     case 'context-stats': {
-      const stats: ContextStats = { ...action.stats, updatedAt: Date.now() }
+      const prev = state.contextBySession[action.sessionId]
+      // Reject stale out-of-order frames when both carry a monotonic sequence number.
+      if (prev?.seq != null && action.stats.seq != null && action.stats.seq < prev.seq) {
+        return state
+      }
+      const now = Date.now()
+      const lastCompact =
+        action.stats.phase === 'done' &&
+        typeof action.stats.beforeTokens === 'number' &&
+        action.stats.beforeTokens > 0
+          ? {
+              seq: action.stats.seq ?? (prev?.seq ?? 0) + 1,
+              beforeTokens: action.stats.beforeTokens,
+              afterTokens: action.stats.usedTokens,
+              savedTokens:
+                action.stats.savedTokens ??
+                Math.max(0, action.stats.beforeTokens - action.stats.usedTokens),
+              ...(action.stats.reason ? { reason: action.stats.reason } : {}),
+              at: now,
+            }
+          : action.stats.blocking
+            ? undefined
+            : prev?.lastCompact
+      const stats: ContextStats = {
+        ...action.stats,
+        ...(lastCompact ? { lastCompact } : {}),
+        updatedAt: now,
+      }
       const contextBySession = { ...state.contextBySession, [action.sessionId]: stats }
       // Mirror into that conversation's own meter. It used to mirror into the
       // active session's, which credited a background run's context to whichever

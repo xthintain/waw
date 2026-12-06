@@ -72,8 +72,10 @@ function snapshot(
   const streamingTokens = usage.outTokens + buffered.tokens
   const generated =
     running && !stats?.measured ? streamingTokens || tokensForChars(usage.outChars) : 0
+  // Keep exact unified token count without clamping at `cap` so ContextCard and
+  // ContextCompactingStrip always show identical numbers (and `over` works).
   const used = stats
-    ? Math.min(cap > 0 ? cap : Number.MAX_SAFE_INTEGER, stats.usedTokens + generated)
+    ? stats.usedTokens + generated
     : usage.ctxUsed > 0
       ? usage.ctxUsed + generated
       : estimateMessages(messages)

@@ -106,14 +106,14 @@ export const Composer = memo(function Composer() {
     [attachFile],
   )
 
-  // Only THIS conversation's own run blocks another send. The host runs each
-  // conversation independently, so a chat elsewhere must not silence this one.
+  // Only THIS conversation's own run or explicit blocking compaction locks input.
   const ownsRun = sessionOwnsRun(state, session.id)
+  const compactBlocking = state.contextBySession[session.id]?.blocking === true
   // `/btw` opens a temporary conversation of its own, so a running main turn
   // must not swallow it: it is the one line that bypasses the busy controls.
   const isBtwText = (text: string) => /^\/btw(?:\s|$)/i.test(text.trim())
   const doSend = () => {
-    if (composingRef.current || uploading > 0) return
+    if (composingRef.current || uploading > 0 || compactBlocking) return
     const next = read()
     if (!next.trim()) return
     if (ownsRun && !isBtwText(next)) return
@@ -140,7 +140,7 @@ export const Composer = memo(function Composer() {
 
   /** The run owns the host slot: this text waits for it (排队). */
   const doQueue = () => {
-    if (composingRef.current || uploading > 0) return
+    if (composingRef.current || uploading > 0 || compactBlocking) return
     const next = read()
     if (!next.trim()) return
     // `/btw` never waits behind the run — that is what makes it an aside.
@@ -155,7 +155,7 @@ export const Composer = memo(function Composer() {
 
   /** The run owns the host slot: this text runs in its own child (并行). */
   const doParallel = async () => {
-    if (composingRef.current || uploading > 0) return
+    if (composingRef.current || uploading > 0 || compactBlocking) return
     const next = read()
     if (!next.trim()) return
     // A typed `/btw` already says which kind of child it wants.
@@ -254,13 +254,17 @@ export const Composer = memo(function Composer() {
                 {parallelError}
               </p>
             ) : null}
-            <div className="ask">
+            <div className="ask" data-compacting={compactBlocking ? 'true' : undefined}>
               <button
                 type="button"
                 className="attach"
                 aria-label="添加附件"
-                title="添加附件（也可粘贴或拖入文件）"
-                disabled={ownsRun}
+                title={
+                  compactBlocking
+                    ? '上下文压缩中，暂不可上传附件'
+                    : '添加附件（也可粘贴或拖入文件）'
+                }
+                disabled={ownsRun || compactBlocking}
                 onClick={() => fileRef.current?.click()}
               >
                 <svg
@@ -281,8 +285,13 @@ export const Composer = memo(function Composer() {
                 defaultValue={session.draft}
                 rows={1}
                 placeholder={
-                  inlinePicker ? '接着改，或 /new /compact /help…' : '接着改，或输入 / 命令…'
+                  compactBlocking
+                    ? '正在压缩上下文，完成后自动继续…'
+                    : inlinePicker
+                      ? '接着改，或 /new /compact /help…'
+                      : '接着改，或输入 / 命令…'
                 }
+                disabled={compactBlocking}
                 aria-label="消息"
                 autoComplete="off"
                 autoCorrect="off"
@@ -345,6 +354,7 @@ export const Composer = memo(function Composer() {
                       type="button"
                       className="busy-choice-btn"
                       aria-label="排队"
+                      disabled={compactBlocking}
                       onClick={doQueue}
                     >
                       排队
@@ -353,6 +363,7 @@ export const Composer = memo(function Composer() {
                       type="button"
                       className="busy-choice-btn"
                       aria-label="并行"
+                      disabled={compactBlocking}
                       onClick={() => void doParallel()}
                     >
                       并行
@@ -374,8 +385,14 @@ export const Composer = memo(function Composer() {
                   className="send"
                   type="submit"
                   aria-label="发送"
-                  disabled={uploading > 0}
-                  title={uploading > 0 ? '附件上传中，完成后再发送' : undefined}
+                  disabled={uploading > 0 || compactBlocking}
+                  title={
+                    compactBlocking
+                      ? '上下文压缩中，完成后自动恢复输入'
+                      : uploading > 0
+                        ? '附件上传中，完成后再发送'
+                        : undefined
+                  }
                 >
                   <svg
                     width="16"

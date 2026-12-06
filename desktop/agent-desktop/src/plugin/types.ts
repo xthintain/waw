@@ -96,6 +96,8 @@ export type BackgroundSelection = {
   motion?: BackgroundMotion
   /** CSS background-position override (validated by normalizeBackground). */
   position?: string
+  /** Wallpaper image opacity override in [0.05, 1] (defaults to 1). */
+  opacity?: number
 }
 
 export type CommandContribution = {

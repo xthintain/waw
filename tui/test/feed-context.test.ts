@@ -152,8 +152,8 @@ async function readyFeed(cfg: AppConfig): Promise<{
   return { feed, events }
 }
 
-describe('feed background summary', () => {
-  it('summarizes over the threshold, then merges it on the next run', async () => {
+describe('feed explicit blocking compaction & unified context timeline', () => {
+  it('blocks the current run to summarize over threshold on a monotonic timeline', async () => {
     const dir = configDir()
     seedSession(dir)
     let summaryCalls = 0
@@ -170,32 +170,34 @@ describe('feed background summary', () => {
 
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
-      await waitFor(() => summaryCalls === 1)
-      expect(
-        events.some(
-          (e) => e.type === 'context_stats' && e.reason === 'threshold' && e.compressing === true,
-        ),
-      ).toBe(true)
+      expect(summaryCalls).toBe(1)
 
-      // What the merge has to beat: the history the first run carried. The
-      // request's fixed prompt + tool-schema overhead survives every compaction,
-      // so it is the history that must shrink, not `usedTokens`.
-      const before = events.find((e) => e.type === 'context_stats' && e.reason === 'run-start')
-      const seededTokens = before?.type === 'context_stats' ? (before.historyTokens ?? 0) : 0
-      expect(seededTokens).toBeGreaterThan(0)
-
-      events.length = 0
-      feed.run('again')
-      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
-
-      const stats = events.find((e) => e.type === 'context_stats' && e.reason === 'summary-ready')
-      expect(stats).toBeTruthy()
-      if (stats?.type === 'context_stats') {
-        expect(stats.compressed).toBe(true)
-        expect(stats.historyTokens ?? 0).toBeLessThan(seededTokens / 2)
-        // The meter still reports the whole request: history + fixed overhead.
-        expect(stats.usedTokens).toBeGreaterThan(stats.historyTokens ?? 0)
+      const statsFrames = events.filter(
+        (e): e is Extract<AgentEvent, { type: 'context_stats' }> => e.type === 'context_stats',
+      )
+      // Strict monotonic sequence numbers across the entire timeline.
+      for (let i = 1; i < statsFrames.length; i += 1) {
+        expect((statsFrames[i]!.seq ?? 0) > (statsFrames[i - 1]!.seq ?? 0)).toBe(true)
       }
+
+      const startIdx = statsFrames.findIndex(
+        (e) => e.reason === 'threshold' && e.compressing === true && e.blocking === true,
+      )
+      const doneIdx = statsFrames.findIndex(
+        (e) => e.reason === 'summary-ready' && e.phase === 'done' && e.blocking === false,
+      )
+      expect(startIdx).toBeGreaterThanOrEqual(0)
+      expect(doneIdx).toBeGreaterThan(startIdx)
+
+      const before = statsFrames.find((e) => e.reason === 'run-start')
+      const seededTokens = before?.historyTokens ?? 0
+      const done = statsFrames[doneIdx]!
+      expect(seededTokens).toBeGreaterThan(0)
+      expect(done.compressed).toBe(true)
+      expect(done.historyTokens ?? 0).toBeLessThan(seededTokens / 2)
+      expect(done.usedTokens).toBeGreaterThan(done.historyTokens ?? 0)
+      expect(done.beforeTokens).toBe(before?.usedTokens)
+      expect(done.savedTokens ?? 0).toBeGreaterThan(0)
 
       const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))
       const saved = file
@@ -318,7 +320,7 @@ describe('feed background summary', () => {
     }
   })
 
-  it('falls back to extractive compression when the summary request fails', async () => {
+  it('falls back to extractive compression inline when the summary request fails', async () => {
     const dir = configDir()
     seedSession(dir)
     const server = await startServer((body, res) => {
@@ -334,16 +336,16 @@ describe('feed background summary', () => {
 
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
-      await waitFor(() =>
+      expect(
         events.some(
-          (e) => e.type === 'context_stats' && e.reason === 'fallback' && e.compressing === false,
+          (e) =>
+            e.type === 'context_stats' &&
+            e.reason === 'fallback' &&
+            e.phase === 'done' &&
+            e.compressing === false &&
+            e.blocking === false,
         ),
-      )
-
-      events.length = 0
-      feed.run('again')
-      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
-      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'fallback')).toBe(true)
+      ).toBe(true)
 
       const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))
       expect(file).toContain('[上下文压缩]')
@@ -352,7 +354,7 @@ describe('feed background summary', () => {
     }
   })
 
-  it('holds the next run until the pending summary finishes', async () => {
+  it('explicitly blocks the current run until model summary finishes', async () => {
     const dir = configDir()
     seedSession(dir)
     let summaryCalls = 0
@@ -373,24 +375,63 @@ describe('feed background summary', () => {
     try {
       const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
       feed.run('next')
-      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      // The current run blocks explicitly on compaction before making any main LLM call.
+      await waitFor(() =>
+        events.some(
+          (e) =>
+            e.type === 'context_stats' &&
+            e.blocking === true &&
+            e.phase === 'compacting' &&
+            e.reason === 'threshold',
+        ),
+      )
       await waitFor(() => summaryCalls === 1)
-
-      events.length = 0
-      feed.run('again')
-      // The summary is still held: the conversation parks on it instead of
-      // sending the history it was about to compact.
-      await waitFor(() => events.some((e) => e.type === 'context_stats' && e.blocking === true))
-      expect(mainCalls).toBe(1)
+      expect(mainCalls).toBe(0)
 
       releaseSummary?.()
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
-      expect(mainCalls).toBe(2)
-      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'summary-ready')).toBe(
-        true,
-      )
+      expect(mainCalls).toBe(1)
+      expect(
+        events.some(
+          (e) =>
+            e.type === 'context_stats' &&
+            e.reason === 'summary-ready' &&
+            e.phase === 'done' &&
+            e.blocking === false,
+        ),
+      ).toBe(true)
     } finally {
       releaseSummary?.()
+      await server.close()
+    }
+  })
+
+  it('runs manual /compact with explicit blocking frames and full calibrated overhead', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        sseAnswer(res, 'MANUAL-SUMMARY')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const outcome = await feed.compactOutcome()
+      expect(outcome.ok).toBe(true)
+      const frames = events.filter(
+        (e): e is Extract<AgentEvent, { type: 'context_stats' }> => e.type === 'context_stats',
+      )
+      const start = frames.find((f) => f.reason === 'manual' && f.blocking === true)
+      const done = frames.find((f) => f.reason === 'manual' && f.phase === 'done')
+      expect(start).toBeDefined()
+      expect(done).toBeDefined()
+      expect((done!.seq ?? 0) > (start!.seq ?? 0)).toBe(true)
+      // Must include prompt + tool overhead, never dropping to bare historyTokens.
+      expect(done!.usedTokens).toBeGreaterThan(done!.historyTokens ?? 0)
+      expect(done!.savedTokens ?? 0).toBeGreaterThan(0)
+    } finally {
       await server.close()
     }
   })

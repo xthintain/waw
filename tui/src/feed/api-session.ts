@@ -30,7 +30,7 @@ import { findDanglingToolCall } from './restart-wake.js'
 
 import type { StreamBlock } from '../ui-state/model.js'
 
-import { compactNote, estimateMessageTokens } from '../agent/context.js'
+import { compactNote } from '../agent/context.js'
 
 import { compressContextExtractively, isSummaryMessage } from '../agent/context-summary.js'
 
@@ -303,11 +303,10 @@ export function sessionApi(
     },
     compact(sessionId) {
       const state = sessionId ? ctx.states.get(sessionId) : ctx.activeState()
-      // A run in flight owns the array; manual compaction must wait for it.
-      if (!state || state.controller || !ctx.compactionEnabled()) return null
-      // A pending summary was built against the pre-compact history; the manual
-      // splice would make it stale. Drop it before mutating.
+      // A run or compaction in flight owns the array; manual compaction must wait for it.
+      if (!state || state.controller || state.compacting || !ctx.compactionEnabled()) return null
       ctx.abortSummary(state)
+      const before = ctx.statsSnapshot(state).usedTokens
       const report = ctx.kernel.connectors.compaction.extract
         ? ctx.kernel.connectors.compaction.extract(state.history, ctx.cfg.llm.contextTokens, 0)
         : compressContextExtractively(state.history, {
@@ -318,10 +317,14 @@ export function sessionApi(
       if (report) {
         state.compressed = true
         state.historyVersion += 1
+        const after = ctx.statsSnapshot(state).usedTokens
         ctx.emitStats(state, {
-          usedTokens: estimateMessageTokens(state.history),
           compressed: true,
           compressing: false,
+          blocking: false,
+          phase: 'done',
+          beforeTokens: before,
+          savedTokens: Math.max(0, before - after),
           reason: 'manual',
         })
       }
@@ -332,32 +335,22 @@ export function sessionApi(
       if (!state) {
         return { ok: false, reason: 'nothing', note: '当前没有会话，/compact 未执行' }
       }
-      if (state.controller) {
-        return { ok: false, reason: 'busy', note: '当前有对话在进行，请稍后再试' }
+      if (state.controller || state.compacting) {
+        return { ok: false, reason: 'busy', note: '当前有对话或压缩在进行，请稍后再试' }
       }
       if (!ctx.compactionEnabled()) {
         return { ok: false, reason: 'disabled', note: '压缩模块已禁用，/compact 未执行' }
       }
-      ctx.abortSummary(state)
-      const report = ctx.kernel.connectors.compaction.extract
-        ? ctx.kernel.connectors.compaction.extract(state.history, ctx.cfg.llm.contextTokens, 0)
-        : compressContextExtractively(state.history, {
-            thresholdTokens: 0,
-            contextLimitTokens: ctx.cfg.llm.contextTokens,
-          })
-      if (report) {
-        state.compressed = true
-        state.historyVersion += 1
-        ctx.emitStats(state, {
-          usedTokens: estimateMessageTokens(state.history),
-          compressed: true,
-          compressing: false,
-          reason: 'manual',
-        })
+      const outcome = await ctx.compactBlocking(state, { force: true })
+      if (outcome.compacted && outcome.report) {
         return {
           ok: true,
-          note: compactNote(report, ctx.cfg.llm.contextTokens, ctx.cfg.llm.compactThreshold),
-          report,
+          note: compactNote(
+            outcome.report,
+            ctx.cfg.llm.contextTokens,
+            ctx.cfg.llm.compactThreshold,
+          ),
+          report: outcome.report,
           compressing: false,
         }
       }

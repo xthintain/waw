@@ -244,6 +244,7 @@ describe('dispatchTuiAgentEvent — context stats', () => {
         compressed: true,
         compressing: false,
         enabled: true,
+        reason: 'summary-ready',
       },
     })
   })

@@ -10,6 +10,7 @@ import { RunStatus } from './RunStatus'
 import { TaskStrip } from './TaskStrip'
 import { TodoRail } from './TodoRail'
 import { Transcript } from './Transcript'
+import { WallpaperOpacityControl } from './WallpaperOpacityControl'
 
 export function ChatPage() {
   const { state, session, images } = useDesktop()
@@ -56,6 +57,7 @@ export function ChatPage() {
                   style={{
                     backgroundImage: `url(${JSON.stringify(image.url)})`,
                     backgroundPosition: effective.position,
+                    opacity: effective.opacity,
                     ...(effective.fit === 'tile' ? { backgroundSize: effective.tileSize } : {}),
                   }}
                 />
@@ -64,6 +66,7 @@ export function ChatPage() {
             </>
           ) : null}
         </UiSlot>
+        <WallpaperOpacityControl placement="chat" />
         {/* The right rail (design tree / tasks & reports) is a shell column of
             its own, beside this card — see SidePaneRail. */}
         <div className="chat-body">

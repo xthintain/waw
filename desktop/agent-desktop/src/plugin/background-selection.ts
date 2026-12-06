@@ -19,6 +19,16 @@ export const SCRIMS: readonly Scrim[] = ['weak', 'mid', 'strong']
 const FITS: readonly BackgroundFit[] = ['cover', 'contain', 'tile']
 const MOTIONS: readonly BackgroundMotion[] = ['none', 'drift', 'zoom']
 
+export const WALLPAPER_OPACITY_MIN = 0.05
+export const WALLPAPER_OPACITY_MAX = 1
+export const DEFAULT_WALLPAPER_OPACITY = 1
+
+export function normalizeWallpaperOpacity(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const clamped = Math.max(WALLPAPER_OPACITY_MIN, Math.min(WALLPAPER_OPACITY_MAX, value))
+  return Math.round(clamped * 100) / 100
+}
+
 /** Conservative CSS background-position: keywords or percentages only. */
 function normalizePosition(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -44,6 +54,7 @@ export function normalizeBackground(value: unknown): BackgroundSelection | null 
     return null
   }
   const position = normalizePosition(row.position)
+  const opacity = normalizeWallpaperOpacity(row.opacity)
   return {
     pluginId: row.pluginId,
     imageId: row.imageId,
@@ -55,6 +66,7 @@ export function normalizeBackground(value: unknown): BackgroundSelection | null 
       ? { motion: row.motion as BackgroundMotion }
       : {}),
     ...(position ? { position } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
   }
 }
 
@@ -64,6 +76,8 @@ export interface EffectiveBackground {
   position: string
   /** Tile edge for `fit: 'tile'`; ignored otherwise. */
   tileSize: string
+  /** Wallpaper image opacity in [0.05, 1]. */
+  opacity: number
 }
 
 /** Selection overrides win over the image's own defaults. */
@@ -81,5 +95,6 @@ export function effectiveBackground(
     // 640px keeps a detailed 1600×1000 scene legible while still repeating a
     // couple of times in a chat pane; 280px reduced strokes to sub-pixels.
     tileSize: image.tileSize ?? '640px',
+    opacity: normalizeWallpaperOpacity(selection?.opacity) ?? DEFAULT_WALLPAPER_OPACITY,
   }
 }

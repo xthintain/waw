@@ -130,6 +130,10 @@ export interface SessionState {
    */
   pending: Map<string, HitlWaiter>
   summaryTask: SummaryTask | null
+  /** Explicit blocking compaction is currently executing on this session. */
+  compacting: boolean
+  /** Monotonic counter stamped on every emitted context_stats frame. */
+  contextSeq: number
   /** Bumped whenever the history is replaced/spliced outside a run. */
   historyVersion: number
   /** The history currently in force is (partly) a summary. */
@@ -183,6 +187,8 @@ export function createSessionState(
     queue: null,
     pending: new Map(),
     summaryTask: null,
+    compacting: false,
+    contextSeq: 0,
     historyVersion: 0,
     compressed: false,
     calibration: 1,

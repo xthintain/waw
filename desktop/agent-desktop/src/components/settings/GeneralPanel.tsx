@@ -114,6 +114,9 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">背景遮罩</span>
+          <span className="settings-row-note">
+            启用壁纸后，可在主页顶部居中（专注模式右上角）悬停或聚焦调光角标，实时滑动调节壁纸图片透明度
+          </span>
         </div>
         <div className="settings-row-control">
           <div className="segmented" role="group" aria-label="背景遮罩">

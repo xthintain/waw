@@ -112,13 +112,18 @@ export type TuiSuggestion = {
 }
 
 export type TuiContextStats = {
+  /** Monotonic per-session sequence number unifying stats and compaction. */
+  seq?: number
   usedTokens: number
   limitTokens: number
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
-  /** 对话正停在这一步等压缩完成（后台摘要开始跑时不算）。 */
+  /** 对话正停在这一步等压缩完成（显式阻塞压缩期间为 true）。 */
   blocking?: boolean
+  phase?: 'idle' | 'compacting' | 'done'
+  beforeTokens?: number
+  savedTokens?: number
   enabled?: boolean
   reason?: string
   /** The endpoint reported the count (provider usage), not an estimate. */

@@ -2,6 +2,7 @@
 import type { ContextSummaryPort } from '../agent/context-summary.js'
 import type { createComposition } from '../agent/composition.js'
 import type { RuntimeConfig } from '../agent/composition.js'
+import type { CompactReport } from '../agent/context.js'
 import type { LlmProvider } from '../agent/llm.js'
 import type { AppConfig } from '../config/index.js'
 import type { SessionConfig } from '../config/session-config.js'
@@ -58,6 +59,20 @@ export interface FeedCtx {
   readonly stopRun: (state: SessionState) => void
   readonly startSummary: (state: SessionState, prompt: string) => void
   readonly consumeSummary: (state: SessionState, signal?: AbortSignal) => Promise<void>
+  readonly compactBlocking: (
+    state: SessionState,
+    opts?: {
+      prompt?: string
+      force?: boolean
+      signal?: AbortSignal
+      forRequest?: string
+      llm?: LlmProvider
+    },
+  ) => Promise<{
+    compacted: boolean
+    report: CompactReport | null
+    reason: 'summary-ready' | 'fallback' | 'hard-limit' | 'manual' | 'nothing' | 'aborted'
+  }>
   readonly setSessionTitle: (state: SessionState, title: string) => void
   readonly runtime: RuntimeConfig
   readonly kernel: ReturnType<typeof createComposition>

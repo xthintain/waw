@@ -28,16 +28,11 @@ import { lastUserText } from './parallel/context-snapshot.js'
 import { readPlan } from '../plugins/plan/store.js'
 import { resolveContentType } from '../local/attachments.js'
 import { toServerRow } from '../plugin/server-row.js'
-import {
-  createSessionState,
-  stateFor,
-  type SessionState,
-  type SummaryTask,
-} from './session-state.js'
+import { createSessionState, stateFor, type SessionState } from './session-state.js'
 import { isReasoningLevel, type Reasoning } from '../ui-state/model.js'
 import type { SessionConfig } from '../config/session-config.js'
 import type { ModuleGroupSpec } from '../core/bootstrap.js'
-import { estimateMessageTokens, estimateTokens } from '../agent/context.js'
+import { estimateMessageTokens, estimateTokens, type CompactReport } from '../agent/context.js'
 import {
   applyModelSummary,
   compressContextExtractively,
@@ -221,7 +216,7 @@ export function kernelFeed(
   })
 
   const summaryActive = (state: SessionState): boolean =>
-    state.summaryTask !== null && !state.summaryTask.failed
+    state.compacting || (state.summaryTask !== null && !state.summaryTask.failed)
 
   const thresholdTokens = (): number =>
     Math.max(0, Math.floor(runtime.contextTokens * runtime.compactThreshold))
@@ -257,13 +252,16 @@ export function kernelFeed(
     const historyTokens = Math.round(
       (estimateMessageTokens(state.history) + estimateTokens(pendingText)) * k,
     )
+    const active = summaryActive(state)
     return {
+      seq: state.contextSeq,
       usedTokens: promptTokens + toolTokens + historyTokens,
       limitTokens: runtime.contextTokens,
       thresholdTokens: thresholdTokens(),
       compressed: state.compressed,
-      compressing: summaryActive(state),
-      blocking: false,
+      compressing: active,
+      blocking: state.compacting,
+      phase: state.compacting ? 'compacting' : 'idle',
       enabled: compactionEnabled(),
       promptTokens,
       toolTokens,
@@ -279,7 +277,8 @@ export function kernelFeed(
     /** The user turn about to be sent — not in history yet, still on the wire. */
     pendingText = '',
   ): ContextStats {
-    const stats = statsSnapshot(state, over, pendingText)
+    state.contextSeq += 1
+    const stats = statsSnapshot(state, { seq: state.contextSeq, ...over }, pendingText)
     state.lastStats = stats
     emit({ type: 'context_stats', ...stats }, state.id, forRequest)
     return stats
@@ -303,20 +302,12 @@ export function kernelFeed(
   /**
    * Is the request the run about to send already over the hard limit?
    *
-   * Mirrors the runner's own guard (`tokenCount(messages) + overheadTokens`
-   * against `limit * hardLimitThreshold`) rather than the meter: the runner
-   * compares RAW estimates, so a calibrated number here would let a run fold a
-   * history this side still believed was summarizable. `state.history` does not
-   * carry the prompt yet — it is appended inside the run.
+   * Uses the SAME calibrated `statsSnapshot` scale as the UI meter and the
+   * runner's own threshold check so stats and compaction never disagree.
    */
   function overHardLimit(state: SessionState, prompt: string): boolean {
     if (runtime.contextTokens <= 0) return false
-    const parts = overheadPartsFor(state)
-    const used =
-      parts.promptTokens +
-      parts.toolTokens +
-      estimateMessageTokens(state.history) +
-      estimateTokens(prompt)
+    const used = statsSnapshot(state, {}, prompt).usedTokens
     const hardAt = Math.floor(
       runtime.contextTokens * (runtime.hardLimitThreshold ?? HARD_LIMIT_RATIO),
     )
@@ -324,140 +315,191 @@ export function kernelFeed(
   }
 
   /**
-   * Start a background summary when the next prompt would cross the soft
-   * threshold. Deliberately does NOT await: the current run keeps the full
-   * history, and the next `run()` consumes the result.
+   * Explicit blocking compaction on the unified context timeline.
+   *
+   * Runs BEFORE a turn crosses the threshold (or on manual `/compact`), holds
+   * the turn explicitly until compaction settles, and emits strictly ordered
+   * `phase: 'compacting' (blocking: true)` -> `phase: 'done' (blocking: false)`
+   * frames with unified calibrated `beforeTokens` / `usedTokens` / `savedTokens`.
    */
-  function startSummary(state: SessionState, prompt: string): void {
-    if (!compactionEnabled() || !runtime.autoCompact || runtime.compactionMode !== 'summary') return
-    if (state.summaryTask || runtime.contextTokens <= 0) return
-    const used = statsSnapshot(state).usedTokens + estimateTokens(prompt)
-    if (used <= thresholdTokens()) return
-    // Over the soft threshold, but already over the HARD limit: that run folds
-    // its history synchronously before its first model call, and the fold
-    // invalidates whatever this call would start. Starting one anyway lit the
-    // "compressing" strip for a summary that could never land, and on a wire it
-    // was a request the same run killed milliseconds later. The hard limit's own
-    // escape hatch is the answer for that turn, not a summary it cannot use.
-    if (overHardLimit(state, prompt)) return
-    const recentTokens = Math.max(1, Math.floor(thresholdTokens() * 0.2))
+  async function compactBlocking(
+    state: SessionState,
+    opts: {
+      prompt?: string
+      force?: boolean
+      signal?: AbortSignal
+      forRequest?: string
+      llm?: LlmProvider
+    } = {},
+  ): Promise<{
+    compacted: boolean
+    report: CompactReport | null
+    reason: 'summary-ready' | 'fallback' | 'hard-limit' | 'manual' | 'nothing' | 'aborted'
+  }> {
+    const prompt = opts.prompt ?? ''
+    const force = Boolean(opts.force)
+    if (!compactionEnabled() || runtime.contextTokens <= 0) {
+      return { compacted: false, report: null, reason: 'nothing' }
+    }
+    if (!force && !runtime.autoCompact) {
+      return { compacted: false, report: null, reason: 'nothing' }
+    }
+
+    abortSummary(state)
+    const before = statsSnapshot(state, {}, prompt).usedTokens
+    const threshold = thresholdTokens()
+    if (!force && before <= threshold) {
+      return { compacted: false, report: null, reason: 'nothing' }
+    }
+
+    const overHard = !force && overHardLimit(state, prompt)
+    // When already past the 90% hard limit (e.g. fixed overhead alone exceeds 90%),
+    // run the synchronous extractive fold directly instead of firing a model summary.
+    const startReason: ContextStats['reason'] = force
+      ? 'manual'
+      : overHard
+        ? 'hard-limit'
+        : 'threshold'
+
+    const recentTokens = Math.max(1, Math.floor(Math.max(threshold, 1) * 0.2))
     const recentStart = safeRecentStart(
       state.history,
       recentStartForTokens(state.history, recentTokens),
     )
-    if (recentStart <= 0) return
-    const older = state.history.slice(0, recentStart)
-    if (older.length === 0) return
+    const canModelSummarize = runtime.compactionMode === 'summary' && !overHard && recentStart > 0
 
-    const abort = new AbortController()
-    const version = state.historyVersion
-    const task: SummaryTask = {
-      sessionId: state.id,
-      version,
-      recentStart,
-      startedAt: Date.now(),
-      abort,
-      promise: Promise.resolve(null),
-      result: null,
-      failed: false,
-    }
-    task.promise = modelCompressContext(runtime.llm, older, { signal: abort.signal })
-      .then((r) => {
-        if (!r.compressed || abort.signal.aborted || task.version !== state.historyVersion)
-          return null
-        task.result = { summary: r.summary, recentStart, version }
-        return task.result
-      })
-      .catch(() => null)
-      .finally(() => {
-        // Keep the failed task until the next run consumes it: that run is where
-        // the synchronous extractive fallback can still fold the history. It is
-        // excluded from `compressing` so the spinner stops immediately.
-        if (!task.result && state.summaryTask === task) {
-          task.failed = true
-          emitStats(state, { compressing: false, reason: 'fallback' })
+    state.compacting = true
+    emitStats(
+      state,
+      {
+        compressing: true,
+        blocking: true,
+        phase: 'compacting',
+        beforeTokens: before,
+        reason: startReason,
+      },
+      opts.forRequest,
+      prompt,
+    )
+
+    let report: CompactReport | null = null
+    let usedModelSummary = false
+
+    try {
+      if (canModelSummarize) {
+        const older = state.history.slice(0, recentStart)
+        if (older.length > 0) {
+          try {
+            const sum = await modelCompressContext(opts.llm ?? runtime.llm, older, {
+              signal: opts.signal,
+            })
+            if (opts.signal?.aborted) {
+              state.compacting = false
+              emitStats(
+                state,
+                {
+                  compressing: false,
+                  blocking: false,
+                  phase: 'idle',
+                  reason: startReason,
+                },
+                opts.forRequest,
+                prompt,
+              )
+              return { compacted: false, report: null, reason: 'aborted' }
+            }
+            if (sum.compressed) {
+              report = applyModelSummary(state.history, sum.summary, {
+                recentStart,
+                contextLimitTokens: runtime.contextTokens,
+              })
+              usedModelSummary = Boolean(report)
+            }
+          } catch {
+            if (opts.signal?.aborted) {
+              state.compacting = false
+              emitStats(
+                state,
+                {
+                  compressing: false,
+                  blocking: false,
+                  phase: 'idle',
+                  reason: startReason,
+                },
+                opts.forRequest,
+                prompt,
+              )
+              return { compacted: false, report: null, reason: 'aborted' }
+            }
+          }
         }
-      })
-    state.summaryTask = task
-    emitStats(state, { compressing: true, reason: 'threshold' })
-  }
-
-  /**
-   * Wait for a pending summary, apply it, or fall back to the synchronous
-   * extractive pass. Called at the start of the next run only.
-   *
-   * Blocks until the summary resolves: the run cannot send a history that is
-   * still being folded. The wait ends early only when the run itself is
-   * aborted (`signal`) — the task is cancelled and nothing is applied. No
-   * timeout: a summary that takes two minutes still beats sending a context
-   * that is about to overflow, and the composer shows the wait meanwhile.
-   */
-  async function consumeSummary(state: SessionState, signal?: AbortSignal): Promise<void> {
-    const task = state.summaryTask
-    if (!task) return
-    emitStats(state, { compressing: !task.failed, blocking: !task.failed, reason: 'threshold' })
-    let onAbort: (() => void) | undefined
-    const cancelled = new Promise<null>((resolve) => {
-      if (!signal) return
-      if (signal.aborted) resolve(null)
-      else {
-        onAbort = () => resolve(null)
-        signal.addEventListener('abort', onAbort, { once: true })
       }
-    })
-    const result = await Promise.race([task.promise, cancelled])
-    if (onAbort) signal?.removeEventListener('abort', onAbort)
-    if (signal?.aborted) {
-      task.abort.abort()
-      if (state.summaryTask === task) state.summaryTask = null
-      emitStats(state, { compressing: false, blocking: false })
-      return
-    }
-    if (state.summaryTask === task) state.summaryTask = null
 
-    if (result && task.version === state.historyVersion) {
-      const report = applyModelSummary(state.history, result.summary, {
-        recentStart: result.recentStart,
-        contextLimitTokens: runtime.contextTokens,
-      })
-      if (report) {
-        state.compressed = true
-        state.historyVersion += 1
-        // No `usedTokens` override: history alone is not what the next request
-        // costs. Overriding here made the meter drop by the whole prompt + tool
-        // schema overhead at every summary, then jump back at run start.
-        emitStats(state, {
-          compressed: true,
-          compressing: false,
-          blocking: false,
-          reason: 'summary-ready',
-        })
-        return
+      if (!report) {
+        report = kernel.connectors.compaction.extract
+          ? kernel.connectors.compaction.extract(state.history, runtime.contextTokens, 0, {
+              ...(overHard ? { hardLimit: true } : {}),
+            })
+          : compressContextExtractively(state.history, {
+              thresholdTokens: 0,
+              contextLimitTokens: runtime.contextTokens,
+              ...(overHard ? { hardLimit: true } : {}),
+            })
       }
+    } finally {
+      state.compacting = false
     }
 
-    const report = compressContextExtractively(state.history, {
-      // The decision to compact was already taken when the background task was
-      // started (which weighs the request's prompt + tool schema overhead too),
-      // so this pass must not re-gate on the history alone: that comparison is
-      // smaller than the one that triggered the task, and the fallback would
-      // silently do nothing.
-      thresholdTokens: 0,
-      contextLimitTokens: runtime.contextTokens,
-    })
     if (report) {
       state.compressed = true
       state.historyVersion += 1
-      // Same reason as `summary-ready`: the meter reports the whole request.
-      emitStats(state, {
-        compressed: true,
+      const after = statsSnapshot(state, {}, prompt).usedTokens
+      const doneReason: 'summary-ready' | 'fallback' | 'hard-limit' | 'manual' = force
+        ? 'manual'
+        : overHard
+          ? 'hard-limit'
+          : usedModelSummary
+            ? 'summary-ready'
+            : 'fallback'
+      emitStats(
+        state,
+        {
+          compressed: true,
+          compressing: false,
+          blocking: false,
+          phase: 'done',
+          beforeTokens: before,
+          savedTokens: Math.max(0, before - after),
+          reason: doneReason,
+        },
+        opts.forRequest,
+        prompt,
+      )
+      return { compacted: true, report, reason: doneReason }
+    }
+
+    emitStats(
+      state,
+      {
         compressing: false,
         blocking: false,
-        reason: 'fallback',
-      })
-    } else {
-      emitStats(state, { compressing: false, blocking: false })
-    }
+        phase: 'idle',
+        reason: startReason,
+      },
+      opts.forRequest,
+      prompt,
+    )
+    return { compacted: false, report: null, reason: 'nothing' }
+  }
+
+  /** Legacy no-op hook retained only for FeedCtx compatibility. */
+  function startSummary(_state: SessionState, _prompt: string): void {
+    // Explicit blocking compaction (`compactBlocking`) replaces background summaries.
+  }
+
+  /** Legacy no-op hook retained only for FeedCtx compatibility. */
+  async function consumeSummary(_state: SessionState, _signal?: AbortSignal): Promise<void> {
+    // Explicit blocking compaction (`compactBlocking`) runs inline before each turn.
   }
 
   /**
@@ -851,6 +893,9 @@ export function kernelFeed(
     },
     get consumeSummary() {
       return consumeSummary
+    },
+    get compactBlocking() {
+      return compactBlocking
     },
     get setSessionTitle() {
       return setSessionTitle

@@ -72,6 +72,10 @@
 /* 内置浏览器：DOM 工具条 + 原生子 WebView 占位（.browser-*）；接在 stage 之后，
    因为 .stage-surface:has(> .browser-pane) 要覆盖 stage 自己的滚动规则 */
 @import './styles/browser.css';
+/* GitHub 生态发现内置插件（.ghd-*）：与内置浏览器一样可能以专注 Stage 呈现 */
+@import './styles/github-discover.css';
 @import './styles/dialogs.css';
 /* 图标控件基础件（浮层标签 / 读屏文本）：全壳共用，排在最后以便压住任何容器裁剪 */
 @import './styles/ui-primitives.css';
+/* 主页壁纸不透明度悬浮滑块（.wp-opacity-*）：零布局占位、聚焦显现，独立于布局文件 */
+@import './styles/wallpaper-opacity.css';

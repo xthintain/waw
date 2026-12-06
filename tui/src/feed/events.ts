@@ -14,6 +14,8 @@ import type { Suggestion } from '../suggest/types.js'
  * means the current history is (partly) represented by a summary.
  */
 export interface ContextStats {
+  /** Monotonic per-session sequence number unifying stats & compaction events. */
+  seq?: number
   usedTokens: number
   limitTokens: number
   thresholdTokens: number
@@ -21,10 +23,16 @@ export interface ContextStats {
   compressing?: boolean
   /**
    * The conversation is held ON this compaction and resumes by itself when it
-   * finishes. Distinct from `compressing`: a background summary started during
-   * a reply is compressing without anyone waiting on it.
+   * finishes. With explicit blocking compaction, every active compaction sets
+   * both `compressing: true` and `blocking: true`.
    */
   blocking?: boolean
+  /** Explicit compaction stage on the unified timeline. */
+  phase?: 'idle' | 'compacting' | 'done'
+  /** Unified token count immediately before compaction started. */
+  beforeTokens?: number
+  /** Tokens reclaimed by the completed compaction (`beforeTokens - usedTokens`). */
+  savedTokens?: number
   /** Whether the compaction module is live (an off switch is visible, not inferred). */
   enabled?: boolean
   /**

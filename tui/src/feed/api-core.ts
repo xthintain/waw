@@ -1,5 +1,3 @@
-import { estimateMessageTokens } from '../agent/context.js'
-
 import type { Feed } from './types.js'
 
 import type { FeedCtx } from './api-context.js'
@@ -8,12 +6,15 @@ export function coreApi(ctx: FeedCtx): Pick<Feed, 'metrics' | 'contextStats' | '
   return {
     metrics() {
       const state = ctx.activeState()
+      const ctxUsed = state
+        ? (state.lastStats?.usedTokens ?? ctx.statsSnapshot(state).usedTokens)
+        : 0
       // The values the ctx.kernel will ACTUALLY use (config, not a UI default).
       return {
         model: state?.model ?? ctx.cfg.llm.model,
         reasoning: state?.reasoning ?? ctx.effort,
         ctxCap: ctx.cfg.llm.contextTokens,
-        ctxUsed: estimateMessageTokens(state?.history ?? []),
+        ctxUsed,
         compactAt: Math.round(ctx.runtime.compactThreshold * 100),
       }
     },
@@ -33,6 +34,8 @@ export function coreApi(ctx: FeedCtx): Pick<Feed, 'metrics' | 'contextStats' | '
       // hid the fact that config defaulted to `off`.
       const state = ctx.activeState()
       const sid = state ? (ctx.activeId ?? undefined) : undefined
+      const stats = state ? (state.lastStats ?? ctx.statsSnapshot(state)) : null
+      if (state && stats && !state.lastStats) state.lastStats = stats
       cb({
         type: 'metrics',
         ...(sid ? { sessionId: sid } : {}),
@@ -42,13 +45,11 @@ export function coreApi(ctx: FeedCtx): Pick<Feed, 'metrics' | 'contextStats' | '
           ctxCap: ctx.cfg.llm.contextTokens,
           // The fill level belongs to a conversation. Without one open the
           // frame still carries the global config, but no usage.
-          ...(state ? { ctxUsed: estimateMessageTokens(state.history) } : {}),
+          ...(stats ? { ctxUsed: stats.usedTokens } : {}),
           compactAt: Math.round(ctx.runtime.compactThreshold * 100),
         },
       })
-      if (!state) return () => ctx.subs.delete(cb)
-      const stats = ctx.statsSnapshot(state)
-      state.lastStats = stats
+      if (!state || !stats) return () => ctx.subs.delete(cb)
       cb({ type: 'context_stats', sessionId: sid, ...stats })
       return () => ctx.subs.delete(cb)
     },
