@@ -33,13 +33,16 @@ import { isReasoningLevel, type Reasoning } from '../ui-state/model.js'
 import type { SessionConfig } from '../config/session-config.js'
 import type { ModuleGroupSpec } from '../core/bootstrap.js'
 import { estimateMessageTokens, estimateTokens, type CompactReport } from '../agent/context.js'
+import { formatArchivePromptNotice, saveCompactionArchive } from '../agent/compaction-archive.js'
 import {
   applyModelSummary,
   compressContextExtractively,
+  computeRecentBudgetTokens,
   HARD_LIMIT_RATIO,
   modelCompressContext,
   recentStartForTokens,
   safeRecentStart,
+  stampArchiveNotice,
   type ContextSummaryPort,
 } from '../agent/context-summary.js'
 import { resolveLlm, type LlmProvider } from '../agent/llm.js'
@@ -240,6 +243,11 @@ export function kernelFeed(
    * history growth without jumping back to the raw char-based figure after a
    * measured turn. 1 means "no measurement yet".
    */
+  function rawTokenCount(state: SessionState): number {
+    const parts = overheadPartsFor(state)
+    return parts.promptTokens + parts.toolTokens + estimateMessageTokens(state.history)
+  }
+
   function statsSnapshot(
     state: SessionState,
     over: Partial<ContextStats> = {},
@@ -361,7 +369,9 @@ export function kernelFeed(
         ? 'hard-limit'
         : 'threshold'
 
-    const recentTokens = Math.max(1, Math.floor(Math.max(threshold, 1) * 0.2))
+    const historyRawBefore = estimateMessageTokens(state.history)
+    const calibration = state.calibration > 0 ? state.calibration : 1
+    const recentTokens = computeRecentBudgetTokens(historyRawBefore)
     const recentStart = safeRecentStart(
       state.history,
       recentStartForTokens(state.history, recentTokens),
@@ -384,6 +394,13 @@ export function kernelFeed(
 
     let report: CompactReport | null = null
     let usedModelSummary = false
+    let folded: { older: import('@waw/llm-compat').LlmMessage[]; summaryBody: string } | null = null
+    const captureFolded = (older: unknown[], summaryBody: string): void => {
+      folded = {
+        older: older as import('@waw/llm-compat').LlmMessage[],
+        summaryBody,
+      }
+    }
 
     try {
       if (canModelSummarize) {
@@ -412,6 +429,7 @@ export function kernelFeed(
               report = applyModelSummary(state.history, sum.summary, {
                 recentStart,
                 contextLimitTokens: runtime.contextTokens,
+                onFolded: captureFolded,
               })
               usedModelSummary = Boolean(report)
             }
@@ -439,11 +457,13 @@ export function kernelFeed(
         report = kernel.connectors.compaction.extract
           ? kernel.connectors.compaction.extract(state.history, runtime.contextTokens, 0, {
               ...(overHard ? { hardLimit: true } : {}),
+              onFolded: captureFolded,
             })
           : compressContextExtractively(state.history, {
               thresholdTokens: 0,
               contextLimitTokens: runtime.contextTokens,
               ...(overHard ? { hardLimit: true } : {}),
+              onFolded: captureFolded,
             })
       }
     } finally {
@@ -453,7 +473,69 @@ export function kernelFeed(
     if (report) {
       state.compressed = true
       state.historyVersion += 1
-      const after = statsSnapshot(state, {}, prompt).usedTokens
+      const historyCalBefore = Math.round(historyRawBefore * calibration)
+      let historyCalAfter = Math.round(estimateMessageTokens(state.history) * calibration)
+      let after = statsSnapshot(state, {}, prompt).usedTokens
+      let archiveId: string | undefined
+      const foldedSnap = folded as {
+        older: import('@waw/llm-compat').LlmMessage[]
+        summaryBody: string
+      } | null
+      if (foldedSnap && foldedSnap.older.length > 0 && cfg.configDir) {
+        const preReductionPct =
+          historyCalBefore > 0
+            ? Math.max(
+                0,
+                Math.min(
+                  100,
+                  Math.round(((historyCalBefore - historyCalAfter) / historyCalBefore) * 100),
+                ),
+              )
+            : 0
+        try {
+          const meta = await saveCompactionArchive(cfg.configDir, {
+            sessionId: state.id,
+            mode: report.mode ?? 'extractive',
+            messages: foldedSnap.older,
+            summary: foldedSnap.summaryBody,
+            keptCount: report.keptRecent ?? Math.max(0, state.history.length - 1),
+            historyBeforeTokens: historyCalBefore,
+            historyAfterTokens: historyCalAfter,
+            historyReductionPct: preReductionPct,
+            beforeTokens: before,
+            afterTokens: after,
+          })
+          archiveId = meta.id
+          stampArchiveNotice(
+            state.history,
+            formatArchivePromptNotice(meta.id, foldedSnap.older.length),
+          )
+          after = statsSnapshot(state, {}, prompt).usedTokens
+          historyCalAfter = Math.round(estimateMessageTokens(state.history) * calibration)
+        } catch {
+          /* archive persistence is best-effort */
+        }
+      }
+      const historyReductionPct =
+        historyCalBefore > 0
+          ? Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(((historyCalBefore - historyCalAfter) / historyCalBefore) * 100),
+              ),
+            )
+          : 0
+      const enrichedReport: CompactReport = {
+        ...report,
+        before,
+        after,
+        historyBefore: historyCalBefore,
+        historyAfter: historyCalAfter,
+        historyReductionPct,
+        ...(force ? { manual: true } : {}),
+        ...(archiveId ? { archiveId } : {}),
+      }
       const doneReason: 'summary-ready' | 'fallback' | 'hard-limit' | 'manual' = force
         ? 'manual'
         : overHard
@@ -475,7 +557,7 @@ export function kernelFeed(
         opts.forRequest,
         prompt,
       )
-      return { compacted: true, report, reason: doneReason }
+      return { compacted: true, report: enrichedReport, reason: doneReason }
     }
 
     emitStats(
@@ -875,6 +957,9 @@ export function kernelFeed(
     },
     get thresholdTokens() {
       return thresholdTokens
+    },
+    get rawTokenCount() {
+      return rawTokenCount
     },
     get statsSnapshot() {
       return statsSnapshot

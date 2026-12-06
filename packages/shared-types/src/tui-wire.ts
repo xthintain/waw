@@ -34,6 +34,38 @@ export type TuiFileEdit = {
   unknown?: boolean
 }
 
+/** 结构化上下文压缩摘要（meta 块 `metaKind: 'compaction'` 承载，供桌面端渲染卡片）。 */
+export type TuiCompactionSummary = {
+  /** 压缩前总上下文 tokens（含系统提示词、工具定义与对话历史）。 */
+  beforeTokens: number
+  /** 压缩后总上下文 tokens。 */
+  afterTokens: number
+  /** 压缩前非系统提示词对话历史 tokens。 */
+  historyBeforeTokens?: number
+  /** 压缩后非系统提示词对话历史 tokens。 */
+  historyAfterTokens?: number
+  /** 非系统提示词历史压缩比例（0–100）。 */
+  historyReductionPct?: number
+  /** 模型上下文窗口上限（tokens）。 */
+  limitTokens?: number
+  /** 触发阈值（tokens）。 */
+  thresholdTokens?: number
+  /** 被折叠的较早消息条数或裁剪的工具结果条数。 */
+  droppedCount: number
+  /** 保留原文的最近消息条数。 */
+  keptCount?: number
+  /** 压缩策略。 */
+  mode: 'model-summary' | 'extractive' | 'tool-trim' | 'warning'
+  /** 是否因 90% 硬上限强制触发。 */
+  hardLimit?: boolean
+  /** 是否为用户手动 `/compact` 触发。 */
+  manual?: boolean
+  /** 压缩前完整历史归档 ID（模型可通过 `session::read_compacted` 回查）。 */
+  archiveId?: string
+  /** 完成时间戳（ms）。 */
+  at?: number
+}
+
 // ── 汇报面板（ui::report） ─────────────────────────────────────────────
 
 export type TuiReportStatus = 'running' | 'done' | 'failed' | 'partial' | 'cancelled'

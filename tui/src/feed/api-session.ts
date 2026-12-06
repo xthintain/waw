@@ -30,7 +30,7 @@ import { findDanglingToolCall } from './restart-wake.js'
 
 import type { StreamBlock } from '../ui-state/model.js'
 
-import { compactNote } from '../agent/context.js'
+import { compactNote, toCompactionSummary } from '../agent/context.js'
 
 import { compressContextExtractively, isSummaryMessage } from '../agent/context-summary.js'
 
@@ -343,14 +343,26 @@ export function sessionApi(
       }
       const outcome = await ctx.compactBlocking(state, { force: true })
       if (outcome.compacted && outcome.report) {
+        const limit = ctx.runtime.contextTokens
+        const threshold = ctx.runtime.compactThreshold
+        const compaction = toCompactionSummary(outcome.report, {
+          limitTokens: limit,
+          thresholdTokens: ctx.thresholdTokens(),
+        })
+        const note = compactNote(outcome.report, limit, threshold)
+        const noteBlock = {
+          kind: 'meta' as const,
+          metaKind: 'compaction' as const,
+          text: note,
+          compaction,
+        }
+        state.blocks.push(noteBlock)
+        ctx.emit({ type: 'block', block: noteBlock }, state.id)
         return {
           ok: true,
-          note: compactNote(
-            outcome.report,
-            ctx.cfg.llm.contextTokens,
-            ctx.cfg.llm.compactThreshold,
-          ),
+          note,
           report: outcome.report,
+          compaction,
           compressing: false,
         }
       }
@@ -392,6 +404,8 @@ export function sessionApi(
             type: 'hitl',
             id: cp.hitl.id,
             prompt: cp.hitl.prompt,
+            ...(cp.hitl.kind ? { kind: cp.hitl.kind } : {}),
+            ...(cp.hitl.shell ? { shell: cp.hitl.shell } : {}),
             // A parked question must come back with its options, or a resumed
             // run asks the user to retype a choice the model had already framed.
             ...(cp.hitl.options ? { options: cp.hitl.options } : {}),

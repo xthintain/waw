@@ -26,7 +26,7 @@ import { getPluginInstallRoot, installPathFor } from './plugin-local-install'
 import { emitPluginsUpdated } from './plugin-event-bus'
 import { inspectStoredPlugin } from './plugin-runtime-lifecycle'
 import { log } from './plugin-hub-log'
-import type { PluginHubService } from './plugin-hub.service'
+import type { PluginHubHost as PluginHubService } from './plugin-hub-types'
 import type { StoredPluginHubEntry } from './plugin-hub-store'
 
 const RAW_BASE = 'https://raw.githubusercontent.com'

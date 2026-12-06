@@ -235,6 +235,8 @@ export async function handleAssetRoutes(
         id: run.hitl.id,
         prompt: run.hitl.prompt,
         ...(run.hitl.callId ? { callId: run.hitl.callId } : {}),
+        ...(run.hitl.kind ? { kind: run.hitl.kind } : {}),
+        ...(run.hitl.shell ? { shell: run.hitl.shell } : {}),
         ...(run.hitl.options?.length ? { options: run.hitl.options } : {}),
         ...(run.hitl.present ? { present: run.hitl.present } : {}),
         sessionId,

@@ -4,7 +4,7 @@
 // message. So the notice must say, in its first line, that it came from the
 // runtime and not from the person typing — the model reads it as an instruction
 // otherwise.
-import type { TaskStatus, TaskSummary } from './task-registry.js'
+import type { TuiTaskStatus as TaskStatus, TuiTaskSummary as TaskSummary } from '@waw/shared-types'
 
 /** Prefix the desktop transcript uses to render a notice as a task card. */
 export const TASK_NOTICE_TAGS: Record<TaskStatus, string> = {

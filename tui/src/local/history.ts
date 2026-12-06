@@ -23,7 +23,13 @@ import { llmUserText, type LlmMessage } from '@waw/llm-compat'
 export interface SessionRunInfo {
   status: 'running' | 'awaiting_hitl' | 'interrupted' | 'done'
   /** The question a stopped run was waiting on, so a resume can ask it again. */
-  hitl?: { id: string; callId: string; prompt: string }
+  hitl?: {
+    id: string
+    callId: string
+    prompt: string
+    kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+    shell?: { command: string; matchedRule: string }
+  }
 }
 
 export interface SessionMeta {
@@ -147,14 +153,40 @@ function parseRunInfo(value: unknown): SessionRunInfo | undefined {
   ) {
     return undefined
   }
-  const hitl = raw.hitl as { id?: unknown; callId?: unknown; prompt?: unknown } | undefined
+  const hitl = raw.hitl as
+    | { id?: unknown; callId?: unknown; prompt?: unknown; kind?: unknown; shell?: unknown }
+    | undefined
   if (
     hitl &&
     typeof hitl.id === 'string' &&
     typeof hitl.callId === 'string' &&
     typeof hitl.prompt === 'string'
   ) {
-    return { status, hitl: { id: hitl.id, callId: hitl.callId, prompt: hitl.prompt } }
+    const kind =
+      hitl.kind === 'shell_approval' ||
+      hitl.kind === 'tool_approval' ||
+      hitl.kind === 'ask_human' ||
+      hitl.kind === 'present'
+        ? hitl.kind
+        : undefined
+    const rawShell = hitl.shell as { command?: unknown; matchedRule?: unknown } | undefined
+    const shell =
+      rawShell &&
+      typeof rawShell === 'object' &&
+      typeof rawShell.command === 'string' &&
+      typeof rawShell.matchedRule === 'string'
+        ? { command: rawShell.command, matchedRule: rawShell.matchedRule }
+        : undefined
+    return {
+      status,
+      hitl: {
+        id: hitl.id,
+        callId: hitl.callId,
+        prompt: hitl.prompt,
+        ...(kind ? { kind } : {}),
+        ...(shell ? { shell } : {}),
+      },
+    }
   }
   return { status }
 }

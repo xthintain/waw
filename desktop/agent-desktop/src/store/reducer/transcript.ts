@@ -12,7 +12,9 @@ import {
 } from '../session-mutations'
 import { estimateTokens } from '../../lib/token-estimate'
 import { mergeChanges } from '../../lib/file-edits'
+import { compactionFromBlock } from '../../lib/compaction-card'
 import {
+  appendCompaction,
   appendText,
   setChangesMarker,
   setText,
@@ -224,18 +226,14 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
         { tokens: action.tokens, activeMs: action.activeMs },
       )
     case 'assistant-compact-note': {
-      const line = `\n（提示）${action.text}\n`
-      return noteStreamOutput(
-        updateSession(state, action.sessionId, (session) =>
-          ensureAssistant(finishThinking(session), (message) =>
-            // Drop earlier compact tips in this bubble so a multi-turn run
-            // never stacks "已压缩 3 条…" lines on top of each other.
-            appendText(stripCompactNotes(message), line),
-          ),
+      const card = compactionFromBlock({
+        text: action.text,
+        compaction: action.compaction,
+      })
+      return updateSession(state, action.sessionId, (session) =>
+        ensureAssistant(finishThinking(session), (message) =>
+          appendCompaction(stripCompactNotes(message), card),
         ),
-        action.sessionId,
-        line.length,
-        { tokens: estimateTokens(line) },
       )
     }
     case 'file-edits':

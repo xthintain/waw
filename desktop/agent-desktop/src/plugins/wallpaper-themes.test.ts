@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { extractFrameLayers } from './wallpaper-opacity'
 import {
   DEFAULT_THEME_ID,
   THEMES,
@@ -91,7 +92,11 @@ describe('theme CSS generation', () => {
       const sheets = themeCss(theme)
       expect(Object.keys(sheets)).toEqual(['chrome', 'bubbles', 'font', 'settings'])
       for (const key of THEME_KEYS) expect(sheets).toHaveProperty(key.split('-').pop())
-      expect(sheets.chrome).toContain(theme.wallpaper.frame)
+      const frameLayers = extractFrameLayers(theme.wallpaper.frame, theme.wallpaper.blend)
+      expect(sheets.chrome).toContain(frameLayers.image)
+      expect(sheets.chrome).toContain(frameLayers.wash)
+      expect(sheets.chrome).toContain('--waw-wp-img-opacity')
+      expect(sheets.chrome).toContain('--waw-wp-wash-scale')
       expect(sheets.chrome).toContain(theme.ui.accent)
       expect(sheets.bubbles).toContain('background: transparent')
       expect(sheets.font).toContain(theme.fonts.sans)

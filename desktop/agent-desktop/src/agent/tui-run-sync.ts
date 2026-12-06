@@ -57,6 +57,8 @@ export function applyHostRunState(
       type: 'hitl',
       id: run.hitl.id,
       prompt: run.hitl.prompt,
+      ...(run.hitl.kind ? { kind: run.hitl.kind } : {}),
+      ...(run.hitl.shell ? { shell: run.hitl.shell } : {}),
       ...(run.hitl.options?.length ? { options: run.hitl.options } : {}),
       ...(run.hitl.present ? { kind: 'present' as const, present: run.hitl.present } : {}),
     },

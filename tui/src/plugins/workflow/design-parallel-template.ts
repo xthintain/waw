@@ -9,8 +9,7 @@
  * `notify: 'none'` is deliberate: this run belongs to the design pane, not to
  * the conversation. It must never wake the chat or queue a message into it.
  */
-import type { WorkflowPrompt, WorkflowResources } from './types.js'
-import type { BuiltinWorkflowTemplate } from './builtin-templates.js'
+import type { BuiltinWorkflowTemplate, WorkflowPrompt, WorkflowResources } from './types.js'
 
 export const DESIGN_PARALLEL_TEMPLATE_ID = 'design-parallel'
 

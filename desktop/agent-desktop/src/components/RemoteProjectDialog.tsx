@@ -13,7 +13,6 @@ import {
 import { remoteHomeDir } from '../shell/ssh-discover'
 import { useDesktop } from '../store'
 import { FolderBrowser } from './FolderBrowser'
-import { ThemeSelect } from './settings/ThemeSelect'
 
 type Step = 'host' | 'workspace' | 'confirm'
 
@@ -472,39 +471,5 @@ function keysHint(keyCount: number, secret: string) {
     <p className="remote-note">
       若私钥加密，请在「主机」步骤填写口令，否则远端探测会 Permission denied。
     </p>
-  )
-}
-
-/** Compact host picker for settings (no project create). */
-export function RemoteHostSelect({
-  value,
-  onChange,
-}: {
-  value: string
-  onChange: (alias: string) => void
-}) {
-  const { discover } = useSshRemote()
-  const hosts = discover?.hosts ?? []
-  if (hosts.length === 0) {
-    return (
-      <input
-        className="theme-field wide"
-        value={value}
-        placeholder="myserver"
-        aria-label="SSH Host"
-        onChange={(event) => onChange(event.target.value)}
-      />
-    )
-  }
-  return (
-    <ThemeSelect
-      value={value}
-      ariaLabel="SSH Host"
-      options={hosts.map((h) => ({
-        value: h.alias,
-        label: h.verified ? `${h.alias} · 已验证` : h.alias,
-      }))}
-      onChange={onChange}
-    />
   )
 }

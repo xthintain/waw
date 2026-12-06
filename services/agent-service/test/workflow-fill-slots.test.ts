@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkflowPrompt } from '@waw/shared-types'
-import { applyFills, extractFillSlots } from '../src/workflow/graph/fill-slots'
+import { applyFillsReport, extractFillSlots } from '../src/workflow/graph/fill-slots'
 import {
   buildSystemPromptForSession,
   filterToolsForSession,
@@ -22,8 +22,8 @@ describe('fill-slots', () => {
     expect(slots.find((s) => s.key === '1.text')?.current).toBe('默认标题')
   })
 
-  it('applyFills 写回字面量且保留边', async () => {
-    const next = await applyFills(sample, { '1.text': '黄金', '3.value': 7 })
+  it('applyFillsReport 写回字面量且保留边', async () => {
+    const { prompt: next } = await applyFillsReport(sample, { '1.text': '黄金', '3.value': 7 })
     expect(next['1']?.inputs.text).toBe('黄金')
     expect(next['3']?.inputs.value).toBe(7)
     expect(next['2']?.inputs.prompt).toEqual(['1', 0])

@@ -1,6 +1,12 @@
 import type { AgentEvent } from '../feed/events.js'
 
-import type { RunParams, CallToolResult, StreamBlock, ToolSurfaceView } from './types.js'
+import type {
+  CallToolResult,
+  CompactionArchiveSaver,
+  RunParams,
+  StreamBlock,
+  ToolSurfaceView,
+} from './types.js'
 
 import {
   classifyLlmFinish,
@@ -15,7 +21,12 @@ import {
 
 import type { LlmProvider } from './llm.js'
 
-import { compactNote, MEASURED_PROMPT_MIN_RATIO, type CompactReport } from './context.js'
+import {
+  compactNote,
+  MEASURED_PROMPT_MIN_RATIO,
+  toCompactionSummary,
+  type CompactReport,
+} from './context.js'
 
 import type { ContextSummaryPort } from './context-summary.js'
 import { runTurnCompaction } from './turn-compaction.js'
@@ -155,6 +166,13 @@ export interface RunnerDeps {
   hardLimitThreshold?: number
   /** Provider-calibrated multiplier shared with the feed's context meter. */
   calibration?: number
+  /** Live per-turn getters so multi-step runs stay synchronized with feed calibration & settings. */
+  getContextCalibration?: () => number
+  getCompactThreshold?: () => number
+  getContextTokens?: () => number
+  getAutoCompact?: () => boolean
+  /** Persist pre-compaction folded messages and return an archive ID readable via tool. */
+  saveCompactionArchive?: CompactionArchiveSaver
   /** True when the history entering this run is already summarized. */
   compressedAtStart?: boolean
   /**
@@ -307,10 +325,16 @@ export async function* llmTurn(
     held: StreamBlock[]
   }
 > {
-  const limit = deps.contextTokens
-  const threshold = deps.compactThreshold ?? 0.85
+  const limit = deps.getContextTokens ? deps.getContextTokens() : deps.contextTokens
+  const threshold = deps.getCompactThreshold
+    ? deps.getCompactThreshold()
+    : (deps.compactThreshold ?? 0.85)
+  const autoCompact = deps.getAutoCompact ? deps.getAutoCompact() : deps.autoCompact
   const overhead = Math.max(0, deps.overheadTokens ?? 0)
-  const calibration = deps.calibration && deps.calibration > 0 ? deps.calibration : 1
+  const rawCalibration = deps.getContextCalibration
+    ? deps.getContextCalibration()
+    : deps.calibration
+  const calibration = rawCalibration && rawCalibration > 0 ? rawCalibration : 1
   const compacted = yield* runTurnCompaction({
     messages,
     blocks,
@@ -321,12 +345,13 @@ export async function* llmTurn(
     hardLimitThreshold: deps.hardLimitThreshold,
     overhead,
     calibration,
-    autoCompact: deps.autoCompact,
+    autoCompact,
     compactionMode: deps.compactionMode,
     compressedAtStart: deps.compressedAtStart,
     compaction: deps.compaction,
     contextSummary: deps.contextSummary,
     compactionPolicy: deps.compactionPolicy,
+    saveArchive: deps.saveCompactionArchive,
     compactAcc,
     hardLimit,
   })
@@ -517,7 +542,11 @@ export async function* llmTurn(
     const meta: StreamBlock = {
       kind: 'meta',
       metaKind: 'compaction',
-      text: compactNote(report, deps.contextTokens, deps.compactThreshold),
+      text: compactNote(report, limit, threshold),
+      compaction: toCompactionSummary(report, {
+        limitTokens: limit,
+        thresholdTokens,
+      }),
     }
     blocks.push(meta)
     yield { type: 'block', block: meta }

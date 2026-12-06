@@ -1,5 +1,5 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
-import type { TuiAttachmentMeta, TuiToolStatus } from '@waw/shared-types'
+import type { TuiAttachmentMeta, TuiCompactionSummary, TuiToolStatus } from '@waw/shared-types'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import type { FileEditSummary, HitlOption, ToolHookReport } from '../agent/types.js'
 import type { ParallelResultBlock } from '../feed/parallel/types.js'
@@ -85,6 +85,8 @@ export type StreamBlock =
       metaKind?: 'compaction' | 'file-edits'
       /** Structured twin of the edit tally; see `StreamBlock` in agent/types. */
       files?: FileEditSummary[]
+      /** Structured compaction summary; see `StreamBlock` in agent/types. */
+      compaction?: TuiCompactionSummary
     }
   /**
    * A merged parallel child's result card. It is part of the parent transcript

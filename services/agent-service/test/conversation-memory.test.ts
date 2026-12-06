@@ -1,6 +1,6 @@
 // ConversationMemory：LLM/UI 消息落盘 + checkpoint 断点续联。
 import { describe, expect, it } from 'vitest'
-import { InMemoryConversationMemory, llmMessagesToUi } from '../src/business/conversation-memory'
+import { InMemoryConversationMemory } from '../src/business/conversation-memory'
 
 describe('InMemoryConversationMemory', () => {
   it('setLlmMessages 丢掉已完成回合的 image_url', () => {
@@ -136,23 +136,5 @@ describe('InMemoryConversationMemory', () => {
     expect(ui[1]).toMatchObject({ id: 'in-progress:r1', text: '半截' })
     mem.removeInProgressAssistant('s1', 'u1', 'r1')
     expect(mem.getUiMessages('s1', 'u1').map((m) => m.id)).toEqual([ui[0]!.id])
-  })
-})
-
-describe('llmMessagesToUi', () => {
-  it('投影 user/assistant，跳过 tool', () => {
-    const ui = llmMessagesToUi([
-      { role: 'user', content: '问' },
-      {
-        role: 'assistant',
-        content: '答',
-        tool_calls: [
-          { id: '1', type: 'function', function: { name: 'misc::echo', arguments: '{"t":1}' } },
-        ],
-      },
-      { role: 'tool', tool_call_id: '1', content: '1' },
-    ])
-    expect(ui.map((m) => m.role)).toEqual(['user', 'assistant'])
-    expect(ui[1]?.text).toContain('🔧 misc::echo')
   })
 })

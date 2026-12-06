@@ -5,32 +5,15 @@ import {
   streamWithProfile,
   wireForModel,
   WireFormatMismatchError,
-  type LlmMessage,
-  type LlmOpenAiTool,
   type LlmProviderProfile,
-  type LlmStreamItem,
   type LlmWireFormat,
 } from '@waw/llm-compat'
 import type { AppConfig } from '../config/index.js'
 import { createUnconfiguredLlm } from './llm-unconfigured.js'
+import type { LlmProvider, LlmStreamOptions } from './llm-provider.js'
 import { repairableTruncatedToolArgs } from './tools/repair-policy.js'
 
-export interface LlmStreamOptions {
-  reasoningEffort?: AppConfig['llm']['reasoningEffort']
-  temperature?: number
-  systemPrompt?: string
-}
-
-export interface LlmProvider {
-  stream(
-    messages: LlmMessage[],
-    signal: AbortSignal,
-    tools?: LlmOpenAiTool[],
-    opts?: LlmStreamOptions,
-  ): AsyncIterable<LlmStreamItem>
-  /** Wire protocol actually in use (may differ from config after auto-adapting). */
-  wireFormat?(): LlmWireFormat
-}
+export type { LlmProvider, LlmStreamOptions }
 
 /**
  * Resolve the wire protocol the way the agent-service LLM hub does

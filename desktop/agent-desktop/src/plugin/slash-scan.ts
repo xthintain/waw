@@ -1,8 +1,12 @@
 import { isBuiltinSlashName } from '../slash/registry'
 import { setPluginSlash } from './registry'
 import { commandsFromSlashExport } from './slash-export'
-import type { PluginSource } from './backend/loader'
 import type { SlashContribution } from './types'
+
+export interface SlashPluginSource {
+  list(): string[]
+  import(name: string, fresh: boolean): Promise<{ slash?: unknown }>
+}
 
 export type SlashDetectReport = {
   ok: boolean
@@ -11,7 +15,7 @@ export type SlashDetectReport = {
   rejected: { plugin: string; name: string; reason: string }[]
 }
 
-let source: PluginSource | null = null
+let source: SlashPluginSource | null = null
 /** Plugins the user switched off: never import them, even to scan slash. */
 let disabled = new Set<string>()
 /**
@@ -24,7 +28,7 @@ const activeSlash = new Map<string, unknown>()
 /** Files that are not UI plugins and must not be evaluated as one. */
 const NOT_UI_PLUGINS = new Set(['core-manager'])
 
-export function bindSlashSource(next: PluginSource, off: Iterable<string> = []): void {
+export function bindSlashSource(next: SlashPluginSource, off: Iterable<string> = []): void {
   source = next
   disabled = new Set(off)
 }

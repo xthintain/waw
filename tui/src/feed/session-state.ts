@@ -31,6 +31,8 @@ export type HitlWaiter = {
   /** The tool call that asked, for `hitl_resolved` (web agent calls it `callId`). */
   callId: string
   prompt: string
+  kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+  shell?: { command: string; matchedRule: string }
   /** ask_human's selectable answers; carried through resume as well. */
   options?: HitlOption[]
   /**
@@ -71,6 +73,8 @@ export interface RunCheckpoint {
     id: string
     callId: string
     prompt: string
+    kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+    shell?: { command: string; matchedRule: string }
     options?: HitlOption[]
     present?: PresentRequestWire
   }

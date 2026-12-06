@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolvePathAgainstRoots } from './resolve-path.js'
 import { createShellExecHandler } from './shell-exec.js'
-import { createFsReadFileHandler } from './fs-read-file.js'
-import { createFsWriteFileHandler as writeH } from './fs-write-file.js'
-import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ToolContext } from '../types.js'
 
@@ -19,19 +16,6 @@ describe('resolvePathAgainstRoots', () => {
   it('rejects escapes', () => {
     expect(resolvePathAgainstRoots(root, '../outside').ok).toBe(false)
     expect(resolvePathAgainstRoots(root, 'C:/Windows').ok).toBe(false)
-  })
-})
-
-describe('fs read/write handlers', () => {
-  it('writes then reads a file in the workspace root', async () => {
-    const root = process.cwd()
-    const w = writeH(root)
-    const target = join(root, 'tmp-spec-a-test.txt')
-    await w({ path: target, content: 'hello' }, fakeCtx())
-    const r = createFsReadFileHandler(root)
-    const res = await r({ path: target }, fakeCtx())
-    expect(res.content[0]).toEqual({ type: 'text', text: 'hello' })
-    await unlink(target)
   })
 })
 

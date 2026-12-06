@@ -11,7 +11,7 @@ import { findActiveRun } from '../business/agent-gateway/delivery'
 import { type AgentControlMessage } from '@waw/shared-types'
 import { applyPlanControl } from './apply-plan-control'
 import { log, type AuthedSocket } from '../business/agent-gateway/shared'
-import type { AgentGateway } from './agent.gateway'
+import type { AgentGatewayHost as AgentGateway } from './agent-gateway-context'
 
 export async function handleGoalControl(
   svc: AgentGateway,

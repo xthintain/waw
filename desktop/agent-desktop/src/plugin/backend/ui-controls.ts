@@ -16,7 +16,17 @@ import {
   type UiContributionOptions,
 } from '../ui-registry'
 import { UI_SLOT_IDS } from '../ui-slots'
-import type { PluginSettingsHandle } from './api'
+
+export interface PluginSettingsHandle {
+  /** One stored value, or undefined when the user never set it. */
+  get<T = unknown>(fieldId: string): T | undefined
+  /** The whole record (a fresh object; safe to read but not to mutate). */
+  all(): Record<string, unknown>
+  /** Persist one value; fires the same change signal Settings uses. */
+  set(fieldId: string, value: unknown): void
+  /** Called with the new record after any change, in any window. */
+  subscribe(listener: (values: Record<string, unknown>) => void): () => void
+}
 
 export type UiRender = (ctx: { id: string; children: ReactNode }) => ReactNode
 

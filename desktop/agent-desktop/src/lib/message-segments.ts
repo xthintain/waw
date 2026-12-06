@@ -6,12 +6,13 @@
  * 所有正文写入（流式提交、提示、错误、压缩提示、历史回放、demo 打字）都必须
  * 经过本文件的 helper，并保持 `message.text === 所有 text 段拼接`。
  */
-import type { ChatMessage, MessageSegment } from '../types'
+import type { ChatMessage, CompactionCardData, MessageSegment } from '../types'
 
-/** 消息当前的时间线；旧消息没有 segments 时退回固定顺序「工具 → 改动 → 正文」。 */
+/** 消息当前的时间线；旧消息没有 segments 时退回固定顺序「工具 → 压缩 → 改动 → 正文」。 */
 export function segmentsOf(message: ChatMessage): MessageSegment[] {
   if (message.segments && message.segments.length > 0) return message.segments
   const out: MessageSegment[] = message.tools.map((tool) => ({ kind: 'tool', id: tool.id }))
+  for (const c of message.compactions ?? []) out.push({ kind: 'compaction', id: c.id })
   if (message.changes?.length) out.push({ kind: 'changes' })
   if (message.text) out.push({ kind: 'text', text: message.text })
   return out
@@ -103,6 +104,34 @@ export function setChangesMarker(message: ChatMessage): ChatMessage {
   )
   segments.push({ kind: 'changes' })
   return withSegments(message, segments)
+}
+
+/** 结构化上下文压缩卡落点：写入 `compactions` 并在时间线末尾挂入标记，不写入正文文本。 */
+export function appendCompaction(
+  message: ChatMessage,
+  compaction: CompactionCardData,
+): ChatMessage {
+  const existing = message.compactions ?? []
+  const segments = materialize(message)
+  // Deduplicate exact same archiveId, id, or identical live/HTTP compaction receipt.
+  if (
+    existing.some(
+      (item) =>
+        item.id === compaction.id ||
+        (Boolean(compaction.archiveId) && item.archiveId === compaction.archiveId) ||
+        (item.at !== undefined &&
+          compaction.at !== undefined &&
+          item.at === compaction.at &&
+          item.beforeTokens === compaction.beforeTokens &&
+          item.afterTokens === compaction.afterTokens &&
+          item.droppedCount === compaction.droppedCount),
+    )
+  ) {
+    return message
+  }
+  const compactions = [...existing, compaction]
+  segments.push({ kind: 'compaction', id: compaction.id })
+  return withSegments({ ...message, compactions }, segments)
 }
 
 const COMPACT_NOTE = /(?:\n)?（提示）(?:已压缩|已达 90%)[^\n]*\n?/g

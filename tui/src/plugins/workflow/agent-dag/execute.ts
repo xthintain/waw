@@ -23,7 +23,7 @@ import type {
   TuiAgentDagUnit,
   TuiAgentDagUnitResult,
 } from '@waw/shared-types'
-import type { NodeExecContext } from '../kinds.js'
+import type { NodeExecContext } from '../exec-context.js'
 import type { SubProgressRow } from '../progress.js'
 import { parseAgentDagSpec } from './spec.js'
 import { parseAgentVerdict, verdictReason, type AgentVerdict } from './verdict.js'

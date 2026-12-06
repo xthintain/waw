@@ -84,6 +84,8 @@ export interface CompactionOptions {
   modelSummary?: string
   /** Where the verbatim suffix should start. */
   recentStart?: number
+  /** Optional pure hook receiving the exact folded slice + summary body before splice. */
+  onFolded?: (older: unknown[], summaryBody: string) => void
 }
 
 export interface CompactionConnector<Msg> {

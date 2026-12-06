@@ -33,7 +33,7 @@ import { buildTransport } from '../plugin-hub/transports.js'
 import { sdkTransports } from '../plugin-hub/sdk-transports.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { PluginServer, ServerStatus } from '../plugin-hub/types.js'
-import type { RunParams, OpenAiTool, StreamBlock } from './types.js'
+import type { CompactionArchiveSaver, OpenAiTool, RunParams, StreamBlock } from './types.js'
 import type { FileEditLedger } from './file-edit-ledger.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { AgentEvent } from '../feed/events.js'
@@ -251,6 +251,8 @@ export interface RuntimeConfig {
   contextCalibration?: number
   /** True when the history entering this run is already summarized. */
   contextCompressed?: boolean
+  /** Persist pre-compaction folded messages and return an archive ID readable via tool. */
+  saveCompactionArchive?: CompactionArchiveSaver
   /**
    * Called when `session::set_title` renames the conversation.
    *
@@ -435,6 +437,11 @@ export function createComposition(
           contextLimitTokens: cap,
           modelSummary: opts?.modelSummary,
           hardLimit: opts?.hardLimit,
+          ...(opts?.onFolded
+            ? {
+                onFolded: (older, summaryBody) => opts.onFolded?.(older, summaryBody),
+              }
+            : {}),
         }),
       count: (m) => tokenCount(m),
     },
@@ -1088,6 +1095,25 @@ export function createComposition(
           ...(rt?.contextCalibration && rt.contextCalibration > 0
             ? { calibration: rt.contextCalibration }
             : {}),
+          ...(runParams.runtime?.getContextCalibration
+            ? { getContextCalibration: runParams.runtime.getContextCalibration }
+            : {}),
+          ...(runParams.runtime?.getCompactThreshold
+            ? { getCompactThreshold: runParams.runtime.getCompactThreshold }
+            : runParams.runtime?.compactThreshold === undefined && opts.runtime
+              ? { getCompactThreshold: () => opts.runtime!.compactThreshold ?? 0.85 }
+              : {}),
+          ...(runParams.runtime?.getContextTokens
+            ? { getContextTokens: runParams.runtime.getContextTokens }
+            : runParams.runtime?.contextTokens === undefined && opts.runtime
+              ? { getContextTokens: () => opts.runtime!.contextTokens ?? contextTokens }
+              : {}),
+          ...(runParams.runtime?.getAutoCompact
+            ? { getAutoCompact: runParams.runtime.getAutoCompact }
+            : runParams.runtime?.autoCompact === undefined && opts.runtime
+              ? { getAutoCompact: () => opts.runtime!.autoCompact ?? true }
+              : {}),
+          ...(rt?.saveCompactionArchive ? { saveCompactionArchive: rt.saveCompactionArchive } : {}),
           surface,
           ...(rt?.onSessionTitle ? { onSessionTitle: rt.onSessionTitle } : {}),
           compressedAtStart: rt?.contextCompressed ?? false,

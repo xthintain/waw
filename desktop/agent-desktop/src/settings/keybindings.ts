@@ -9,7 +9,7 @@
  * Pure — the caller stores the overrides (app settings) and passes them to
  * `buildCommands`.
  */
-import { MODIFIERS, parseKeys } from '../command/registry'
+import { MODIFIERS, parseKeys } from '../command/keys'
 
 export type KeybindingOverrides = Record<string, string | null>
 

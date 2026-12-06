@@ -20,7 +20,7 @@ import {
 import type { LlmMessage } from '../business/llm-provider'
 import { toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
 import { log, type ActiveRun, type AuthedSocket } from '../business/agent-gateway/shared'
-import type { AgentGateway } from './agent.gateway'
+import type { AgentGatewayHost as AgentGateway } from './agent-gateway-context'
 
 export async function handleSync(
   svc: AgentGateway,

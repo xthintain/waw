@@ -197,10 +197,3 @@ export async function startEmbeddedPostgres(
     },
   }
 }
-
-export async function stopEmbeddedPostgres(): Promise<void> {
-  if (instance) {
-    await instance.stop()
-    instance = null
-  }
-}

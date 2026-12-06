@@ -137,17 +137,21 @@ describe('messagesFromTuiBlocks — timeline', () => {
     expect(assistant?.segments?.map((segment) => segment.kind)).toEqual(['text', 'changes', 'text'])
   })
 
-  it('keeps a compaction tip after the final prose', () => {
+  it('rebuilds a compaction block as a structured card after the prose', () => {
     const messages = messagesFromTuiBlocks([
       { kind: 'text', text: '完成。' },
-      { kind: 'meta', metaKind: 'compaction', text: '已压缩上下文 · 412 条较早消息 → 摘要' },
+      {
+        kind: 'meta',
+        metaKind: 'compaction',
+        text: '已压缩上下文 · 412 条较早消息 → 摘要 · 上下文 407k → 56k tokens',
+      },
     ])
     const assistant = messages[0]
-    expect(assistant?.text).toContain('完成。')
-    expect(assistant?.text?.indexOf('完成。')).toBeLessThan(
-      assistant?.text?.indexOf('已压缩上下文') ?? -1,
-    )
-    expect(assistant?.segments?.every((segment) => segment.kind === 'text')).toBe(true)
+    expect(assistant?.text).toBe('完成。')
+    expect(assistant?.text).not.toContain('（提示）')
+    expect(assistant?.compactions).toHaveLength(1)
+    expect(assistant?.compactions?.[0]?.droppedCount).toBe(412)
+    expect(assistant?.segments?.map((segment) => segment.kind)).toEqual(['text', 'compaction'])
   })
 })
 

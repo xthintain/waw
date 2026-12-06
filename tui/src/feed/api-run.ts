@@ -2,7 +2,8 @@ import { CONTINUE_HINT, errorText } from './session-turn.js'
 import { randomUUID } from 'node:crypto'
 
 import { ActionQueue } from '../agent/action-queue.js'
-import { MEASURED_PROMPT_MIN_RATIO } from '../agent/context.js'
+import { compactNote, MEASURED_PROMPT_MIN_RATIO, toCompactionSummary } from '../agent/context.js'
+import { saveCompactionArchive } from '../agent/compaction-archive.js'
 
 import { isTaskNotice } from '../agent/task-notice.js'
 
@@ -175,13 +176,28 @@ export function runApi(
         )
         // Unified timeline step 2: explicit blocking compaction if this turn crosses
         // the threshold, so THIS run sends the compacted history immediately.
-        await ctx.compactBlocking(state, {
+        const preCompact = await ctx.compactBlocking(state, {
           prompt,
           signal: runController.signal,
           forRequest: runRequestId,
           llm: scoped?.provider,
         })
         if (runController.signal.aborted) return
+        if (preCompact.compacted && preCompact.report) {
+          const limit = ctx.runtime.contextTokens
+          const threshold = ctx.runtime.compactThreshold
+          const noteBlock: StreamBlock = {
+            kind: 'meta',
+            metaKind: 'compaction',
+            text: compactNote(preCompact.report, limit, threshold),
+            compaction: toCompactionSummary(preCompact.report, {
+              limitTokens: limit,
+              thresholdTokens: ctx.thresholdTokens(),
+            }),
+          }
+          state.blocks.push(noteBlock)
+          ctx.emit({ type: 'block', block: noteBlock }, runSessionId, runRequestId)
+        }
         // The run's own model is worth stating: the header otherwise shows the
         // session default while this run talks to something else.
         if (scoped && (runOpts.model || runOpts.modelId || runOpts.provider)) {
@@ -290,6 +306,18 @@ export function runApi(
             ...(scoped ? { llm: scoped.provider } : {}),
             contextSummary: ctx.summaryPortFor(state),
             contextCalibration: state.calibration,
+            getContextCalibration: () => state.calibration,
+            ...(ctx.cfg.configDir
+              ? {
+                  saveCompactionArchive: async (archiveInput) => {
+                    const saved = await saveCompactionArchive(ctx.cfg.configDir, {
+                      sessionId: runSessionId,
+                      ...archiveInput,
+                    })
+                    return saved.id
+                  },
+                }
+              : {}),
             contextCompressed: state.compressed,
             fileEdits: state.editLedger,
             onSessionTitle: (title) => ctx.setSessionTitle(state, title),
@@ -343,10 +371,12 @@ export function runApi(
            * only when it is plausible as a prompt size.
            */
           if (e.type === 'context_stats') {
-            const ratio =
-              e.measured && e.estimatedTokens && e.estimatedTokens > 0
-                ? e.usedTokens / e.estimatedTokens
-                : 0
+            // Calibrate against the feed's own raw token sum so `statsSnapshot`
+            // reproduces the provider's exact measured count and stays on the
+            // same continuous curve on the very next turn (zero step jump).
+            const feedRaw = ctx.rawTokenCount(state)
+            const baseEstimate = feedRaw > 0 ? feedRaw : (e.estimatedTokens ?? 0)
+            const ratio = e.measured && baseEstimate > 0 ? e.usedTokens / baseEstimate : 0
             const trusted = ratio >= MEASURED_PROMPT_MIN_RATIO && ratio <= 8
             if (trusted) state.calibration = ratio
             const isBlocking = Boolean(e.blocking ?? e.compressing)
@@ -362,8 +392,8 @@ export function runApi(
                 ...(typeof e.beforeTokens === 'number' ? { beforeTokens: e.beforeTokens } : {}),
                 ...(typeof e.savedTokens === 'number' ? { savedTokens: e.savedTokens } : {}),
                 ...(e.reason ? { reason: e.reason } : {}),
-                ...(trusted && e.estimatedTokens
-                  ? { measured: true, estimatedTokens: e.estimatedTokens }
+                ...(trusted && baseEstimate > 0
+                  ? { measured: true, estimatedTokens: baseEstimate }
                   : {}),
               },
               runRequestId,
@@ -388,6 +418,23 @@ export function runApi(
           // needs the fact so the rail can show 失败.
           if (e.type === 'block' && e.block.kind === 'close' && e.block.label === 'failed') {
             state.runError ??= 'run failed'
+          }
+          if (e.type === 'hitl') {
+            const waiter = state.pending.get(e.id)
+            if (waiter) {
+              if (e.kind) waiter.kind = e.kind
+              if (e.shell) waiter.shell = e.shell
+            }
+            if (state.checkpoint?.hitl?.id === e.id) {
+              state.checkpoint = {
+                ...state.checkpoint,
+                hitl: {
+                  ...state.checkpoint.hitl,
+                  ...(e.kind ? { kind: e.kind } : {}),
+                  ...(e.shell ? { shell: e.shell } : {}),
+                },
+              }
+            }
           }
           // The runner reports why it stopped (wire stop reason) on its closing
           // state frame; carry it into the SSE `run_ended` so a client does not
@@ -590,6 +637,9 @@ export function runApi(
                   id: hitlId,
                   callId: waiter.callId,
                   prompt: waiter.prompt,
+                  ...(waiter.kind ? { kind: waiter.kind } : {}),
+                  ...(waiter.shell ? { shell: waiter.shell } : {}),
+                  ...(waiter.options ? { options: waiter.options } : {}),
                   ...(waiter.present ? { present: waiter.present } : {}),
                 },
               }),

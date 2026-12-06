@@ -11,6 +11,12 @@
  *   · createBindingActions — per-image / per-column / default bindings, the
  *                         "apply theme" action, and binding pruning
  */
+import {
+  applyWallpaperOpacityVars,
+  computeOpacityLayers,
+  readWallpaperOpacity,
+  themeDefaultVisibility,
+} from '../wallpaper-opacity'
 import { readThemeBindings } from '../wallpaper-store'
 import { THEME_KEYS, THEME_VAR_KEY, themeCss, wallpaperVarCss } from '../wallpaper-theme-css'
 import {
@@ -29,6 +35,72 @@ export function createThemeSync(deps) {
   let lastSelectionKey = ''
   let timer = null
 
+  const opacityListeners = new Set()
+  const onOpacityCommitted = (nextVis) => {
+    if (!opacityState.active || opacityState.visibility === nextVis) return
+    opacityState = { ...opacityState, visibility: nextVis }
+    emitOpacity()
+  }
+  let opacityState = {
+    active: false,
+    imageId: null,
+    defaultVisibility: 0.25,
+    visibility: 0.25,
+    onCommitted: onOpacityCommitted,
+  }
+
+  function emitOpacity() {
+    for (const listener of [...opacityListeners]) {
+      try {
+        listener(opacityState)
+      } catch {
+        /* one broken listener must not block others */
+      }
+    }
+  }
+
+  function setOpacityState(next) {
+    if (
+      opacityState.active === next.active &&
+      opacityState.imageId === next.imageId &&
+      opacityState.defaultVisibility === next.defaultVisibility &&
+      opacityState.visibility === next.visibility
+    ) {
+      return
+    }
+    opacityState = { ...next, onCommitted: onOpacityCommitted }
+    emitOpacity()
+  }
+
+  function isThemeChromeEnabled() {
+    if (typeof api.settings?.get !== 'function') return true
+    return api.settings.get('themeChrome') !== false
+  }
+
+  function syncOpacity(selection, theme) {
+    if (!selection) {
+      applyWallpaperOpacityVars(null)
+      setOpacityState({ active: false, imageId: null, defaultVisibility: 0.25, visibility: 0.25 })
+      return
+    }
+    const effectiveTheme = isThemeChromeEnabled() ? theme : null
+    const defaultVisibility = themeDefaultVisibility(effectiveTheme, selection.scrim ?? 'mid')
+    const saved = readWallpaperOpacity(selection.imageId)
+    const visibility = saved ?? defaultVisibility
+    applyWallpaperOpacityVars(computeOpacityLayers(visibility, defaultVisibility))
+    setOpacityState({ active: true, imageId: selection.imageId, defaultVisibility, visibility })
+  }
+
+  function resolveCurrentTheme(selection) {
+    const imageId = selection.imageId
+    const isLocal = isLocalId(imageId)
+    const tone = builtinToneById.get(imageId)
+    if (!isLocal && tone === undefined) return { valid: false, theme: null }
+    const group = isLocal ? 'local' : tone === 'deep' ? 'deep' : 'light'
+    const resolved = resolveTheme(readThemeBindings(), imageId, group)
+    return { valid: true, theme: themeById(resolved.id) }
+  }
+
   function removeThemeCss() {
     api.css?.remove?.(THEME_VAR_KEY)
     for (const key of THEME_KEYS) api.css?.remove?.(key)
@@ -36,10 +108,26 @@ export function createThemeSync(deps) {
   }
 
   function clearTheme() {
+    syncOpacity(null, null)
     if (themeKey === null && varKey === null) return
     themeKey = null
     lastSelectionKey = ''
     removeThemeCss()
+  }
+
+  function refreshOpacity() {
+    if (isStopped()) return
+    const selection = currentOfMine()
+    if (!selection) {
+      syncOpacity(null, null)
+      return
+    }
+    const { valid, theme } = resolveCurrentTheme(selection)
+    if (!valid) {
+      syncOpacity(null, null)
+      return
+    }
+    syncOpacity(selection, theme)
   }
 
   /** Re-render the theme for the current selection, or remove it entirely. */
@@ -58,17 +146,14 @@ export function createThemeSync(deps) {
       return
     }
     const imageId = selection.imageId
-    const isLocal = isLocalId(imageId)
-    const tone = builtinToneById.get(imageId)
-    if (!isLocal && tone === undefined) {
+    const { valid, theme } = resolveCurrentTheme(selection)
+    if (!valid) {
       // Unknown image (deleted, or a selection from a plugin that vanished):
       // never cache a key we cannot render.
       clearTheme()
       return
     }
-    const group = isLocal ? 'local' : tone === 'deep' ? 'deep' : 'light'
-    const resolved = resolveTheme(readThemeBindings(), imageId, group)
-    const theme = themeById(resolved.id)
+    syncOpacity(selection, theme)
     const fit = selection.fit ?? 'cover'
     // The effective theme is part of the key: changing a binding while the
     // same image stays selected must re-inject the sheets.
@@ -123,7 +208,26 @@ export function createThemeSync(deps) {
     timer = null
   }
 
-  return { syncTheme, clearTheme, startWatch, stopWatch }
+  function getOpacityState() {
+    return opacityState
+  }
+
+  function subscribeOpacityState(listener) {
+    opacityListeners.add(listener)
+    return () => {
+      opacityListeners.delete(listener)
+    }
+  }
+
+  return {
+    syncTheme,
+    clearTheme,
+    startWatch,
+    stopWatch,
+    refreshOpacity,
+    getOpacityState,
+    subscribeOpacityState,
+  }
 }
 
 export function createBindingActions(deps) {

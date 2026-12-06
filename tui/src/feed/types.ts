@@ -1,3 +1,4 @@
+import type { TuiCompactionSummary } from '@waw/shared-types'
 import type { CompactReport } from '../agent/context.js'
 import type { HitlOption, ParallelRunContext } from '../agent/types.js'
 import type { ParallelTask } from './parallel/types.js'
@@ -45,6 +46,7 @@ export type CompactOutcome = {
   ok: boolean
   note: string
   report?: CompactReport
+  compaction?: TuiCompactionSummary
   reason?: 'busy' | 'disabled' | 'nothing' | 'pending' | 'error'
   compressing?: boolean
 }
@@ -179,6 +181,8 @@ export type SessionRunView = {
     id: string
     callId: string
     prompt: string
+    kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+    shell?: { command: string; matchedRule: string }
     options?: HitlOption[]
     present?: PresentRequestWire
   }

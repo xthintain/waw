@@ -1,6 +1,5 @@
-import type { PluginHubRuntimeState } from './plugin-hub.service'
+import type { PluginHubHost as PluginHubService, PluginHubRuntimeState } from './plugin-hub-types'
 import { log } from './plugin-hub-log'
-import type { PluginHubService } from './plugin-hub.service'
 
 import type {
   McpHubConfig,

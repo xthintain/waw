@@ -1,7 +1,7 @@
 // 会话消息 / 计划 / 目标契约。
 
 import type { AttachmentRef } from './attachments.js'
-import type { LlmReasoningEffort } from './agent-events.js'
+import type { LlmReasoningEffort } from './llm.js'
 import type { CallToolResult } from './tools.js'
 
 /** 持久化的工具执行快照（memory_sync / UI 消息落盘）。 */

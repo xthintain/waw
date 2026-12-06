@@ -9,8 +9,8 @@
  * is typed, and picking it hands the argument to the handler — instead of the
  * whole line failing to match anything and silently doing nothing.
  */
-import type { AppAction } from '../ui-state/reducer.js'
-import type { KeyEvent } from '../input/keys.js'
+import type { AppAction } from '../ui-state/types.js'
+import type { KeyEvent } from '../input/key-event.js'
 import { commands, filterCommands } from './commands.js'
 import type { Command } from './commands.js'
 

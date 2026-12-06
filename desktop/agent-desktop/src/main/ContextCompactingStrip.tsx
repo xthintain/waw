@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { sessionOwnsRun, useDesktop } from '../store'
 
-const RECEIPT_TTL_MS = 6_000
+const RECEIPT_TTL_MS = 15_000
 
 function formatTok(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '0'
@@ -36,7 +36,7 @@ function reasonBadge(reason?: string): string {
 export function ContextCompactingStrip() {
   const { state, session, cancel } = useDesktop()
   const stats = state.contextBySession[session.id]
-  const active = stats?.blocking === true
+  const active = Boolean(stats?.blocking || stats?.compressing || stats?.phase === 'compacting')
   const ownsRun = sessionOwnsRun(state, session.id)
   const [seconds, setSeconds] = useState(0)
   const [dismissedSeq, setDismissedSeq] = useState<number | null>(null)

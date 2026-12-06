@@ -242,4 +242,234 @@ export const WALLPAPER_CSS = `
   padding: 6px 8px 2px; font-size: 10.5px; letter-spacing: .06em;
   text-transform: uppercase; color: var(--faint, #6b7280);
 }
+
+/* ── homepage floating wallpaper opacity dock ───────────────────────────────
+   Zero layout footprint (position: absolute), collapsed by default, expands on
+   hover/focus/drag with strictly fixed geometry so dragging never jitters. */
+.wp-op-dock {
+  position: absolute;
+  top: 3px;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.wp-op-dock.is-chat {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.wp-op-dock.is-stage {
+  top: 10px;
+  right: 16px;
+  align-items: flex-end;
+}
+
+.wp-op-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface, #ffffff) 74%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border, rgba(0,0,0,.12)) 78%, transparent);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .06);
+  backdrop-filter: blur(10px);
+  color: var(--muted, #6b7280);
+  opacity: .56;
+  transition: opacity .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.wp-op-dock.is-open .wp-op-pill,
+.wp-op-dock.is-hinting .wp-op-pill {
+  opacity: 1;
+  background: color-mix(in srgb, var(--surface, #ffffff) 92%, transparent);
+  border-color: var(--border, rgba(0,0,0,.16));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .12);
+  color: var(--ink, #1a1f2c);
+}
+
+.wp-op-trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.wp-op-trigger:focus-visible {
+  outline: 2px solid var(--accent, #2F6FED);
+  outline-offset: 1px;
+}
+
+/* Fixed expanded width: label + track + tabular percentage + always-in-flow
+   reset button. Width never changes between 0%, default%, and 100%, eliminating
+   horizontal track jumps under the cursor. */
+.wp-op-panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: width .16s ease, opacity .14s ease, padding .16s ease;
+}
+.wp-op-dock.is-open .wp-op-panel {
+  width: 214px;
+  padding-left: 6px;
+  padding-right: 6px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wp-op-label {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted, #6b7280);
+  user-select: none;
+}
+
+.wp-op-track-wrap {
+  position: relative;
+  flex: none;
+  width: 92px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+}
+.wp-op-default-mark {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ink, #1a1f2c) 38%, transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.wp-op-slider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink, #1a1f2c) 16%, transparent);
+  accent-color: var(--accent, #2F6FED);
+  cursor: pointer;
+}
+.wp-op-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--surface, #fff);
+  border: 2px solid var(--accent, #2F6FED);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .2);
+  cursor: grab;
+}
+.wp-op-slider:active::-webkit-slider-thumb {
+  cursor: grabbing;
+}
+.wp-op-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--surface, #fff);
+  border: 2px solid var(--accent, #2F6FED);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .2);
+  cursor: grab;
+}
+.wp-op-slider:focus-visible {
+  outline: 2px solid var(--accent, #2F6FED);
+  outline-offset: 3px;
+}
+
+.wp-op-value {
+  flex: none;
+  width: 34px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #1a1f2c);
+  user-select: none;
+}
+.wp-op-value.is-pending {
+  color: var(--accent, #2F6FED);
+}
+
+.wp-op-reset {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border, rgba(0,0,0,.14));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #6b7280);
+  font-size: 10.5px;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+.wp-op-reset:hover {
+  border-color: var(--accent, #2F6FED);
+  color: var(--accent, #2F6FED);
+}
+.wp-op-reset.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wp-op-coachmark {
+  pointer-events: auto;
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border, rgba(0,0,0,.14));
+  background: var(--surface, #fff);
+  color: var(--ink, #1a1f2c);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .14);
+}
+.wp-op-coachmark-close {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--border, rgba(0,0,0,.14));
+  border-radius: 6px;
+  background: var(--surface-muted, rgba(0,0,0,.04));
+  color: var(--ink, #1a1f2c);
+  font-size: 11px;
+  cursor: pointer;
+}
+.wp-op-coachmark-close:hover {
+  border-color: var(--accent, #2F6FED);
+  color: var(--accent, #2F6FED);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-op-pill, .wp-op-panel { transition: none; }
+}
 `

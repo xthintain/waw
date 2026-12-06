@@ -63,9 +63,11 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   'mem::read_graph',
   'mem::search_nodes',
   'mem::open_nodes',
-  // Conversation context: cross-session history search. Named directly by the
-  // playbooks and the memory rule, so it cannot wait behind tool::load.
+  // Conversation context: cross-session history search + pre-compaction archive
+  // read-back. Named directly by the playbooks, memory rule, and compaction
+  // summary footer, so neither can wait behind tool::load.
   'session::search_context',
+  'session::read_compacted',
   // Prompt-driven planning and dispatch.
   // The design tree is named by the system prompt's design rule, and its
   // confirmation flow spans turns: a hidden `complete_node`/`confirm_node`/

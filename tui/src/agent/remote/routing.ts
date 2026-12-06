@@ -17,111 +17,28 @@
 import type { CallToolResult, ToolContext } from '../types.js'
 import { getRemoteWorkspace, type RemoteWorkspace } from '../session-workspace.js'
 import { remoteAdapters } from './adapters.js'
+import type {
+  RemoteDirEntry,
+  RemoteExecResult,
+  RemoteJobChunk,
+  RemoteJobState,
+  RemoteJobStatus,
+  RemoteLineCount,
+  RemotePrimitives,
+  RemoteShellChoice,
+  RemoteStat,
+} from './types.js'
 
-export interface RemoteExecResult {
-  stdout: string
-  stderr: string
-  exitCode: number
-}
-
-export interface RemoteStat {
-  path: string
-  size: number
-  isDir: boolean
-  mode: string
-  modTime: string
-}
-
-export interface RemoteDirEntry {
-  name: string
-  isDir: boolean
-  size?: number
-  modTime?: string
-}
-
-/**
- * How many lines a file has ON the remote host.
- *
- * A `reason` is not an error to report to the model: it is what the edit ledger
- * needs to know. `missing` mirrors a write that never created its redirect
- * target, `not-file` a target that is a directory or device, and the other two
- * are "this host could not measure it" — the ledger records those as unknown
- * rather than inventing a number.
- */
-export type RemoteLineCount =
-  { lines: number } | { reason: 'missing' | 'not-file' | 'too-large' | 'error' }
-
-export type RemoteJobState = 'running' | 'done' | 'failed' | 'killed'
-
-export interface RemoteJobStatus {
-  jobId: string
-  state: RemoteJobState
-  exitCode: number
-  pid?: number
-  startedAt?: string
-  endedAt?: string
-}
-
-export interface RemoteJobChunk {
-  stdout: string
-  stderr: string
-  outNext: number
-  errNext: number
-  state: RemoteJobState
-  exitCode: number
-}
-
-/** The primitives every remote adapter is written against, bound to one workspace. */
-/**
- * Which shell a remote command was written for.
- *
- * `auto` is the host default (PowerShell on Windows, bash/sh on POSIX);
- * `gitbash`/`posix` name the POSIX shell (Git Bash on Windows); `powershell`
- * names PowerShell. A Windows remote may offer both, and the model picks per
- * command instead of the host guessing from syntax.
- */
-export type RemoteShellChoice = 'auto' | 'powershell' | 'gitbash' | 'posix'
-
-export interface RemotePrimitives {
-  /**
-   * Shells the host reported in `ping`, awaiting the first connection when a
-   * run starts before the bind's warm finished. Optional so an older transport
-   * keeps working (the caller then degrades instead of guessing).
-   */
-  shellCapabilities?(): Promise<import('./capabilities.js').RemoteCapabilities | null>
-  exec(
-    command: string,
-    opts: { cwd?: string; timeoutMs?: number; signal?: AbortSignal; shell?: RemoteShellChoice },
-  ): Promise<RemoteExecResult>
-  readFile(path: string, opts?: { signal?: AbortSignal }): Promise<string>
-  writeFile(
-    path: string,
-    content: string,
-    opts?: { mkdir?: boolean; signal?: AbortSignal },
-  ): Promise<{ path?: string; bytes?: number }>
-  stat(path: string, opts?: { signal?: AbortSignal }): Promise<RemoteStat>
-  listDir(
-    path: string,
-    opts?: { signal?: AbortSignal },
-  ): Promise<{ path: string; entries: RemoteDirEntry[] }>
-  startJob(
-    command: string,
-    opts: { cwd: string; shell?: RemoteShellChoice },
-  ): Promise<{ jobId: string; pid?: number }>
-  jobOutput(
-    jobId: string,
-    offsets: { out: number; err: number },
-    maxBytes?: number,
-  ): Promise<RemoteJobChunk>
-  jobKill(jobId: string): Promise<void>
-  /**
-   * Line count of one file on the host, for the run's edit ledger.
-   *
-   * Optional ON PURPOSE: a transport installed before this method existed must
-   * leave those rows "unknown" (the truth) instead of failing every write's
-   * ledger update. The ledger already knows how to say unknown.
-   */
-  lineCount?(path: string, opts?: { signal?: AbortSignal }): Promise<RemoteLineCount>
+export type {
+  RemoteDirEntry,
+  RemoteExecResult,
+  RemoteJobChunk,
+  RemoteJobState,
+  RemoteJobStatus,
+  RemoteLineCount,
+  RemotePrimitives,
+  RemoteShellChoice,
+  RemoteStat,
 }
 
 /** The transport a desktop shell installs: one binding per workspace. */

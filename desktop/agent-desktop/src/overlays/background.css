@@ -18,6 +18,7 @@
   background-size: cover;
   background-position: center;
   transform-origin: center;
+  opacity: var(--waw-wp-img-opacity, 1);
 }
 
 /* Real tiling: `repeat` with an explicit tile edge (renderer default 280px).
@@ -76,21 +77,21 @@
   border-radius: 18px;
   pointer-events: none;
   /* Fallback for an unknown data-scrim: a mid wash, never an opaque panel. */
-  opacity: 0.66;
+  opacity: calc(0.66 * var(--waw-wp-wash-scale, 1));
 }
 
 /* 白遮罩档：0.82 / 0.66 / 0.50（契约 design/plugin-interfaces.md） */
 
 .chat-scrim[data-scrim='weak'] {
-  opacity: 0.82;
+  opacity: calc(0.82 * var(--waw-wp-wash-scale, 1));
 }
 
 .chat-scrim[data-scrim='mid'] {
-  opacity: 0.66;
+  opacity: calc(0.66 * var(--waw-wp-wash-scale, 1));
 }
 
 .chat-scrim[data-scrim='strong'] {
-  opacity: 0.5;
+  opacity: calc(0.5 * var(--waw-wp-wash-scale, 1));
 }
 
 .chat-page {

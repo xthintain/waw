@@ -16,7 +16,6 @@ import type {
   McpHubConfig,
   PluginHubConfig,
   PluginHubEntry,
-  PluginHubStatus,
   PluginKind,
   PluginPackageConfig,
   ResolveClawhubRefRequest,
@@ -29,7 +28,6 @@ import type {
   UpdatePluginRequest,
 } from '@waw/shared-types'
 import type { McpServerConfig } from '../mcp/mcp-client'
-import { McpConnection } from '../mcp/mcp-client'
 import { ToolRegistry } from '../tools/surface/tool-registry'
 import { PluginHubStore, type StoredPluginHubEntry } from './plugin-hub-store'
 import { LOCAL_INSTALL_PENDING_COMMAND } from './plugin-ref-resolver'
@@ -81,38 +79,9 @@ import {
   envOnlyEntry,
   toHubEntry,
 } from './plugin-hub-entries'
+import type { PluginDiscoveryHit, PluginHubRuntimeState } from './plugin-hub-types'
 
-/**
- * 读取宿主目录 plugin manifest（.claude-plugin/plugin.json / plugin.json / plugins.json）。
- * 命中则视为 plugin（聚合多个子 skill 为一本书）。
- */
-
-export interface PluginHubRuntimeState {
-  status: PluginHubStatus
-  statusMessage?: string
-  connection?: McpConnection
-  lastUsedAt?: number
-  inFlight?: number
-}
-
-export interface PluginDiscoveryHit {
-  source: 'installed' | 'npm' | 'github' | 'clawhub'
-  id?: string
-  name: string
-  kind?: PluginKind
-  description?: string
-  packageRef?: string
-  /** npm 包名 / GitHub owner/repo / ClawHub owner/slug */
-  installRef?: string
-  repoUrl?: string
-  /** 条目页（ClawHub） */
-  url?: string
-  stars?: number
-  version?: string
-  loaded?: boolean
-  useCount?: number
-  score?: number
-}
+export type { PluginDiscoveryHit, PluginHubRuntimeState }
 
 @Injectable()
 export class PluginHubService {

@@ -9,7 +9,16 @@
 // the attachment shape is declared structurally here: the host resolves stored
 // ids into these rows before pushing, exactly like a normal turn's `attachments`.
 import type { LlmUserContent } from '@waw/llm-compat'
-import type { TurnAttachment } from './types.js'
+
+/** One file attached to a user turn, as the runner needs it. */
+export interface TurnAttachment {
+  id: string
+  filename: string
+  contentType: string
+  size: number
+  /** Absolute local path — the model can read it with fs / shell tools. */
+  path: string
+}
 
 export interface QueuedUserInput {
   text: string

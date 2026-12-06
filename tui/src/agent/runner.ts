@@ -5,7 +5,7 @@ import { buildToolContext } from './tool-context.js'
 
 import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
 
-import { compactNote, type CompactReport } from './context.js'
+import { compactNote, toCompactionSummary, type CompactReport } from './context.js'
 
 import { ASK_HUMAN_TOOL, normalizeAskHumanOptions } from './tools/ask-human.js'
 
@@ -108,7 +108,12 @@ async function* runAgentInner(
   const fileEdits = deps.fileEdits ?? new FileEditLedger()
   const runDeps: RunnerDeps = { ...deps, fileEdits }
   const compactAcc: { current: CompactReport | null } = { current: null }
-  const hardLimit = { passes: 0, stalled: false, warned: false }
+  const hardLimit: {
+    passes: number
+    stalled: boolean
+    warned: boolean
+    stalledAtMessages?: number
+  } = { passes: 0, stalled: false, warned: false }
   deps.executor.setEditLedger(fileEdits)
   // Before picture, taken before the first tool can write. A backend that
   // cannot take one (no git, another host without the transport) leaves the
@@ -149,10 +154,18 @@ async function* runAgentInner(
     const report = compactAcc.current
     if (!report) return
     compactAcc.current = null
+    const limit = runDeps.getContextTokens ? runDeps.getContextTokens() : runDeps.contextTokens
+    const threshold = runDeps.getCompactThreshold
+      ? runDeps.getCompactThreshold()
+      : (runDeps.compactThreshold ?? 0.85)
     const meta: StreamBlock = {
       kind: 'meta',
       metaKind: 'compaction',
-      text: compactNote(report, runDeps.contextTokens, runDeps.compactThreshold),
+      text: compactNote(report, limit, threshold),
+      compaction: toCompactionSummary(report, {
+        limitTokens: limit,
+        thresholdTokens: Math.max(0, Math.floor(limit * threshold)),
+      }),
     }
     blocks.push(meta)
     yield { type: 'block', block: meta }

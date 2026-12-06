@@ -1,8 +1,10 @@
 // 壁纸主题：主壳（titlebar / 侧栏 / 聊天 / 专注模式） 段的样式表（按界面区域拆出，入口见 ../wallpaper-theme-css.ts）。
+import { extractFrameLayers } from '../wallpaper-opacity'
 import type { WallpaperTheme } from '../wallpaper-theme-shared'
 
 export function chromeCss(theme: WallpaperTheme): string {
   const { wallpaper: w, ui } = theme
+  const frameLayers = extractFrameLayers(w.frame, w.blend)
   return `
 .desk {
   position: relative;
@@ -36,22 +38,35 @@ export function chromeCss(theme: WallpaperTheme): string {
   --think-fg-faint: ${ui.thinkFgFaint};
 }
 
-/* Paint the wallpaper image on a dedicated backdrop pseudo-element inside the
-   isolated .desk stacking context so --waw-wallpaper-opacity dims ONLY the
-   wallpaper image without affecting text, glass panes, or overlays. */
+/* Two-layer backdrop inside the isolated .desk stacking context:
+   - ::before paints the wallpaper artwork (plus any non-normal blend pass such
+     as NOIR's saturation filter), scaled by --waw-wp-img-opacity (0..1).
+   - ::after paints the theme's frame wash gradient, scaled independently by
+     --waw-wp-wash-scale (0..1).
+   Vars update once on slider commit (not per drag frame), avoiding WebKitGTK
+   full-viewport re-compositing overhead. */
 .desk::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-image: ${frameLayers.image};
+  background-blend-mode: ${frameLayers.imageBlend};
+  background-size: var(--waw-wallpaper-size, cover);
+  background-position: center;
+  background-repeat: var(--waw-wallpaper-repeat, no-repeat);
+  opacity: var(--waw-wp-img-opacity, 1);
+}
+
+.desk::after {
   content: '';
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: ${w.frame};
-  background-blend-mode: ${w.blend};
-  background-size: var(--waw-wallpaper-size, cover);
-  background-position: center;
-  background-repeat: var(--waw-wallpaper-repeat, no-repeat);
-  opacity: var(--waw-wallpaper-opacity, 1);
-  transition: opacity 80ms linear;
+  background-image: ${frameLayers.wash};
+  opacity: var(--waw-wp-wash-scale, 1);
 }
 
 .desk .titlebar {
@@ -65,12 +80,25 @@ export function chromeCss(theme: WallpaperTheme): string {
 }
 
 .desk .chat-page {
+  position: relative;
+  isolation: isolate;
   background-color: transparent;
-  background-image: ${w.chat};
+  background-image: none;
   color: ${ui.ink};
   color-scheme: ${theme.mode};
   box-shadow: ${ui.shadowChat};
   border-radius: ${ui.radiusChat};
+}
+
+.desk .chat-page::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: ${w.chat};
+  opacity: var(--waw-wp-wash-scale, 1);
 }
 
 /* ── overlays ────────────────────────────────────────────────────────────
@@ -87,6 +115,75 @@ export function chromeCss(theme: WallpaperTheme): string {
   border-radius: ${ui.radiusChat};
   box-shadow: ${ui.shadowChat};
   backdrop-filter: ${w.blur};
+}
+
+/* HITL confirmation card over wallpaper: denser frosted surface, crisp edge
+   highlight, and theme-matched code block so destructive approvals read cleanly
+   against busy artwork in both light and dark themes. */
+.desk .hitl-back {
+  background: ${theme.mode === 'dark' ? 'rgba(4, 6, 12, 0.56)' : 'rgba(18, 22, 30, 0.34)'};
+  backdrop-filter: blur(8px);
+}
+
+.desk .modal.hitl-modal {
+  background-color: color-mix(in srgb, ${ui.surface} 94%, ${ui.panelBg});
+  border: 1px solid ${ui.border};
+  border-radius: 18px;
+  box-shadow:
+    0 26px 68px rgba(0, 0, 0, ${theme.mode === 'dark' ? '0.52' : '0.18'}),
+    inset 0 1px 0 ${theme.mode === 'dark' ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.72)'};
+  backdrop-filter: ${w.blur};
+}
+
+.desk .hitl-modal .hitl-code-card {
+  background: ${ui.codeBg};
+  border-color: ${ui.codeRing};
+}
+
+.desk .hitl-modal .hitl-code-head {
+  border-bottom-color: ${ui.codeRing};
+  color: ${ui.muted};
+}
+
+.desk .hitl-modal .hitl-code-copy {
+  background: ${ui.surfaceMuted};
+  border-color: ${ui.borderSoft};
+  color: ${ui.muted};
+}
+
+.desk .hitl-modal .hitl-code-copy:hover {
+  border-color: ${ui.accent};
+  color: ${ui.accent};
+}
+
+.desk .hitl-modal .hitl-code {
+  color: ${ui.codeInk};
+}
+
+.desk .hitl-modal .hitl-foot {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 68%, transparent);
+  border-top-color: ${ui.borderSoft};
+}
+
+.desk .hitl-modal .hitl-btn-deny {
+  background: ${ui.surface};
+  border-color: ${ui.border};
+  color: ${ui.ink};
+}
+
+.desk .hitl-modal .hitl-btn-deny:hover:not(:disabled) {
+  background: ${ui.hover};
+  color: ${ui.inkStrong};
+}
+
+.desk .hitl-modal .hitl-btn-allow {
+  background: ${ui.accent};
+  color: ${ui.accentInk};
+}
+
+.desk .hitl-modal .hitl-btn-allow.is-danger {
+  background: ${ui.stop};
+  color: #fff;
 }
 
 /* The node tree is a full-height column (panel) or a full-screen layer; a
@@ -237,11 +334,23 @@ export function chromeCss(theme: WallpaperTheme): string {
 }
 
 .desk .stage {
+  position: relative;
+  isolation: isolate;
   background-color: transparent;
-  background-image: ${w.chat};
+  background-image: none;
   color: ${ui.ink};
   color-scheme: ${theme.mode};
   box-shadow: none;
+}
+
+.desk .stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: ${w.chat};
+  opacity: var(--waw-wp-wash-scale, 1);
 }
 
 .desk .stage .tabs button {
@@ -479,6 +588,63 @@ export function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   color: ${ui.muted};
+}
+
+.desk .chat-page .ctx-compacting {
+  background: color-mix(in srgb, ${ui.surface} 92%, ${ui.accent} 8%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, ${ui.accent} 42%, ${ui.border}),
+    ${ui.shadowPanel};
+  backdrop-filter: ${w.blur};
+  color: ${ui.ink};
+}
+
+.desk .chat-page .ctx-compacting.is-done {
+  background: color-mix(in srgb, ${ui.surface} 92%, ${ui.ok} 8%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, ${ui.ok} 42%, ${ui.border}),
+    ${ui.shadowPanel};
+}
+
+.desk .chat-page .compact-card {
+  background: color-mix(in srgb, ${ui.surface} 90%, ${ui.ok} 4%);
+  border-color: color-mix(in srgb, ${ui.ok} 28%, ${ui.border});
+  box-shadow: ${ui.shadowPanel};
+  backdrop-filter: ${w.blur};
+}
+
+.desk .chat-page .compact-card[data-tone='warn'] {
+  background: color-mix(in srgb, ${ui.surface} 90%, ${ui.warn} 6%);
+  border-color: color-mix(in srgb, ${ui.warn} 38%, ${ui.border});
+}
+
+.desk .chat-page .compact-card-title,
+.desk .chat-page .cf-after,
+.desk .chat-page .compact-detail-grid dd {
+  color: ${ui.inkStrong};
+}
+
+.desk .chat-page .compact-card-mode,
+.desk .chat-page .compact-chip {
+  background: color-mix(in srgb, ${ui.panelBg} 88%, transparent);
+  border-color: ${ui.borderSoft};
+  color: ${ui.muted};
+}
+
+.desk .chat-page .compact-chip-archive {
+  border-color: color-mix(in srgb, ${ui.accent} 34%, ${ui.borderSoft});
+  background: color-mix(in srgb, ${ui.panelBg} 84%, ${ui.accent} 8%);
+  color: ${ui.ink};
+}
+
+.desk .chat-page .compact-chip-archive code {
+  color: ${ui.accent};
+  background: color-mix(in srgb, ${ui.accent} 14%, transparent);
+}
+
+.desk .chat-page .compact-card-detail {
+  border-top-color: ${ui.borderSoft};
+  background: color-mix(in srgb, ${ui.panelBg} 70%, transparent);
 }
 
 .desk .chat-page .run-status-label {

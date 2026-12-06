@@ -4,6 +4,7 @@ import type {
   HitlOption,
   ToolHookReport,
   TuiAttachmentMeta,
+  TuiCompactionSummary,
   TuiFileEdit,
   TuiPresentRequest,
   TuiReport,
@@ -16,6 +17,7 @@ import type { ParallelResultBlock, ParallelTask } from './parallel-types'
 // 组件继续从 `./tui-types` 取（导入路径不变）。
 export type {
   TuiAttachmentMeta,
+  TuiCompactionSummary,
   TuiFileEdit,
   TuiPresentItem,
   TuiPresentRequest,
@@ -84,6 +86,8 @@ export type TuiStreamBlock =
        * clients draw a change card from this; `text` is the CLI's list.
        */
       files?: TuiFileEdit[]
+      /** Structured compaction summary for desktop's CompactionCard UI. */
+      compaction?: TuiCompactionSummary
     }
   /** A merged parallel child's result; persisted in the parent, UI-only. */
   | ParallelResultBlock
@@ -250,6 +254,7 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
       options?: HitlOption[]
       callId?: string
       kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+      shell?: { command: string; matchedRule: string }
       /** `kind: 'present'`: the gallery to draw instead of a text prompt. */
       present?: TuiPresentRequest
     }
@@ -945,6 +950,8 @@ export type TuiSessionRunState = {
     id: string
     callId: string
     prompt: string
+    kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+    shell?: { command: string; matchedRule: string }
     options?: HitlOption[]
     present?: TuiPresentRequest
   }
@@ -954,6 +961,7 @@ export type TuiCompactResult = {
   ok: boolean
   note?: string
   report?: unknown
+  compaction?: TuiCompactionSummary
   reason?: 'busy' | 'disabled' | 'nothing' | 'pending' | 'error'
   compressing?: boolean
 }

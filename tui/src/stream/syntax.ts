@@ -18,8 +18,49 @@
  * exactly the input line. `annotate()` output is both the render source and the
  * row budget, so a scanner that drops or adds a character mis-sizes the frame.
  */
-import type { Seg } from './annotate.js'
 import { KEYWORDS, LINE_COMMENT, QUOTES, canonicalLang } from './syntax-keywords.js'
+
+export type Tone =
+  /** Normal prose. */
+  | 'text'
+  /** Secondary text: prefixes, labels. */
+  | 'dim'
+  /** Inline emphasis — drawn as a reversed (background) block. */
+  | 'hl'
+  /** Inline code. */
+  | 'code'
+  /** A heading's text. */
+  | 'heading'
+  /** A heading's left bar / a callout's rail. */
+  | 'accent'
+  /** A callout title, toned per kind. */
+  | 'note'
+  | 'warn'
+  | 'danger'
+  | 'ok'
+  /** A divider line. */
+  | 'rule'
+  /** A key/value summary value. */
+  | 'value'
+  /** A language keyword inside a fence (`import`, `def`, `fn`). */
+  | 'kw'
+  /** A name inside a fence — module, function, class, variable. */
+  | 'name'
+  /** A string literal inside a fence, quotes included. */
+  | 'str'
+  /** A numeric literal inside a fence. */
+  | 'num'
+  /** A comment inside a fence, to the end of its line. */
+  | 'comment'
+  /** A command-line switch (`-NoProfile`, `--json`) on a tool row. */
+  | 'flag'
+  /** A tool's returned output — readable, but secondary to the answer. */
+  | 'out'
+
+export interface Seg {
+  text: string
+  tone: Tone
+}
 
 /** Is this fence tag a language the highlighter speaks? */
 export function isHighlighted(tag: string): boolean {

@@ -7,7 +7,7 @@ import type { SkillHubConfig } from '@waw/shared-types'
 // 插件 Hub 的生命周期：批量/单个重载、元数据刷新与销毁清理。
 import type { PluginHubEntry } from '@waw/shared-types'
 import type { StoredPluginHubEntry } from './plugin-hub-store'
-import type { PluginHubService } from './plugin-hub.service'
+import type { PluginHubHost as PluginHubService } from './plugin-hub-types'
 
 export async function reloadAll(svc: PluginHubService): Promise<PluginHubEntry[]> {
   await svc.withLifecycleLock(async () => {

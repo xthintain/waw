@@ -108,7 +108,10 @@ export const Composer = memo(function Composer() {
 
   // Only THIS conversation's own run or explicit blocking compaction locks input.
   const ownsRun = sessionOwnsRun(state, session.id)
-  const compactBlocking = state.contextBySession[session.id]?.blocking === true
+  const stats = state.contextBySession[session.id]
+  const compactBlocking = Boolean(
+    stats?.blocking || stats?.compressing || stats?.phase === 'compacting',
+  )
   // `/btw` opens a temporary conversation of its own, so a running main turn
   // must not swallow it: it is the one line that bypasses the busy controls.
   const isBtwText = (text: string) => /^\/btw(?:\s|$)/i.test(text.trim())

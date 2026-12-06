@@ -5,6 +5,8 @@ export type PendingHitl = {
   id: string
   prompt: string
   suggest?: string
+  kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+  shell?: { command: string; matchedRule: string }
   /** ask_human 的候选答案；弹窗固定追加「Other / 自定义」。 */
   options?: HitlOption[]
   /**

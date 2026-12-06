@@ -673,6 +673,19 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           if (tui.kind === 'compact') {
             dispatch({ type: 'draft', sessionId: session.id, draft: '' })
             void tuiCompact().then((res) => {
+              // When compaction succeeded, the host emits a structured
+              // `metaKind: 'compaction'` block rendered as a CompactionCard.
+              // Only fall back to a local reply when nothing compacted or on
+              // an older host that did not return structured compaction data.
+              if (res.ok && res.compaction) {
+                dispatch({
+                  type: 'assistant-compact-note',
+                  sessionId: session.id,
+                  text: res.note ?? '已压缩上下文',
+                  compaction: res.compaction,
+                })
+                return
+              }
               const note =
                 res.note ??
                 (res.reason === 'disabled'

@@ -3,9 +3,15 @@
 // ToolDefinition/CallToolResult stay self-contained (the kernel forks from
 // agent-service), but pure wire leaves shared with the desktop shell come from
 // `@waw/shared-types` (see tui-wire.ts there).
-import type { TuiAttachmentMeta, TuiFileEdit, TuiTaskOrigin } from '@waw/shared-types'
+import type {
+  TuiAttachmentMeta,
+  TuiCompactionSummary,
+  TuiFileEdit,
+  TuiTaskOrigin,
+} from '@waw/shared-types'
 import type { LlmMessage, LlmOpenAiTool, LlmStreamItem, LlmUserContent } from '@waw/llm-compat'
-import type { ActionQueue } from './action-queue.js'
+import type { ActionQueue, TurnAttachment } from './action-queue.js'
+export type { TurnAttachment }
 import type { ContextSummaryPort } from './context-summary.js'
 import type { LlmProvider } from './llm.js'
 
@@ -288,6 +294,11 @@ export type StreamBlock =
        * the host is the only place that decides what the tally contains.
        */
       files?: FileEditSummary[]
+      /**
+       * Structured compaction summary when `metaKind === 'compaction'`.
+       * Desktop renders a visual CompactionCard from this; `text` stays for CLI.
+       */
+      compaction?: TuiCompactionSummary
     }
   /**
    * A completed parallel child session, as a card in the PARENT transcript.
@@ -333,6 +344,19 @@ export type StreamBlock =
  * `run` message carrying `modelId` / `reasoningEffort` is the same idea, and it
  * is why this is an override object rather than a second mutable global.
  */
+/** Callback port for persisting pre-compaction folded messages outside the pure runner. */
+export type CompactionArchiveSaver = (input: {
+  mode: 'model-summary' | 'extractive' | 'tool-trim'
+  messages: LlmMessage[]
+  summary: string
+  keptCount: number
+  historyBeforeTokens: number
+  historyAfterTokens: number
+  historyReductionPct: number
+  beforeTokens: number
+  afterTokens: number
+}) => Promise<string | null>
+
 export interface RunRuntimeOverrides {
   llm?: LlmProvider
   contextTokens?: number
@@ -343,6 +367,13 @@ export interface RunRuntimeOverrides {
   hardLimitThreshold?: number
   /** Provider-calibrated multiplier shared with the feed's context meter. */
   contextCalibration?: number
+  /** Live per-turn getters so long multi-step runs pick up updated calibration & settings. */
+  getContextCalibration?: () => number
+  getCompactThreshold?: () => number
+  getContextTokens?: () => number
+  getAutoCompact?: () => boolean
+  /** Persist pre-compaction folded messages and return an archive ID readable via tool. */
+  saveCompactionArchive?: CompactionArchiveSaver
   /** The history entering this run is already summarized. */
   contextCompressed?: boolean
   onSessionTitle?: (title: string) => void
@@ -364,16 +395,6 @@ export interface ParallelRunContext {
   parentObjective: string
   /** The child's own task text (same as `RunParams.prompt`). */
   taskPrompt: string
-}
-
-/** One file attached to a user turn, as the runner needs it. */
-export interface TurnAttachment {
-  id: string
-  filename: string
-  contentType: string
-  size: number
-  /** Absolute local path — the model can read it with fs / shell tools. */
-  path: string
 }
 
 export interface RunParams {

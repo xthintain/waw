@@ -1,7 +1,8 @@
 import type { ChatMessage, ToolCard, ThinkingPart } from '../types'
 import { isSwitchNote } from './meta-notes'
 import { mergeChanges, parseEditNote } from '../lib/file-edits'
-import { appendText, appendTool, setChangesMarker } from '../lib/message-segments'
+import { compactionFromBlock, isCompactionMetaBlock } from '../lib/compaction-card'
+import { appendCompaction, appendText, appendTool, setChangesMarker } from '../lib/message-segments'
 import type { TuiStreamBlock } from './tui-types'
 
 /** Map TUI session blocks → desktop chat messages for /resume（对齐 web 块语义）。 */
@@ -103,6 +104,14 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           const msg = ensureAssistant()
           msg.changes = mergeChanges(msg.changes, changes)
           updateAssistant(setChangesMarker(msg))
+          break
+        }
+        if (isCompactionMetaBlock(block)) {
+          const card = compactionFromBlock({
+            text: block.text,
+            compaction: block.compaction,
+          })
+          updateAssistant(appendCompaction(ensureAssistant(), card))
           break
         }
         if (block.err || !isSwitchNote(block.text)) {

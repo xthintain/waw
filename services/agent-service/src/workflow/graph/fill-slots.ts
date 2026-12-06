@@ -36,16 +36,8 @@ export async function extractFillSlots(prompt: WorkflowPrompt): Promise<Workflow
   return slots.sort((a, b) => a.key.localeCompare(b.key))
 }
 
-/** 按 slot key 写回字面量；未知 key 忽略；不修改边。 */
-export async function applyFills(
-  prompt: WorkflowPrompt,
-  fills: Record<string, unknown>,
-): Promise<WorkflowPrompt> {
-  return (await applyFillsReport(prompt, fills)).prompt
-}
-
 /**
- * 同 applyFills，但把「哪些填参真的写进去了」一并返回。
+ * 把「哪些填参真的写进去了」一并返回。
  *
  * 未知 nodeId、不可填的 class、指向边的字段都是**静默跳过**的；调用方（
  * workflow::fill_run）如果把入参原样回显成 appliedFills，模型会以为全都生效了。

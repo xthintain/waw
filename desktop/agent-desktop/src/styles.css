@@ -38,6 +38,8 @@
 @import './styles/tool-batch.css';
 /* 本轮改动文件卡：接在工具批次之后，只新增 .file-change/.fc- 类名 */
 @import './styles/file-changes.css';
+/* 上下文压缩卡：替代旧纯文本压缩提示，只新增 .compact-card/.compact-/.cf-/.cb- 类名 */
+@import './styles/compaction-card.css';
 @import './styles/think-cards.css';
 @import './styles/run-status.css';
 /* 后台任务条与工具卡上的任务标记：排在 run-status 之后，只新增 .bgt-* 类名 */
@@ -77,5 +79,3 @@
 @import './styles/dialogs.css';
 /* 图标控件基础件（浮层标签 / 读屏文本）：全壳共用，排在最后以便压住任何容器裁剪 */
 @import './styles/ui-primitives.css';
-/* 主页壁纸不透明度悬浮滑块（.wp-opacity-*）：零布局占位、聚焦显现，独立于布局文件 */
-@import './styles/wallpaper-opacity.css';

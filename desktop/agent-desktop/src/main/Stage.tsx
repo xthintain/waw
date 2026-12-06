@@ -21,7 +21,6 @@ import { TasksPanel } from './TasksPanel'
 import { ConsoleSurface } from './surfaces/ConsoleSurface'
 import { DiffSurface } from './surfaces/DiffSurface'
 import { FocusOverviewSurface } from './surfaces/FocusOverviewSurface'
-import { WallpaperOpacityControl } from './WallpaperOpacityControl'
 
 const BUILTIN_TABS: { id: BuiltinSurface; label: string }[] = [
   { id: 'overview', label: '概览' },
@@ -56,7 +55,6 @@ export function Stage() {
   return (
     <UiSlot id="stage">
       <section className="stage" aria-label="主画面">
-        <WallpaperOpacityControl placement="stage" />
         <UiSlot id="stage.tabs">
           <div className="tabs" role="tablist">
             {tabs.map((tab) => {

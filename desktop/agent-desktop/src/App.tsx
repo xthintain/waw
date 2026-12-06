@@ -10,7 +10,6 @@ import { ChatPage } from './main/ChatPage'
 import { SidePaneRail } from './main/SidePaneRail'
 import { Stage } from './main/Stage'
 import { startAppearanceSync } from './settings/apply-appearance'
-import { DEFAULT_WALLPAPER_OPACITY, normalizeWallpaperOpacity } from './plugin/background-selection'
 import { ColumnResizer } from './shell/ColumnResizer'
 import {
   fitPaneWidth,
@@ -42,16 +41,6 @@ const SHELL_CHROME = 68
 export function App() {
   const { state, dispatch, setMode } = useDesktop()
   useEffect(() => startAppearanceSync(), [])
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const root = document.documentElement
-    if (!state.background) {
-      root.style.removeProperty('--waw-wallpaper-opacity')
-      return
-    }
-    const opacity = normalizeWallpaperOpacity(state.background.opacity) ?? DEFAULT_WALLPAPER_OPACITY
-    root.style.setProperty('--waw-wallpaper-opacity', String(opacity))
-  }, [state.background])
   // A plugin pane asks the shell to reveal it (mode dock, command, slash).
   // Standard mode opens the right rail on that tab; focus mode switches to the
   // matching stage tab when one exists.

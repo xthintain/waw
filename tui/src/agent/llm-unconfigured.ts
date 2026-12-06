@@ -7,7 +7,7 @@
 // unconfigured — the user saw "stub echo loop (no apiKey)" in the transcript with
 // no hint about what to do. A session with nowhere to send its request now fails
 // the turn with one actionable line instead.
-import type { LlmProvider } from './llm.js'
+import type { LlmProvider } from './llm-provider.js'
 
 /** The message a keyless session shows in place of an answer. */
 export function unconfiguredMessage(model: string): string {

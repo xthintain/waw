@@ -21,7 +21,9 @@ import type { MountRequest, PluginLifecycle, ServerRow } from './model'
 import type { ServerDraft } from './server-draft'
 import type { ModuleHandle } from './module-handle'
 import type { ToolHandle } from './tool-handle'
-import type { PluginCssControl, PluginUiControl } from './ui-controls'
+import type { PluginCssControl, PluginSettingsHandle, PluginUiControl } from './ui-controls'
+
+export type { PluginSettingsHandle }
 
 /** What a plugin passes to `Box` — a div with the knobs a panel realistically needs. */
 export interface BoxProps {
@@ -72,17 +74,6 @@ export interface PluginCapabilities {
   servers: boolean
   ui: boolean
   extras: boolean
-}
-
-export interface PluginSettingsHandle {
-  /** One stored value, or undefined when the user never set it. */
-  get<T = unknown>(fieldId: string): T | undefined
-  /** The whole record (a fresh object; safe to read but not to mutate). */
-  all(): Record<string, unknown>
-  /** Persist one value; fires the same change signal Settings uses. */
-  set(fieldId: string, value: unknown): void
-  /** Called with the new record after any change, in any window. */
-  subscribe(listener: (values: Record<string, unknown>) => void): () => void
 }
 
 /**

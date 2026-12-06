@@ -28,7 +28,7 @@ import {
 } from './commands.js'
 import { remoteFlavorOf } from './flavor.js'
 import { isRemoteRoot, remoteRoots, resolveRemotePath } from './paths.js'
-import type { RemotePrimitives } from './routing.js'
+import type { RemotePrimitives } from './types.js'
 
 const MAX_PATCH_BYTES = 2 * 1024 * 1024
 

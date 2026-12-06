@@ -10,15 +10,25 @@ import type { CompactionConnector } from '../core/connectors.js'
 import type { Chain } from '../core/chain.js'
 import type { CompactionDecision, CompactionInput } from './pipelines.js'
 import type { LlmProvider } from './llm.js'
-import type { StreamBlock } from './types.js'
-import { compactToTarget, mergeCompactReports, tokenCount, type CompactReport } from './context.js'
+import type { CompactionArchiveSaver, StreamBlock } from './types.js'
+import { formatArchivePromptNotice } from './compaction-archive.js'
+import {
+  compactNote,
+  compactToTarget,
+  mergeCompactReports,
+  toCompactionSummary,
+  tokenCount,
+  type CompactReport,
+} from './context.js'
 import {
   applyModelSummary,
   compressContextExtractively,
+  computeRecentBudgetTokens,
   HARD_LIMIT_RATIO,
   modelCompressContext,
   recentStartForTokens,
   safeRecentStart,
+  stampArchiveNotice,
   type ContextSummaryPort,
 } from './context-summary.js'
 
@@ -38,8 +48,9 @@ export interface TurnCompactionInput {
   compaction?: CompactionConnector<LlmMessage>
   contextSummary?: ContextSummaryPort
   compactionPolicy?: Chain<CompactionInput, CompactionDecision>
+  saveArchive?: CompactionArchiveSaver
   compactAcc: { current: CompactReport | null }
-  hardLimit: { passes: number; stalled: boolean; warned: boolean }
+  hardLimit: { passes: number; stalled: boolean; warned: boolean; stalledAtMessages?: number }
 }
 
 export interface TurnCompactionOutcome {
@@ -59,6 +70,18 @@ export async function* runTurnCompaction(
   const hardAt = Math.floor(limit * (input.hardLimitThreshold ?? HARD_LIMIT_RATIO))
   const enabled =
     input.autoCompact !== false && (input.compaction ? input.compaction.enabled() : true)
+
+  // A previous stall only blocks immediate retry on the SAME messages; once new
+  // turns accumulate in a long run, re-enable compaction automatically.
+  if (
+    hardLimit.stalled &&
+    hardLimit.stalledAtMessages !== undefined &&
+    messages.length >= hardLimit.stalledAtMessages + 4
+  ) {
+    hardLimit.stalled = false
+    hardLimit.passes = 0
+    hardLimit.stalledAtMessages = undefined
+  }
 
   const measure = (): { raw: number; calibrated: number } => {
     const raw = tokenCount(messages) + overhead
@@ -115,6 +138,11 @@ export async function* runTurnCompaction(
 
     let report: CompactReport | null = null
     let usedModelSummary = false
+    let folded: { older: LlmMessage[]; summaryBody: string } | null = null
+    const captureFolded = (older: unknown[], summaryBody: string): void => {
+      folded = { older: older as LlmMessage[], summaryBody }
+    }
+    const historyRawBefore = tokenCount(messages)
 
     if (runHardLimit) {
       const taken = input.contextSummary?.take()
@@ -123,20 +151,25 @@ export async function* runTurnCompaction(
             recentStart: taken.recentStart,
             contextLimitTokens: limit,
             hardLimit: true,
+            onFolded: captureFolded,
           })
         : null
       if (!report) {
         input.contextSummary?.invalidate()
         report = input.compaction?.extract
-          ? input.compaction.extract(messages, limit, threshold, { hardLimit: true })
+          ? input.compaction.extract(messages, limit, threshold, {
+              hardLimit: true,
+              onFolded: captureFolded,
+            })
           : compressContextExtractively(messages, {
               thresholdTokens,
               contextLimitTokens: limit,
               hardLimit: true,
+              onFolded: captureFolded,
             })
       }
     } else {
-      const recentTokens = Math.max(1, Math.floor(thresholdTokens * 0.2))
+      const recentTokens = computeRecentBudgetTokens(historyRawBefore)
       const recentStart = safeRecentStart(messages, recentStartForTokens(messages, recentTokens))
       if (recentStart > 0) {
         const older = messages.slice(0, recentStart)
@@ -161,6 +194,7 @@ export async function* runTurnCompaction(
             report = applyModelSummary(messages, sum.summary, {
               recentStart,
               contextLimitTokens: limit,
+              onFolded: captureFolded,
             })
             usedModelSummary = Boolean(report)
           }
@@ -184,23 +218,88 @@ export async function* runTurnCompaction(
       }
       if (!report) {
         report = input.compaction?.extract
-          ? input.compaction.extract(messages, limit, 0)
+          ? input.compaction.extract(messages, limit, 0, { onFolded: captureFolded })
           : compressContextExtractively(messages, {
               thresholdTokens: 0,
               contextLimitTokens: limit,
+              onFolded: captureFolded,
             })
       }
     }
 
     if (report) {
-      compactAcc.current = mergeCompactReports(compactAcc.current, report)
-      hardLimit.passes += 1
       compressedThisTurn = true
-      const after = measure()
+      const historyCalBefore = Math.round(historyRawBefore * calibration)
+      let historyCalAfter = Math.round(tokenCount(messages) * calibration)
+      let after = measure()
+      let archiveId: string | undefined
+      const foldedSnap = folded as { older: LlmMessage[]; summaryBody: string } | null
+      if (input.saveArchive && foldedSnap && foldedSnap.older.length > 0) {
+        const preReductionPct =
+          historyCalBefore > 0
+            ? Math.max(
+                0,
+                Math.min(
+                  100,
+                  Math.round(((historyCalBefore - historyCalAfter) / historyCalBefore) * 100),
+                ),
+              )
+            : 0
+        try {
+          const saved = await input.saveArchive({
+            mode: report.mode ?? 'extractive',
+            messages: foldedSnap.older,
+            summary: foldedSnap.summaryBody,
+            keptCount: report.keptRecent ?? Math.max(0, messages.length - 1),
+            historyBeforeTokens: historyCalBefore,
+            historyAfterTokens: historyCalAfter,
+            historyReductionPct: preReductionPct,
+            beforeTokens: before,
+            afterTokens: after.calibrated,
+          })
+          if (saved) {
+            archiveId = saved
+            stampArchiveNotice(messages, formatArchivePromptNotice(saved, foldedSnap.older.length))
+            after = measure()
+            historyCalAfter = Math.round(tokenCount(messages) * calibration)
+          }
+        } catch {
+          /* archive persistence is best-effort; never fail a completed compaction */
+        }
+      }
       rawUsed = after.raw
       used = after.calibrated
+      const historyReductionPct =
+        historyCalBefore > 0
+          ? Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(((historyCalBefore - historyCalAfter) / historyCalBefore) * 100),
+              ),
+            )
+          : 0
+      const enrichedReport: CompactReport = {
+        ...report,
+        before,
+        after: used,
+        historyBefore: historyCalBefore,
+        historyAfter: historyCalAfter,
+        historyReductionPct,
+        ...(archiveId ? { archiveId } : {}),
+      }
       const reduction = before > 0 ? (before - used) / before : 0
-      if (reduction < 0.05) hardLimit.stalled = true
+      if (reduction < 0.05) {
+        hardLimit.passes += 1
+        hardLimit.stalled = true
+        hardLimit.stalledAtMessages = messages.length
+      } else {
+        // Meaningful reduction succeeded: reset consecutive stall counter so a
+        // 200+ step run can compact as many times as needed across its lifetime.
+        hardLimit.passes = 0
+        hardLimit.stalled = false
+        hardLimit.stalledAtMessages = undefined
+      }
       yield {
         type: 'context_stats',
         usedTokens: used,
@@ -215,7 +314,24 @@ export async function* runTurnCompaction(
         enabled,
         reason: runHardLimit ? 'hard-limit' : usedModelSummary ? 'summary-ready' : 'fallback',
       }
+      // Emit the compaction notice into the transcript IMMEDIATELY instead of
+      // deferring until `calls.length === 0`, which hides it for the entire
+      // duration of a 200+ step tool run.
+      const noteBlock: StreamBlock = {
+        kind: 'meta',
+        metaKind: 'compaction',
+        text: compactNote(enrichedReport, limit, threshold),
+        compaction: toCompactionSummary(enrichedReport, {
+          limitTokens: limit,
+          thresholdTokens,
+        }),
+      }
+      blocks.push(noteBlock)
+      yield { type: 'block', block: noteBlock }
     } else {
+      hardLimit.passes += 1
+      hardLimit.stalled = true
+      hardLimit.stalledAtMessages = messages.length
       yield {
         type: 'context_stats',
         usedTokens: used,
@@ -230,11 +346,20 @@ export async function* runTurnCompaction(
       }
       if (runHardLimit && !hardLimit.warned) {
         hardLimit.warned = true
-        hardLimit.stalled = true
         const warning: StreamBlock = {
           kind: 'meta',
           metaKind: 'compaction',
           text: '上下文已达 90% 硬上限，但没有可压缩的内容；本轮继续。',
+          compaction: {
+            beforeTokens: before,
+            afterTokens: used,
+            limitTokens: limit,
+            thresholdTokens,
+            droppedCount: 0,
+            mode: 'warning',
+            hardLimit: true,
+            at: Date.now(),
+          },
         }
         blocks.push(warning)
         yield { type: 'block', block: warning }

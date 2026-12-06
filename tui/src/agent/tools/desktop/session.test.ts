@@ -14,6 +14,7 @@ import { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import type { CallToolResult, ToolContext } from '../../types.js'
 import { registerDesktopSessionTools } from './session.js'
+import { saveCompactionArchive } from '../../compaction-archive.js'
 
 function json(res: CallToolResult): Record<string, unknown> {
   const first = res.content[0]
@@ -101,5 +102,45 @@ describe('session::search_context', () => {
       await registry.get('session::search_context')!.handler({ query: 'needle' }, ctx),
     )
     expect(hitIds(body)).toEqual(['a'])
+  })
+})
+
+describe('session::read_compacted', () => {
+  it('lists, searches, and reads archived pre-compaction context for the active session', async () => {
+    const dir = await transcripts([])
+    const meta = await saveCompactionArchive(dir, {
+      sessionId: 'sess-cmp-1',
+      mode: 'model-summary',
+      messages: [
+        { role: 'user', content: '必须把超时改成 45 秒' },
+        { role: 'assistant', content: '已调整 timeoutMs=45000' },
+      ],
+      summary: '超时改成了 45 秒',
+      keptCount: 2,
+      historyBeforeTokens: 100_000,
+      historyAfterTokens: 6_000,
+      historyReductionPct: 94,
+      beforeTokens: 120_000,
+      afterTokens: 26_000,
+    })
+
+    const registry = new ToolRegistry()
+    registerDesktopSessionTools(registry, ports(dir, []))
+    const tool = registry.get('session::read_compacted')!
+    const sessCtx: ToolContext = { ...ctx, sessionId: 'sess-cmp-1' }
+
+    const listed = json(await tool.handler({ action: 'list' }, sessCtx))
+    expect(listed.count).toBe(1)
+    expect((listed.archives as Array<{ id: string }>)[0]?.id).toBe(meta.id)
+
+    const searched = json(await tool.handler({ action: 'search', query: '45000' }, sessCtx))
+    expect((searched.hits as Array<{ messageIndex: number }>)[0]?.messageIndex).toBe(1)
+
+    const read = json(
+      await tool.handler({ action: 'read', archiveId: meta.id, messageIndex: 0 }, sessCtx),
+    )
+    const msgs = read.messages as Array<{ text: string }>
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0]?.text).toContain('45 秒')
   })
 })

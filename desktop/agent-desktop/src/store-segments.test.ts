@@ -160,22 +160,32 @@ describe('assistant timeline — live reducer', () => {
     expect(assistant(state).segments).toEqual([])
   })
 
-  it('keeps one compact tip and text in sync with the segments', () => {
+  it('records structured compaction cards in timeline order without polluting prose text', () => {
     let state = commit(withAssistant(baseState()), 'A')
     state = reducer(state, {
       type: 'assistant-compact-note',
       sessionId: 'a',
-      text: '已压缩上下文 · 第一次',
-    })
-    state = reducer(state, {
-      type: 'assistant-compact-note',
-      sessionId: 'a',
-      text: '已压缩上下文 · 第二次',
+      text: '已压缩上下文 · 折叠 120 条较早消息 · 上下文 400k → 56k tokens',
+      compaction: {
+        beforeTokens: 400_000,
+        afterTokens: 56_000,
+        historyBeforeTokens: 374_000,
+        historyAfterTokens: 30_000,
+        historyReductionPct: 92,
+        droppedCount: 120,
+        keptCount: 4,
+        mode: 'model-summary',
+        archiveId: 'cmp-a1',
+      },
     })
     state = commit(state, 'B')
     const message = assistant(state)
-    expect(message.text.match(/已压缩上下文/g) ?? []).toHaveLength(1)
-    expect(message.text).toContain('第二次')
+    expect(message.text).toBe('AB')
+    expect(message.text).not.toContain('（提示）')
+    expect(message.compactions).toHaveLength(1)
+    expect(message.compactions?.[0]?.archiveId).toBe('cmp-a1')
+    expect(message.compactions?.[0]?.historyReductionPct).toBe(92)
+    expect(message.segments?.map((segment) => segment.kind)).toEqual(['text', 'compaction', 'text'])
     expect(message.text).toBe(
       (message.segments ?? [])
         .filter((segment) => segment.kind === 'text')

@@ -44,6 +44,7 @@ export interface FeedCtx {
   readonly summaryPortFor: (state: SessionState) => ContextSummaryPort
   readonly summaryActive: (state: SessionState) => boolean
   readonly thresholdTokens: () => number
+  readonly rawTokenCount: (state: SessionState) => number
   readonly statsSnapshot: (
     state: SessionState,
     over?: Partial<ContextStats>,

@@ -98,6 +98,21 @@ export function mergeResources(partial?: WorkflowResources): Required<WorkflowRe
 /** nodeId → its output slots. */
 export type NodeOutputs = Map<string, unknown[]>
 
+export interface BuiltinWorkflowTemplate {
+  id: string
+  name: string
+  description: string
+  prompt: WorkflowPrompt
+  resources?: WorkflowResources
+  createdAt: string
+  updatedAt: string
+  builtin: true
+  /** Only the owning mechanism may start this template. */
+  trigger?: 'design-tree'
+  /** A user file may not shadow or update this builtin. */
+  locked?: boolean
+}
+
 export function isWorkflowLink(v: unknown): v is [string, number] {
   return (
     Array.isArray(v) &&

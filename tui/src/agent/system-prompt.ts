@@ -165,8 +165,6 @@ export const RENDER_HINTS = [
  * The exported constant is the FULL table (every surface); a host that lacks one
  * renders its own through `renderTaskChainRouter`.
  */
-export const TASK_CHAIN_ROUTER_RULES = renderTaskChainRouter()
-
 /**
  * The working method: assess the task, decide whether it needs a plan at all,
  * and only then work one stage at a time from the book in front of you.

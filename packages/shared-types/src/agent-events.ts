@@ -2,6 +2,7 @@
 
 import type { AttachmentRef } from './attachments.js'
 import type { CheckpointSummary, HitlKind, HitlOption, PresentHitl } from './hitl.js'
+import type { LlmReasoningEffort } from './llm.js'
 import type { SessionRuntimeMeta } from './workspace.js'
 import type { CallToolResult } from './tools.js'
 import type {
@@ -191,30 +192,12 @@ export type AgentStreamEvent =
       status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
     }
 
-/** 推理强度（UI 统一英文档；上游不支持的档由 llm-compat 映射） */
-export const LLM_REASONING_EFFORTS = [
-  'off',
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-] as const
-export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
-
-export function isLlmReasoningEffort(raw: unknown): raw is LlmReasoningEffort {
-  return typeof raw === 'string' && (LLM_REASONING_EFFORTS as readonly string[]).includes(raw)
-}
-
-export function parseLlmReasoningEffort(
-  raw: unknown,
-  fallback: LlmReasoningEffort = 'off',
-): LlmReasoningEffort {
-  if (raw === 'ultra') return 'max'
-  return isLlmReasoningEffort(raw) ? raw : fallback
-}
+export {
+  LLM_REASONING_EFFORTS,
+  isLlmReasoningEffort,
+  parseLlmReasoningEffort,
+  type LlmReasoningEffort,
+} from './llm.js'
 
 /** 浏览器向 agent 发送的控制消息 */
 export type AgentControlMessage =

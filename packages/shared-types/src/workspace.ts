@@ -1,6 +1,6 @@
 // 工作区 / 目录浏览 / 远端目标契约。
 
-import type { LlmReasoningEffort } from './agent-events.js'
+import type { LlmReasoningEffort } from './llm.js'
 
 export interface WorkspaceProject {
   id: string

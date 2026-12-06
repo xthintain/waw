@@ -294,17 +294,3 @@ function dispatchDollar(inv: SlashInvocation, ctx: DispatchContext): SlashDispat
     message: `未知资源: $${name}。可用 /plugins 查看已安装的 skill / MCP / 插件，再直接用它们的 id 调用。\n${hint}`,
   }
 }
-
-/** 将 @引用 追加到用户可见输入后的 LLM 上下文块 */
-export function enrichWithAtRefs(userText: string): string {
-  const refs = userText.match(/(?:^|[\s(,])@([^\s,;]+)/g)
-  if (!refs?.length) return userText
-  const paths = refs.map((r) =>
-    r
-      .trim()
-      .replace(/^@/, '')
-      .replace(/^[,(\s]+/, ''),
-  )
-  const block = paths.map((p) => `- ${p}${p.endsWith('/') ? ' (目录)' : ''}`).join('\n')
-  return `${userText}\n\n[路径引用]\n${block}`
-}

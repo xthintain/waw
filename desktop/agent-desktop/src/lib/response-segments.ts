@@ -4,12 +4,13 @@
  * 规则：连续工具合成一栏，正文相邻合并，正文出现即断开工具栏；文件改动卡在
  * tally 的落点出现一次。没有时间线的旧消息退回「工具 → 改动 → 正文」。
  */
-import type { ChatMessage, ToolCard } from '../types'
+import type { ChatMessage, CompactionCardData, ToolCard } from '../types'
 import { segmentsOf } from './message-segments'
 
 export type ResponseGroup =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tools'; key: string; tools: ToolCard[] }
+  | { kind: 'compaction'; key: string; compaction: CompactionCardData }
   | { kind: 'changes'; key: string }
 
 function toolsGroup(tools: ToolCard[]): ResponseGroup {
@@ -19,7 +20,9 @@ function toolsGroup(tools: ToolCard[]): ResponseGroup {
 export function responseGroups(message: ChatMessage): ResponseGroup[] {
   const groups: ResponseGroup[] = []
   const toolsById = new Map(message.tools.map((tool) => [tool.id, tool]))
+  const compactionsById = new Map((message.compactions ?? []).map((item) => [item.id, item]))
   const seen = new Set<string>()
+  const seenCompactions = new Set<string>()
   let sawChanges = false
 
   for (const segment of segmentsOf(message)) {
@@ -28,6 +31,13 @@ export function responseGroups(message: ChatMessage): ResponseGroup[] {
       const last = groups[groups.length - 1]
       if (last?.kind === 'text') last.text += segment.text
       else groups.push({ kind: 'text', key: `text-${groups.length}`, text: segment.text })
+      continue
+    }
+    if (segment.kind === 'compaction') {
+      const card = compactionsById.get(segment.id)
+      if (!card || seenCompactions.has(card.id)) continue
+      seenCompactions.add(card.id)
+      groups.push({ kind: 'compaction', key: `compaction-${card.id}`, compaction: card })
       continue
     }
     if (segment.kind === 'changes') {
@@ -56,6 +66,21 @@ export function responseGroups(message: ChatMessage): ResponseGroup[] {
     else if (tail?.kind === 'text' && prev?.kind === 'tools') prev.tools.push(...loose)
     else if (tail?.kind === 'text') groups.splice(groups.length - 1, 0, toolsGroup(loose))
     else groups.push(toolsGroup(loose))
+  }
+
+  // Defensive rule for a compaction card whose segment marker was not written.
+  const looseCompactions = (message.compactions ?? []).filter(
+    (item) => !seenCompactions.has(item.id),
+  )
+  for (const card of looseCompactions) {
+    const tail = groups[groups.length - 1]
+    const group: ResponseGroup = {
+      kind: 'compaction',
+      key: `compaction-${card.id}`,
+      compaction: card,
+    }
+    if (tail?.kind === 'text') groups.splice(groups.length - 1, 0, group)
+    else groups.push(group)
   }
 
   // Same defensive rule for a change card whose marker was never written.

@@ -1,6 +1,29 @@
 // LLM Hub（供应商 / 模型 / 探测）契约。
 
-import type { LlmReasoningEffort } from './agent-events.js'
+/** 推理强度（UI 统一英文档；上游不支持的档由 llm-compat 映射） */
+export const LLM_REASONING_EFFORTS = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
+
+export function isLlmReasoningEffort(raw: unknown): raw is LlmReasoningEffort {
+  return typeof raw === 'string' && (LLM_REASONING_EFFORTS as readonly string[]).includes(raw)
+}
+
+export function parseLlmReasoningEffort(
+  raw: unknown,
+  fallback: LlmReasoningEffort = 'off',
+): LlmReasoningEffort {
+  if (raw === 'ultra') return 'max'
+  return isLlmReasoningEffort(raw) ? raw : fallback
+}
 
 export type LlmWireFormat =
   'openai_chat' | 'anthropic_messages' | 'openai_responses' | 'gemini_native'

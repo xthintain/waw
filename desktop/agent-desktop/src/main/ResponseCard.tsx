@@ -3,6 +3,7 @@ import type { ChatMessage } from '../types'
 import { responseGroups } from '../lib/response-segments'
 import { UiSlot } from '../plugin/UiSlot'
 import { MarkdownBody } from './MarkdownBody'
+import { CompactionCard } from './CompactionCard'
 import { FileChangesCard } from './FileChangesCard'
 import { ThinkBatchList } from './ThinkBatch'
 import { ToolBatchList } from './ToolBatch'
@@ -61,6 +62,13 @@ export const ResponseCard = memo(function ResponseCard({
             return (
               <UiSlot key={group.key} id="response.tools">
                 <ToolBatchList tools={group.tools} />
+              </UiSlot>
+            )
+          }
+          if (group.kind === 'compaction') {
+            return (
+              <UiSlot key={group.key} id="response.compaction">
+                <CompactionCard compaction={group.compaction} />
               </UiSlot>
             )
           }

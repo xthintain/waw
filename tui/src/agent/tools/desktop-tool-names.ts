@@ -28,6 +28,7 @@ export const DESKTOP_TOOL_NAMES = [
   'workspace::read_image',
   'workspace::switch',
   'session::search_context',
+  'session::read_compacted',
   'session::set_title',
   'cmd::apply_patch',
   'cmd::goal::get',

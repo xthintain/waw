@@ -1,7 +1,6 @@
 import { log } from './plugin-hub-log'
 import { readPluginManifest } from './plugin-hub-manifest'
-import type { PluginDiscoveryHit } from './plugin-hub.service'
-import type { PluginHubService } from './plugin-hub.service'
+import type { PluginDiscoveryHit, PluginHubHost as PluginHubService } from './plugin-hub-types'
 
 import { randomUUID } from 'node:crypto'
 

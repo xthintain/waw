@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLlmHub } from '../llm/store'
 import { getStreamStats } from '../agent/stream-store'
 import { liveTokPerSec, sessionOwnsRun, sessionUsage, useDesktop } from '../store'
-import { estimateTokens, tokensForChars } from '../lib/token-estimate'
+import { estimateTokens } from '../lib/token-estimate'
 import type { ChatMessage, ContextStats, UsageMeter } from '../types'
 
 /** How often the corner line is recomputed while a run is streaming. */
@@ -67,22 +67,23 @@ function snapshot(
   buffered: { tokens: number; activeMs: number },
 ): MeterSnap {
   const cap = stats?.limitTokens || usage.ctxCap || capFallback
-  // A measured count already covers every request so far; adding this run's
-  // output on top would count the previous turn twice.
-  const streamingTokens = usage.outTokens + buffered.tokens
-  const generated =
-    running && !stats?.measured ? streamingTokens || tokensForChars(usage.outChars) : 0
-  // Keep exact unified token count without clamping at `cap` so ContextCard and
-  // ContextCompactingStrip always show identical numbers (and `over` works).
+  const compressing = stats?.compressing ?? usage.compressing ?? false
+  // `stats.usedTokens` is the single calibrated server truth for the full
+  // conversation on the wire. Only add the currently streaming uncommitted burst
+  // (`buffered.tokens`, which resets to 0 on every turn commit) — NEVER add
+  // cumulative `usage.outTokens` from earlier tool rounds, which are already
+  // counted in `stats.historyTokens` and caused +/-35k jumps every turn.
+  const liveDelta = running && !compressing ? buffered.tokens : 0
   const used = stats
-    ? stats.usedTokens + generated
+    ? stats.usedTokens + liveDelta
     : usage.ctxUsed > 0
-      ? usage.ctxUsed + generated
+      ? usage.ctxUsed + liveDelta
       : estimateMessages(messages)
   const threshold = stats?.thresholdTokens ?? (cap > 0 ? Math.floor(cap * 0.85) : 0)
-  const compressing = stats?.compressing ?? usage.compressing ?? false
   const over = cap > 0 && used > cap
-  const high = threshold > 0 && used >= threshold
+  const atThreshold = threshold > 0 && used >= threshold
+  const nearThreshold = threshold > 0 && !atThreshold && used >= threshold * 0.9
+  const high = atThreshold || nearThreshold
   const live = liveTokPerSec(usage, buffered.tokens, buffered.activeMs)
   const rate = running ? live : (storedRate ?? live)
   const parts =
@@ -97,10 +98,17 @@ function snapshot(
     capLabel: cap > 0 ? formatTok(cap) : '—',
     thresholdLabel: threshold > 0 ? formatTok(threshold) : '—',
     breakdown: [parts, source].filter(Boolean).join(' · '),
-    // "已压缩" used to sit here permanently after the first compaction. The
-    // reading itself (used / cap) already tells the user where they stand, and
-    // the note is not actionable, so only the transient/over-limit states stay.
-    status: compressing ? '压缩中…' : over ? '超窗口' : high ? '接近阈值' : '',
+    status: compressing
+      ? '压缩中…'
+      : over
+        ? '超窗口'
+        : atThreshold
+          ? stats?.enabled === false
+            ? '高占用'
+            : '待压缩'
+          : nearThreshold
+            ? '接近阈值'
+            : '',
     rateLabel: formatRate(rate),
     high,
   }

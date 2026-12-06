@@ -400,18 +400,6 @@ export const remoteTargetsApi = {
   disconnect: (id: string) => apiPost(`/remote-targets/${encodeURIComponent(id)}/disconnect`),
 }
 
-export const remoteAgentsApi = {
-  online: () =>
-    apiGet<{ agents: Array<{ agentId: string; workspace: string; hostname?: string }> }>(
-      '/remote-agents/online',
-    ),
-  issueToken: (body: { agentId: string; ttlSec?: number }) =>
-    apiPost<{ agentId: string; token: string; expiresAt: string; dialHint: string }>(
-      '/remote-agents/tokens',
-      body,
-    ),
-}
-
 export const workflowsApi = {
   validate: (body: import('@waw/shared-types').ValidateWorkflowRequest) =>
     apiPost<import('@waw/shared-types').ValidateWorkflowResult>('/workflows/validate', body),

@@ -17,50 +17,10 @@
  */
 import { normalizeMarkdown } from '../lib/normalize-markdown.js'
 import { strWidth } from '../lib/ea-width.js'
-import { highlight } from './syntax.js'
+import { highlight, type Seg, type Tone } from './syntax.js'
 import { STREAM_LEADING, type Leading } from './leading.js'
 
-export type Tone =
-  /** Normal prose. */
-  | 'text'
-  /** Secondary text: prefixes, labels. */
-  | 'dim'
-  /** Inline emphasis — drawn as a reversed (background) block. */
-  | 'hl'
-  /** Inline code. */
-  | 'code'
-  /** A heading's text. */
-  | 'heading'
-  /** A heading's left bar / a callout's rail. */
-  | 'accent'
-  /** A callout title, toned per kind. */
-  | 'note'
-  | 'warn'
-  | 'danger'
-  | 'ok'
-  /** A divider line. */
-  | 'rule'
-  /** A key/value summary value. */
-  | 'value'
-  /** A language keyword inside a fence (`import`, `def`, `fn`). */
-  | 'kw'
-  /** A name inside a fence — module, function, class, variable. */
-  | 'name'
-  /** A string literal inside a fence, quotes included. */
-  | 'str'
-  /** A numeric literal inside a fence. */
-  | 'num'
-  /** A comment inside a fence, to the end of its line. */
-  | 'comment'
-  /** A command-line switch (`-NoProfile`, `--json`) on a tool row. */
-  | 'flag'
-  /** A tool's returned output — readable, but secondary to the answer. */
-  | 'out'
-
-export interface Seg {
-  text: string
-  tone: Tone
-}
+export type { Seg, Tone }
 
 export interface MdLine {
   /** Drawn before the segments and counted in the line's width. */

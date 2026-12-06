@@ -15,7 +15,6 @@ import type {
   SessionPlan,
 } from '@waw/shared-types'
 import type { LlmMessage } from './llm-provider'
-import { llmUserText } from './llm-provider'
 import { stripHistoricalImages } from './strip-historical-images'
 import { finalizeStaleInProgress } from './ui-message-blocks'
 import { layerLogger } from '../shared/logger'
@@ -323,33 +322,4 @@ export class InMemoryConversationMemory implements ConversationMemory {
     this.setGoal(sessionId, userId, snap.goal ?? null)
     this.setPlan(sessionId, userId, snap.plan ?? null)
   }
-}
-
-/**
- * 把 LLM messages 投影为 UI 可读列表（跳过纯 tool 角色；assistant+tool_calls 折叠为提示行）。
- * 用于从 checkpoint.messages 重建 UI（当 uiMessages 尚未写入半截时）。
- */
-export function llmMessagesToUi(messages: LlmMessage[]): SessionMessage[] {
-  const out: SessionMessage[] = []
-  const now = new Date().toISOString()
-  for (const m of messages) {
-    if (m.role === 'user') {
-      out.push({ id: randomUUID(), role: 'user', text: llmUserText(m.content), createdAt: now })
-    } else if (m.role === 'assistant') {
-      const parts: string[] = []
-      if (m.content) {
-        parts.push(m.content)
-      }
-      if (m.tool_calls?.length) {
-        for (const tc of m.tool_calls) {
-          parts.push(`🔧 ${tc.function.name}(${tc.function.arguments.slice(0, 60)})`)
-        }
-      }
-      if (parts.length) {
-        out.push({ id: randomUUID(), role: 'assistant', text: parts.join('\n'), createdAt: now })
-      }
-    }
-    // tool 结果已在 runner 事件流里拼进 assistant UI；此处跳过避免重复
-  }
-  return out
 }

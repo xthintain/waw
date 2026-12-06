@@ -1,4 +1,4 @@
-import { Box, Text } from 'ink'
+import { Text } from 'ink'
 import type { ReactNode } from 'react'
 
 import { theme, type Theme } from '../theme.js'
@@ -148,29 +148,6 @@ export function toolCardRows(
 export function clipCardRows(rows: ReactNode[], clipTop: number, clipBottom: number): ReactNode[] {
   if (clipTop <= 0 && clipBottom <= 0) return rows
   return rows.slice(clipTop, Math.max(clipTop, rows.length - Math.max(0, clipBottom)))
-}
-
-/**
- * A tool card. `clipTop`/`clipBottom` are ROW counts from `fitStream`: a card
- * straddling the window's edge used to draw whole regardless, and the body band
- * went over its box (the extra rows printed on the frame's bottom border and the
- * terminal kept whatever had been there).
- */
-export function Tool({
-  b,
-  clipTop = 0,
-  clipBottom = 0,
-  hot = false,
-}: {
-  b: Extract<StreamBlock, { kind: 'tool' }>
-  clipTop?: number
-  clipBottom?: number
-  /** `ctrl+o` targets this card (see `toolCardRows`). */
-  hot?: boolean
-}) {
-  const kept = clipCardRows(toolCardRows(b, hot), clipTop, clipBottom)
-  if (!kept.length) return null
-  return <Box flexDirection="column">{kept}</Box>
 }
 
 /** Linear interpolation between two `#rrggbb` colors. */

@@ -2,38 +2,121 @@
 
 .hitl-back {
   z-index: 60;
+  background: rgb(15 23 42 / 0.42);
+  backdrop-filter: blur(8px);
 }
 
 .hitl-modal {
   width: min(560px, calc(100% - 32px));
   max-height: min(760px, calc(100% - 40px));
-  /* A decision dialog: the question and the choices scroll inside it, the
-     submit row never leaves the screen however long the question is. */
+  padding: 0;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 24px 64px rgb(15 23 42 / 0.22),
+    0 4px 16px rgb(15 23 42 / 0.08);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.hitl-modal h2 {
+.hitl-head {
   flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px 14px;
 }
 
-/* The question is body text (Markdown), so it uses the same `.markdown-body`
-   rhythm as the transcript. Only the container adds the scroll bound: a long
-   question must not push the choices off the bottom of a small window. */
+.hitl-badge {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.hitl-badge[data-risk='danger'] {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent);
+}
+
+.hitl-head-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.hitl-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.hitl-modal h2 {
+  flex: none;
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink-strong, var(--ink));
+}
+
+.hitl-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.hitl-chip-rule {
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.hitl-subtitle {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.hitl-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 20px 18px;
+  overflow: auto;
+}
+
 .hitl-prompt {
-  /* The question keeps its fair share: it is the thing being decided, so let
-     it use the cap instead of yielding space to the option list. */
   flex: 0 0 auto;
   min-height: 0;
-  margin: 0 0 14px;
-  max-height: min(42vh, 320px);
+  margin: 0;
+  max-height: min(40vh, 300px);
   overflow: auto;
 }
 
 .hitl-prompt .markdown-body {
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 13.5px;
+  line-height: 1.58;
   color: var(--ink);
 }
 
@@ -45,6 +128,62 @@
   margin-bottom: 0;
 }
 
+/* Dedicated shell command preview card: crisp monospace, bounded scroll, copy button. */
+.hitl-code-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 92%, var(--ink) 4%);
+}
+
+.hitl-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.hitl-code-copy {
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.hitl-code-copy:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.hitl-code {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: min(38vh, 280px);
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Selectable answers. The last row is always “Other / 自定义”. */
 .hitl-options {
   flex: 1 1 auto;
@@ -52,21 +191,120 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 0;
   overflow: auto;
   padding-right: 2px;
 }
 
-/* Inputs and the action row are the fixed part of the dialog. */
-.hitl-modal input {
+.hitl-modal input.hitl-input {
   flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    background-color 0.14s ease;
 }
 
-.hitl-modal .modal-actions {
+.hitl-modal input.hitl-input:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.hitl-modal .modal-actions.hitl-foot {
   flex: none;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 0;
+  padding: 13px 20px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-muted) 56%, transparent);
+}
+
+.hitl-kbd-hint {
+  font-size: 11.5px;
+  color: var(--faint);
+  user-select: none;
+}
+
+.hitl-foot-buttons {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.hitl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 82px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease,
+    opacity 0.14s ease;
+}
+
+.hitl-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.hitl-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hitl-btn-deny {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.hitl-btn-deny:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--ink) 22%, var(--border));
+}
+
+.hitl-btn-allow {
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: var(--accent-ink, #fff);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.hitl-btn-allow:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, #000);
+}
+
+.hitl-btn-allow.is-danger {
+  background: var(--danger);
+  color: #fff;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--danger) 28%, transparent);
+}
+
+.hitl-btn-allow.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 86%, #000);
 }
 
 .hitl-option {
@@ -77,10 +315,14 @@
   width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--surface-muted);
   color: var(--ink);
   text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .hitl-option:hover {
@@ -90,7 +332,7 @@
 
 .hitl-option[data-selected='1'] {
   border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
-  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 
 .hitl-option:disabled {

@@ -8,6 +8,7 @@ import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
 import { estimateTokens } from '../lib/token-estimate'
 import { parseEditNote } from '../lib/file-edits'
+import { isCompactionMetaBlock } from '../lib/compaction-card'
 import { stepFromPhase, stepFromTool } from '../lib/run-steps'
 import { notifyPluginsUpdated, notifyTreeChanged } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
@@ -405,6 +406,8 @@ export function dispatchTuiAgentEvent(
         id: event.id,
         prompt: event.prompt,
         suggest: event.suggest,
+        ...(event.kind ? { kind: event.kind } : {}),
+        ...(event.shell ? { shell: event.shell } : {}),
         ...(event.options?.length ? { options: event.options } : {}),
         // Which conversation asked: the host routes the answer by this id.
         ...(sid ? { sessionId: sid } : {}),
@@ -466,6 +469,16 @@ export function dispatchTuiAgentEvent(
             : {}),
         },
       })
+      const isBlocking = Boolean(
+        event.blocking || event.compressing || event.phase === 'compacting',
+      )
+      if (isBlocking) {
+        if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '压缩上下文中' })
+        pushTrail(sid, dispatch, stepFromPhase('正在压缩上下文'))
+      } else if (event.phase === 'done') {
+        pushTrail(sid, dispatch, stepFromPhase('上下文压缩完成'))
+        if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '生成中' })
+      }
       return
     }
     case 'session_updated': {
@@ -542,13 +555,14 @@ function applyBlock(
         dispatch({ type: 'file-edits', sessionId: sid, files: changes })
         return
       }
-      // Compaction notes are typed by the host; the regex stays as a fallback
-      // for sessions/hosts that predate `metaKind`.
-      if (!block.err && (block.metaKind === 'compaction' || /已压缩/.test(block.text))) {
+      // Compaction events are rendered as a dedicated CompactionCard UI, never
+      // as a plain `（提示）...` prose line.
+      if (isCompactionMetaBlock(block)) {
         dispatch({
           type: 'assistant-compact-note',
           sessionId: sid,
           text: block.text,
+          ...(block.compaction ? { compaction: block.compaction } : {}),
         })
         return
       }

@@ -1,5 +1,5 @@
 // 会话界面能派发的全部动作（纯类型，reducer 与测试共用）。
-import type { ToolHookReport } from '@waw/shared-types'
+import type { ToolHookReport, TuiCompactionSummary } from '@waw/shared-types'
 import type { BackgroundSelection } from '../plugin/types'
 import type {
   ContextStats,
@@ -105,8 +105,13 @@ export type Action =
       /** Generation time the buffer measured between its deltas. */
       activeMs: number
     }
-  /** One compact tip per run — replaces a prior tip instead of stacking duplicates. */
-  | { type: 'assistant-compact-note'; sessionId: string; text: string }
+  /** Structured compaction card event rendered inline instead of plain text prose. */
+  | {
+      type: 'assistant-compact-note'
+      sessionId: string
+      text: string
+      compaction?: TuiCompactionSummary
+    }
   /**
    * Files this turn wrote, as the host's edit tally reported them.
    *

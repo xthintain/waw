@@ -1,4 +1,4 @@
-import type { ToolHookReport } from '@waw/shared-types'
+import type { ToolHookReport, TuiCompactionSummary } from '@waw/shared-types'
 import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
@@ -127,15 +127,25 @@ export type FileChange = {
   unknown?: boolean
 }
 
+/** Structured compaction card rendered inline in the assistant transcript. */
+export type CompactionCardData = TuiCompactionSummary & {
+  id: string
+  /** Optional raw fallback text (e.g. legacy warning prose). */
+  text?: string
+}
+
 /**
- * 助手回合的时间线：正文、工具卡与文件改动卡按到达顺序排列。
+ * 助手回合的时间线：正文、工具卡、上下文压缩卡与文件改动卡按到达顺序排列。
  *
- * 工具卡数据只存一份在 `ChatMessage.tools`，这里只记 id；`changes` 是文件改动
- * 卡的落点（宿主在最终正文之前发一次 tally）。没有这条时间线的旧消息按
- * 「工具 → 改动 → 正文」的固定顺序渲染。
+ * 工具卡数据只存一份在 `ChatMessage.tools`，这里只记 id；压缩卡数据存在
+ * `ChatMessage.compactions`；`changes` 是文件改动卡的落点。没有这条时间线的
+ * 旧消息按「工具 → 压缩 → 改动 → 正文」的固定顺序渲染。
  */
 export type MessageSegment =
-  { kind: 'text'; text: string } | { kind: 'tool'; id: string } | { kind: 'changes' }
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; id: string }
+  | { kind: 'compaction'; id: string }
+  | { kind: 'changes' }
 
 export type ChatMessage = {
   id: string
@@ -145,11 +155,13 @@ export type ChatMessage = {
   /** 结构化思考块（勿塞进 markdown 引用） */
   thinking: ThinkingPart[]
   /**
-   * 正文 / 工具 / 改动的到达顺序。`text` 始终等于所有 text 段拼接，摘要、
+   * 正文 / 工具 / 压缩 / 改动的到达顺序。`text` 始终等于所有 text 段拼接，摘要、
    * 复制与 token 估算仍读 `text`；新增正文写入必须走
    * `lib/message-segments.ts` 的 helper，否则时间线会漂移。
    */
   segments?: MessageSegment[]
+  /** Structured context-compaction cards recorded in this turn. */
+  compactions?: CompactionCardData[]
   /** Files this turn wrote. Drawn as a change card, never as prose. */
   changes?: FileChange[]
   /** Sent files, as the web agent's user bubble shows them. */

@@ -108,6 +108,7 @@ export default async function wallpaper(api) {
     slashTools,
     themesModule,
     selectTools,
+    opacityUiTools,
   ] = await Promise.all([
     import('../wallpaper-catalog'),
     import('../wallpaper-store'),
@@ -118,6 +119,7 @@ export default async function wallpaper(api) {
     import('./wallpaper-slash.mjs'),
     import('../wallpaper-themes'),
     import('./wallpaper-select.mjs'),
+    import('./wallpaper-opacity-ui.mjs'),
   ])
   // The app's own `ThemeSelect` is not reachable from a drop-in plugin (it lives
   // in the app's Vite graph), so the plugin draws its own dropdown instead.
@@ -243,6 +245,14 @@ export default async function wallpaper(api) {
   const clearTheme = themeSync.clearTheme
   const startThemeWatch = themeSync.startWatch
   const stopThemeWatch = themeSync.stopWatch
+  const OpacityControl = opacityUiTools.createOpacityControl({
+    h,
+    useState,
+    useEffect,
+    useRef,
+    getOpacityState: themeSync.getOpacityState,
+    subscribeOpacityState: themeSync.subscribeOpacityState,
+  })
 
   const bindingActions = createBindingActions({
     allImages,
@@ -768,7 +778,7 @@ export default async function wallpaper(api) {
           id: 'themeChrome',
           label: '壁纸主题：标题栏 / 侧栏 / 聊天',
           description:
-            '把同一张壁纸连成一片，标题栏、侧栏与聊天页共用当前主题的外壳。关闭后只保留聊天页原有的背景层。',
+            '把同一张壁纸连成一片，标题栏、侧栏与聊天页共用当前主题的外壳；可在主页顶部居中（专注模式右上角）悬停或聚焦调光角标调节壁纸不透明度。关闭后只保留聊天页原有的背景层。',
           default: true,
         },
         {
@@ -797,6 +807,15 @@ export default async function wallpaper(api) {
     })
   }
 
+  const disposers = []
+  if (caps.ui && typeof api.ui?.after === 'function') {
+    disposers.push(api.ui.after('chat.background', () => h(OpacityControl, { placement: 'chat' })))
+    disposers.push(api.ui.after('stage.tabs', () => h(OpacityControl, { placement: 'stage' })))
+  }
+  if (typeof api.settings?.subscribe === 'function') {
+    disposers.push(api.settings.subscribe(() => themeSync.refreshOpacity()))
+  }
+
   // Register the settings section FIRST: gated CSS resolves `when` against the
   // section's defaults, so setting theme sheets before it exists would leave
   // them inactive until the user touched a toggle.
@@ -805,6 +824,13 @@ export default async function wallpaper(api) {
   startRotation()
 
   return () => {
+    for (const dispose of disposers) {
+      try {
+        dispose?.()
+      } catch {
+        /* ignore */
+      }
+    }
     stopRotation()
     stopThemeWatch()
     clearTheme()

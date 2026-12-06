@@ -44,19 +44,6 @@ export function goalStatusLabel(goal: SessionGoal): string {
   return '进行中'
 }
 
-export function formatGoalStatusMessage(goal: SessionGoal | null): string {
-  if (!goal || goal.status === 'cleared') return '当前无活跃目标'
-  const budget =
-    goal.tokenBudget != null
-      ? `\nToken：${goal.tokensUsed} / ${goal.tokenBudget}`
-      : `\nToken：${goal.tokensUsed}`
-  return [
-    `目标：${goalWorkingObjective(goal)}`,
-    `状态：${goalStatusLabel(goal)}`,
-    `耗时：${goal.timeUsedSeconds}s · 续跑 ${goal.iterationCount} 轮${budget}`,
-  ].join('\n')
-}
-
 export function buildGoalAuditPrompt(goal: SessionGoal): string {
   return [
     '对本会话活跃目标做一次简短自我审查（数段以内，不要长篇）。',

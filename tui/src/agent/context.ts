@@ -1,6 +1,7 @@
 // agent/context.ts — token estimate + over-window compression (no PG/Redis).
 import type { LlmMessage } from '@waw/llm-compat'
 import { llmUserText } from '@waw/llm-compat'
+import type { TuiCompactionSummary } from '@waw/shared-types'
 import { fmtCount } from '../lib/format.js'
 
 /**
@@ -93,12 +94,6 @@ export function shouldCompact(used: number, cap: number, trigger = COMPACT_TRIGG
   return used > cap * trigger
 }
 
-/** True while usage is still above the low watermark the pass aims for. */
-export function aboveCompactTarget(used: number, cap: number, target = COMPACT_TARGET): boolean {
-  if (cap <= 0) return false
-  return used > cap * target
-}
-
 /** What one compaction pass did, or null when there was nothing to drop. */
 export interface CompactReport {
   /** Tool results whose body was replaced in this pass. */
@@ -109,10 +104,20 @@ export interface CompactReport {
   mode?: 'tool-trim' | 'extractive' | 'model-summary'
   /** True when the pass was forced by the 90%-of-window hard limit. */
   hardLimit?: boolean
+  /** True when triggered manually via `/compact`. */
+  manual?: boolean
   /** Number of recent messages kept verbatim. */
   keptRecent?: number
   /** Number of older messages folded into the summary. */
   olderCount?: number
+  /** Non-system-prompt conversation history tokens before compaction. */
+  historyBefore?: number
+  /** Non-system-prompt conversation history tokens after compaction. */
+  historyAfter?: number
+  /** Reclaimed share of non-system-prompt conversation history (0–100). */
+  historyReductionPct?: number
+  /** Pre-compaction archive ID readable via `session::read_compacted`. */
+  archiveId?: string
 }
 
 /**
@@ -170,6 +175,15 @@ export function mergeCompactReports(
   next: CompactReport,
 ): CompactReport {
   if (!into) return { ...next }
+  const historyBefore = into.historyBefore ?? next.historyBefore
+  const historyAfter = next.historyAfter ?? into.historyAfter
+  const historyReductionPct =
+    historyBefore && historyBefore > 0 && historyAfter !== undefined
+      ? Math.max(
+          0,
+          Math.min(100, Math.round(((historyBefore - historyAfter) / historyBefore) * 100)),
+        )
+      : (next.historyReductionPct ?? into.historyReductionPct)
   return {
     dropped: into.dropped + next.dropped,
     before: into.before,
@@ -179,8 +193,55 @@ export function mergeCompactReports(
         ? 'model-summary'
         : (next.mode ?? into.mode),
     hardLimit: Boolean(into.hardLimit || next.hardLimit),
+    ...(into.manual || next.manual ? { manual: true } : {}),
     keptRecent: next.keptRecent ?? into.keptRecent,
     olderCount: (into.olderCount ?? 0) + (next.olderCount ?? 0),
+    ...(historyBefore !== undefined ? { historyBefore } : {}),
+    ...(historyAfter !== undefined ? { historyAfter } : {}),
+    ...(historyReductionPct !== undefined ? { historyReductionPct } : {}),
+    ...((next.archiveId ?? into.archiveId) ? { archiveId: next.archiveId ?? into.archiveId } : {}),
+  }
+}
+
+/** Build the structured wire payload rendered by desktop's CompactionCard UI. */
+export function toCompactionSummary(
+  r: CompactReport,
+  opts: { limitTokens?: number; thresholdTokens?: number; at?: number } = {},
+): TuiCompactionSummary {
+  const mode = r.mode ?? 'tool-trim'
+  const historyBefore = r.historyBefore
+  const historyAfter = r.historyAfter
+  const historyReductionPct =
+    r.historyReductionPct ??
+    (historyBefore && historyBefore > 0 && historyAfter !== undefined
+      ? Math.max(
+          0,
+          Math.min(100, Math.round(((historyBefore - historyAfter) / historyBefore) * 100)),
+        )
+      : undefined)
+  return {
+    beforeTokens: Math.max(0, Math.round(r.before)),
+    afterTokens: Math.max(0, Math.round(r.after)),
+    ...(historyBefore !== undefined
+      ? { historyBeforeTokens: Math.max(0, Math.round(historyBefore)) }
+      : {}),
+    ...(historyAfter !== undefined
+      ? { historyAfterTokens: Math.max(0, Math.round(historyAfter)) }
+      : {}),
+    ...(historyReductionPct !== undefined ? { historyReductionPct } : {}),
+    ...(opts.limitTokens && opts.limitTokens > 0
+      ? { limitTokens: Math.round(opts.limitTokens) }
+      : {}),
+    ...(opts.thresholdTokens && opts.thresholdTokens > 0
+      ? { thresholdTokens: Math.round(opts.thresholdTokens) }
+      : {}),
+    droppedCount: Math.max(0, Math.round(r.olderCount ?? r.dropped)),
+    ...(r.keptRecent !== undefined ? { keptCount: Math.max(0, Math.round(r.keptRecent)) } : {}),
+    mode,
+    ...(r.hardLimit ? { hardLimit: true } : {}),
+    ...(r.manual ? { manual: true } : {}),
+    ...(r.archiveId ? { archiveId: r.archiveId } : {}),
+    at: opts.at ?? Date.now(),
   }
 }
 
@@ -189,16 +250,21 @@ export function compactNote(
   r: CompactReport,
   cap: number,
   trigger = COMPACT_TRIGGER,
-  target?: number,
+  _target?: number,
 ): string {
   const hi = Math.round((trigger > 0 ? trigger : COMPACT_TRIGGER) * 100)
-  const lo = Math.round(resolveCompactTarget(trigger, target) * 100)
   const head = r.hardLimit ? '已达 90% 硬上限，已同步压缩并继续本轮 · ' : ''
-  const body =
-    r.mode === 'model-summary' || r.mode === 'extractive'
-      ? `已压缩上下文 · ${r.olderCount ?? r.dropped} 条较早消息 → 摘要 · 上下文 ${fmtCount(r.before)} → ${fmtCount(r.after)} tokens`
-      : `已压缩 ${r.dropped} 条工具结果 · 上下文 ${fmtCount(r.before)} → ${fmtCount(r.after)} tokens`
-  return `${head}${body}（上限 ${fmtCount(cap)}，触发 ${hi}% → 目标 ${lo}%）`
+  const archive = r.archiveId ? ` · 归档 ${r.archiveId}` : ''
+  if (r.mode === 'model-summary' || r.mode === 'extractive') {
+    const historyPart =
+      r.historyBefore && r.historyBefore > 0 && r.historyAfter !== undefined
+        ? ` · 对话历史 −${r.historyReductionPct ?? Math.max(0, Math.round(((r.historyBefore - r.historyAfter) / r.historyBefore) * 100))}%（${fmtCount(r.historyBefore)} → ${fmtCount(r.historyAfter)}）`
+        : ''
+    const capPart = cap > 0 ? `（上限 ${fmtCount(cap)}，触发 ${hi}%）` : ''
+    return `${head}已压缩上下文 · 折叠 ${r.olderCount ?? r.dropped} 条较早消息${historyPart} · 上下文 ${fmtCount(r.before)} → ${fmtCount(r.after)} tokens${capPart}${archive}`
+  }
+  const capPart = cap > 0 ? `（上限 ${fmtCount(cap)}，触发 ${hi}%）` : ''
+  return `${head}已压缩 ${r.dropped} 条工具结果 · 上下文 ${fmtCount(r.before)} → ${fmtCount(r.after)} tokens${capPart}${archive}`
 }
 
 /**

@@ -9,8 +9,10 @@
  * turn（不共享父会话历史），所以上游结论必须通过 TextCombine 显式带下去。
  * 它们只用只读工具，并且要求每条结论带 `file:line`。
  */
-import type { WorkflowPrompt, WorkflowResources } from './types.js'
+import type { BuiltinWorkflowTemplate, WorkflowPrompt, WorkflowResources } from './types.js'
 import { DESIGN_PARALLEL_TEMPLATE } from './design-parallel-template.js'
+
+export type { BuiltinWorkflowTemplate }
 
 export const EXPLORE_TEMPLATE_ID = 'explore'
 export const EXPLORE_QUICK_TEMPLATE_ID = 'explore-quick'
@@ -152,21 +154,6 @@ function quickGraph(): WorkflowPrompt {
       _meta: { title: '报告' },
     },
   }
-}
-
-export interface BuiltinWorkflowTemplate {
-  id: string
-  name: string
-  description: string
-  prompt: WorkflowPrompt
-  resources?: WorkflowResources
-  createdAt: string
-  updatedAt: string
-  builtin: true
-  /** Only the owning mechanism may start this template. */
-  trigger?: 'design-tree'
-  /** A user file may not shadow or update this builtin. */
-  locked?: boolean
 }
 
 export const BUILTIN_TEMPLATES: readonly BuiltinWorkflowTemplate[] = [
