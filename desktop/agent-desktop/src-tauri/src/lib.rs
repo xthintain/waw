@@ -124,11 +124,13 @@ pub fn run() {
         #[cfg(target_os = "linux")]
         {
           use webkit2gtk::{InputMethodContextExt, WebViewExt};
-          let _ = window.with_webview(|webview| {
-            if let Some(ctx) = webview.inner().input_method_context() {
-              ctx.set_enable_preedit(true);
-            }
-          });
+          if let Some(webview) = window.get_webview("main") {
+            let _ = webview.with_webview(|webview| {
+              if let Some(ctx) = webview.inner().input_method_context() {
+                ctx.set_enable_preedit(true);
+              }
+            });
+          }
         }
         let _ = window.show();
       }
