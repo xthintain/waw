@@ -58,6 +58,8 @@ export const UI_SLOT_IDS = [
   'chat.side-pane',
   /* 内置浏览器的侧栏实例（BrowserPane 只在浏览器页签下渲染） */
   'chat.side-pane.browser',
+  /* GitHub 生态发现的侧栏实例 */
+  'chat.side-pane.github-discover',
   'chat.log',
   'chat.jump',
   'chat.run-status',
@@ -99,6 +101,8 @@ export const UI_SLOT_IDS = [
   'stage.tasks',
   /* 内置浏览器的专注页实例 */
   'stage.browser',
+  /* GitHub 生态发现的专注页实例 */
+  'stage.github-discover',
 
   // Modals and overlays
   'dialogs',

@@ -115,7 +115,9 @@ import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
 import { handleBuiltinSkillRoutes } from './builtin-skill-routes.js'
 import { handleGuidanceRoutes } from './guidance-routes.js'
+import { handleGithubDiscoverRoutes } from './github-discover-routes.js'
 import { handleSkillRoutes } from './skill-routes.js'
+import { setDefaultGithubConfigDir } from '../github-discover/index.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
 import { handleParallelRoutes } from './parallel-routes.js'
@@ -182,6 +184,7 @@ const INSTANCE = `${process.pid}-${Date.now()}`
  */
 const bdyCore = bdyCoreFor(configDir)
 const bdyService = new BdyService(bdyCore)
+setDefaultGithubConfigDir(configDir)
 const session = createHostSession(undefined, {
   bdy: bdyNetdiskPort(bdyService),
   // The tree pack is added to the tool surface per conversation: only a local
@@ -463,6 +466,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return
   }
   if (await handleSkillRoutes(req, res, url, deps)) return
+  if (
+    await handleGithubDiscoverRoutes(req, res, url, {
+      configDir,
+      loopback: isLoopback(req),
+    })
+  ) {
+    return
+  }
   if (await handleWorkspaceRoutes(req, res, url, deps)) return
   if (
     await handleRemoteStatusRoutes(req, res, url, {

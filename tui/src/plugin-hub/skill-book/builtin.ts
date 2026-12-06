@@ -29,6 +29,7 @@ import { SKILL_FILES_MAX } from './types.js'
 export const BUILTIN_SKILL_IDS = [
   'waw-tools',
   'waw-plugins',
+  'waw-github-discover',
   'waw-priority-test',
   'waw-plan-frame',
   'waw-design-tree',
@@ -71,7 +72,7 @@ export const BUILTIN_SKILL_ID_SET: ReadonlySet<string> = new Set(BUILTIN_SKILL_I
  * source tree, and the version is not bumped between edits, so a version-keyed
  * marker would never refresh a book the user already has on disk.
  */
-export const BUILTIN_SKILLS_VERSION = 9
+export const BUILTIN_SKILLS_VERSION = 10
 
 /** One shipped book, already read and parsed. */
 export interface BuiltinBook {

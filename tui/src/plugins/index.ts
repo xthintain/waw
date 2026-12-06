@@ -13,6 +13,7 @@
 import type { BundledPlugin } from '../plugin/bundled.js'
 import { attachmentPlugin } from './attachment/index.js'
 import { designTreePlugin } from './design-tree/index.js'
+import { githubDiscoverPlugin } from './github-discover/index.js'
 import { goalPlugin } from './goal/index.js'
 import { hooksPlugin } from './hooks/index.js'
 import { memoryPlugin } from './memory/index.js'
@@ -30,6 +31,7 @@ import { workflowPlugin } from './workflow/index.js'
 
 export const BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   attachmentPlugin,
+  githubDiscoverPlugin,
   goalPlugin,
   hooksPlugin,
   memoryPlugin,

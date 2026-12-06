@@ -16,6 +16,7 @@ import {
   USER_AGENT,
 } from './http.js'
 import { parseSkillFrontmatterText } from './frontmatter.js'
+import { resolveGithubTokenSync } from '../../github-discover/index.js'
 import { SKILL_FILES_MAX, SKILL_MD_MAX_CHARS } from './types.js'
 import type {
   GithubSkillCandidate,
@@ -53,7 +54,7 @@ function githubHeaders(): Record<string, string> {
     accept: 'application/vnd.github+json',
     'user-agent': USER_AGENT,
   }
-  const token = process.env.GITHUB_TOKEN?.trim()
+  const { token } = resolveGithubTokenSync()
   if (token) headers.authorization = `Bearer ${token}`
   return headers
 }

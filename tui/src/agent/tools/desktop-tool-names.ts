@@ -77,6 +77,8 @@ export const DESKTOP_TOOL_NAMES = [
   'plugin::search',
   'plugin::uninstall',
   'plugin::help',
+  'github::search',
+  'github::inspect',
   'skill::read',
   'spec::analyze',
   'spec::checklist',

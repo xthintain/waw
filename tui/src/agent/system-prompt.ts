@@ -199,7 +199,7 @@ export const STAGE_METHOD_RULES = [
   '- must-complete 全部完成不等于计划结束：必须调用 cmd::plan::update 且 status="done" 显式收尾；不要只在正文里宣布完成，留下 active 计划会继续驱动对话。发现遗漏就用 cmd::plan::update_todo 改回 pending/in_progress。',
   '- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时用 misc::ask_human 提问，并给出 2–6 个具体可选项（label + description）；界面固定追加「Other / 自定义」。不要绕路、不要静默停止。',
   '- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 misc::ask_human 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 skipped 并停止。不要自行判定不可能。',
-  '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',
+  '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins；GitHub 搜索插件/MCP/Skill/项目见 waw-github-discover。',
   '- 改代码或新建模块的测试顺序见 waw-priority-test：先测改动面本身，长测试到复现修复即止，最后再做综合稳定性审查。',
   '- 若本轮没有 cmd::plan::* 工具（模块被关），按同样的强度判断推进：需要追踪就分步完成并在总结说明，不需要就直接做完。',
 ]
@@ -310,7 +310,7 @@ export const PRESENT_RULE =
  * schema is exactly what the search/load split is protecting.
  */
 export const ON_DEMAND_RULE =
-  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、code::* 代码结构、cmd::scheduler 定时任务、host::restart 宿主重启），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
+  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、github::* GitHub 生态模糊搜索、code::* 代码结构、cmd::scheduler 定时任务、host::restart 宿主重启），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
 
 /**
  * Memory is a CORE tool, not an extension pack: the user's standing

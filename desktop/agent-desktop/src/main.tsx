@@ -5,6 +5,8 @@ import { initBrowserBridge } from './browser/browser-store'
 // Registers the built-in browser plugin before the first render, so its pane,
 // stage tab, command, slash and settings section exist from boot.
 import './browser/register'
+// Registers the built-in GitHub ecosystem discovery plugin (/discover, dock pane, settings).
+import './github-discover/register'
 import { installFocusModality } from './lib/focus-modality'
 import { applyAppearanceTheme } from './settings/apply-appearance'
 import { isTauriRuntime } from './shell/isTauri'
