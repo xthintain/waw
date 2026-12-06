@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
@@ -23,43 +24,66 @@ const (
 	// SliceMD5Size is the span the provider hashes for `slice-md5`: the first
 	// 256 KB of the file, not the first upload block.
 	SliceMD5Size = 256 * 1024
+	userInfoTTL  = 10 * time.Minute
 )
+
+type cachedUserInfo struct {
+	info    UserInfo
+	expires time.Time
+}
+
+var userInfoCache sync.Map // map[string]cachedUserInfo
 
 func FileBlockMD5s(path string) ([]string, string, error) {
 	return fileBlockMD5s(path, ChunkSize)
 }
 
 func fileBlockMD5s(path string, chunkSize int64) ([]string, string, error) {
+	blocks, whole, _, err := fileUploadMD5s(path, chunkSize)
+	return blocks, whole, err
+}
+
+// fileUploadMD5s computes per-chunk MD5s, whole-file MD5, and the first-256KB
+// slice-md5 in a single sequential pass over path.
+func fileUploadMD5s(path string, chunkSize int64) ([]string, string, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	defer f.Close()
 	whole := md5.New()
+	slice := md5.New()
+	sliceLeft := int64(SliceMD5Size)
 	buf := make([]byte, chunkSize)
 	var blocks []string
 	for {
 		n, readErr := io.ReadFull(f, buf)
-		if readErr == io.ErrUnexpectedEOF || readErr == io.EOF {
-			if n > 0 {
-				sum := md5.Sum(buf[:n])
-				blocks = append(blocks, hex.EncodeToString(sum[:]))
-				_, _ = whole.Write(buf[:n])
+		if n > 0 {
+			chunk := buf[:n]
+			sum := md5.Sum(chunk)
+			blocks = append(blocks, hex.EncodeToString(sum[:]))
+			_, _ = whole.Write(chunk)
+			if sliceLeft > 0 {
+				take := int64(n)
+				if take > sliceLeft {
+					take = sliceLeft
+				}
+				_, _ = slice.Write(chunk[:take])
+				sliceLeft -= take
 			}
+		}
+		if readErr == io.ErrUnexpectedEOF || readErr == io.EOF {
 			break
 		}
 		if readErr != nil {
-			return nil, "", readErr
+			return nil, "", "", readErr
 		}
-		sum := md5.Sum(buf[:n])
-		blocks = append(blocks, hex.EncodeToString(sum[:]))
-		_, _ = whole.Write(buf[:n])
 	}
 	if len(blocks) == 0 {
 		sum := md5.Sum(nil)
 		blocks = append(blocks, hex.EncodeToString(sum[:]))
 	}
-	return blocks, hex.EncodeToString(whole.Sum(nil)), nil
+	return blocks, hex.EncodeToString(whole.Sum(nil)), hex.EncodeToString(slice.Sum(nil)), nil
 }
 
 // SliceMD5 hashes the first 256 KB of a file, the value `precreate` expects for
@@ -104,11 +128,7 @@ func (c Client) UploadFile(ctx context.Context, localPath, remotePath string) er
 		return fmt.Errorf("%s is a directory", localPath)
 	}
 	chunkSize := c.uploadChunkSize(ctx, info.Size())
-	blocks, wholeMD5, err := fileBlockMD5s(localPath, chunkSize)
-	if err != nil {
-		return err
-	}
-	sliceMD5, err := SliceMD5(localPath)
+	blocks, wholeMD5, sliceMD5, err := fileUploadMD5s(localPath, chunkSize)
 	if err != nil {
 		return err
 	}
@@ -209,7 +229,7 @@ func (c Client) uploadChunkSize(ctx context.Context, fileSize int64) int64 {
 		return ChunkSize
 	}
 	maxSize := int64(ChunkSize)
-	info, err := c.UserInfo(ctx)
+	info, err := c.cachedUserInfo(ctx)
 	if err != nil {
 		return ChunkSize
 	}
@@ -220,6 +240,23 @@ func (c Client) uploadChunkSize(ctx context.Context, fileSize int64) int64 {
 		maxSize = memberChunkSize
 	}
 	return adaptiveUploadChunkSize(fileSize, maxSize, uploadConcurrency())
+}
+
+func (c Client) cachedUserInfo(ctx context.Context) (UserInfo, error) {
+	key := c.pan() + "\x00" + c.Config.AccessToken
+	if cached, ok := userInfoCache.Load(key); ok {
+		entry := cached.(cachedUserInfo)
+		if time.Now().Before(entry.expires) {
+			return entry.info, nil
+		}
+		userInfoCache.Delete(key)
+	}
+	info, err := c.UserInfo(ctx)
+	if err != nil {
+		return UserInfo{}, err
+	}
+	userInfoCache.Store(key, cachedUserInfo{info: info, expires: time.Now().Add(userInfoTTL)})
+	return info, nil
 }
 
 func adaptiveUploadChunkSize(fileSize, maxSize int64, concurrency int) int64 {

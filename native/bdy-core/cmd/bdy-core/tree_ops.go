@@ -34,8 +34,9 @@ func (c *core) ensureRepo(root string) (*bdynd.Repo, error) {
 	}
 	unlock := c.lockRepos()
 	c.repos[root] = &created
+	cp := cloneRepo(&created)
 	unlock()
-	return &created, nil
+	return cp, nil
 }
 
 // consumeGitEvents imports real external Git commits before a tree operation
@@ -270,10 +271,8 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 		return snapshotResult{}, err
 	}
 	blockID := "node-" + node.CommitID
-	for _, ref := range manifestRefs {
-		if err := store.DB.RecordObject(ref, blockID); err != nil {
-			return snapshotResult{}, err
-		}
+	if err := store.DB.RecordObjectsBatch(manifestRefs, blockID); err != nil {
+		return snapshotResult{}, err
 	}
 	var ops []timeline.DeltaOp
 	refs := append([]timeline.ObjectRef(nil), manifestRefs...)

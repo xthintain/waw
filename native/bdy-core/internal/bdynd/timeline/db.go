@@ -283,6 +283,44 @@ func (db *DB) RecordObject(o ObjectRef, blockID string) error {
 	return err
 }
 
+// RecordObjectsBatch indexes many object references for one block in a single
+// SQLite transaction instead of committing once per file.
+func (db *DB) RecordObjectsBatch(refs []ObjectRef, blockID string) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	if len(refs) == 1 {
+		return db.RecordObject(refs[0], blockID)
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(
+		`INSERT INTO objects (oid, size, sha256, block_id, ref_count)
+		 VALUES (?, ?, ?, ?, 1)
+		 ON CONFLICT(oid) DO UPDATE SET
+		   size=excluded.size, sha256=excluded.sha256, block_id=excluded.block_id,
+		   ref_count=ref_count+1`,
+	)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	for _, ref := range refs {
+		if _, err := stmt.Exec(ref.ObjectID, ref.Size, ref.SHA256, blockID); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 func (db *DB) NodesByBranch(branch string) ([]NodeMeta, error) {
 	rows, err := db.stmtNodesByBranch.Query(branch)
 	if err != nil {

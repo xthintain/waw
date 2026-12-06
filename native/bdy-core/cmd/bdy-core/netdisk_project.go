@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"baiduyunStorage/internal/baidu"
 	"baiduyunStorage/internal/bdynd"
@@ -69,7 +70,8 @@ func (c *core) remoteTransferForList() (timeline.RemoteTransfer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return timeline.NewBoundedTransfer(timeline.BaiduTransfer{Client: client}, 2, 2), nil
+	n := syncConcurrencyFromEnv()
+	return timeline.NewBoundedTransfer(timeline.BaiduTransfer{Client: client}, n, n), nil
 }
 
 func readRemoteBranchList(ctx context.Context, xfer timeline.RemoteTransfer, root string) []timeline.BranchListEntry {
@@ -254,12 +256,59 @@ func (c *core) netdiskBind(ctx context.Context, p netdiskBindParams) (map[string
 	}.toMap(), nil
 }
 
+const remoteProjectCacheTTL = 10 * time.Minute
+
+func (c *core) invalidateRemoteCaches(remoteRoot string) {
+	c.cacheMu.Lock()
+	delete(c.verifiedLayouts, remoteRoot)
+	delete(c.verifiedProjects, remoteRoot)
+	c.cacheMu.Unlock()
+}
+
+func (c *core) cachedProject(remoteRoot, localID string, tag uintptr) (bdynd.RemoteProject, bool) {
+	if localID == "" {
+		return bdynd.RemoteProject{}, false
+	}
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	entry, ok := c.verifiedProjects[remoteRoot]
+	if !ok {
+		return bdynd.RemoteProject{}, false
+	}
+	if entry.localID != localID || entry.xferTag != tag || time.Now().After(entry.expires) {
+		delete(c.verifiedProjects, remoteRoot)
+		return bdynd.RemoteProject{}, false
+	}
+	return entry.project, true
+}
+
+func (c *core) rememberProject(remoteRoot string, project bdynd.RemoteProject, tag uintptr) {
+	if remoteRoot == "" || project.ProjectID == "" {
+		return
+	}
+	c.cacheMu.Lock()
+	c.verifiedProjects[remoteRoot] = cachedRemoteProject{
+		project: project,
+		localID: project.ProjectID,
+		xferTag: tag,
+		expires: time.Now().Add(remoteProjectCacheTTL),
+	}
+	c.cacheMu.Unlock()
+}
+
 // bindLocal persists the binding and points any cached store at the new remote
 // root, so an in-flight flush keeps working with the same Store instance.
 func (c *core) bindLocal(r *bdynd.Repo, remoteRoot, projectID, projectName string) error {
+	oldRemote := c.remoteRootOf(*r)
 	if err := r.BindRemote(bdynd.DefaultRemote, remoteRoot, projectID, projectName); err != nil {
 		return err
 	}
+	unlockRepos := c.lockRepos()
+	c.repos[r.Root] = cloneRepo(r)
+	unlockRepos()
+
+	c.invalidateRemoteCaches(oldRemote)
+	c.invalidateRemoteCaches(remoteRoot)
 	unlock := c.lockStore()
 	defer unlock()
 	if store, ok := c.stores[r.Root]; ok {
@@ -274,12 +323,17 @@ func (c *core) bindLocal(r *bdynd.Repo, remoteRoot, projectID, projectName strin
 //   - remote has data but no matching identity: refuse; the user must bind
 func (c *core) ensureRemoteProject(ctx context.Context, xfer timeline.RemoteTransfer, r *bdynd.Repo) (bdynd.RemoteProject, error) {
 	remoteRoot := c.remoteRootOf(*r)
+	localID := r.Config.ProjectID
+	tag := c.xferCacheTag(xfer)
+	if cached, ok := c.cachedProject(remoteRoot, localID, tag); ok {
+		return cached, nil
+	}
 	project, exists, err := bdynd.ReadRemoteProject(ctx, xfer, remoteRoot)
 	if err != nil {
 		return bdynd.RemoteProject{}, fmt.Errorf("读取远端项目身份失败：%w", err)
 	}
-	localID := r.Config.ProjectID
 	if exists && localID != "" && localID == project.ProjectID {
+		c.rememberProject(remoteRoot, project, tag)
 		return project, nil
 	}
 	hasData, dataErr := bdynd.RemoteRepoHasData(ctx, xfer, remoteRoot)
@@ -303,6 +357,7 @@ func (c *core) ensureRemoteProject(ctx context.Context, xfer timeline.RemoteTran
 		if err := c.bindLocal(r, remoteRoot, project.ProjectID, project.Name); err != nil {
 			return bdynd.RemoteProject{}, err
 		}
+		c.rememberProject(remoteRoot, project, tag)
 		return project, nil
 	}
 	if hasData {
@@ -334,5 +389,7 @@ func (c *core) ensureRemoteProject(ctx context.Context, xfer timeline.RemoteTran
 	if err := c.bindLocal(r, remoteRoot, project.ProjectID, project.Name); err != nil {
 		return bdynd.RemoteProject{}, err
 	}
+	c.markLayoutVerified(remoteRoot, tag)
+	c.rememberProject(remoteRoot, project, tag)
 	return project, nil
 }

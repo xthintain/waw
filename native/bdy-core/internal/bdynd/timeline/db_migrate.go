@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const timelineSchemaVersion = 2
+const timelineSchemaVersion = 3
 
 func (db *DB) migrate() error {
 	version, err := db.schemaVersion()
@@ -36,6 +36,12 @@ func (db *DB) migrate() error {
 			return err
 		}
 		version = 2
+	}
+	if version < 3 {
+		if err := db.migrateV3(); err != nil {
+			return err
+		}
+		version = 3
 	}
 	return db.writeSchemaVersion(version)
 }
@@ -198,6 +204,23 @@ func (db *DB) migrateV2() error {
 	for _, stmt := range statements {
 		if _, err := db.sql.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate sync tables: %w", err)
+		}
+	}
+	return nil
+}
+
+func (db *DB) migrateV3() error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS remote_synced_objects (
+			remote_root TEXT NOT NULL,
+			oid TEXT NOT NULL,
+			synced_at_ms INTEGER NOT NULL,
+			PRIMARY KEY (remote_root, oid)
+		)`,
+	}
+	for _, stmt := range statements {
+		if _, err := db.sql.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate remote synced objects table: %w", err)
 		}
 	}
 	return nil

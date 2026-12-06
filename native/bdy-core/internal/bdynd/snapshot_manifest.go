@@ -79,9 +79,8 @@ func CaptureWorkingTreeManifest(r Repo, store *timeline.Store) (timeline.ObjectR
 		if err != nil {
 			return err
 		}
-		sum := sha256.Sum256(data)
 		manifest.Files = append(manifest.Files, SnapshotFileEntry{
-			Path: rel, OID: ref.ObjectID, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Mode: uint32(info.Mode().Perm()),
+			Path: rel, OID: ref.ObjectID, SHA256: ref.SHA256, Size: int64(len(data)), Mode: uint32(info.Mode().Perm()),
 		})
 		refs = append(refs, ref)
 		return nil

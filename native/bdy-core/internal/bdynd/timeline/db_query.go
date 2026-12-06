@@ -3,6 +3,7 @@ package timeline
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -49,6 +50,55 @@ func (db *DB) Block(id string) (BlockMeta, error) {
 	b.Kind = Kind(kind)
 	b.State = BlockState(state)
 	return b, nil
+}
+
+// BlockMetaMap loads block metadata for many ids in batched queries to avoid
+// N+1 lookups when building branch indexes.
+func (db *DB) BlockMetaMap(ids []string) (map[string]BlockMeta, error) {
+	out := make(map[string]BlockMeta, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	const batchSize = 500
+	for start := 0; start < len(ids); start += batchSize {
+		end := start + batchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		batch := ids[start:end]
+		placeholders := strings.Repeat("?,", len(batch))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		rows, err := db.sql.Query(
+			`SELECT id, kind, state, size, sha256, remote_path, created_at FROM blocks WHERE id IN (`+placeholders+`)`,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var b BlockMeta
+			var kind, state string
+			var createdMs int64
+			if err := rows.Scan(&b.ID, &kind, &state, &b.Size, &b.SHA256, &b.RemotePath, &createdMs); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			b.Kind = Kind(kind)
+			b.State = BlockState(state)
+			b.CreatedAt = time.UnixMilli(createdMs)
+			out[b.ID] = b
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	return out, nil
 }
 
 // BlockKind returns the kind of a block, or "" if unknown.

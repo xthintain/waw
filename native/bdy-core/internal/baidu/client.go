@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"baiduyunStorage/internal/config"
 )
@@ -23,6 +24,28 @@ const (
 	PCSBaseURL = "https://d.pcs.baidu.com"
 	UserAgent  = "pan.baidu.com"
 )
+
+// sharedHTTPClient reuses pooled keep-alive connections across concurrent
+// uploads and metadata calls. http.DefaultTransport caps MaxIdleConnsPerHost at
+// 2, which forces repeated TCP/TLS handshakes as soon as uploads fan out.
+var sharedHTTPClient = newSharedHTTPClient()
+
+func newSharedHTTPClient() *http.Client {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.MaxIdleConns = 64
+	tr.MaxIdleConnsPerHost = 16
+	tr.MaxConnsPerHost = 32
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.TLSHandshakeTimeout = 15 * time.Second
+	tr.ResponseHeaderTimeout = 60 * time.Second
+	tr.ForceAttemptHTTP2 = true
+	return &http.Client{Transport: tr}
+}
 
 type Client struct {
 	Config config.Config
@@ -124,7 +147,7 @@ func apiRequestID(raw json.RawMessage) string {
 }
 
 func NewClient(cfg config.Config) Client {
-	return Client{Config: cfg, HTTP: http.DefaultClient, PanURL: PanBaseURL, PCSURL: PCSBaseURL}
+	return Client{Config: cfg, HTTP: sharedHTTPClient, PanURL: PanBaseURL, PCSURL: PCSBaseURL}
 }
 
 func (c Client) logUpload(ctx context.Context, phase string, fields map[string]any) {
@@ -157,7 +180,7 @@ func (c Client) httpClient() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return http.DefaultClient
+	return sharedHTTPClient
 }
 
 func (c Client) getJSON(ctx context.Context, rawURL string, q url.Values, out any) error {

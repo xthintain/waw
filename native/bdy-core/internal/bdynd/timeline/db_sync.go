@@ -191,6 +191,167 @@ func (db *DB) UpdatePendingUpload(commitID, remotePath string, state UploadResum
 	return err
 }
 
+// DeletePendingUpload removes a completed upload session entry from uploads_json
+// so the persisted map never grows unbounded across large object batches.
+func (db *DB) DeletePendingUpload(commitID, remotePath string) error {
+	item, err := db.pendingByCommit(commitID)
+	if err != nil || item == nil || len(item.Uploads) == 0 {
+		return err
+	}
+	if _, ok := item.Uploads[remotePath]; !ok {
+		return nil
+	}
+	delete(item.Uploads, remotePath)
+	uploads, err := json.Marshal(item.Uploads)
+	if err != nil {
+		return err
+	}
+	_, err = db.sql.Exec(`UPDATE sync_pending SET uploads_json=? WHERE commit_id=?`, string(uploads), commitID)
+	return err
+}
+
+// DedupeObjectIDs returns unique non-empty object IDs preserving first-seen order.
+func DedupeObjectIDs(oids []string) []string {
+	if len(oids) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(oids))
+	out := make([]string, 0, len(oids))
+	for _, oid := range oids {
+		if oid == "" {
+			continue
+		}
+		if _, ok := seen[oid]; ok {
+			continue
+		}
+		seen[oid] = struct{}{}
+		out = append(out, oid)
+	}
+	return out
+}
+
+// FilterUnsyncedObjects deduplicates oids and returns only those not yet
+// recorded as synchronized under remoteRoot.
+func (db *DB) FilterUnsyncedObjects(remoteRoot string, oids []string) ([]string, error) {
+	unique := DedupeObjectIDs(oids)
+	if len(unique) == 0 || strings.TrimSpace(remoteRoot) == "" {
+		return unique, nil
+	}
+	synced := make(map[string]struct{}, len(unique))
+	const batchSize = 500
+	for start := 0; start < len(unique); start += batchSize {
+		end := start + batchSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		batch := unique[start:end]
+		placeholders := strings.Repeat("?,", len(batch))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, remoteRoot)
+		for _, oid := range batch {
+			args = append(args, oid)
+		}
+		rows, err := db.sql.Query(
+			`SELECT oid FROM remote_synced_objects WHERE remote_root=? AND oid IN (`+placeholders+`)`,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var oid string
+			if err := rows.Scan(&oid); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			synced[oid] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	if len(synced) == 0 {
+		return unique, nil
+	}
+	out := make([]string, 0, len(unique)-len(synced))
+	for _, oid := range unique {
+		if _, ok := synced[oid]; !ok {
+			out = append(out, oid)
+		}
+	}
+	return out, nil
+}
+
+// IsRemoteObjectSynced reports whether oid is already recorded under remoteRoot.
+func (db *DB) IsRemoteObjectSynced(remoteRoot, oid string) (bool, error) {
+	if strings.TrimSpace(remoteRoot) == "" || strings.TrimSpace(oid) == "" {
+		return false, nil
+	}
+	var exists int
+	err := db.sql.QueryRow(
+		`SELECT 1 FROM remote_synced_objects WHERE remote_root=? AND oid=? LIMIT 1`,
+		remoteRoot, oid,
+	).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// MarkRemoteObjectSynced records that oid has been durably stored under remoteRoot.
+func (db *DB) MarkRemoteObjectSynced(remoteRoot, oid string) error {
+	if strings.TrimSpace(remoteRoot) == "" || strings.TrimSpace(oid) == "" {
+		return nil
+	}
+	_, err := db.sql.Exec(
+		`INSERT INTO remote_synced_objects (remote_root, oid, synced_at_ms)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT(remote_root, oid) DO UPDATE SET synced_at_ms=excluded.synced_at_ms`,
+		remoteRoot, oid, time.Now().UnixMilli(),
+	)
+	return err
+}
+
+// MarkRemoteObjectsSynced records a batch of synchronized object IDs in one transaction.
+func (db *DB) MarkRemoteObjectsSynced(remoteRoot string, oids []string) error {
+	unique := DedupeObjectIDs(oids)
+	if strings.TrimSpace(remoteRoot) == "" || len(unique) == 0 {
+		return nil
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(
+		`INSERT INTO remote_synced_objects (remote_root, oid, synced_at_ms)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT(remote_root, oid) DO UPDATE SET synced_at_ms=excluded.synced_at_ms`,
+	)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	now := time.Now().UnixMilli()
+	for _, oid := range unique {
+		if _, err := stmt.Exec(remoteRoot, oid, now); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 func (db *DB) AppendSyncAudit(event SyncAuditEvent) error {
 	if strings.TrimSpace(event.CommitID) == "" || strings.TrimSpace(event.Stage) == "" || strings.TrimSpace(event.Outcome) == "" {
 		return fmt.Errorf("audit commit, stage and outcome are required")

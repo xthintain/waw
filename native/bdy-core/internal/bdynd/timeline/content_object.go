@@ -11,14 +11,20 @@ import (
 // content-addressed object area. blockID is optional: manifests are indexed by
 // their owning node later, while the payload must be available before FlushNode.
 func (s *Store) WriteContentObject(payload []byte, blockID string) (ObjectRef, error) {
-	oid := ConversationObjectID(payload)
-	if err := os.MkdirAll(s.Layout.ObjectsDir(), 0o755); err != nil {
-		return ObjectRef{}, err
+	sum := HashBytes(payload)
+	oid := "sha256:" + sum
+	path := s.Layout.ObjectPath(oid)
+	// Content-addressed objects are immutable: skip redundant disk rewrites when
+	// the exact object already exists on disk with matching length.
+	if info, err := os.Stat(path); err != nil || info.IsDir() || info.Size() != int64(len(payload)) {
+		if err := os.MkdirAll(s.Layout.ObjectsDir(), 0o755); err != nil {
+			return ObjectRef{}, err
+		}
+		if err := os.WriteFile(path, payload, 0o644); err != nil {
+			return ObjectRef{}, err
+		}
 	}
-	if err := os.WriteFile(s.Layout.ObjectPath(oid), payload, 0o644); err != nil {
-		return ObjectRef{}, err
-	}
-	ref := ObjectRef{ObjectID: oid, Size: uint64(len(payload)), SHA256: HashBytes(payload)}
+	ref := ObjectRef{ObjectID: oid, Size: uint64(len(payload)), SHA256: sum}
 	if blockID != "" {
 		if err := s.DB.RecordObject(ref, blockID); err != nil {
 			return ObjectRef{}, err
@@ -116,5 +122,6 @@ func (s *Store) EnsureContentObject(ctx context.Context, oid string) ([]byte, er
 	if err := os.Rename(tmp, path); err != nil {
 		return nil, err
 	}
+	_ = s.MarkRemoteObjectSynced(oid)
 	return data, nil
 }

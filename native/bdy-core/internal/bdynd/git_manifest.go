@@ -1,18 +1,26 @@
 package bdynd
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"baiduyunStorage/internal/bdynd/timeline"
 )
+
+type gitTreeBlob struct {
+	path    string
+	blobOID string
+	mode    uint32
+}
 
 // CaptureGitCommitManifest materializes the exact filtered file tree recorded
 // by sha into timeline content objects. It never reads the current worktree,
@@ -29,8 +37,7 @@ func CaptureGitCommitManifest(ctx context.Context, r Repo, store *timeline.Store
 	if err != nil {
 		return timeline.ObjectRef{}, nil, err
 	}
-	manifest := SnapshotManifest{Version: 1}
-	refs := make([]timeline.ObjectRef, 0)
+	blobs := make([]gitTreeBlob, 0)
 	for _, record := range strings.Split(string(listing), "\x00") {
 		if record == "" {
 			continue
@@ -47,23 +54,41 @@ func CaptureGitCommitManifest(ctx context.Context, r Repo, store *timeline.Store
 		if !safeSnapshotPath(path) || ignore.Ignored(path, false) {
 			continue
 		}
-		data, err := gitBytes(r.Root, "show", sha+":"+path)
-		if err != nil {
-			return timeline.ObjectRef{}, nil, fmt.Errorf("read %s at %s: %w", path, sha, err)
-		}
-		ref, err := store.WriteContentObject(data, "")
-		if err != nil {
-			return timeline.ObjectRef{}, nil, err
-		}
 		mode, err := parseGitMode(fields[0])
 		if err != nil {
 			return timeline.ObjectRef{}, nil, err
 		}
-		sum := sha256.Sum256(data)
-		manifest.Files = append(manifest.Files, SnapshotFileEntry{
-			Path: path, OID: ref.ObjectID, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Mode: mode,
-		})
-		refs = append(refs, ref)
+		blobs = append(blobs, gitTreeBlob{path: path, blobOID: fields[2], mode: mode})
+	}
+
+	manifest := SnapshotManifest{Version: 1, Files: make([]SnapshotFileEntry, 0, len(blobs))}
+	refs := make([]timeline.ObjectRef, 0, len(blobs)+1)
+	if len(blobs) > 0 {
+		// Deduplicate git blob OIDs before invoking git cat-file --batch so
+		// identical files in the same commit are read and hashed once.
+		uniqueOIDs := make([]string, 0, len(blobs))
+		seenOIDs := make(map[string]struct{}, len(blobs))
+		for _, b := range blobs {
+			if _, ok := seenOIDs[b.blobOID]; ok {
+				continue
+			}
+			seenOIDs[b.blobOID] = struct{}{}
+			uniqueOIDs = append(uniqueOIDs, b.blobOID)
+		}
+		refByBlob, err := storeGitBlobsBatch(ctx, r.Root, store, uniqueOIDs)
+		if err != nil {
+			return timeline.ObjectRef{}, nil, fmt.Errorf("read blobs at %s: %w", sha, err)
+		}
+		for _, b := range blobs {
+			ref, ok := refByBlob[b.blobOID]
+			if !ok {
+				return timeline.ObjectRef{}, nil, fmt.Errorf("missing blob %s for %s at %s", b.blobOID, b.path, sha)
+			}
+			manifest.Files = append(manifest.Files, SnapshotFileEntry{
+				Path: b.path, OID: ref.ObjectID, SHA256: ref.SHA256, Size: int64(ref.Size), Mode: b.mode,
+			})
+			refs = append(refs, ref)
+		}
 	}
 	sort.Slice(manifest.Files, func(i, j int) bool { return manifest.Files[i].Path < manifest.Files[j].Path })
 	payload, err := json.Marshal(manifest)
@@ -75,6 +100,81 @@ func CaptureGitCommitManifest(ctx context.Context, r Repo, store *timeline.Store
 		return timeline.ObjectRef{}, nil, err
 	}
 	return manifestRef, append(refs, manifestRef), nil
+}
+
+// storeGitBlobsBatch reads all requested git blob OIDs via a single
+// `git cat-file --batch` subprocess and stores each payload into timeline
+// content storage.
+func storeGitBlobsBatch(ctx context.Context, root string, store *timeline.Store, blobOIDs []string) (map[string]timeline.ObjectRef, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch")
+	cmd.Dir = root
+	var input bytes.Buffer
+	for _, oid := range blobOIDs {
+		input.WriteString(oid)
+		input.WriteByte('\n')
+	}
+	cmd.Stdin = &input
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	reader := bufio.NewReaderSize(stdout, 64*1024)
+	out := make(map[string]timeline.ObjectRef, len(blobOIDs))
+	var parseErr error
+	for _, wanted := range blobOIDs {
+		header, err := reader.ReadString('\n')
+		if err != nil {
+			parseErr = fmt.Errorf("cat-file header for %s: %w", wanted, err)
+			break
+		}
+		header = strings.TrimRight(header, "\r\n")
+		parts := strings.Fields(header)
+		if len(parts) < 3 || parts[1] == "missing" {
+			parseErr = fmt.Errorf("cat-file missing or malformed entry for %s: %q", wanted, header)
+			break
+		}
+		size, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil || size < 0 {
+			parseErr = fmt.Errorf("cat-file invalid size for %s: %q", wanted, header)
+			break
+		}
+		data := make([]byte, size)
+		if _, err := io.ReadFull(reader, data); err != nil {
+			parseErr = fmt.Errorf("cat-file body for %s: %w", wanted, err)
+			break
+		}
+		// git cat-file --batch appends a single LF after each object payload.
+		if lf, err := reader.ReadByte(); err != nil || lf != '\n' {
+			parseErr = fmt.Errorf("cat-file trailing newline for %s: %v", wanted, err)
+			break
+		}
+		ref, err := store.WriteContentObject(data, "")
+		if err != nil {
+			parseErr = err
+			break
+		}
+		out[wanted] = ref
+	}
+	waitErr := cmd.Wait()
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	if waitErr != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("%w: %s", waitErr, msg)
+		}
+		return nil, waitErr
+	}
+	return out, nil
 }
 
 func gitBytes(root string, args ...string) ([]byte, error) {
@@ -90,5 +190,3 @@ func parseGitMode(raw string) (uint32, error) {
 	}
 	return mode & 0o777, nil
 }
-
-var _ = context.Background

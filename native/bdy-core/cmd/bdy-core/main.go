@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sync"
 	"time"
 
 	"baiduyunStorage/internal/baidu"
@@ -137,6 +139,13 @@ type timelineStatusParams struct {
 
 // ---- 服务 ----
 
+type cachedRemoteProject struct {
+	project bdynd.RemoteProject
+	localID string
+	xferTag uintptr
+	expires time.Time
+}
+
 // core 持有按 root 缓存的 bdynd.Repo，避免每次调用重复 Open。
 type core struct {
 	mu           chan struct{}
@@ -151,19 +160,60 @@ type core struct {
 	// retryEvery is set only by main(); zero disables the background retry
 	// scheduler so tests stay deterministic.
 	retryEvery time.Duration
+
+	cacheMu          sync.Mutex
+	verifiedLayouts  map[string]uintptr
+	verifiedProjects map[string]cachedRemoteProject
+
+	flushMu         sync.Mutex
+	flushingRoots   map[string]bool
+	flushAgainRoots map[string]bool
 }
 
 func newCore() *core {
 	c := &core{
-		mu:         make(chan struct{}, 1),
-		repoMu:     make(chan struct{}, 1),
-		storeMu:    make(chan struct{}, 1),
-		transferMu: make(chan struct{}, 1),
-		repos:      make(map[string]*bdynd.Repo),
-		stores:     make(map[string]*timeline.Store),
-		restoreTx:  make(map[string]*restorePrepared),
+		mu:               make(chan struct{}, 1),
+		repoMu:           make(chan struct{}, 1),
+		storeMu:          make(chan struct{}, 1),
+		transferMu:       make(chan struct{}, 1),
+		repos:            make(map[string]*bdynd.Repo),
+		stores:           make(map[string]*timeline.Store),
+		restoreTx:        make(map[string]*restorePrepared),
+		verifiedLayouts:  make(map[string]uintptr),
+		verifiedProjects: make(map[string]cachedRemoteProject),
+		flushingRoots:    make(map[string]bool),
+		flushAgainRoots:  make(map[string]bool),
 	}
 	return c
+}
+
+// xferCacheTag returns a stable identity for injected test transfers so
+// swapping mock transfers invalidates per-root caches, while production
+// transfers (which construct a fresh BoundedTransfer wrapper per call) share
+// tag 0 and reuse the cache across flushes.
+func (c *core) xferCacheTag(xfer timeline.RemoteTransfer) uintptr {
+	if c.transferFor == nil || xfer == nil {
+		return 0
+	}
+	v := reflect.ValueOf(xfer)
+	if v.Kind() == reflect.Ptr {
+		return v.Pointer()
+	}
+	return 0
+}
+
+func cloneRepo(r *bdynd.Repo) *bdynd.Repo {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	if r.Config.Remotes != nil {
+		cp.Config.Remotes = make(map[string]string, len(r.Config.Remotes))
+		for k, v := range r.Config.Remotes {
+			cp.Config.Remotes[k] = v
+		}
+	}
+	return &cp
 }
 
 // close releases every cached store. The daemon relies on process exit in
@@ -182,14 +232,14 @@ func (c *core) repo(root string) (*bdynd.Repo, error) {
 	unlock := c.lockRepos()
 	defer unlock()
 	if r, ok := c.repos[root]; ok {
-		return r, nil
+		return cloneRepo(r), nil
 	}
 	r, err := bdynd.Open(root)
 	if err != nil {
 		return nil, err
 	}
 	c.repos[root] = &r
-	return &r, nil
+	return cloneRepo(&r), nil
 }
 
 func (c *core) lockRepos() func() {

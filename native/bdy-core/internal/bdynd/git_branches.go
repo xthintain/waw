@@ -193,10 +193,8 @@ func appendGitBranchForkNode(ctx context.Context, r Repo, store *timeline.Store,
 		return timeline.NodeMeta{}, false, err
 	}
 	blockID := "node-" + node.CommitID
-	for _, ref := range refs {
-		if err := store.DB.RecordObject(ref, blockID); err != nil {
-			return timeline.NodeMeta{}, false, err
-		}
+	if err := store.DB.RecordObjectsBatch(refs, blockID); err != nil {
+		return timeline.NodeMeta{}, false, err
 	}
 	if _, err := store.FlushNode(ctx, node, nil, refs); err != nil {
 		return timeline.NodeMeta{}, false, err

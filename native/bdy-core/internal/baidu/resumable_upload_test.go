@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"baiduyunStorage/internal/config"
 )
@@ -197,5 +198,97 @@ func TestResumableUploadKeepsSessionOnOtherErrors(t *testing.T) {
 	defer mu.Unlock()
 	if precreates != 1 || creates != 1 {
 		t.Fatalf("precreates=%d creates=%d, want 1/1 (no reset for non-session errors)", precreates, creates)
+	}
+}
+
+func TestResumableUploadRunsPartsConcurrentlyAndCachesUserInfo(t *testing.T) {
+	t.Setenv("BDY_UPLOAD_CONCURRENCY", "4")
+	t.Setenv("BDY_UPLOAD_CHUNK_SIZE", "4M")
+
+	var (
+		mu          sync.Mutex
+		inFlight    int
+		maxInFlight int
+		uinfoCalls  int
+		server      *httptest.Server
+	)
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/2.0/xpan/nas":
+			mu.Lock()
+			uinfoCalls++
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(UserInfo{Errno: 0, ErrMsg: "succ", VIPType: VIPSuper})
+		case "/rest/2.0/xpan/file":
+			switch r.URL.Query().Get("method") {
+			case "precreate":
+				_ = json.NewEncoder(w).Encode(precreateResponse{UploadID: "up-par", BlockList: []int{0, 1, 2, 3}})
+			case "create":
+				_ = json.NewEncoder(w).Encode(map[string]int{"errno": 0})
+			}
+		case "/rest/2.0/pcs/file":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error_code": 0,
+				"expire":     60,
+				"servers":    []map[string]string{{"server": server.URL}},
+			})
+		case "/rest/2.0/pcs/superfile2":
+			mu.Lock()
+			inFlight++
+			if inFlight > maxInFlight {
+				maxInFlight = inFlight
+			}
+			mu.Unlock()
+			time.Sleep(30 * time.Millisecond)
+			_ = r.ParseMultipartForm(ChunkSize + 1024)
+			mu.Lock()
+			inFlight--
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(uploadPartResponse{Errno: 0})
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "parallel.bin")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(int64(ChunkSize * 4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	client := Client{Config: config.Config{AccessToken: "tok-cache"}, HTTP: server.Client(), PanURL: server.URL, PCSURL: server.URL}
+	var checkpoints []UploadResume
+	checkpoint := func(state UploadResume) error {
+		mu.Lock()
+		checkpoints = append(checkpoints, state)
+		mu.Unlock()
+		return nil
+	}
+	if err := client.UploadFileResumable(context.Background(), path, "/apps/baiduyunStorage/parallel.bin", UploadResume{}, checkpoint); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify cachedUserInfo only calls uinfo once across repeated lookups.
+	t.Setenv("BDY_UPLOAD_CHUNK_SIZE", "auto")
+	_ = client.uploadChunkSize(context.Background(), 512*1024*1024)
+	_ = client.uploadChunkSize(context.Background(), 512*1024*1024)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if maxInFlight < 2 {
+		t.Fatalf("maxInFlight=%d, want >=2 for concurrent resumable parts", maxInFlight)
+	}
+	if uinfoCalls != 1 {
+		t.Fatalf("uinfoCalls=%d, want 1 (cached)", uinfoCalls)
+	}
+	if len(checkpoints) != 5 { // 1 precreate + 4 parts
+		t.Fatalf("checkpoints=%d, want 5", len(checkpoints))
 	}
 }

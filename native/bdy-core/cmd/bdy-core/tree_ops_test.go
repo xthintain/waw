@@ -290,6 +290,7 @@ func runTreeGit(t *testing.T, root string, args ...string) {
 }
 
 type memXfer struct {
+	mu    sync.Mutex
 	files map[string][]byte
 }
 
@@ -298,6 +299,8 @@ func (m *memXfer) UploadFile(_ context.Context, localPath, remotePath string) er
 	if err != nil {
 		return err
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.files == nil {
 		m.files = map[string][]byte{}
 	}
@@ -305,14 +308,18 @@ func (m *memXfer) UploadFile(_ context.Context, localPath, remotePath string) er
 	return nil
 }
 func (m *memXfer) DownloadFile(_ context.Context, remotePath, localPath string) error {
+	m.mu.Lock()
 	data, ok := m.files[remotePath]
+	m.mu.Unlock()
 	if !ok {
 		return os.ErrNotExist
 	}
 	return os.WriteFile(localPath, data, 0o644)
 }
 func (m *memXfer) Exists(_ context.Context, remotePath string) (bool, error) {
+	m.mu.Lock()
 	_, ok := m.files[remotePath]
+	m.mu.Unlock()
 	return ok, nil
 }
 func (m *memXfer) ListFiles(_ context.Context, _ string) ([]string, error) { return nil, nil }

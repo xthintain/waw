@@ -30,6 +30,14 @@ func (s *Store) BuildBranchIndex(ref, projectID string) (BranchIndex, error) {
 	if err != nil {
 		return BranchIndex{}, err
 	}
+	blockIDs := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		blockIDs = append(blockIDs, "node-"+n.CommitID)
+	}
+	blocks, err := s.DB.BlockMetaMap(blockIDs)
+	if err != nil {
+		return BranchIndex{}, err
+	}
 	entries := make([]BranchIndexEntry, 0, len(nodes))
 	for _, n := range nodes {
 		entry := BranchIndexEntry{
@@ -46,7 +54,7 @@ func (s *Store) BuildBranchIndex(ref, projectID string) (BranchIndex, error) {
 			Kind:         n.Kind,
 			MergeSources: merges[n.CommitID],
 		}
-		if meta, err := s.DB.Block("node-" + n.CommitID); err == nil {
+		if meta, ok := blocks["node-"+n.CommitID]; ok {
 			entry.BlockSHA256 = meta.SHA256
 			entry.BlockSize = meta.Size
 		}

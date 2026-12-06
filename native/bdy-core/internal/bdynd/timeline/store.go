@@ -58,6 +58,24 @@ func (s *Store) RemovePending(commitID string) error { return s.DB.RemovePending
 func (s *Store) UpdatePendingUpload(commitID, remotePath string, state UploadResume) error {
 	return s.DB.UpdatePendingUpload(commitID, remotePath, state)
 }
+func (s *Store) DeletePendingUpload(commitID, remotePath string) error {
+	return s.DB.DeletePendingUpload(commitID, remotePath)
+}
+func (s *Store) FilterUnsyncedObjects(oids []string) ([]string, error) {
+	return s.DB.FilterUnsyncedObjects(s.Remote.Root, oids)
+}
+func (s *Store) MarkRemoteObjectSynced(oid string) error {
+	return s.DB.MarkRemoteObjectSynced(s.Remote.Root, oid)
+}
+func (s *Store) MarkRemoteObjectsSynced(oids []string) error {
+	return s.DB.MarkRemoteObjectsSynced(s.Remote.Root, oids)
+}
+func (s *Store) IsRemoteBlockSynced(blockID string) (bool, error) {
+	return s.DB.IsRemoteObjectSynced(s.Remote.Root, "block:"+blockID)
+}
+func (s *Store) MarkRemoteBlockSynced(blockID string) error {
+	return s.DB.MarkRemoteObjectSynced(s.Remote.Root, "block:"+blockID)
+}
 func (s *Store) AppendSyncAudit(event SyncAuditEvent) error { return s.DB.AppendSyncAudit(event) }
 func (s *Store) ReadSyncAudit(commitID string) ([]SyncAuditEvent, error) {
 	return s.DB.ReadSyncAudit(commitID)
@@ -223,14 +241,14 @@ func (s *Store) UploadBlock(ctx context.Context, id string) error {
 	if s.Transfer == nil {
 		return fmt.Errorf("UploadBlock: no remote transfer configured")
 	}
-	exists, err := s.Transfer.Exists(ctx, remotePath)
-	if err != nil {
-		return fmt.Errorf("UploadBlock: check remote object %s: %w", id, err)
-	}
-	if !exists {
+	synced, _ := s.IsRemoteBlockSynced(id)
+	if !synced {
+		// Upload directly with overwrite semantics (rtype=3 on Baidu) instead of
+		// listing the entire remote archives/ directory before every block upload.
 		if err := s.Transfer.UploadFile(ctx, localPath, remotePath); err != nil {
 			return err
 		}
+		_ = s.MarkRemoteBlockSynced(id)
 	}
 	if err := s.DB.SetBlockState(id, StateActive); err != nil {
 		return err
@@ -393,6 +411,7 @@ func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expecte
 	if err := s.DB.RecordBlock(meta); err != nil {
 		return nil, err
 	}
+	_ = s.MarkRemoteBlockSynced(blockID)
 	return data, nil
 }
 
@@ -444,23 +463,7 @@ func (s *Store) ListAllNodes() ([]NodeMeta, error) {
 // WriteConversationBlob stores the opaque conversation JSON as a normal
 // content-addressed object and indexes it on the node block.
 func (s *Store) WriteConversationBlob(payload []byte, blockID string) (ObjectRef, error) {
-	oid := ConversationObjectID(payload)
-	if err := os.MkdirAll(s.Layout.ObjectsDir(), 0o755); err != nil {
-		return ObjectRef{}, err
-	}
-	path := s.Layout.ObjectPath(oid)
-	if err := os.WriteFile(path, payload, 0o644); err != nil {
-		return ObjectRef{}, err
-	}
-	ref := ObjectRef{
-		ObjectID: oid,
-		Size:     uint64(len(payload)),
-		SHA256:   HashBytes(payload),
-	}
-	if err := s.DB.RecordObject(ref, blockID); err != nil {
-		return ObjectRef{}, err
-	}
-	return ref, nil
+	return s.WriteContentObject(payload, blockID)
 }
 
 // LoadConversationJSON reads the conversation object bound to a node, if any.

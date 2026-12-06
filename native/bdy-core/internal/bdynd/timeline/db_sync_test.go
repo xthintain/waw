@@ -2,9 +2,11 @@ package timeline
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSyncQueueAndAuditLiveInSQLite(t *testing.T) {
@@ -147,5 +149,124 @@ func TestFrozenV1DatabaseStillGetsGitColumnsAndSyncTables(t *testing.T) {
 	}
 	if _, err := db.NodeByGitSHA("missing"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteSyncedObjectsBatchesOver500AndIsolatesRemoteRoot(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "index.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	oids := make([]string, 0, 620)
+	for i := 0; i < 600; i++ {
+		oids = append(oids, fmt.Sprintf("sha256:%064d", i))
+	}
+	// Include duplicates to verify deduplication.
+	oids = append(oids, oids[0], oids[10], "")
+
+	rootA := "/apps/baiduyunStorage/nd/repos/proj-a"
+	rootB := "/apps/baiduyunStorage/nd/repos/proj-b"
+	if err := db.MarkRemoteObjectsSynced(rootA, oids[:550]); err != nil {
+		t.Fatal(err)
+	}
+	unsyncedA, err := db.FilterUnsyncedObjects(rootA, oids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsyncedA) != 50 {
+		t.Fatalf("unsyncedA = %d, want 50", len(unsyncedA))
+	}
+	// A different remoteRoot must not inherit rootA's synced records.
+	unsyncedB, err := db.FilterUnsyncedObjects(rootB, oids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsyncedB) != 600 {
+		t.Fatalf("unsyncedB = %d, want 600", len(unsyncedB))
+	}
+}
+
+func TestDeletePendingUploadAndRecordObjectsBatch(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "index.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := db.EnqueuePending(PendingSync{CommitID: "c1", BlockID: "node-c1", Branch: "main"}, "queued", "ok", "/r"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdatePendingUpload("c1", "/r/obj1", UploadResume{UploadID: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdatePendingUpload("c1", "/r/obj2", UploadResume{UploadID: "u2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeletePendingUpload("c1", "/r/obj1"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := db.LoadSyncWait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := w.Pending[0].Uploads["/r/obj1"]; exists {
+		t.Fatalf("expected /r/obj1 deleted from uploads_json: %+v", w.Pending[0].Uploads)
+	}
+	if got := w.Pending[0].Uploads["/r/obj2"].UploadID; got != "u2" {
+		t.Fatalf("expected /r/obj2 preserved, got %q", got)
+	}
+
+	refs := []ObjectRef{
+		{ObjectID: "sha256:aaa", Size: 10, SHA256: "aaa"},
+		{ObjectID: "sha256:bbb", Size: 20, SHA256: "bbb"},
+		{ObjectID: "sha256:ccc", Size: 30, SHA256: "ccc"},
+	}
+	if err := db.RecordObjectsBatch(refs, "node-c1"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ObjectsForBlock("node-c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("ObjectsForBlock = %d, want 3", len(got))
+	}
+}
+
+func TestWriteContentObjectSkipsRewriteWhenAlreadyPresent(t *testing.T) {
+	root := t.TempDir()
+	layout := NewLayout(root)
+	store, err := NewStore(filepath.Join(root, "index.sqlite"), layout, RemoteLayout{}, nil, DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	payload := []byte("immutable content payload")
+	ref1, err := store.WriteContentObject(payload, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objPath := store.Layout.ObjectPath(ref1.ObjectID)
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(objPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	ref2, err := store.WriteContentObject(payload, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref2 != ref1 {
+		t.Fatalf("ref mismatch: %+v vs %+v", ref1, ref2)
+	}
+	info, err := os.Stat(objPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(past) {
+		t.Fatalf("existing object was unnecessarily rewritten: mtime=%v want=%v", info.ModTime(), past)
 	}
 }

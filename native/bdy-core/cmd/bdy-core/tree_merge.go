@@ -180,10 +180,8 @@ func loadNodeManifest(ctx context.Context, r bdynd.Repo, store *timeline.Store, 
 			return node, bdynd.SnapshotManifest{}, err
 		}
 		blockID := "node-" + node.CommitID
-		for _, object := range refs {
-			if err := store.DB.RecordObject(object, blockID); err != nil {
-				return node, bdynd.SnapshotManifest{}, err
-			}
+		if err := store.DB.RecordObjectsBatch(refs, blockID); err != nil {
+			return node, bdynd.SnapshotManifest{}, err
 		}
 		if _, err := store.FlushNode(ctx, node, nil, refs); err != nil {
 			return node, bdynd.SnapshotManifest{}, err
@@ -860,10 +858,8 @@ func (c *core) mergeApply(ctx context.Context, p mergeApplyParams) (mergeApplyRe
 	for _, entry := range entries {
 		refs = append(refs, timeline.ObjectRef{ObjectID: entry.OID, Size: uint64(entry.Size), SHA256: entry.SHA256})
 	}
-	for _, ref := range refs {
-		if err := store.DB.RecordObject(ref, blockID); err != nil {
-			return mergeApplyResult{}, err
-		}
+	if err := store.DB.RecordObjectsBatch(refs, blockID); err != nil {
+		return mergeApplyResult{}, err
 	}
 	var ops []timeline.DeltaOp
 	convRef, err := store.WriteConversationBlob(conversation, blockID)

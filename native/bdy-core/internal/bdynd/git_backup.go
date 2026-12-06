@@ -64,13 +64,11 @@ func CaptureLocalBranchTipUnion(ctx context.Context, r Repo, store *timeline.Sto
 	}
 	out := make([]timeline.ObjectRef, 0, len(refByOID)+1)
 	for _, ref := range refByOID {
-		if err := store.DB.RecordObject(ref, backupOnceBlockID); err != nil {
-			return timeline.ObjectRef{}, nil, err
-		}
 		out = append(out, ref)
 	}
-	if err := store.DB.RecordObject(unionRef, backupOnceBlockID); err != nil {
+	out = append(out, unionRef)
+	if err := store.DB.RecordObjectsBatch(out, backupOnceBlockID); err != nil {
 		return timeline.ObjectRef{}, nil, err
 	}
-	return unionRef, append(out, unionRef), nil
+	return unionRef, out, nil
 }

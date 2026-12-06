@@ -322,10 +322,8 @@ func MaterializeTimelineRootManifests(ctx context.Context, r Repo, store *timeli
 			return filled, err
 		}
 		blockID := "node-" + node.CommitID
-		for _, ref := range refs {
-			if err := store.DB.RecordObject(ref, blockID); err != nil {
-				return filled, err
-			}
+		if err := store.DB.RecordObjectsBatch(refs, blockID); err != nil {
+			return filled, err
 		}
 		if _, err := store.FlushNode(ctx, node, nil, refs); err != nil {
 			return filled, err

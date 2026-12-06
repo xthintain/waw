@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"baiduyunStorage/internal/baidu"
@@ -25,6 +26,8 @@ type listingXfer struct {
 }
 
 func (m *listingXfer) ListFiles(_ context.Context, _ string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := make([]string, 0, len(m.files))
 	for path := range m.files {
 		out = append(out, path)
@@ -35,24 +38,32 @@ func (m *listingXfer) ListFiles(_ context.Context, _ string) ([]string, error) {
 // dirEnforcingXfer mimics Baidu upload precreate: a file can only be written
 // into a directory that was created first.
 type dirEnforcingXfer struct {
+	mu    sync.Mutex
 	files map[string][]byte
 	dirs  map[string]bool
 }
 
 func (m *dirEnforcingXfer) UploadFile(_ context.Context, localPath, remotePath string) error {
-	if !m.dirs[path.Dir(remotePath)] {
+	m.mu.Lock()
+	ok := m.dirs[path.Dir(remotePath)]
+	m.mu.Unlock()
+	if !ok {
 		return fmt.Errorf("upload %s: parent directory does not exist", remotePath)
 	}
 	data, err := os.ReadFile(localPath)
 	if err != nil {
 		return err
 	}
+	m.mu.Lock()
 	m.files[remotePath] = data
+	m.mu.Unlock()
 	return nil
 }
 
 func (m *dirEnforcingXfer) DownloadFile(_ context.Context, remotePath, localPath string) error {
+	m.mu.Lock()
 	data, ok := m.files[remotePath]
+	m.mu.Unlock()
 	if !ok {
 		return os.ErrNotExist
 	}
@@ -60,7 +71,9 @@ func (m *dirEnforcingXfer) DownloadFile(_ context.Context, remotePath, localPath
 }
 
 func (m *dirEnforcingXfer) Exists(_ context.Context, remotePath string) (bool, error) {
+	m.mu.Lock()
 	_, ok := m.files[remotePath]
+	m.mu.Unlock()
 	return ok, nil
 }
 
@@ -69,7 +82,9 @@ func (m *dirEnforcingXfer) ListFiles(_ context.Context, _ string) ([]string, err
 func (m *dirEnforcingXfer) DeleteFiles(_ context.Context, _ []string) error { return nil }
 
 func (m *dirEnforcingXfer) Mkdir(_ context.Context, remotePath string) error {
+	m.mu.Lock()
 	m.dirs[remotePath] = true
+	m.mu.Unlock()
 	return nil
 }
 
