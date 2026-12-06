@@ -1,4 +1,6 @@
 mod browser;
+#[cfg(target_os = "linux")]
+mod browser_linux;
 mod fs_browse;
 mod host_locate;
 mod platform;
@@ -132,6 +134,7 @@ pub fn run() {
             });
           }
         }
+        browser::setup_main_window(app.handle());
         let _ = window.show();
       }
 

@@ -23,13 +23,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Mutex;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 
 use serde::Serialize;
+#[cfg(not(target_os = "linux"))]
+use tauri::{Position, Rect, Size};
 use tauri::{
   webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewBuilder},
-  Emitter, LogicalPosition, LogicalSize, Manager, Position, Rect, Size, Url, Webview, WebviewUrl,
-  Window,
+  Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl, Window,
 };
+
+#[cfg(target_os = "linux")]
+use crate::browser_linux::{self, OverlayBounds};
 
 /// The child webview's label. One instance per app, shared by both placements.
 pub const BROWSER_LABEL: &str = "waw-browser";
@@ -41,6 +47,25 @@ pub struct BrowserState {
   create_lock: Mutex<()>,
   /// Loopback CDP port of the WebView2 child (0 = none / non-Windows).
   cdp_port: AtomicU16,
+  /// Latest viewport rectangle for the Linux `gtk::Overlay` child positioner.
+  #[cfg(target_os = "linux")]
+  overlay_bounds: Arc<Mutex<OverlayBounds>>,
+}
+
+/// Prepare the main window container for child browser placement.
+/// On Linux, wraps the main shell webview in a `gtk::Overlay` before first show
+/// so the embedded browser can float over the exact viewport rect on both
+/// Wayland and X11. No-op on Windows / macOS.
+pub fn setup_main_window(app: &tauri::AppHandle) {
+  #[cfg(target_os = "linux")]
+  {
+    if let Some(main_webview) = app.get_webview("main") {
+      let state = app.state::<BrowserState>();
+      browser_linux::install_overlay(&main_webview, state.overlay_bounds.clone());
+    }
+  }
+  #[cfg(not(target_os = "linux"))]
+  let _ = app;
 }
 
 #[derive(Clone, Serialize)]
@@ -51,6 +76,7 @@ pub struct BrowserInfo {
   created: bool,
 }
 
+#[cfg(not(target_os = "linux"))]
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
   Rect {
     position: Position::Logical(LogicalPosition::new(x, y)),
@@ -91,12 +117,17 @@ fn normalize_input(input: &str) -> Result<Url, String> {
   Ok(url)
 }
 
+#[cfg(windows)]
 fn free_port() -> u16 {
   std::net::TcpListener::bind(("127.0.0.1", 0))
     .ok()
     .and_then(|listener| listener.local_addr().ok())
     .map(|addr| addr.port())
     .unwrap_or(0)
+}
+
+fn resolve_download_dir() -> Option<PathBuf> {
+  dirs::download_dir().or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
 }
 
 fn sanitize_filename(url: &Url) -> String {
@@ -191,7 +222,8 @@ fn create_webview(
       move |_webview, event| {
         match event {
           DownloadEvent::Requested { url, destination } => {
-            if let Some(dir) = dirs::download_dir() {
+            if let Some(dir) = resolve_download_dir() {
+              let _ = std::fs::create_dir_all(&dir);
               *destination = unique_download_path(&dir, &url);
             }
             let _ = app.emit("browser:download", url.to_string());
@@ -217,16 +249,22 @@ fn create_webview(
       }
     });
 
+  // Keep site cookies, cache, storage and (on WebKitGTK) download handlers
+  // isolated from the main shell webview on every desktop platform.
+  let app_data_dir = app.path().app_data_dir().ok();
+  if let Some(dir) = &app_data_dir {
+    let profile = dir.join("browser-profile");
+    let _ = std::fs::create_dir_all(&profile);
+    builder = builder.data_directory(profile);
+  }
+
   #[cfg(windows)]
   let cdp_port = {
     let port = free_port();
-    // A different profile is required for different browser arguments; it also
-    // keeps the CDP target list to this browser view, never the shell webview.
-    if let Ok(dir) = app.path().app_data_dir() {
-      let profile = dir.join("browser-profile");
-      let _ = std::fs::create_dir_all(&profile);
+    // A separate profile (above) is required for different browser arguments;
+    // it also keeps the CDP target list to this browser view, never the shell.
+    if let Some(dir) = &app_data_dir {
       builder = builder
-        .data_directory(profile)
         // No `--remote-allow-origins=*`: that disables Chromium's Origin
         // allowlist and lets any web page reach this loopback DevTools socket.
         // The desktop agent is not a browser origin and sends no Origin header,
@@ -277,11 +315,29 @@ fn open_blocking(
   // A page reload (Ctrl+R) keeps the native child alive while TS state resets.
   // Reopening must navigate the existing view, not add a second one.
   if let Some(webview) = app.get_webview(BROWSER_LABEL) {
-    webview
-      .set_bounds(rect(x, y, width, height))
-      .map_err(|err| err.to_string())?;
-    webview.navigate(url).map_err(|err| err.to_string())?;
-    webview.show().map_err(|err| err.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+      browser_linux::set_bounds(
+        &webview,
+        &state.overlay_bounds,
+        OverlayBounds {
+          x,
+          y,
+          width,
+          height,
+        },
+      )?;
+      webview.navigate(url).map_err(|err| err.to_string())?;
+      browser_linux::set_visible(&webview, true)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+      webview
+        .set_bounds(rect(x, y, width, height))
+        .map_err(|err| err.to_string())?;
+      webview.navigate(url).map_err(|err| err.to_string())?;
+      webview.show().map_err(|err| err.to_string())?;
+    }
     let port = state.cdp_port.load(Ordering::Relaxed);
     return Ok(BrowserInfo {
       url: webview.url().map(|url| url.to_string()).unwrap_or_default(),
@@ -295,6 +351,18 @@ fn open_blocking(
     .ok_or_else(|| "找不到主窗口".to_string())?;
   let (webview, port) = create_webview(&app, &window, url, x, y, width, height)?;
   state.cdp_port.store(port, Ordering::Relaxed);
+  #[cfg(target_os = "linux")]
+  browser_linux::attach_child(
+    &webview,
+    &state.overlay_bounds,
+    OverlayBounds {
+      x,
+      y,
+      width,
+      height,
+    },
+  )?;
+  #[cfg(not(target_os = "linux"))]
   webview.show().map_err(|err| err.to_string())?;
   Ok(BrowserInfo {
     url: webview.url().map(|url| url.to_string()).unwrap_or_default(),
@@ -329,6 +397,21 @@ pub fn browser_bounds(
   height: f64,
 ) -> Result<(), String> {
   if let Some(webview) = app.get_webview(BROWSER_LABEL) {
+    #[cfg(target_os = "linux")]
+    {
+      let state = app.state::<BrowserState>();
+      browser_linux::set_bounds(
+        &webview,
+        &state.overlay_bounds,
+        OverlayBounds {
+          x,
+          y,
+          width,
+          height,
+        },
+      )?;
+    }
+    #[cfg(not(target_os = "linux"))]
     webview
       .set_bounds(rect(x, y, width, height))
       .map_err(|err| err.to_string())?;
@@ -367,13 +450,19 @@ pub fn browser_navigate(app: tauri::AppHandle, url: String) -> Result<(), String
   Ok(())
 }
 
-/// Back / forward / stop have no Tauri API; they are page history calls. Reload
-/// does have one, and uses it so the navigation handler runs.
+/// On Linux, WebKitGTK provides native back/forward/stop/reload calls that work
+/// even on failed or stalled loads. On Windows/macOS, back/forward/stop have no
+/// Tauri API and fall back to page history calls.
 #[tauri::command]
 pub fn browser_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
   let webview = app
     .get_webview(BROWSER_LABEL)
     .ok_or_else(|| "浏览器尚未创建".to_string())?;
+  #[cfg(target_os = "linux")]
+  {
+    browser_linux::native_action(&webview, &action)
+  }
+  #[cfg(not(target_os = "linux"))]
   match action.as_str() {
     "back" => webview.eval("history.back()").map_err(|err| err.to_string()),
     "forward" => webview.eval("history.forward()").map_err(|err| err.to_string()),
@@ -386,6 +475,9 @@ pub fn browser_action(app: tauri::AppHandle, action: String) -> Result<(), Strin
 #[tauri::command]
 pub fn browser_show(app: tauri::AppHandle) -> Result<(), String> {
   if let Some(webview) = app.get_webview(BROWSER_LABEL) {
+    #[cfg(target_os = "linux")]
+    browser_linux::set_visible(&webview, true)?;
+    #[cfg(not(target_os = "linux"))]
     webview.show().map_err(|err| err.to_string())?;
   }
   Ok(())
@@ -394,6 +486,9 @@ pub fn browser_show(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn browser_hide(app: tauri::AppHandle) -> Result<(), String> {
   if let Some(webview) = app.get_webview(BROWSER_LABEL) {
+    #[cfg(target_os = "linux")]
+    browser_linux::set_visible(&webview, false)?;
+    #[cfg(not(target_os = "linux"))]
     webview.hide().map_err(|err| err.to_string())?;
   }
   Ok(())
@@ -402,6 +497,8 @@ pub fn browser_hide(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn browser_close(app: tauri::AppHandle) -> Result<(), String> {
   if let Some(webview) = app.get_webview(BROWSER_LABEL) {
+    #[cfg(target_os = "linux")]
+    let _ = browser_linux::set_visible(&webview, false);
     webview.close().map_err(|err| err.to_string())?;
   }
   Ok(())
