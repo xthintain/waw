@@ -33,9 +33,12 @@ pnpm dev
 **生产构建**
 
 ```bash
-pnpm build          # 仅前端 dist
-pnpm tauri:build    # 前端 + 原生安装包
+pnpm build                # 仅前端 dist
+pnpm build:host-resource  # 宿主 payload（含 Node 24）→ src-tauri/resources/host
+pnpm tauri:build          # 前端 + 宿主 payload + 原生安装包（deb/rpm/NSIS/MSI）
 ```
+
+正式安装包自带 TUI 宿主与 Node 运行时，目标机器不需要 Node，也不需要 `~/.local/share/waw/host`。payload 来自 npmmirror 的固定 Node 版本（`scripts/host-bundle/node-runtime.mjs`），首次构建约下载 40 MB，之后走 `desktop/agent-desktop/.node-cache/`。`pnpm tauri:build:bin` 仍只出二进制，供 `install-local.sh` 使用，不带资源。
 
 ## 标准模式
 

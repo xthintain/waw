@@ -59,30 +59,7 @@ export function Settings() {
         <UiSlot id="settings.head">
           <header className="settings-head" onPointerDown={beginMove} onDoubleClick={reset}>
             <div className="settings-brand">
-              <span className="settings-brand-mark" aria-hidden>
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
-                  <rect x="1.5" y="1.5" width="5.2" height="5.2" rx="1.5" fill="currentColor" />
-                  <rect
-                    x="9.3"
-                    y="1.5"
-                    width="5.2"
-                    height="5.2"
-                    rx="1.5"
-                    fill="currentColor"
-                    opacity="0.55"
-                  />
-                  <rect
-                    x="1.5"
-                    y="9.3"
-                    width="5.2"
-                    height="5.2"
-                    rx="1.5"
-                    fill="currentColor"
-                    opacity="0.55"
-                  />
-                  <rect x="9.3" y="9.3" width="5.2" height="5.2" rx="1.5" fill="currentColor" />
-                </svg>
-              </span>
+              <span className="settings-brand-mark" aria-hidden />
               <span className="settings-brand-name" id="desk-dialog-title">
                 设置
               </span>

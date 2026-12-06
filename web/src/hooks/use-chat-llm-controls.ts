@@ -8,7 +8,11 @@ import type {
 import { llmHubApi, sessionsApi } from '../services/api'
 import { useAuthStore } from '../stores/auth.store'
 import { useUiStore } from '../stores/ui.store'
-import { reasoningOptionsForModel, type ChatModelOption } from '../lib/chat-llm-options'
+import {
+  pickInitialChatModel,
+  reasoningOptionsForModel,
+  type ChatModelOption,
+} from '../lib/chat-llm-options'
 
 const MODEL_STORAGE_KEY = 'waw.chat.modelId'
 
@@ -25,10 +29,26 @@ export function useChatLlmControls(sessionId?: string | null) {
   const [loadError, setLoadError] = useState<string | null>(null)
   /** 用户在本会话点选过推理强度，或会话 meta 与模型 default 不同 → 钉住，不随 Hub 默认漂移 */
   const sessionPinnedReasoning = useRef(false)
+  /** 当前 hook 对应的会话；用 ref 以免 reload 因 sessionId 变化重跑。 */
+  const currentSessionRef = useRef<string | null>(sessionId ?? null)
+  currentSessionRef.current = sessionId ?? null
+  /**
+   * 会话自己的模型绑定（来自 memory_sync 的 sessionMeta）。
+   * Hub 的 activeModelId 是全局指针，任何会话点选模型都会改它；reload 时若优先
+   * 用它，会把本会话绑定覆盖成「最后一次全局选择」，run 消息再把它发给服务端。
+   */
+  const sessionBoundModelRef = useRef<{ sessionId: string; modelId: string } | null>(null)
 
-  const applySessionMeta = useCallback((meta?: SessionRuntimeMeta) => {
+  const applySessionMeta = useCallback((meta?: SessionRuntimeMeta, metaSessionId?: string) => {
     if (!meta) return
+    const current = currentSessionRef.current
+    // 迟到的旧会话 sync 不得改写当前会话的模型/推理选择。
+    if (metaSessionId && metaSessionId !== current) return
     if (meta.activeModelId) {
+      sessionBoundModelRef.current = {
+        sessionId: metaSessionId ?? current ?? '',
+        modelId: meta.activeModelId,
+      }
       setSelectedModelId(meta.activeModelId)
       sessionStorage.setItem(MODEL_STORAGE_KEY, meta.activeModelId)
     }
@@ -75,14 +95,19 @@ export function useChatLlmControls(sessionId?: string | null) {
       const p = await llmHubApi.listPresets().catch(() => [] as LlmProviderPresetDto[])
       setPresets(p)
       setSnap(s)
-      // 优先服务端 activeModelId（用户设置的当前模型），sessionStorage 仅作旧值回退，
-      // 避免被历史会话缓存的模型 id 覆盖（导致 contextTokens/limitTokens 用错模型显示）。
-      const stored = sessionStorage.getItem(MODEL_STORAGE_KEY)
-      const initial =
-        s.activeModelId ??
-        (stored && s.models.some((m) => m.id === stored) ? stored : null) ??
-        s.models[0]?.id ??
-        ''
+      // 本会话绑定优先，其次服务端 activeModelId（仅作新会话/未绑定会话的默认），
+      // 最后 sessionStorage 旧值与第一个可用模型。
+      // 旧实现无条件优先 activeModelId：hub 全局指针一变（任何会话点选模型、模型
+      // 目录刷新），本会话已绑定的模型就被覆盖，run 消息随后把它发给服务端。
+      const bound = sessionBoundModelRef.current
+      const sessionModelId =
+        bound && bound.sessionId === (currentSessionRef.current ?? '') ? bound.modelId : null
+      const initial = pickInitialChatModel({
+        modelIds: s.models.map((m) => m.id),
+        activeModelId: s.activeModelId,
+        sessionModelId,
+        storedModelId: sessionStorage.getItem(MODEL_STORAGE_KEY),
+      })
       setSelectedModelId(initial)
       const model = s.models.find((m) => m.id === initial)
       if (model && !sessionPinnedReasoning.current) {
@@ -152,6 +177,11 @@ export function useChatLlmControls(sessionId?: string | null) {
     async (hubModelId: string) => {
       setSelectedModelId(hubModelId)
       sessionStorage.setItem(MODEL_STORAGE_KEY, hubModelId)
+      // 记录为用户在当前会话的显式选择，避免后续 reload 被全局 active 覆盖。
+      sessionBoundModelRef.current = {
+        sessionId: currentSessionRef.current ?? '',
+        modelId: hubModelId,
+      }
       const model = snap?.models.find((m) => m.id === hubModelId)
       sessionPinnedReasoning.current = false
       if (model) {
@@ -213,6 +243,7 @@ export function useChatLlmControls(sessionId?: string | null) {
         setSelectedModelId(m.id)
         setReasoningEffort(m.defaultReasoningEffort)
         sessionStorage.setItem(MODEL_STORAGE_KEY, m.id)
+        sessionBoundModelRef.current = { sessionId: newSessionId, modelId: m.id }
         await sessionsApi.updateMeta(newSessionId, {
           activeModelId: m.id,
           reasoningEffort: m.defaultReasoningEffort,
@@ -223,6 +254,7 @@ export function useChatLlmControls(sessionId?: string | null) {
       setReasoningEffort(model.defaultReasoningEffort)
       setSelectedModelId(model.id)
       sessionStorage.setItem(MODEL_STORAGE_KEY, model.id)
+      sessionBoundModelRef.current = { sessionId: newSessionId, modelId: model.id }
       await sessionsApi.updateMeta(newSessionId, {
         activeModelId: model.id,
         reasoningEffort: model.defaultReasoningEffort,

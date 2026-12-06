@@ -164,7 +164,12 @@ export type Action =
   | { type: 'active-surface'; sessionId: string; surface: Surface }
   | { type: 'run-phase'; phase: string | null; sessionId?: string }
   /** Append one status-trail step for a conversation (deduped by the reducer). */
-  | { type: 'run-trail-push'; sessionId: string; label: string }
+  | { type: 'run-trail-push'; sessionId: string; label: string; callId?: string }
+  /**
+   * Close the in-flight step a finished tool block opened. `durationMs` is the
+   * kernel's own measurement and wins over the client-side clock.
+   */
+  | { type: 'run-trail-settle'; sessionId: string; callId?: string; durationMs?: number }
   /** Authoritative whole-run wall-clock from the host's `run_timing`. */
   | { type: 'run-timing'; sessionId: string; elapsedMs: number }
   /** How the run ended; `error` must not be overwritten by the later `done`. */

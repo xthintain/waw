@@ -136,9 +136,18 @@ export interface WallpaperTheme {
   extraCss?: string
 }
 
+/*
+ * Windows ships the Google-named families ("Noto Sans SC" / "Noto Serif SC");
+ * the "Noto … CJK SC" and "Source Han …" names are what Linux distributions
+ * install. The CJK-named families must not sit first: Windows silently skips
+ * them and lands on the next family, which for the serif stack was SimSun —
+ * bitmap-hinted at 16px and the reason user bubbles looked wrong. Keep the
+ * Google names first, the CJK names beside them for Linux, and Microsoft
+ * YaHei UI as the last readable CJK sans before `sans-serif`.
+ */
 export const CJK_SANS =
-  '"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif'
+  '"Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif'
 export const CJK_SERIF =
-  '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif'
+  '"Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif'
 export const MONO =
-  '"JetBrains Mono", "Noto Sans Mono CJK SC", "Cascadia Mono", "Microsoft YaHei", ui-monospace, monospace'
+  '"JetBrains Mono", "Noto Sans Mono CJK SC", "Cascadia Mono", "Cascadia Code", ui-monospace, "Noto Sans SC", "Microsoft YaHei UI", monospace'

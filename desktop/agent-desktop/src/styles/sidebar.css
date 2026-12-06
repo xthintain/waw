@@ -11,11 +11,60 @@
   padding: 14px 10px;
 }
 
+/*
+ * 品牌位：线结是 alpha 蒙版（public/waw-mark.png），颜色由 background-color 给。
+ *
+ * 之前的位图自带白底和固定的蓝色，任何主题 token 都盖不到它，深色主题下就是
+ * 一块白板。改成蒙版后图形只剩形状，填充取 `--accent`：浅色主题是 #2c5f97，
+ * 深色是 #6ea8e0，壁纸主题在 `.desk` 上重新声明 --accent 时也会跟着换 ——
+ * 壁纸改用 color-scheme 而不是 data-theme，只有变量能在两层主题之间都生效。
+ *
+ * 蒙版保留源图 1024×1024 的方形构图（线结四周原有留白），所以 84px 的显示尺寸
+ * 与之前完全一致，只是白底不再出现。
+ */
 .nav .mark {
+  display: block;
   width: 84px;
-  height: 59px;
+  height: 84px;
   margin: 8px auto 0;
-  color: var(--ink);
+  background-color: var(--accent);
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url('/waw-mark.png');
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  user-select: none;
+}
+
+/*
+ * 品牌区与工作区之间的界线。
+ *
+ * 线结下面紧接着就是「打开 / 创建 / 工程树」图标行，两者之间原本没有分隔，
+ * logo 看起来浮在图标上方。这里放一条 1px 横线，明确收住品牌区。
+ *
+ * 颜色取 --ink 的 20%，而不是 --border：--border（.arrange-sep、侧栏右缘）
+ * 是内容之间的细线，壁纸主题把它声明成同色系的半透明 tint（12–26% alpha），
+ * 压到纹理底上会和壁纸自己重合；--ink 是主题为这块底色选定的文字色，天然
+ * 保证对比（深色壁纸得到浅线、浅色壁纸得到深线），20% 只比 --border 重一档。
+ * 两处都声明在 .desk 上，所以基础主题与每个壁纸主题都不用额外选择器。
+ *
+ * 几何：左右各缩进 4px，正好落在 .acts 按钮行的盒左缘（.nav 10px + .acts
+ * 4px），又不碰到侧栏右缘那条竖线；上下各 12px —— 线结的蒙版四周有约 7px
+ * 透明留白，所以视觉上到图形 19px、到图标 18px，分居中间。
+ *
+ * 不能用 .mark::after：.mark 自己的 mask 会把伪元素一起裁掉；也不要给它加
+ * mask/filter/box-shadow —— 品牌位那类独立合成层正是 WebKitGTK 黑帧的来源。
+ */
+.nav-rule {
+  flex: none;
+  height: 1px;
+  margin: 12px 4px;
+  background: var(--border);
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
 }
 
 /* 收起侧栏：压在 logo 行右上角，静止时很淡，悬停/键盘聚焦才实心化。 */
@@ -242,7 +291,7 @@
 .session-count {
   flex: none;
   color: var(--faint);
-  font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -389,7 +438,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   font-weight: 400;
   line-height: 1.3;

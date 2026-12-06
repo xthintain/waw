@@ -133,7 +133,7 @@
 .parallel-file-path {
   overflow-wrap: anywhere;
   color: var(--fg, #23232b);
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--app-font-mono);
   font-size: 11px;
 }
 
@@ -188,7 +188,7 @@
   background: var(--surface, #fff);
   border: 1px solid var(--border, #e3e3ea);
   color: var(--muted, #6b6b76);
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--app-font-mono);
   font-size: 10px;
 }
 

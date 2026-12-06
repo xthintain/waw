@@ -416,7 +416,7 @@
 }
 
 .nodetree-sha {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
 }
 
@@ -792,7 +792,7 @@
   border-radius: 6px;
   background: color-mix(in srgb, var(--danger) 8%, var(--surface-muted));
   color: color-mix(in srgb, var(--danger) 70%, var(--muted));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
@@ -933,7 +933,7 @@
 
 .nodetree-sync-id {
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
 }
 
@@ -1214,7 +1214,7 @@
   border-radius: 4px;
   background: var(--surface-muted);
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 9.5px;
   line-height: 14px;
   padding: 0 4px;
@@ -1360,7 +1360,7 @@
 .nodetree-stat {
   margin-left: auto;
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
@@ -1436,7 +1436,7 @@
   flex: none;
   width: 12px;
   text-align: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10px;
   font-weight: 700;
 }
@@ -1457,7 +1457,7 @@
   min-width: 0;
   flex: 1;
   overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1466,7 +1466,7 @@
 .nodetree-num {
   flex: none;
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 9.5px;
   white-space: nowrap;
 }
@@ -1480,7 +1480,7 @@
 
 .nodetree-conv-id {
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
   overflow-wrap: anywhere;
 }
@@ -1514,7 +1514,7 @@
 .nodetree-merge-from-seq {
   flex: none;
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10px;
 }
 
@@ -1555,7 +1555,7 @@
   flex: 1;
   overflow: hidden;
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1593,7 +1593,7 @@
   margin: 0;
   padding: 4px 0;
   overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10px;
   line-height: 1.6;
 }
@@ -1651,7 +1651,7 @@
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
 }
 
@@ -1715,7 +1715,7 @@
   flex: 1;
   margin: 0;
   overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -1797,14 +1797,14 @@
 .nodetree-chain-id {
   flex: none;
   color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
 }
 
 .nodetree-chain-br {
   flex: none;
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10px;
 }
 
@@ -1824,7 +1824,7 @@
   gap: 8px;
   margin: 10px 0 5px;
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 10.5px;
 }
 
@@ -1916,4 +1916,216 @@
     max-width: none;
     flex-basis: 100%;
   }
+}
+
+/* ---------- 节点树视觉精修（层级去框化 / 泳道清晰度 / 壁纸通透适配） ---------- */
+
+.nodetree-panel {
+  border-left: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+
+.nodetree-head {
+  padding: 10px 14px;
+  border-bottom-color: color-mix(in srgb, var(--border) 58%, transparent);
+}
+
+.nodetree-project {
+  color: var(--ink-strong, var(--ink));
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nodetree-layout,
+.nodetree-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nodetree-layout:hover,
+.nodetree-close:hover {
+  background: var(--hover);
+  color: var(--ink-strong, var(--ink));
+}
+
+.nodetree-layout[aria-pressed='true'] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+
+/* 顶部状态轨与分支筛选条统一收轻，避免三层硬边框叠压 */
+.nodetree-vitals {
+  padding: 7px 14px;
+  border-bottom-color: color-mix(in srgb, var(--border) 48%, transparent);
+  background: transparent;
+}
+
+.nodetree-subbar {
+  padding: 7px 14px;
+  border-bottom-color: color-mix(in srgb, var(--border) 58%, transparent);
+  background: transparent;
+}
+
+.nodetree-bchip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nodetree-bchip[data-on] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.nodetree-search {
+  height: 28px;
+  padding: 0 9px;
+  border-color: color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-muted) 64%, transparent);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.nodetree-search:focus-within {
+  background: var(--surface);
+}
+
+/* 画布泳道与节点行：清晰圆润的轨迹线 + 柔和选中态 + 修正「当前」标签行高 */
+.nodetree-canvas {
+  padding: 8px 10px 14px;
+}
+
+.nodetree-edge {
+  stroke: color-mix(in srgb, var(--muted) 38%, var(--border));
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.nodetree-edge.fork {
+  stroke: color-mix(in srgb, var(--accent) 55%, var(--border));
+  stroke-dasharray: 3.5 3;
+}
+
+.nodetree-row {
+  border-radius: 8px;
+  transition: background-color 130ms ease;
+}
+
+.nodetree-row:hover {
+  background: var(--hover);
+}
+
+.nodetree-row.head .nodetree-message {
+  color: var(--ink-strong, var(--ink));
+  font-weight: 560;
+}
+
+.nodetree-row.selected {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.nodetree-row.selected .nodetree-message {
+  color: var(--ink-strong, var(--ink));
+}
+
+.nodetree-dot {
+  width: 8px;
+  height: 8px;
+  border-width: 1.6px;
+  transition:
+    transform 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.nodetree-row:hover .nodetree-dot {
+  transform: translate(-50%, -50%) scale(1.15);
+}
+
+.nodetree-dot.head {
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.nodetree-seq {
+  font-family: var(--app-font-mono);
+  font-size: 11px;
+}
+
+.nodetree-branch,
+.nodetree-merge-tag,
+.nodetree-head-tag {
+  border-color: transparent;
+  padding: 0 6px;
+  line-height: 17px;
+  font-size: 10.5px;
+}
+
+.nodetree-branch {
+  background: color-mix(in srgb, var(--surface-muted) 86%, transparent);
+  color: var(--muted);
+}
+
+.nodetree-merge-tag {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+
+.nodetree-head-tag {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-weight: 560;
+}
+
+/* 详情面板与底部动作栏 */
+.nodetree-detail {
+  border-top-color: color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.nodetree-full .nodetree-detail {
+  border-left-color: color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.nodetree-detail-head {
+  padding: 12px 14px;
+  border-bottom-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.nodetree-detail-title h3 {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink-strong, var(--ink));
+}
+
+.nodetree-detail-scroll {
+  padding: 10px 14px 14px;
+  gap: 12px;
+}
+
+.nodetree-actions {
+  padding: 8px 14px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  background: color-mix(in srgb, var(--surface-muted) 35%, transparent);
+}
+
+.nodetree-glyph-btn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
 }

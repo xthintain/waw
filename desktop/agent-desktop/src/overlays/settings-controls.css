@@ -282,7 +282,7 @@
 }
 
 .tools-panel .tool-card-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   font-weight: 600;
 }
@@ -298,7 +298,7 @@
   margin: 0;
   color: var(--faint);
   font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
 }
 
 .tools-panel .tool-card-detail {
@@ -361,7 +361,7 @@
 }
 
 .guide-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   font-weight: 600;
   /* Inherit the theme's foreground: the row sits on --surface-muted, which

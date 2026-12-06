@@ -1,6 +1,7 @@
 /**
  * 将 cc-switch Claude 预设（settingsConfig.env）归一化为 agent LlmProviderPreset。
- * 参考：/home/xthintain/projects/cc-switch/src/config/claudeProviderPresets.ts
+ * 参考：cc-switch 的 src/config/claudeProviderPresets.ts
+ * （https://github.com/farion1231/cc-switch）
  */
 import { inferAuthStrategy } from './auth'
 import { inferWireFormatFromBaseUrl } from './endpoint'

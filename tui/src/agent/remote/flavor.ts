@@ -6,7 +6,7 @@
  * the rules live in both places and the two test suites share vectors. Keep them in sync.
  *
  * A remote root is ALWAYS written with forward slashes, even on Windows
- * (`C:/Users/qthin/ws`) — see the plugin copy for why.
+ * (`C:/Users/alice/ws`) — see the plugin copy for why.
  */
 
 export type RemoteFlavor = 'posix' | 'windows'

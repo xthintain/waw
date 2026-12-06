@@ -2,17 +2,21 @@
  * TUI-host supervisor for the desktop shell.
  *
  * The host is a Node process rather than a bundled sidecar. A self-contained
- * bundle (compiled `dist` + production `node_modules`, installed by
- * `scripts/install-local.sh`) is preferred, so an installed binary keeps
- * working after the repository moves. The source tree is the build-time
- * fallback. Resolution order:
+ * bundle (compiled `dist` + production `node_modules`) is preferred, so an
+ * installed binary keeps working after the repository moves. Installers ship
+ * one in `resource_dir()/resources/host` together with its own Node runtime, so
+ * a fresh machine needs neither Node nor `~/.local/share/waw/host`; the user
+ * bundle installed by `scripts/install-local.sh` and the source tree remain
+ * development paths. Resolution order:
  *
  *   1. `WAW_HOST_BUNDLE`
- *   2. `~/.local/share/waw/host` (the installed bundle)
- *   3. `WAW_REPO_ROOT`
- *   4. `~/.config/waw/desktop.json` → `{ "repoRoot": "/path/to/web-agent" }`
- *   5. the compile-time repository path (the local build tree)
- *   6. walking up from the executable (dev build under `target/release`)
+ *   2. `<resource_dir>/resources/host` (the installer payload)
+ *   3. `<resource_dir>/host` (map-form resources)
+ *   4. `~/.local/share/waw/host` (the installed bundle)
+ *   5. `WAW_REPO_ROOT`
+ *   6. `~/.config/waw/desktop.json` → `{ "repoRoot": "/path/to/web-agent" }`
+ *   7. the compile-time repository path (the local build tree)
+ *   8. walking up from the executable (dev build under `target/release`)
  *
  * Lifecycle is owned by the app:
  *   - launch: spawn it if :5191 is quiet, otherwise ADOPT the host that is
@@ -37,6 +41,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
+use crate::host_locate;
 use crate::platform;
 
 const DEFAULT_HOST_PORT: u16 = 5191;
@@ -231,37 +236,31 @@ fn repo_root() -> Option<PathBuf> {
 }
 
 /**
- * A self-contained host: compiled entry + production `node_modules` + the
- * workspace packages it imports, produced by
- * `desktop/agent-desktop/scripts/pack-tui-host.mjs` and installed by
- * `scripts/install-local.sh`. It is preferred over the source tree so a copied
- * `WAW` binary keeps working after the repo moves or node_modules is cleaned.
+ * The self-contained host: compiled entry + production `node_modules` + the
+ * workspace packages it imports. Installers ship it as a Tauri resource (with
+ * its own Node); `pack-tui-host.mjs` installs the same layout under
+ * `~/.local/share/waw/host` for development. Either is preferred over the
+ * source tree so a copied `WAW` binary keeps working after the repo moves.
  */
-fn is_host_bundle(path: &Path) -> bool {
-  path.join("package.json").is_file()
-    && path.join("dist/host/http-host-entry.js").is_file()
-    && path.join("node_modules").is_dir()
-}
-
-fn host_bundle() -> Option<PathBuf> {
-  if let Some(raw) = std::env::var_os("WAW_HOST_BUNDLE") {
-    let path = PathBuf::from(raw);
-    if is_host_bundle(&path) {
-      return Some(path);
-    }
+fn host_bundle(app: &AppHandle) -> Option<PathBuf> {
+  let explicit = std::env::var_os("WAW_HOST_BUNDLE").map(PathBuf::from);
+  let mut resources = Vec::new();
+  if let Ok(dir) = app.path().resource_dir() {
+    resources.push(dir.join("resources/host"));
+    resources.push(dir.join("host"));
   }
   // `dirs::data_dir()` is the XDG data dir on Linux (where the packaging scripts
   // write) but `%APPDATA%` on Windows, while `scripts/pack-tui-host.mjs` and
   // `install-local.sh`/`install-desktop-win.ps1` write `~/.local/share/waw/host`
   // on every platform. Accept both so a Windows install is found.
-  let mut candidates = [
+  let data = [
     dirs::data_dir().map(|dir| dir.join("waw/host")),
     dirs::home_dir().map(|home| home.join(".local/share/waw/host")),
-  ];
-  candidates
-    .iter_mut()
-    .filter_map(Option::take)
-    .find(|path| is_host_bundle(path))
+  ]
+  .into_iter()
+  .flatten()
+  .collect::<Vec<_>>();
+  host_locate::resolve_host_bundle(explicit, &resources, &data)
 }
 
 fn log_file() -> Option<File> {
@@ -307,31 +306,9 @@ fn find_pnpm() -> PathBuf {
   PathBuf::from(if cfg!(windows) { "pnpm.cmd" } else { "pnpm" })
 }
 
-fn find_node() -> PathBuf {
-  let mut candidates: Vec<PathBuf> = Vec::new();
-  if let Some(home) = dirs::home_dir() {
-    let rels: &[&str] = if cfg!(windows) {
-      &[
-        r"AppData\Roaming\nvm\current\node.exe",
-        r"scoop\apps\nodejs\current\node.exe",
-        r"AppData\Local\Programs\nodejs\node.exe",
-      ]
-    } else {
-      &[".local/bin/node", ".nvm/versions/node/current/bin/node"]
-    };
-    candidates.extend(rels.iter().map(|rel| home.join(rel)));
-  }
-  if cfg!(windows) {
-    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-      if let Some(base) = std::env::var_os(var) {
-        candidates.push(PathBuf::from(base).join("nodejs/node.exe"));
-      }
-    }
-  }
-  if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
-    return found;
-  }
-  PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" })
+/** The bundle's own Node when it has one, otherwise the system's. */
+fn find_node(bundle: Option<&Path>) -> PathBuf {
+  host_locate::find_node(bundle)
 }
 
 /** The single Node process we own: isolation, port, stdio and log. */
@@ -360,16 +337,28 @@ fn finish_command(mut command: Command) -> std::io::Result<Child> {
 
 fn spawn_bundle(bundle: &Path) -> std::io::Result<Child> {
   // Compiled output + real node_modules: plain Node, no tsx, no source tree.
-  let mut command = Command::new(find_node());
+  let node = find_node(Some(bundle));
+  // Present but not executable (a copy that lost its mode) silently falls back,
+  // which would be baffling on a machine with no Node at all.
+  if let Some(bundled) = host_locate::bundled_node_path(bundle) {
+    if node != bundled {
+      note(&format!(
+        "bundled node at {} is not executable; using {}",
+        bundled.display(),
+        node.display()
+      ));
+    }
+  }
+  let mut command = Command::new(node);
   command
     .arg("dist/host/http-host-entry.js")
     .current_dir(bundle);
   finish_command(command)
 }
 
-fn spawn_host(root: Option<&Path>) -> std::io::Result<Child> {
-  if let Some(bundle) = host_bundle() {
-    return spawn_bundle(&bundle);
+fn spawn_host(bundle: Option<&Path>, root: Option<&Path>) -> std::io::Result<Child> {
+  if let Some(bundle) = bundle {
+    return spawn_bundle(bundle);
   }
   let Some(root) = root else {
     return Err(std::io::Error::new(
@@ -382,7 +371,7 @@ fn spawn_host(root: Option<&Path>) -> std::io::Result<Child> {
   // effect without a rebuild. A release build prefers compiled output, which
   // is what makes a checkout usable without the tsx devDependency.
   if !cfg!(debug_assertions) && compiled.is_file() {
-    let mut command = Command::new(find_node());
+    let mut command = Command::new(find_node(None));
     command.arg("dist/host/http-host-entry.js").current_dir(root.join("tui"));
     return finish_command(command);
   }
@@ -398,7 +387,7 @@ fn spawn_host(root: Option<&Path>) -> std::io::Result<Child> {
     } else {
       format!("file:///{loader_path}")
     };
-    let mut command = Command::new(find_node());
+    let mut command = Command::new(find_node(None));
     command
       .arg("--require")
       .arg(preflight)
@@ -410,7 +399,7 @@ fn spawn_host(root: Option<&Path>) -> std::io::Result<Child> {
   } else {
     let tsx = root.join("tui/node_modules/tsx/dist/cli.mjs");
     if tsx.is_file() {
-      let mut command = Command::new(find_node());
+      let mut command = Command::new(find_node(None));
       command
         .arg(tsx)
         .arg("src/host/http-host-entry.ts")
@@ -559,15 +548,16 @@ pub fn ensure_running(app: &AppHandle) {
     adopt(app);
     return;
   }
-  // A bundle (installed by scripts/install-local.sh) is enough on its own; the
+  // A bundle (installer payload or install-local.sh) is enough on its own; the
   // repo is only the build-time fallback.
+  let bundle = host_bundle(app);
   let root = repo_root();
-  if host_bundle().is_none() && root.is_none() {
-    note("no host bundle and no repo root; run desktop/agent-desktop/scripts/install-local.sh (or set WAW_REPO_ROOT)");
+  if bundle.is_none() && root.is_none() {
+    note("no host bundle and no repo root; reinstall the app, or set WAW_HOST_BUNDLE / WAW_REPO_ROOT");
     return;
   }
 
-  let mut child = match spawn_host(root.as_deref()) {
+  let mut child = match spawn_host(bundle.as_deref(), root.as_deref()) {
     Ok(child) => child,
     Err(err) => {
       note(&format!("spawn failed: {err}"));

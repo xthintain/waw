@@ -62,15 +62,26 @@
   min-width: 0;
 }
 
+/* 与侧栏/聊天头同一枚线结：形状来自 alpha 蒙版，颜色取 --accent。
+   .settings-card 在壁纸主题下会重新声明 --accent（plugins/wallpaper/settings.ts），
+   所以这里同样不需要自己的主题分支。 */
 .settings-brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
+  flex: none;
+  background-color: var(--accent);
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url('/waw-mark.png');
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
 }
 
 .settings-brand-name {
@@ -232,7 +243,9 @@
   background: var(--surface);
   color: var(--accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(16 24 40 / 0.08), inset 0 0 0 1px var(--border);
+  box-shadow:
+    0 1px 2px rgb(16 24 40 / 0.08),
+    inset 0 0 0 1px var(--border);
 }
 
 .settings-nav button.on .settings-nav-icon {
@@ -423,4 +436,3 @@
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
-

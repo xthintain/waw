@@ -4,7 +4,7 @@
  * Kept apart from `routing.ts` so the adapter table can import them without the
  * router importing the adapters it dispatches to.
  *
- * The remote host may be POSIX (`/data/ws`) or Windows (`C:/Users/qthin/ws`). The
+ * The remote host may be POSIX (`/data/ws`) or Windows (`C:/Users/alice/ws`). The
  * flavor follows the root's spelling (see `flavor.ts`); a Windows root is compared
  * without case and keeps its drive letter, so `c:/ws` and `C:/WS` name one place.
  */

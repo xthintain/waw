@@ -160,11 +160,30 @@ export async function handleRun(
       return
     }
   }
-  const hubModelId =
-    modelId ??
-    session.activeModelId ??
-    (await svc.deps.llmHub.snapshot()).activeModelId ??
-    undefined
+  // 显式 modelId（Hub id / 上游名 / label）优先；否则会话绑定 → Hub active。
+  // 显式指定的模型找不到时必须报错：旧实现把它交给 stream，后者静默回退到
+  // active 模型，表现为「选了 A，请求却落到 B」。
+  const resolvedModel = await svc.deps.llmHub.resolveRunModelRef(modelId, session.activeModelId)
+  if (resolvedModel.missingRequested) {
+    svc.send(client, {
+      type: 'error',
+      message: `模型不存在：${resolvedModel.missingRequested}。请在模型选择器中重新选择。`,
+      requestId: '',
+    })
+    return
+  }
+  if (resolvedModel.staleSessionModel) {
+    log.warn(
+      {
+        sessionId: session.id,
+        userId,
+        staleModelId: resolvedModel.staleSessionModel,
+        fallbackModelId: resolvedModel.hubModelId,
+      },
+      'session-bound model no longer exists; falling back to hub active model',
+    )
+  }
+  const hubModelId = resolvedModel.hubModelId
   const modelEntry = hubModelId ? await svc.deps.llmHub.getModelEntry(hubModelId) : null
   const resolvedReasoning = await svc.deps.llmHub.resolveReasoningEffort(
     hubModelId ?? '',

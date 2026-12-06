@@ -15,6 +15,13 @@ const cfg: AgentConfig = {
   mcpServers: [],
 }
 
+/** 迭代异步生成器直到结束/抛错（stream 是 async generator，不迭代不会执行）。 */
+async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
+  for await (const item of iterable) {
+    void item
+  }
+}
+
 describe('LlmHubService', () => {
   let dir: string
   let hub: LlmHubService
@@ -143,6 +150,131 @@ describe('LlmHubService', () => {
     })
     expect(updated.contextTokens).toBe(64000)
     expect(updated.defaultReasoningEffort).toBe('high')
+  })
+
+  describe('run 模型解析（禁止静默改投另一个模型）', () => {
+    const now = new Date().toISOString()
+
+    function seed(provider: Parameters<FileLlmHubRepository['upsertProvider']>[0]): void {
+      const repo = hub.repo as FileLlmHubRepository
+      repo.upsertProvider(provider)
+    }
+
+    function seedModel(
+      model: Parameters<FileLlmHubRepository['upsertModel']>[0],
+      active = false,
+    ): void {
+      const repo = hub.repo as FileLlmHubRepository
+      repo.upsertModel(model)
+      if (active) repo.setActiveModel(model.id)
+    }
+
+    it('显式上游名/标签归一为条目 id；未知显式引用返回 missingRequested', async () => {
+      const { provider, model } = await hub.installFromPreset({
+        presetId: 'deepseek-chat',
+        apiKey: 'k1',
+      })
+      const extra = await hub.addModel({
+        providerId: provider.id,
+        modelId: 'deepseek-reasoner',
+      })
+
+      expect((await hub.resolveRunModelRef(model.id)).hubModelId).toBe(model.id)
+      expect((await hub.resolveRunModelRef(extra.modelId)).hubModelId).toBe(extra.id)
+      expect((await hub.resolveRunModelRef('no-such-model')).missingRequested).toBe('no-such-model')
+    })
+
+    it('无显式引用时：会话绑定优先；绑定失效回退 active 并标记 stale', async () => {
+      const a = await hub.installFromPreset({ presetId: 'deepseek-chat', apiKey: 'k1' })
+      const b = await hub.installFromPreset({ presetId: 'openrouter', apiKey: 'k2' })
+
+      expect((await hub.resolveRunModelRef(undefined, b.model.id)).hubModelId).toBe(b.model.id)
+
+      const stale = await hub.resolveRunModelRef(undefined, 'deleted-model-id')
+      expect(stale.staleSessionModel).toBe('deleted-model-id')
+      expect(stale.hubModelId).toBe(a.model.id)
+
+      expect((await hub.resolveRunModelRef()).hubModelId).toBe(a.model.id)
+    })
+
+    it('stream：显式模型找不到时抛错，绝不回退到 active 模型', async () => {
+      // active 模型用不支持的 wire，保证「回退」路径会暴露成另一条错误。
+      seed({
+        id: 'p-active',
+        name: 'Active',
+        baseUrl: 'http://127.0.0.1:1/v1',
+        wireFormat: 'gemini_native',
+        authStrategy: 'bearer',
+        temperature: 0.2,
+        createdAt: now,
+        updatedAt: now,
+      })
+      seedModel(
+        {
+          id: 'm-active',
+          providerId: 'p-active',
+          modelId: 'gemini-active',
+          enabled: true,
+          capabilities: { chat: true, vision: false, imageGeneration: false },
+          contextTokens: 1000,
+          compressThresholdTokens: 800,
+          maxOutputTokens: 100,
+          reasoningEnabled: true,
+          reasoningDialect: 'auto',
+          supportedReasoningEfforts: ['off'],
+          defaultReasoningEffort: 'off',
+          createdAt: now,
+          updatedAt: now,
+        },
+        true,
+      )
+
+      await expect(
+        drain(
+          hub.stream([{ role: 'user', content: 'hi' }], new AbortController().signal, undefined, {
+            hubModelId: 'missing-model',
+          }),
+        ),
+      ).rejects.toThrow(/LLM model not found: missing-model/)
+    })
+
+    it('stream：上游模型名会归一到该条目（而不是 active / stub）', async () => {
+      seed({
+        id: 'p-name',
+        name: 'ByName',
+        baseUrl: 'http://127.0.0.1:1/v1',
+        wireFormat: 'gemini_native',
+        authStrategy: 'bearer',
+        temperature: 0.2,
+        createdAt: now,
+        updatedAt: now,
+      })
+      seedModel({
+        id: 'm-name',
+        providerId: 'p-name',
+        modelId: 'named-model',
+        enabled: true,
+        capabilities: { chat: true, vision: false, imageGeneration: false },
+        contextTokens: 1000,
+        compressThresholdTokens: 800,
+        maxOutputTokens: 100,
+        reasoningEnabled: true,
+        reasoningDialect: 'auto',
+        supportedReasoningEfforts: ['off'],
+        defaultReasoningEffort: 'off',
+        createdAt: now,
+        updatedAt: now,
+      })
+
+      // 没有 active 模型：若仍按旧逻辑拿 active，会落到 stub 而不报错。
+      await expect(
+        drain(
+          hub.stream([{ role: 'user', content: 'hi' }], new AbortController().signal, undefined, {
+            hubModelId: 'named-model',
+          }),
+        ),
+      ).rejects.toThrow(/wire format not supported: gemini_native/)
+    })
   })
 
   it('bootstrap 不覆盖用户已保存的 defaultReasoningEffort（含 flash/自托管）', async () => {

@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
 import { formatTokens } from '../../../llm/format'
 import { isModelAuto } from '../../../llm/model-auto'
-import { activateModel, addModel, setModelsEnabled, updateModel } from '../../../llm/store'
+import {
+  activateModel,
+  addModel,
+  reorderModels,
+  setModelsEnabled,
+  updateModel,
+} from '../../../llm/store'
 import type { DesktopModel, DesktopProvider } from '../../../llm/types'
 import { Field } from './Field'
 
 /**
- * 某个提供商的模型列表：搜索、批量开关、逐行启用/设为默认、手动添加。
+ * 某个提供商的模型列表：搜索、批量开关、逐行启用/设为默认/调顺序、手动添加。
  *
  * 搜索是这一层自己的状态：批量操作只作用于「当前看得见」的行，所以两者必须
  * 同源，否则用户会对着 5 行结果按下「全部启用」，然后发现 200 行都被打开。
+ *
+ * 顺序是用户指定的（`order`），不是发现顺序也不是字母序：对话页的选择器按同
+ * 一份顺序读，所以这里上移一行，选择器里也上移一行。
  */
 export function ModelList({
   provider,
@@ -37,13 +46,32 @@ export function ModelList({
     setAddError('')
   }, [provider.id])
 
+  const ordered = useMemo(() => [...models].sort(compareModels), [models])
   const normalized = query.trim().toLowerCase()
   const visible = useMemo(() => {
-    if (!normalized) return models
-    return models.filter((model) =>
+    if (!normalized) return ordered
+    return ordered.filter((model) =>
       `${model.label} ${model.modelId}`.toLowerCase().includes(normalized),
     )
-  }, [models, normalized])
+  }, [ordered, normalized])
+
+  /** 已启用模型的当前顺序；上移/下移只在这一串里交换位置。 */
+  const enabledIds = useMemo(
+    () => ordered.filter((model) => model.enabled).map((model) => model.id),
+    [ordered],
+  )
+
+  const move = (model: DesktopModel, direction: -1 | 1) => {
+    const index = enabledIds.indexOf(model.id)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= enabledIds.length) return
+    const next = [...enabledIds]
+    const a = next[index]!
+    next[index] = next[target]!
+    next[target] = a
+    setBusy(true)
+    void reorderModels(provider.id, next).then(() => setBusy(false))
+  }
 
   const searching = normalized.length > 0
   const allVisibleEnabled = visible.length > 0 && visible.every((item) => item.enabled)
@@ -122,6 +150,7 @@ export function ModelList({
       <div className="model-list-head">
         <span className="settings-row-note">
           {searching ? `${visible.length} / ${models.length} 个模型` : `${models.length} 个模型`}
+          {enabledIds.length > 0 ? ` · ${enabledIds.length} 个启用（按序号排序）` : ''}
           {note ? ` · ${note}` : ''}
         </span>
         <div className="models-box-head-actions">
@@ -150,17 +179,26 @@ export function ModelList({
         </p>
       ) : (
         <ul className="model-list">
-          {visible.map((model) => (
-            <ModelRow
-              key={model.id}
-              model={model}
-              provider={provider}
-              isDefault={model.id === activeModelId}
-              onOpen={() => onOpenModel(model.id)}
-              onActivate={() => void activateModel(model.id)}
-              onToggle={() => void updateModel(model.id, { enabled: !model.enabled })}
-            />
-          ))}
+          {visible.map((model) => {
+            const position = model.enabled ? enabledIds.indexOf(model.id) : -1
+            return (
+              <ModelRow
+                key={model.id}
+                model={model}
+                provider={provider}
+                isDefault={model.id === activeModelId}
+                order={position >= 0 ? position + 1 : null}
+                canMoveUp={position > 0}
+                canMoveDown={position >= 0 && position < enabledIds.length - 1}
+                busy={busy}
+                onMoveUp={() => move(model, -1)}
+                onMoveDown={() => move(model, 1)}
+                onOpen={() => onOpenModel(model.id)}
+                onActivate={() => void activateModel(model.id)}
+                onToggle={() => void updateModel(model.id, { enabled: !model.enabled })}
+              />
+            )
+          })}
         </ul>
       )}
 
@@ -214,6 +252,12 @@ function ModelRow({
   model,
   provider,
   isDefault,
+  order,
+  canMoveUp,
+  canMoveDown,
+  busy,
+  onMoveUp,
+  onMoveDown,
   onOpen,
   onActivate,
   onToggle,
@@ -221,6 +265,13 @@ function ModelRow({
   model: DesktopModel
   provider: DesktopProvider
   isDefault: boolean
+  /** 已启用模型里的序号（1 起）；隐藏模型为 null。 */
+  order: number | null
+  canMoveUp: boolean
+  canMoveDown: boolean
+  busy: boolean
+  onMoveUp: () => void
+  onMoveDown: () => void
   onOpen: () => void
   onActivate: () => void
   onToggle: () => void
@@ -230,9 +281,15 @@ function ModelRow({
     <li className={model.enabled ? 'model-row' : 'model-row off'}>
       <button type="button" className="model-row-main" onClick={onOpen}>
         <span className="model-row-name">
+          {order !== null ? (
+            <span className="model-row-order" aria-label={`启用顺序 ${order}`}>
+              {order}
+            </span>
+          ) : null}
           <strong>{model.label || model.modelId}</strong>
           {/* 默认由实心星标表达、隐藏由整行变淡表达；只有「改过默认参数」需要说明。 */}
           {auto ? null : <i className="chip subtle">自定义</i>}
+          {model.origin === 'manual' ? <i className="chip subtle">手动</i> : null}
         </span>
         <span className="model-row-meta">
           {model.modelId} · 上下文 {formatTokens(model.contextTokens)} · 输出{' '}
@@ -241,6 +298,30 @@ function ModelRow({
         </span>
       </button>
       <div className="model-row-actions">
+        {model.enabled ? (
+          <span className="model-order-actions">
+            <button
+              type="button"
+              className="model-move"
+              aria-label={`把 ${model.label || model.modelId} 上移`}
+              title="上移（对话页选择器里更靠前）"
+              disabled={busy || !canMoveUp}
+              onClick={onMoveUp}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="model-move"
+              aria-label={`把 ${model.label || model.modelId} 下移`}
+              title="下移"
+              disabled={busy || !canMoveDown}
+              onClick={onMoveDown}
+            >
+              ↓
+            </button>
+          </span>
+        ) : null}
         <button
           type="button"
           className={isDefault ? 'model-star on' : 'model-star'}
@@ -265,4 +346,15 @@ function ModelRow({
       </div>
     </li>
   )
+}
+
+/**
+ * 列表排序：启用的在前、按 order 升序，隐藏的在后、按 order 升序。
+ *
+ * 不用 modelId 兜底排序——那会让「顺序」看起来是字母序，用户改不动。
+ */
+function compareModels(a: DesktopModel, b: DesktopModel): number {
+  if (a.enabled !== b.enabled) return a.enabled ? -1 : 1
+  if (a.order !== b.order) return a.order - b.order
+  return a.modelId.localeCompare(b.modelId)
 }

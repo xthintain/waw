@@ -69,6 +69,9 @@
 @import './styles/context-compacting.css';
 @import './styles/model-dialog.css';
 @import './styles/stage.css';
+/* 内置浏览器：DOM 工具条 + 原生子 WebView 占位（.browser-*）；接在 stage 之后，
+   因为 .stage-surface:has(> .browser-pane) 要覆盖 stage 自己的滚动规则 */
+@import './styles/browser.css';
 @import './styles/dialogs.css';
 /* 图标控件基础件（浮层标签 / 读屏文本）：全壳共用，排在最后以便压住任何容器裁剪 */
 @import './styles/ui-primitives.css';

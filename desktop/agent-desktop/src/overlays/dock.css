@@ -53,16 +53,26 @@
   text-align: center;
 }
 
-.dock-gear {
+/* 设置入口：模式坞下面单独一行，图标 + 文字。
+   以前是坞里一枚只有图标的齿轮，30px 下画成了太阳；用户认不出来，设置就只剩
+   Ctrl+, 一条路。全局入口值得占这一行，也就不再套 Tip（名字已经是正文）。 */
+.dock-settings {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 7px 10px;
   border: 0;
-  padding: 6px;
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
+  font-size: 12px;
+  text-align: left;
 }
 
-.dock-gear:hover {
+.dock-settings:hover,
+.dock-settings:focus-visible {
   background: var(--hover);
   color: var(--ink);
 }
-

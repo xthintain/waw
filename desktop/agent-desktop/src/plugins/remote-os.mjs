@@ -6,7 +6,7 @@
  * TypeScript, so the logic exists twice and the two test suites share the same vectors.
  *
  * A remote root is ALWAYS written with forward slashes, even on Windows
- * (`C:/Users/qthin/ws`). Windows accepts them in PowerShell cmdlets and git, and one
+ * (`C:/Users/alice/ws`). Windows accepts them in PowerShell cmdlets and git, and one
  * spelling keeps the `ssh://host/C:/…` location, the worker's `--workspace` and the
  * tool adapters in agreement.
  */
@@ -43,10 +43,7 @@ export function normalizeRemoteRoot(root) {
   if (!text) return '/'
   if (DRIVE_ABS.test(text)) {
     const drive = `${text[0].toUpperCase()}:`
-    const rest = text
-      .slice(2)
-      .replace(/\/+/g, '/')
-      .replace(/\/+$/, '')
+    const rest = text.slice(2).replace(/\/+/g, '/').replace(/\/+$/, '')
     return rest ? `${drive}${rest.startsWith('/') ? '' : '/'}${rest}` : `${drive}/`
   }
   const trimmed = text.replace(/\/+$/, '')
@@ -74,7 +71,9 @@ export function browseRoot(flavor, info = {}) {
 
 /** `uname -m` / `PROCESSOR_ARCHITECTURE` spellings → Go's GOARCH. */
 export function normalizeArch(value) {
-  const text = String(value ?? '').trim().toLowerCase()
+  const text = String(value ?? '')
+    .trim()
+    .toLowerCase()
   if (['amd64', 'x86_64', 'x64', 'amd64_nt'].includes(text)) return 'amd64'
   if (['arm64', 'aarch64'].includes(text)) return 'arm64'
   if (['386', 'x86', 'i386', 'i686'].includes(text)) return '386'
@@ -147,7 +146,9 @@ export function parsePosixProbe(output) {
   return {
     home,
     installed: parts[1]?.trim() === 'installed',
-    osName: String(parts[2] ?? '').trim().toLowerCase(),
+    osName: String(parts[2] ?? '')
+      .trim()
+      .toLowerCase(),
     arch: normalizeArch(parts[3]),
   }
 }

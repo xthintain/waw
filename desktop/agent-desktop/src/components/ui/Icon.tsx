@@ -36,6 +36,7 @@ export type IconName =
   | 'search'
   | 'compare'
   | 'merge'
+  | 'globe'
 
 const DOT = (cx: number, cy: number, r = 1.15): ReactNode => (
   <circle cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
@@ -212,6 +213,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M3.2 8.4 6.4 11.6 12.8 4.8" />
     </>
   ),
+  globe: (
+    <>
+      <circle cx="8" cy="8" r="5.4" />
+      <path d="M2.6 8h10.8" />
+      <path d="M8 2.6c1.7 1.7 2.6 3.5 2.6 5.4S9.7 11.7 8 13.4C6.3 11.7 5.4 9.9 5.4 8S6.3 4.3 8 2.6z" />
+    </>
+  ),
   reject: (
     <>
       <path d="M3.6 6.2h5.6a3.1 3.1 0 0 1 0 6.2H6.2" />
@@ -225,7 +233,11 @@ export function Icon({
   size = 14,
   strokeWidth = 1.4,
 }: {
-  name: IconName
+  /**
+   * Plugin panes name icons by string, so this accepts any name and falls back
+   * to the globe: an unknown glyph would otherwise render an empty box.
+   */
+  name: IconName | (string & {})
   size?: number
   strokeWidth?: number
 }) {
@@ -243,7 +255,7 @@ export function Icon({
       aria-hidden="true"
       focusable="false"
     >
-      {PATHS[name]}
+      {PATHS[name as IconName] ?? PATHS.globe}
     </svg>
   )
 }

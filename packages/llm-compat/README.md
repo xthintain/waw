@@ -1,6 +1,6 @@
 # @waw/llm-compat
 
-LLM 多供应商兼容层，设计借鉴 [cc-switch](https://github.com/farion1231/cc-switch)（本地克隆：`/home/xthintain/projects/cc-switch`）。
+LLM 多供应商兼容层，设计借鉴 [cc-switch](https://github.com/farion1231/cc-switch)。
 
 ## 来源对照
 

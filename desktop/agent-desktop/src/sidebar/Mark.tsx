@@ -1,17 +1,16 @@
+/**
+ * The project mark.
+ *
+ * It is the WAW knot as an alpha mask (`public/waw-mark.png`) filled with
+ * `var(--accent)`. The bitmap's own pixels never reach the screen: the mask
+ * only supplies the shape, so the mark takes the light/dark token and, under a
+ * wallpaper, that theme's accent — the wallpaper palette is declared on `.desk`
+ * and does not follow `data-theme`.
+ *
+ * `alt` is the product name: the sidebar renders it once, at the top, and a
+ * screen reader announcing "WAW" is the truthful reading of a logo. A masked
+ * span has no `alt`, so `role="img"` + `aria-label` carry the same meaning.
+ */
 export function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 40 28" aria-hidden="true">
-      <g
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M1.6 7.2 6.4 23 10.6 12.2 16.8 23" />
-        <path d="M12.2 23 20 5 27.8 23" />
-        <path d="M23.2 23 29.4 12.2 33.6 23 38.4 7.2" />
-      </g>
-    </svg>
-  )
+  return <span className="mark" role="img" aria-label="WAW" />
 }

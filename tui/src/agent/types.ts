@@ -3,7 +3,7 @@
 // ToolDefinition/CallToolResult stay self-contained (the kernel forks from
 // agent-service), but pure wire leaves shared with the desktop shell come from
 // `@waw/shared-types` (see tui-wire.ts there).
-import type { TuiFileEdit, TuiTaskOrigin } from '@waw/shared-types'
+import type { TuiAttachmentMeta, TuiFileEdit, TuiTaskOrigin } from '@waw/shared-types'
 import type { LlmMessage, LlmOpenAiTool, LlmStreamItem, LlmUserContent } from '@waw/llm-compat'
 import type { ActionQueue } from './action-queue.js'
 import type { ContextSummaryPort } from './context-summary.js'
@@ -211,7 +211,16 @@ export interface CloseStats {
 
 /** Block shape the UI renders (structurally identical to ui-state/model's StreamBlock). */
 export type StreamBlock =
-  | { kind: 'user'; text: string }
+  | {
+      kind: 'user'
+      text: string
+      /**
+       * Files sent with this turn (names/sizes only — bytes never enter the
+       * transcript). Present on a queued interjection too: without it a queued
+       * screenshot disappeared from the reloaded conversation.
+       */
+      attachments?: TuiAttachmentMeta[]
+    }
   | { kind: 'open'; label: string }
   | { kind: 'thinking'; text: string }
   | { kind: 'text'; text: string }

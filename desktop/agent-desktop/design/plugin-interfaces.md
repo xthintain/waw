@@ -23,13 +23,42 @@ export interface DesktopPlugin {
   backgrounds?: BackgroundContribution
   commands?: CommandContribution[]
   settingsSections?: SettingsSectionContribution[]
+  panes?: PaneContribution[]
+  surfaces?: SurfaceContribution[]
 }
 
 // 返回注销函数；重复 id 注册拒绝（dev 下 console.error）
 export function registerPlugin(plugin: DesktopPlugin): () => void
 ```
 
-三个贡献点全部可选；前端各消费面按「注册即出现、注销即消失」渲染，插件不需要碰任何内部模块。
+贡献点全部可选；前端各消费面按「注册即出现、注销即消失」渲染，插件不需要碰任何内部模块。
+
+### 侧栏页签与专注页（`panes` / `surfaces`）
+
+```ts
+export interface PaneContribution {
+  id: string // 插件内唯一；最终 id 为 `pane:${pluginId}:${id}`
+  label: string // 页签 / 模式坞显示名
+  component: ComponentType // 真正挂载的 React 组件
+  dock?: boolean // 在模式坞留一个入口（派发 `waw-open-pane`）
+  icon?: string // 模式坞图标名（`src/components/ui/Icon.tsx`）
+  order?: number // 小者在前；缺省按注册序
+}
+
+export interface SurfaceContribution {
+  id: string // 插件内唯一；最终 id 为 `plugin:${pluginId}:${id}`
+  label: string
+  component: ComponentType
+  order?: number
+}
+```
+
+- `panes` 出现在标准模式右栏（与「设计树 / 任务与汇报」并列），`surfaces` 出现在专注模式的 Stage 页签（与「代码更改 / 控制台 / 任务」并列）。两者同名不同命名空间：页签存 `<domain>:<pluginId>:<id>`，同一插件可以只提供其中一边。
+- 侧栏页签选择按会话持久化在 `localStorage['waw.sidePaneTab.<sessionId>']`；插件被注销或页签消失时 `resolveSidePaneTab` 回退到仍可用的页签（`src/agent/pane-tab-store.ts`，纯函数有单测）。
+- Stage 的插件页恒为 ready，不参与 `preferredSurface` 的内置页自动抢焦点；`noteSurface` 遇到 `plugin:` 前缀不会改动当前页。
+- 组件统一经 `PluginRender` → `ContributionBoundary` 挂载，一个贡献点崩溃只留下错误边界，不会带走整块壳。
+- **当前只有 TS 内置插件**能用这两个贡献点（`registerPlugin` 在模块加载时调用，如 `src/browser/register.tsx`）；`*.plugin.mjs` 的 `extras` 暂未暴露 `pane` / `surface`。
+- 内置浏览器就是第一个使用者：`id:'waw.browser'` 注册 side pane 与 stage surface 各一个，命令 `browser.open`、斜杠 `/browser [网址]`、设置节「浏览器」都由同一份插件声明。原生侧（`src-tauri/src/browser.rs`）是单例子 WebView，前端两个位置只是它的占位框。
 
 ### 挂载、打开与关闭
 
@@ -272,7 +301,9 @@ export interface SettingsSectionContribution {
 | `src/plugin/ui-slots.ts`              | slot id 唯一目录                                                  |
 | `src/plugin/ui-registry.ts`           | UI 贡献注册/解析（replace / wrap / before / after / hide）        |
 | `src/plugin/UiSlot.tsx`               | 壳层插槽渲染器（无贡献时原样透传）                                |
+| `src/plugin/PluginRender.tsx`         | `panes` / `surfaces` 组件的错误边界入口                           |
 | `src/plugin/css-registry.ts`          | 插件 CSS 合成与按插件回收                                         |
+| `src/browser/`                        | 内置浏览器插件（页面、状态、URL 规则、注册）                      |
 | `src/plugin/backend/`                 | TUI 插件后端移植 + desktop extras + `capabilities`                |
 | `src/plugins/remote-agent.plugin.mjs` | 双运行时演示                                                      |
 | `tui/src/host/session.ts`             | host `loadPlugins`（内核半权威）                                  |

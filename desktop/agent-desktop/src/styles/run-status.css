@@ -1,89 +1,227 @@
-/* —— 运行状态条（thinking → tool → … 一览；横向滚动、无滚动条） —— */
+/* —— 非线型单焦运行状态条（主区全宽展示当前长 description，历史轨迹收进向上抽屉） —— */
 .run-status {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin: 0 18px 8px;
-  min-height: 40px;
-  padding: 10px 12px;
+  min-height: 36px;
+  padding: 6px 11px;
   border-radius: 10px;
-  border: 1px solid #e3e8ef;
-  background: #f7f9fc;
-  color: #5b6573;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--surface-muted) 74%, transparent);
+  color: var(--muted);
   font-size: 12px;
-  overflow: hidden;
 }
 
+/* 运行指示：直接复用新版螺旋花瓣标做 luminance 遮罩，随主题 --accent 着色。 */
 .run-status-spin {
   flex: none;
-  width: 14px;
-  height: 14px;
-  border: 2px solid #c9d3e0;
-  border-top-color: #3b82f6;
-  border-radius: 50%;
-  animation: tool-spin 0.7s linear infinite;
+  width: 15px;
+  height: 15px;
+  background-color: var(--accent);
+  mask-image: url('/waw-mark.png');
+  mask-mode: luminance;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-source-type: luminance;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  animation: tool-spin 3.2s linear infinite;
 }
 
 .run-status-label {
   flex: none;
-  font-weight: 550;
-  color: #2a313c;
+  font-weight: 600;
+  color: var(--ink);
   white-space: nowrap;
 }
 
-/* Terminal outcome: the same red/amber the web agent gives interrupted runs. */
 .run-status-label[data-outcome='error'] {
-  color: #b42318;
+  color: var(--danger);
 }
 
 .run-status-label[data-outcome='interrupted'] {
-  color: #a15c00;
+  color: var(--warn);
 }
 
-.run-status-trail {
+.run-status-current {
   display: flex;
   align-items: center;
-  gap: 0;
-  min-width: 0;
   flex: 1;
-  overflow-x: auto;
-  overflow-y: hidden;
-  white-space: nowrap;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  overscroll-behavior-x: contain;
-}
-
-.run-status-trail::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.run-status-step-wrap {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-}
-
-.run-status-arrow {
-  flex: none;
-  margin: 0 6px;
-  color: #a0aab8;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .run-status-step {
-  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.run-status-step-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 550;
-  color: #5b6573;
+}
+
+.run-status-steps-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.run-status-steps-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.run-status-steps-caret {
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 150ms ease;
+}
+
+.run-status[data-open='1'] .run-status-steps-caret {
+  transform: rotate(180deg);
 }
 
 .run-status-time {
-  margin-left: auto;
   flex: none;
   font-variant-numeric: tabular-nums;
-  color: #8090a0;
+  color: var(--faint);
 }
 
+/* Elapsed time of a tool step: ticking while it runs, frozen after. */
+.run-status-step-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.run-status-step-time::before {
+  content: '·';
+  margin-right: 4px;
+  color: var(--faint);
+}
+
+.run-status-step-time[data-live='1'] {
+  color: var(--accent);
+}
+
+/* 向上展开的纵向步骤抽屉：完整折行展示每一条长 description，不挤压输入框。 */
+.run-status-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  max-height: min(40vh, 280px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  /* No shadow token exists in base.css; a neutral black reads acceptably in
+     both themes and wallpaper chrome overrides the drawer material. */
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+  overflow: hidden;
+}
+
+.run-status-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.run-status-drawer-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+
+.run-status-drawer-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.run-status-drawer-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.run-status-drawer-item[data-current='1'] {
+  background: var(--hover);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.run-status-drawer-idx {
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+
+.run-status-drawer-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-status-drawer-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-status-spin {
+    animation: none;
+  }
+
+  .run-status-steps-caret {
+    transition: none;
+  }
+}

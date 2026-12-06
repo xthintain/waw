@@ -82,6 +82,19 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
 }
 
+.desk .nodetree-panel {
+  border-left-color: ${ui.hairline};
+}
+
+.desk .nodetree-full {
+  background-color: transparent;
+  background-image: ${w.chat};
+  /* Only the full-screen layer blurs: the panel variant is the containing
+     block for the merge sheet's fixed backdrop, and a filter there would
+     trap that backdrop inside the 320-480px column. */
+  backdrop-filter: ${w.blur};
+}
+
 .desk .btn.solid:not(:disabled) {
   color: ${ui.accentInk};
 }
@@ -97,10 +110,10 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .focus-chat {
   background-color: transparent;
-  background-image: ${w.nav};
+  background-image: linear-gradient(90deg, ${ui.surfaceMuted} 0%, transparent 100%);
   color: ${ui.ink};
   color-scheme: ${theme.mode};
-  box-shadow: inset -1px 0 0 ${ui.borderSoft};
+  box-shadow: none;
   --f-ink: ${ui.ink};
   --f-muted: ${ui.muted};
   --f-faint: ${ui.faint};
@@ -111,21 +124,11 @@ export function chromeCss(theme: WallpaperTheme): string {
   display: none;
 }
 
-.desk .focus-chat .focus-mark {
-  background: ${ui.accent};
-  color: ${ui.accentInk};
-  box-shadow: 0 8px 20px -12px ${ui.border};
-}
-
-.desk .focus-chat .focus-mark .mark {
-  color: ${ui.accentInk};
-}
-
 .desk .focus-chat .focus-mode-label,
 .desk .focus-chat .slot small,
 .desk .focus-chat .focus-hint-list li,
 .desk .focus-chat .modes,
-.desk .focus-chat .dock-gear {
+.desk .focus-chat .dock-settings {
   background: ${ui.surfaceMuted};
   box-shadow: inset 0 0 0 1px ${ui.borderSoft};
   color: ${ui.muted};
@@ -223,7 +226,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   background-image: ${w.chat};
   color: ${ui.ink};
   color-scheme: ${theme.mode};
-  box-shadow: inset 1px 0 0 ${ui.borderSoft};
+  box-shadow: none;
 }
 
 .desk .stage .tabs button {
@@ -232,6 +235,10 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .stage .tabs button.on {
   color: ${ui.inkStrong};
+}
+
+.desk .stage .tabs button.on::after {
+  background: ${ui.inkStrong};
 }
 
 .desk .stage .path,
@@ -349,7 +356,7 @@ export function chromeCss(theme: WallpaperTheme): string {
 .desk .nav .row:hover,
 .desk .nav .group.project-head:hover,
 .desk .nav .arrange-trigger:hover,
-.desk .nav .dock-gear:hover {
+.desk .nav .dock-settings:hover {
   background: ${ui.hover};
   color: ${ui.inkStrong};
 }
@@ -373,17 +380,13 @@ export function chromeCss(theme: WallpaperTheme): string {
 }
 
 .desk .nav .acts button,
-.desk .nav .dock-gear {
+.desk .nav .dock-settings {
   color: ${ui.muted};
 }
 
-/* No filter here. A drop-shadow on a currentColor SVG puts the icon in its
-   own offscreen layer; WebKitGTK re-rasterises that layer on every partial
-   repaint (hovering the sidebar is enough) and paints a black, blurred version
-   of the mark for a frame. inkStrong already carries the contrast. */
-.desk .nav .mark {
-  color: ${ui.inkStrong};
-}
+/* 侧栏品牌位是 accent 蒙版（public/waw-mark.png），颜色由 --accent 决定，
+   这里不需要再设 color。仍然不加 filter/投影：任何给品牌位加滤镜的写法都会
+   让它进独立合成层，WebKitGTK 在局部重绘时会闪一帧黑块。 */
 
 .desk .nav .pin-dot {
   background: ${ui.accent};
@@ -467,9 +470,44 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.inkStrong};
 }
 
-.desk .chat-page .run-status-step,
-.desk .chat-page .run-status-time,
-.desk .chat-page .run-status-arrow {
+.desk .chat-page .run-status-spin {
+  background-color: ${ui.accent};
+}
+
+.desk .chat-page .run-status-step {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .run-status-step-time,
+.desk .chat-page .run-status-time {
+  color: ${ui.muted};
+}
+
+.desk .chat-page .run-status-steps-btn {
+  background: ${ui.chipBg};
+  border-color: ${ui.chipLine};
+  color: ${ui.chipInk};
+}
+
+.desk .chat-page .run-status-drawer {
+  background: ${ui.panelBg};
+  border-color: ${ui.borderSoft};
+  color: ${ui.ink};
+  box-shadow: ${ui.shadowPanel};
+  backdrop-filter: ${w.blur};
+}
+
+.desk .chat-page .run-status-drawer-item {
+  color: ${ui.muted};
+}
+
+.desk .chat-page .run-status-drawer-item[data-current='1'] {
+  background: ${ui.surfaceMuted};
+  color: ${ui.inkStrong};
+}
+
+.desk .chat-page .run-status-drawer-idx,
+.desk .chat-page .run-status-drawer-time {
   color: ${ui.muted};
 }
 
@@ -534,9 +572,16 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
 }
 
-.desk .chat-page .tool-batch {
+.desk .chat-page .tool-batch:not([data-style='ambient']) {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
+  box-shadow: none;
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] {
+  background: transparent;
+  border: 0;
+  border-color: transparent;
   box-shadow: none;
 }
 
@@ -558,11 +603,19 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-.desk .chat-page .tool-card {
+.desk .chat-page .tool-card:not(.card-ambient) {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   box-shadow: none;
   border-radius: ${ui.radiusPanel};
+}
+
+.desk .chat-page .tool-card.card-ambient {
+  background: transparent;
+  border: 0;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: 7px;
 }
 
 .desk .chat-page .b-state,
@@ -642,13 +695,22 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-.desk .chat-page .think-batch {
+.desk .chat-page .think-batch:not([data-style='ambient']) {
   background: ${ui.thinkBg};
   border-color: ${ui.thinkBorder};
   border-radius: ${ui.radiusPanel};
 }
 
-.desk .chat-page .think-card {
+.desk .chat-page .think-batch[data-style='ambient'],
+.desk .chat-page .think-card[data-style='ambient'] {
+  background: transparent;
+  border: 0;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: 8px;
+}
+
+.desk .chat-page .think-card:not([data-style='ambient']) {
   background: transparent;
 }
 
@@ -657,14 +719,111 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.thinkFg};
 }
 
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-head,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-label,
+.desk .chat-page .think-card[data-style='ambient'] .think-card-title {
+  color: ${ui.muted};
+}
+
 .desk .chat-page .think-batch-meta,
 .desk .chat-page .think-card-time,
 .desk .chat-page .think-card-preview {
   color: ${ui.thinkFgSoft};
 }
 
+.desk .chat-page .think-card[data-style='ambient'] .think-card-preview {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .think-card[data-style='ambient'] .think-card-time,
+.desk .chat-page .think-card[data-style='ambient'] .think-card-chevron {
+  color: ${ui.faint};
+}
+
+.desk .chat-page .think-card[data-style='ambient'] .think-card-body {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 65%, transparent);
+  border-left-color: ${ui.borderSoft};
+  color: ${ui.ink};
+}
+
 .desk .chat-page .think-card-chevron {
   color: ${ui.thinkFgFaint};
+}
+
+/* ── ambient tool & thinking cards over wallpaper ─────────────────────── */
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-chevron,
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-head:hover .tool-chevron,
+.desk .chat-page .think-batch[data-style='ambient'] .tool-chevron,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-head:hover .tool-chevron {
+  background: transparent;
+  color: ${ui.faint};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-head:hover .tool-chevron,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-head:hover .tool-chevron {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-name,
+.desk .chat-page .tool-card.card-ambient .ta-name {
+  color: ${ui.muted};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-desc,
+.desk .chat-page .tool-card.card-ambient .ta-desc {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-more {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 65%, transparent);
+  color: ${ui.muted};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-badge {
+  background: transparent;
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .tool-batch-body,
+.desk .chat-page .think-batch[data-style='ambient'] .think-batch-body {
+  border-left-color: ${ui.borderSoft};
+}
+
+.desk .chat-page .tool-card.card-ambient .ta-toggle:hover {
+  background: ${ui.hover};
+}
+
+.desk .chat-page .tool-card.card-ambient .ta-body {
+  background: color-mix(in srgb, ${ui.surfaceMuted} 60%, transparent);
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-card.card-ambient .tool-think {
+  background: transparent;
+  border-left-color: ${ui.borderSoft};
+}
+
+.desk .chat-page .tool-card.card-ambient .tool-think-label {
+  color: ${ui.muted};
+}
+
+.desk .chat-page .tool-card.card-ambient .tool-think-text {
+  color: ${ui.ink};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .block-tail,
+.desk .chat-page .think-batch[data-style='ambient'] .block-tail,
+.desk .chat-page .think-card[data-style='ambient'] .block-tail {
+  border-top: 0;
+  border-top-color: transparent;
+  background: transparent;
+  color: ${ui.faint};
+}
+
+.desk .chat-page .tool-batch[data-style='ambient'] .block-tail:hover,
+.desk .chat-page .think-batch[data-style='ambient'] .block-tail:hover,
+.desk .chat-page .think-card[data-style='ambient'] .block-tail:hover {
+  background: ${ui.hover};
+  color: ${ui.inkStrong};
 }
 ${theme.extraCss ?? ''}
 `

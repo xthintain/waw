@@ -1,4 +1,6 @@
+mod browser;
 mod fs_browse;
+mod host_locate;
 mod platform;
 pub mod prefs;
 mod ssh_discover;
@@ -53,7 +55,10 @@ pub fn run() {
     // Must be registered first: a second launch forwards its argv to the
     // running instance and exits, so it cannot create a second tray icon.
     .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-      if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+      // `get_window`, not `get_webview_window`: once the browser child is
+      // added, the main window has more than one webview and no longer counts
+      // as a webview window.
+      if let Some(window) = tauri::Manager::get_window(app, "main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -65,6 +70,7 @@ pub fn run() {
       std::thread::spawn(move || tui_host::ensure_running(&handle));
     }))
     .manage(tui_host::TuiHostState::default())
+    .manage(browser::BrowserState::default())
     .invoke_handler(tauri::generate_handler![
       fs_browse::fs_home_dir,
       fs_browse::fs_list_dir,
@@ -73,7 +79,16 @@ pub fn run() {
       set_webkit_dmabuf,
       restart_app,
       tui_host_port,
-      restart_tui_host
+      restart_tui_host,
+      browser::browser_open,
+      browser::browser_bounds,
+      browser::browser_info,
+      browser::browser_navigate,
+      browser::browser_action,
+      browser::browser_show,
+      browser::browser_hide,
+      browser::browser_close,
+      browser::browser_devtools
     ])
     .setup(|app| {
       // Start the host off the UI thread. Waiting up to 12s here kept the
@@ -101,7 +116,7 @@ pub fn run() {
             .build(),
         )?;
       }
-      if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+      if let Some(window) = tauri::Manager::get_window(app, "main") {
         // wry turns preedit off so the old fcitx GTK module can anchor its popup.
         // That keeps the composing string out of the textarea (placeholder stays)
         // and resizes the popup on every key. WebKitGTK 2.50+ positions inline
@@ -143,7 +158,7 @@ pub fn run() {
           let handle = app.handle().clone();
           tray.on_menu_event(move |app, event| match event.id().as_ref() {
             "show" => {
-              if let Some(window) = app.get_webview_window("main") {
+              if let Some(window) = app.get_window("main") {
                 if window.is_visible().unwrap_or(false) {
                   let _ = window.hide();
                 } else {
@@ -153,14 +168,14 @@ pub fn run() {
               }
             }
             "new-session" => {
-              if let Some(window) = app.get_webview_window("main") {
+              if let Some(window) = app.get_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
               }
               let _ = app.emit("tray:new-session", ());
             }
             "settings" => {
-              if let Some(window) = app.get_webview_window("main") {
+              if let Some(window) = app.get_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
               }
@@ -177,7 +192,7 @@ pub fn run() {
               ..
             } = event
             {
-              if let Some(window) = handle.get_webview_window("main") {
+              if let Some(window) = handle.get_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
               }

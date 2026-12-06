@@ -226,7 +226,7 @@ export function buildCommands(
             }))
           )
             return
-          void bootstrapProject(project, 'switch')
+          void bootstrapProject(project, 'convert')
         })()
       },
     },

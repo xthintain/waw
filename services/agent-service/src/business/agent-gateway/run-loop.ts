@@ -62,11 +62,23 @@ export async function executeRun(
   const requestId = opts.requestId ?? crypto.randomUUID()
   const startedAt = Date.now()
   const ac = new AbortController()
-  const resolved = await svc.resolveLlmOptionsForRun(opts.userId, opts.sessionId, {
-    hubModelId: opts.llmOptions?.hubModelId,
-    reasoningEffort: opts.llmOptions?.reasoningEffort,
-    persistMeta: false,
-  })
+  let resolved: Awaited<ReturnType<RunLoopHost['resolveLlmOptionsForRun']>>
+  try {
+    resolved = await svc.resolveLlmOptionsForRun(opts.userId, opts.sessionId, {
+      hubModelId: opts.llmOptions?.hubModelId,
+      reasoningEffort: opts.llmOptions?.reasoningEffort,
+      persistMeta: false,
+    })
+  } catch (err) {
+    // run 启动前模型就解析失败：明确报错，绝不换一个模型继续跑。
+    const message = err instanceof Error ? err.message : String(err)
+    log.error(
+      { requestId, sessionId: opts.sessionId, userId: opts.userId, err: message },
+      'run model resolve failed',
+    )
+    if (client) svc.send(client, { type: 'error', message, requestId })
+    return
+  }
   const mergedLlm = {
     ...opts.llmOptions,
     hubModelId: resolved.llmOptions.hubModelId,

@@ -1,5 +1,5 @@
 import { getAppSettings, subscribeAppSettings } from './app-settings'
-import { FONT_FAMILY_CSS, FONT_SIZE_PX } from './typography'
+import { FONT_FAMILY_CSS, FONT_FAMILY_DISPLAY, FONT_FAMILY_MONO, FONT_SIZE_PX } from './typography'
 
 function resolveTheme(appearance: 'light' | 'dark' | 'system'): 'light' | 'dark' {
   if (appearance === 'system') {
@@ -18,6 +18,11 @@ export function applyAppearanceTheme(): void {
   root.style.colorScheme = theme
   root.style.setProperty('--app-font-size', `${FONT_SIZE_PX[settings.fontSize]}px`)
   root.style.setProperty('--app-font-family', FONT_FAMILY_CSS[settings.fontFamily])
+  // 标题用 Display 光学尺寸：正文选「默认」时两者都来自 Segoe UI Variable，
+  // 选 Noto / 衬线 / 等宽时一起换，避免标题和正文分属两族。
+  root.style.setProperty('--app-font-display', FONT_FAMILY_DISPLAY[settings.fontFamily])
+  // 代码/路径/快捷键的等宽族：正文换族时它不跟着变，但要随设置重算中文回退。
+  root.style.setProperty('--app-font-mono', FONT_FAMILY_MONO[settings.fontFamily])
   root.style.setProperty('--app-zoom', String(zoom))
   // Chromium / WebView：zoom 缩放整页布局（含 Tauri）。
   // zoom>1 时若不缩小布局盒，height:100% 放大后会裁掉底部 composer。

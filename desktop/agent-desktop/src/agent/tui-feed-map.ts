@@ -95,9 +95,34 @@ function isActive(ctx: TuiFeedCtx, sessionId: string): boolean {
  * must still leave its history behind. Only the live phase word (`run-phase`)
  * is per-screen, because it drives this chat's own display.
  */
-function pushTrail(sid: string, dispatch: Dispatch<Action>, label: string | null): void {
+function pushTrail(
+  sid: string,
+  dispatch: Dispatch<Action>,
+  label: string | null,
+  callId?: string,
+): void {
   if (!label) return
-  dispatch({ type: 'run-trail-push', sessionId: sid, label })
+  dispatch({ type: 'run-trail-push', sessionId: sid, label, ...(callId ? { callId } : {}) })
+}
+
+/**
+ * Close the step a finished tool block opened.
+ *
+ * The kernel's `durationMs` is authoritative: it is the executor's own measured
+ * window, and a replayed transcript delivers run+done in one tick, so the
+ * client-side clock would otherwise report every old call as a few milliseconds.
+ */
+function settleTrail(
+  sid: string,
+  dispatch: Dispatch<Action>,
+  block: Extract<TuiStreamBlock, { kind: 'tool' }>,
+): void {
+  dispatch({
+    type: 'run-trail-settle',
+    sessionId: sid,
+    ...(block.callId ? { callId: block.callId } : {}),
+    ...(typeof block.durationMs === 'number' ? { durationMs: block.durationMs } : {}),
+  })
 }
 
 /**
@@ -551,7 +576,11 @@ function applyBlock(
         })
       }
       if (block.status === 'run') {
-        pushTrail(sid, dispatch, stepFromTool(block.name, block.intent))
+        pushTrail(sid, dispatch, stepFromTool(block.name, block.intent), block.callId)
+      } else {
+        // The finished block closes the step its run block opened; its own
+        // `durationMs` is the truth about how long the call took.
+        settleTrail(sid, dispatch, block)
       }
       const description = block.intent || (failed ? block.output || '工具调用失败' : '')
       const pendingTools = pendingFor(ctx, sid)

@@ -1,6 +1,6 @@
 [package]
 name = "agent-desktop"
-version = "0.5.1"
+version = "0.7.0"
 description = "WAW agent-desktop Tauri shell"
 authors = ["waw"]
 license = ""
@@ -21,7 +21,7 @@ tauri-build = { version = "2.7.2", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.12.3", features = ["tray-icon", "image-png"] }
+tauri = { version = "2.12.3", features = ["tray-icon", "image-png", "unstable"] }
 tauri-plugin-log = "2"
 tauri-plugin-single-instance = "2"
 dirs = "7.0.0"

@@ -3,11 +3,41 @@
   color: #1c212b;
   background: #fff;
   --app-font-size: 14px;
-  --app-font-family: 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+  /*
+   * 正文栈：Windows 11 的 Segoe UI Variable 优先。
+   *
+   * 同一个族里有 Text / Display 两档光学尺寸——Text 的 x-height、字距、笔画
+   * 细度是按小字号调的，比静态 'Segoe UI' 在 14px 上更匀，长段中文夹英文也
+   * 不会出现「西文偏细、汉字偏方」的割裂感。中文依次退到 Noto Sans SC（装了
+   * 就用，字重更全）、Noto Sans CJK SC（Linux 常见名）、Microsoft YaHei UI，
+   * 最后 system-ui 兜底，不掉进系统宋体。
+   */
+  --app-font-family:
+    'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei UI',
+    system-ui, sans-serif;
+  /*
+   * 标题栈：Display 光学尺寸（笔画更紧、字距更收）。各区块的字号/字重规则仍
+   * 优先，这里只换族与字距。由 settings/typography.ts 随「文字类型」一起换。
+   */
+  --app-font-display:
+    'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans SC',
+    'Microsoft YaHei UI', system-ui, sans-serif;
+  /*
+   * 等宽栈：代码块、diff、路径、快捷键。mono 族只含西文，末尾必须留中文回退
+   * （Noto Sans SC 装了就用，其次雅黑），否则汉字落到系统默认等宽，字形会跳。
+   */
+  --app-font-mono:
+    'Cascadia Mono', 'Cascadia Code', ui-monospace, 'SFMono-Regular', Consolas, 'Noto Sans SC',
+    'Microsoft YaHei UI', monospace;
   --app-zoom: 1;
   font-family: var(--app-font-family);
   font-size: var(--app-font-size);
   line-height: 1.5;
+  /* 可变字体的光学尺寸：Segoe UI Variable 在 20px+ 才切到大字档，静态族忽略。 */
+  font-optical-sizing: auto;
+  /* WebView2 / Chromium：灰度抗锯齿，细笔画在浅色底上不发糊、深色底上不发胖。 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   --muted: #5c6572;
   --faint: #8a929e;
   --accent: #2c5f97;
@@ -109,4 +139,37 @@ html.kbd-nav [tabindex]:focus-visible {
 
 svg {
   display: block;
+}
+
+/*
+ * 标题默认走 Display 光学尺寸 + 收紧行高与字距。
+ *
+ * 只写元素选择器：各区块自己的 `.settings-section h3` / `.modal h2` 等规则
+ * （类 + 元素，特异度更高）继续决定字号与字重，这里只补「族 / 行高 / 字距」
+ * 这三件没人管的事——之前它们靠 :root 继承，标题和正文同族同行高，看起来
+ * 像加粗的正文，而不是标题。
+ */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--app-font-display);
+  line-height: 1.32;
+  /* 大字需要负字距才不显松散；小标题收得更少，避免汉字挤在一起。 */
+  letter-spacing: -0.006em;
+}
+
+h1,
+h2 {
+  letter-spacing: -0.014em;
+}
+
+/* 数字与代码在正文里也不该跳字宽：表格化的时长/计数对齐更好读。 */
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--app-font-mono);
 }

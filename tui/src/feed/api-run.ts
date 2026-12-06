@@ -461,13 +461,38 @@ export function runApi(
         })
       state.done = runPromise
     },
-    queue(text, sessionId) {
+    queue(text, sessionId, attachmentIds) {
       const state = sessionId ? ctx.states.get(sessionId) : ctx.activeState()
       if (!state?.queue) return
+      const queue = state.queue
+      const ids = (attachmentIds ?? []).filter((id) => typeof id === 'string' && id.length > 0)
+      // Enqueue FIRST, then resolve the files. Resolving is I/O (an index read
+      // plus, for images, a base64 read of the blob), and a run that drains in
+      // between would answer the interjection as bare text while the transcript
+      // showed its thumbnail — the exact bug this ordering prevents.
+      const { seq, item } = queue.enqueue(text)
       // The web agent answers a queued interjection with `queued` + its seq, so
       // the client can tell "accepted into the turn" from "lost on the way".
-      const seq = state.queue.push(text)
       ctx.emit({ type: 'queued', seq, text }, state.id, state.checkpoint?.requestId)
+      if (ids.length === 0) return
+      queue.beginAttach()
+      void (async () => {
+        try {
+          const attachments = await resolveAttachments(ctx.cfg.configDir, ids)
+          if (attachments.length === 0) return
+          item.attachments = attachments
+          // Same seam a normal turn uses, so the attachment module being off
+          // means "text only" here too instead of a second code path.
+          const enriched = await ctx.kernel.pipelines.inputEnrich.run({
+            prompt: text,
+            messages: [],
+            attachments,
+          })
+          if (enriched.content !== undefined) item.content = enriched.content
+        } finally {
+          queue.endAttach()
+        }
+      })()
     },
     respond(id, answer, sessionId) {
       // The conversation that OWNS the question wins. A client that omits

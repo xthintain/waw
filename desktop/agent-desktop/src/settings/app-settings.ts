@@ -20,8 +20,9 @@ export type AppearanceMode = 'light' | 'dark' | 'system'
  * - `beats` 两拍卡：折叠时在「思考」与「调用」之间切换，展开后执行与输出直接铺开。
  * - `web` 网页版：单行头（描述 + 工具名 + 状态 + 耗时），展开看执行与输出。
  * - `line` 单行流：只有状态点与一行描述，展开看执行与输出，像日志。
+ * - `ambient` 融入：默认折叠、去方块外框与实底，沿细竖轨融入画布与壁纸主题。
  */
-export type ToolCardStyle = 'beats' | 'web' | 'line'
+export type ToolCardStyle = 'beats' | 'web' | 'line' | 'ambient'
 
 /**
  * Preferences the shell actually honours.
@@ -57,7 +58,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   fontSize: 'md',
   fontFamily: 'default',
   uiZoom: UI_ZOOM_DEFAULT,
-  toolCardStyle: 'beats',
+  toolCardStyle: 'ambient',
   keybindings: {},
 }
 
@@ -70,7 +71,7 @@ function isAppearance(value: unknown): value is AppearanceMode {
 }
 
 export function isToolCardStyle(value: unknown): value is ToolCardStyle {
-  return value === 'beats' || value === 'web' || value === 'line'
+  return value === 'beats' || value === 'web' || value === 'line' || value === 'ambient'
 }
 
 /** Rebuild from known keys only, so retired settings cannot survive a write. */

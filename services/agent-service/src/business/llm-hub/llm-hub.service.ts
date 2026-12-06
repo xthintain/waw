@@ -622,14 +622,56 @@ export class LlmHubService implements LlmProvider {
    * 接受：条目 UUID、上游 model 名、label；重名时优先 active。
    */
   async resolveHubModelRef(ref?: string | null): Promise<string | null> {
-    const snap = await this.snapshot()
+    return this.resolveHubModelRefIn(await this.snapshot(), ref)
+  }
+
+  private resolveHubModelRefIn(snap: LlmHubSnapshot, ref?: string | null): string | null {
     const t = (ref ?? '').trim()
     if (!t) return snap.activeModelId
     const byId = snap.models.find((m) => m.id === t)
     if (byId) return byId.id
     const byName = snap.models.filter((m) => m.modelId === t || (m.label && m.label === t))
     if (byName.length === 0) return null
+    if (byName.length > 1) {
+      // 同一上游模型名可能同时挂在多个供应商下；挑 active/第一条是既定优先级，
+      // 但要把歧义记下来，避免「请求落到另一个同名模型」时无从排查。
+      log.warn(
+        {
+          ref: t,
+          candidates: byName.map((m) => ({ id: m.id, providerId: m.providerId, active: m.active })),
+          event: 'llm.model.ref.ambiguous',
+        },
+        'model ref matches multiple hub entries',
+      )
+    }
     return byName.find((m) => m.active)?.id ?? byName[0]!.id
+  }
+
+  /**
+   * 解析「一次 run 用哪个模型」。返回三种明确结果，调用方必须区分：
+   * - `hubModelId`：唯一可用的 Hub 条目 id（可缺席，表示 Hub 里没有任何模型）。
+   * - `missingRequested`：客户端显式指定的模型找不到。**调用方必须报错**，不能
+   *   换成 active 继续跑，否则请求会静默落到另一个模型上。
+   * - `staleSessionModel`：会话绑定过的模型已被删除/失效，已回退到 Hub active；
+   *   调用方应记 warn 并把新 id 写回会话，避免下一轮重复回退。
+   */
+  async resolveRunModelRef(
+    requested?: string | null,
+    sessionModelId?: string | null,
+  ): Promise<{ hubModelId?: string; missingRequested?: string; staleSessionModel?: string }> {
+    const snap = await this.snapshot()
+    const want = (requested ?? '').trim()
+    if (want) {
+      const id = this.resolveHubModelRefIn(snap, want)
+      return id ? { hubModelId: id } : { missingRequested: want }
+    }
+    const bound = (sessionModelId ?? '').trim()
+    if (bound) {
+      const id = this.resolveHubModelRefIn(snap, bound)
+      if (id) return { hubModelId: id }
+      return { hubModelId: snap.activeModelId ?? undefined, staleSessionModel: bound }
+    }
+    return { hubModelId: snap.activeModelId ?? undefined }
   }
 
   /** 会话默认推理强度：模型 default，可被 session 覆盖 */
@@ -651,9 +693,37 @@ export class LlmHubService implements LlmProvider {
     tools?: OpenAiTool[],
     options?: import('../llm-provider').LlmStreamOptions,
   ): AsyncIterable<import('../llm-provider').LlmStreamItem> {
-    const profile =
-      (options?.hubModelId ? await this.getProfileForHubModelAsync(options.hubModelId) : null) ??
-      (await this.getActiveProfile())
+    const requested = options?.hubModelId?.trim()
+    let profile: LlmProviderProfile | null = null
+    let hubModelId = requested
+    if (requested) {
+      profile = await this.getProfileForHubModelAsync(requested)
+      if (!profile) {
+        // modelId 允许是 Hub 条目 UUID、上游模型名或 label（subagent/workflow
+        // 调用方按此契约传值）。先归一成条目 id 再取 profile。
+        const resolvedId = await this.resolveHubModelRef(requested)
+        if (resolvedId && resolvedId !== requested) {
+          profile = await this.getProfileForHubModelAsync(resolvedId)
+          hubModelId = resolvedId
+        }
+      }
+      if (!profile) {
+        // 关键不变量：显式指定了模型就不能静默改用 active 模型。
+        // 旧行为会把请求发到「当前 active」——表现为会话明明选了 A，实际请求
+        // 落到另一个可用模型 B 上，且日志里 hubModelId 仍是 A。
+        log.error(
+          {
+            layer: 'llm',
+            event: 'llm.model.missing',
+            requestedHubModelId: requested,
+          },
+          'requested llm model not found; refusing to fall back to active model',
+        )
+        throw new Error(`LLM model not found: ${requested}`)
+      }
+    } else {
+      profile = await this.getActiveProfile()
+    }
     if (!profile) {
       yield* this.stub.stream(messages, signal, tools, options)
       return
@@ -672,7 +742,9 @@ export class LlmHubService implements LlmProvider {
         event: 'llm.request',
         model: profile.model,
         provider: profile.name,
-        hubModelId: options?.hubModelId,
+        // 实际使用的条目 id；与 requestedHubModelId 不同说明按名字/别名归一过。
+        hubModelId,
+        requestedHubModelId: requested,
         msgs: outbound.length,
         msgsRaw: messages.length,
         reasoningEffort,

@@ -4,7 +4,6 @@ import { getTasksVersion, subscribeTasks, taskById } from '../agent/task-store'
 import { openTaskPanel } from '../agent/task-panel-store'
 import { TASK_STATUS_LABEL, taskTone } from '../lib/task-format'
 import { formatToolArgs } from '../lib/tool-args-format'
-import { toolLabel } from '../fixtures'
 import type { TuiTaskStatus } from '../agent/tui-types'
 import { useAppSettings } from '../settings/app-settings'
 import { UiSlot } from '../plugin/UiSlot'
@@ -47,7 +46,7 @@ function useCardFacts(tool: ToolCard) {
   const failed = tool.status === 'error'
   const done = tool.status === 'done' || failed
   const { summary, command } = cardCopy(tool)
-  const displayName = toolLabel(tool.name)
+  const displayName = tool.name
   const reasoning = (tool.thinking ?? '').trim()
   const state = running ? '调用中' : failed ? '失败' : '完成'
   const tone = running ? 'run' : failed ? 'err' : 'ok'
@@ -81,7 +80,9 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
   const style = settings.toolCardStyle
   return (
     <UiSlot id="tool.row">
-      {style === 'web' ? (
+      {style === 'ambient' ? (
+        <AmbientCard tool={tool} />
+      ) : style === 'web' ? (
         <WebCard tool={tool} />
       ) : style === 'line' ? (
         <LineCard tool={tool} />
@@ -291,6 +292,59 @@ function LineCard({ tool }: { tool: ToolCard }) {
         <div className="tl-body">
           <ArgsView args={tool.args} />
           <ResultSection tool={tool} variant="plain" />
+        </div>
+      ) : null}
+      {hooks.length > 0 ? <HookChips hooks={hooks} /> : null}
+    </div>
+  )
+}
+
+/**
+ * 融入态：去方块外框与实底，默认折叠为单行轻量轨迹；展开后仅用淡底缩进块
+ * 展示思考、执行与输出，在纯色与壁纸毛玻璃主题下都不打断正文阅读节奏。
+ */
+function AmbientCard({ tool }: { tool: ToolCard }) {
+  const facts = useCardFacts(tool)
+  const [open, setOpen] = useState(false)
+  const { task, summary, command, displayName, reasoning, state, tone, spent } = facts
+  const hooks = tool.hooks ?? []
+  const hookDetails = hooks.filter((h) => h.detail)
+
+  return (
+    <div className={`tool-card card-ambient${open ? ' is-open' : ''}`} data-tone={tone}>
+      <div className="ta-head">
+        <button
+          type="button"
+          className="ta-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <i className="ta-dot" data-tone={tone} aria-hidden />
+          <code className="ta-name">{displayName}</code>
+          <span className="ta-desc">{summary || command || state}</span>
+          <span className="ta-meta">
+            {spent ? <span className="ta-time">{spent}</span> : null}
+            <span className="ta-caret" data-open={open ? '1' : '0'} aria-hidden>
+              ▸
+            </span>
+          </span>
+        </button>
+        {task ? <TaskChip taskId={task.id} status={task.status} /> : null}
+      </div>
+      {open ? (
+        <div className="ta-body">
+          {reasoning ? (
+            <div className="tool-think">
+              <div className="tool-think-label">
+                思考
+                {tool.thinkingMs !== undefined ? ` · ${formatDuration(tool.thinkingMs)}` : ''}
+              </div>
+              <div className="tool-think-text">{reasoning}</div>
+            </div>
+          ) : null}
+          <ArgsView args={tool.args} />
+          <ResultSection tool={tool} variant="plain" />
+          <HooksDetailBlock hooks={hookDetails} />
         </div>
       ) : null}
       {hooks.length > 0 ? <HookChips hooks={hooks} /> : null}

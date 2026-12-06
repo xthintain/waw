@@ -27,7 +27,7 @@
 
 .host-status-base {
   color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   flex: none;
 }

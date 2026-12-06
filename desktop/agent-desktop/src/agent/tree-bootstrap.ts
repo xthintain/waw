@@ -1,10 +1,12 @@
 /**
- * Automatic engineering-tree bootstrap for desktop projects.
+ * Engineering-tree bootstrap for desktop projects.
  *
- * Opening, creating or switching a project to node-tree mode mounts `.bdynd`
- * and — when the timeline is empty — takes the first snapshot. The rules about
- * WHEN that may happen live in `lib/bootstrap-policy.ts`; this module owns the
- * sequence, its per-project state and the failure policy the user chose:
+ * Opening or creating a `tree` project (and explicitly converting a local one)
+ * mounts `.bdynd` and — when the timeline is empty — takes the first snapshot.
+ * A plain local project is never mounted automatically: the kind gate lives in
+ * `lib/bootstrap-policy.ts`, which this module applies before any host call.
+ * This module owns the sequence, its per-project state and the failure policy
+ * the user chose:
  *
  *  - a failed stage is NOT shown as an error. The host composes a repair prompt
  *    from the stage and message, opens a 工程树自动修复 conversation and the

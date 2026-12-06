@@ -85,6 +85,8 @@ describe('planProviderImport', () => {
     expect(plan.added).toEqual(['deepseek-reasoner'])
     expect(plan.duplicated).toEqual(['deepseek-chat', 'deepseek-reasoner'])
     expect(plan.models.every((model) => model.enabled === false)).toBe(true)
+    // 新行排在已有行之后，不抢第 0 号。
+    expect(plan.models[0]?.order).toBeGreaterThan(0)
   })
 
   it('honours an explicit enabled flag', () => {
@@ -99,7 +101,34 @@ describe('planProviderImport', () => {
       models: [],
       added: [],
       duplicated: [],
+      removed: [],
     })
+  })
+
+  it('removes upstream rows the listing no longer has, keeping manual ones', () => {
+    const { hub, provider } = baseHub()
+    // 手工加的行（别名 / 私有部署）上游本来就没有。
+    hub.models.push({
+      ...hub.models[0]!,
+      id: 'm-manual',
+      modelId: 'my-alias',
+      origin: 'manual',
+      order: 1,
+    })
+    hub.models[0]!.origin = 'upstream'
+    hub.models[0]!.modelId = 'gone-model'
+    // 默认模型指向手动那一行：否则「不清理当前默认」这条规则会先命中。
+    hub.activeModelId = 'm-manual'
+    const plan = llm.planProviderImport(hub, provider.id, ['deepseek-reasoner'])
+    expect(plan.removed).toEqual(['m-existing'])
+  })
+
+  it('never removes the current default model', () => {
+    const { hub, provider } = baseHub()
+    hub.models[0]!.origin = 'upstream'
+    hub.models[0]!.modelId = 'gone-model'
+    hub.activeModelId = 'm-existing'
+    expect(llm.planProviderImport(hub, provider.id, ['other']).removed).toEqual([])
   })
 })
 
@@ -156,6 +185,30 @@ describe('importModels', () => {
     const again = await llm.importModels(provider.id, ['sync-once'])
     expect(again.added).toEqual([])
     expect(again.duplicated).toEqual(['sync-once'])
+  })
+
+  it('drops a model the upstream listing no longer returns', async () => {
+    await llm.installFromPreset({ presetId: 'deepseek' })
+    const provider = llm.getLlmHub().providers.at(-1)
+    if (!provider) throw new Error('provider was not installed')
+    await llm.importModels(provider.id, ['keep-me', 'will-vanish'], { enabled: true })
+
+    const second = await llm.importModels(provider.id, ['keep-me'], { enabled: true })
+    expect(second.removed).toHaveLength(1)
+    const left = llm.getLlmHub().models.filter((item) => item.providerId === provider.id)
+    expect(left.some((item) => item.modelId === 'will-vanish')).toBe(false)
+    expect(left.some((item) => item.modelId === 'keep-me')).toBe(true)
+  })
+
+  it('keeps a hand-added model across a sync', async () => {
+    await llm.installFromPreset({ presetId: 'deepseek' })
+    const provider = llm.getLlmHub().providers.at(-1)
+    if (!provider) throw new Error('provider was not installed')
+    await llm.addModel({ providerId: provider.id, modelId: 'my-gateway-alias' })
+
+    await llm.importModels(provider.id, ['upstream-a'])
+    const left = llm.getLlmHub().models.filter((item) => item.providerId === provider.id)
+    expect(left.some((item) => item.modelId === 'my-gateway-alias')).toBe(true)
   })
 })
 

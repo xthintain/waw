@@ -154,7 +154,7 @@ export function SessionList() {
                 }))
               )
                 return
-              void bootstrapProject(project, 'switch')
+              void bootstrapProject(project, 'convert')
             }
           : undefined,
       onNodeTree: project.kind === 'tree' ? () => openNodeTreeWithBranches(project.id) : undefined,

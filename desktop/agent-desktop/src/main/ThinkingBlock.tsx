@@ -1,6 +1,7 @@
 /** 对齐 web ThinkingBlock：默认折叠；流式显示「思考中」与耗时。 */
 import { useEffect, useState } from 'react'
 import { UiSlot } from '../plugin/UiSlot'
+import { useAppSettings } from '../settings/app-settings'
 import type { ThinkingPart } from '../types'
 import { CollapseTail } from './CollapseTail'
 
@@ -11,6 +12,8 @@ function formatDuration(startedAt: number, finishedAt?: number, now = Date.now()
 }
 
 export function ThinkingBlock({ block }: { block: ThinkingPart }) {
+  const [settings] = useAppSettings()
+  const ambient = settings.toolCardStyle === 'ambient'
   const streaming = block.status === 'streaming'
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -28,20 +31,26 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
 
   return (
     <UiSlot id="thinking.block">
-      <div className="think-card">
+      <div
+        className={`think-card${open ? ' is-open' : ''}`}
+        data-style={settings.toolCardStyle}
+        data-streaming={streaming ? '1' : '0'}
+      >
         <button
           type="button"
           className="think-card-head"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
         >
-          <span className="think-card-mark" aria-hidden>
-            ✦
-          </span>
-          <span className="think-card-title">{streaming ? 'Thinking' : 'Thought'}</span>
-          <span className="think-card-time">
-            {duration}
-            {streaming ? '…' : ''}
+          {ambient ? (
+            <i className="think-ambient-dot" data-streaming={streaming ? '1' : '0'} aria-hidden />
+          ) : (
+            <span className="think-card-mark" aria-hidden>
+              ✦
+            </span>
+          )}
+          <span className="think-card-title">
+            {ambient ? (streaming ? '思考中' : '思考') : streaming ? 'Thinking' : 'Thought'}
           </span>
           {!open && preview ? (
             <span className="think-card-preview" title={preview}>
@@ -50,8 +59,12 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
           ) : (
             <span className="think-card-spacer" />
           )}
-          <span className="think-card-chevron" data-open={open ? '1' : '0'}>
-            ▾
+          <span className="think-card-time">
+            {duration}
+            {streaming ? '…' : ''}
+          </span>
+          <span className="think-card-chevron" data-open={open ? '1' : '0'} aria-hidden>
+            {ambient ? '▸' : '▾'}
           </span>
         </button>
         {open ? (

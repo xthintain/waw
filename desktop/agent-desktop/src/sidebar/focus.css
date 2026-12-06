@@ -1,117 +1,60 @@
-/* ── Focus rail — a luminous, gradient-washed chat column ───────────────── */
+/* ── Focus rail — quiet, token-driven column dissolving into the stage ──── */
 
 .focus-chat {
-  --f-ink: #1b1d2a;
-  --f-muted: #666d84;
-  --f-faint: #8b92a8;
-  --f-line: rgb(27 29 42 / 0.08);
-  --f-azure: #6aa7ff;
-  --f-iris: #9a7bff;
-  --f-coral: #ff9a7a;
-  --f-mint: #63e0cf;
+  --f-ink: var(--ink);
+  --f-muted: var(--muted);
+  --f-faint: var(--faint);
+  --f-line: var(--border);
   position: relative;
   isolation: isolate;
   overflow: hidden;
   color: var(--f-ink);
-  background:
-    radial-gradient(85% 50% at 2% 4%, rgb(196 219 255 / 0.95) 0%, transparent 60%),
-    radial-gradient(60% 40% at 100% 12%, rgb(226 210 255 / 0.75) 0%, transparent 62%),
-    radial-gradient(70% 40% at 78% 100%, rgb(255 215 203 / 0.62) 0%, transparent 66%),
-    radial-gradient(50% 30% at 0% 96%, rgb(203 248 243 / 0.5) 0%, transparent 70%),
-    linear-gradient(180deg, #fbfcff 0%, #f6f8ff 100%);
-  box-shadow: inset -1px 0 0 rgb(27 29 42 / 0.06);
+  background: linear-gradient(
+    90deg,
+    var(--surface-muted) 0%,
+    color-mix(in srgb, var(--surface-muted) 42%, var(--surface)) 78%,
+    var(--surface) 100%
+  );
+  box-shadow: none;
 }
 
-[data-theme='dark'] .focus-chat {
-  --f-ink: #eef1ff;
-  --f-muted: #a6adc4;
-  --f-faint: #7e859e;
-  --f-line: rgb(255 255 255 / 0.1);
-  background:
-    radial-gradient(85% 50% at 2% 4%, rgb(48 74 134 / 0.55) 0%, transparent 62%),
-    radial-gradient(60% 40% at 100% 12%, rgb(84 58 132 / 0.42) 0%, transparent 64%),
-    radial-gradient(70% 40% at 78% 100%, rgb(124 68 74 / 0.26) 0%, transparent 66%),
-    radial-gradient(50% 30% at 0% 96%, rgb(36 96 96 / 0.22) 0%, transparent 70%),
-    linear-gradient(180deg, #121621 0%, #0f121a 100%);
-  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.07);
-}
-
+/* Ambient aurora stays disabled in the default flat theme. */
 .focus-aurora {
-  position: absolute;
-  inset: -18% -30% auto;
-  height: 72%;
-  z-index: -1;
-  filter: blur(38px) saturate(1.15);
-  opacity: 0.55;
-  pointer-events: none;
-}
-
-.focus-aurora span {
-  position: absolute;
-  display: block;
-  border-radius: 50%;
-  will-change: transform;
-}
-
-.focus-aurora .aurora-a {
-  width: 210px;
-  height: 210px;
-  left: -54px;
-  top: 34px;
-  background: radial-gradient(circle at 32% 32%, var(--f-azure), transparent 68%);
-  animation: focus-drift-a 24s ease-in-out infinite alternate;
-}
-
-.focus-aurora .aurora-b {
-  width: 180px;
-  height: 200px;
-  right: -48px;
-  top: 8px;
-  background: radial-gradient(circle at 42% 38%, var(--f-iris), transparent 68%);
-  animation: focus-drift-b 28s ease-in-out infinite alternate;
-}
-
-.focus-aurora .aurora-c {
-  width: 150px;
-  height: 150px;
-  left: 42px;
-  top: 168px;
-  background: radial-gradient(circle at 50% 50%, var(--f-coral), transparent 66%);
-  animation: focus-drift-c 21s ease-in-out infinite alternate;
+  display: none;
 }
 
 .focus-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 14px 12px;
+  padding: 18px 18px 12px;
 }
 
+/* 品牌位：线结是 accent 蒙版（侧栏的 .mark 原样复用），图形自己就是主体，
+   外面不再需要一层方砖、圆角或描边 —— 那些只会在线结周围画出一个空框。 */
 .focus-mark {
-  width: 38px;
-  height: 38px;
+  width: 28px;
+  height: 28px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 13px;
-  color: #fff;
-  background: conic-gradient(
-    from 210deg,
-    var(--f-azure),
-    var(--f-iris),
-    var(--f-coral),
-    var(--f-azure)
-  );
-  box-shadow:
-    0 8px 20px -6px rgb(122 120 255 / 0.6),
-    inset 0 1px 0 rgb(255 255 255 / 0.55);
 }
 
 .focus-mark .mark {
-  width: 24px;
-  height: 17px;
+  width: 100%;
+  height: 100%;
   margin: 0;
-  color: #fff;
+  background-color: var(--accent);
+  -webkit-mask-image: url('/waw-mark.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url('/waw-mark.png');
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  user-select: none;
 }
 
 .focus-head-copy {
@@ -119,24 +62,24 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .focus-meta {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 
 .focus-mode-label {
   align-self: flex-start;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.55);
-  box-shadow: inset 0 0 0 1px var(--f-line);
-  color: var(--f-muted);
-  font-size: 10px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--f-faint);
+  font-size: 10.5px;
   line-height: 1;
   letter-spacing: 0.08em;
 }
@@ -147,9 +90,10 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.25;
+  color: var(--ink-strong);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
   letter-spacing: -0.01em;
 }
 
@@ -160,7 +104,7 @@
   gap: 5px;
   min-width: 0;
   color: var(--f-muted);
-  font-size: 10px;
+  font-size: 10.5px;
   line-height: 1;
   letter-spacing: 0.02em;
 }
@@ -169,8 +113,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 550;
-  color: var(--f-ink);
+  font-weight: 500;
+  color: var(--f-muted);
 }
 
 .focus-status-time {
@@ -180,36 +124,33 @@
 }
 
 .focus-live {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   flex: none;
   border-radius: 50%;
-  background: var(--f-mint);
-  box-shadow: 0 0 0 4px rgb(99 224 207 / 0.16);
+  background: var(--ok);
+  box-shadow: none;
 }
 
 .focus-live.is-running {
-  background: var(--f-coral);
-  box-shadow: 0 0 0 4px rgb(255 154 122 / 0.16);
+  background: var(--accent);
   animation: focus-live-pulse 1.6s ease-in-out infinite;
 }
 
 .focus-status[data-state='error'] .focus-live {
-  background: #e0556b;
-  box-shadow: 0 0 0 4px rgb(224 85 107 / 0.14);
+  background: var(--danger);
 }
 
 .focus-status[data-state='error'] .focus-status-label {
-  color: #b42318;
+  color: var(--danger);
 }
 
 .focus-status[data-state='interrupted'] .focus-live {
-  background: #e0a44b;
-  box-shadow: 0 0 0 4px rgb(224 164 75 / 0.16);
+  background: var(--warn);
 }
 
 .focus-status[data-state='interrupted'] .focus-status-label {
-  color: #a15c00;
+  color: var(--warn);
 }
 
 @keyframes focus-live-pulse {
@@ -219,7 +160,7 @@
     transform: scale(1);
   }
   50% {
-    opacity: 0.55;
+    opacity: 0.45;
     transform: scale(0.8);
   }
 }
@@ -236,125 +177,121 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 4px 12px 12px 14px;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(120 128 160 / 0.3) transparent;
+  padding: 6px 16px 14px 18px;
+}
+
+/*
+ * 专注模式不显示滚动条：左列只有 1/6 宽、舞台是一整块留白，8px 的轨道会
+ * 在版面里切出一道竖线。滚动本身不变——滚轮 / 触控板 / PageUp·PageDown
+ * 都照常，控制台还有自己的「↓ 最新」回底按钮。两个引擎各写一条。
+ */
+.focus-log,
+.focus-body .stage-surface,
+.focus-body .console-scroll {
+  scrollbar-width: none;
+}
+
+.focus-log::-webkit-scrollbar,
+.focus-body .stage-surface::-webkit-scrollbar,
+.focus-body .console-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .focus-thread {
   position: absolute;
-  left: 24px;
-  top: 4px;
-  bottom: 4px;
+  left: 22px;
+  top: 6px;
+  bottom: 6px;
   width: 1px;
   background: linear-gradient(
     180deg,
     transparent 0%,
-    rgb(106 167 255 / 0.45) 12%,
-    rgb(154 123 255 / 0.45) 48%,
-    rgb(255 154 122 / 0.4) 82%,
+    var(--f-line) 10%,
+    var(--f-line) 90%,
     transparent 100%
   );
 }
 
 .focus-empty {
-  margin: 10px 0 0 26px;
-  max-width: 24ch;
-  color: var(--f-muted);
+  margin: 12px 0 0 18px;
+  max-width: 26ch;
+  color: var(--f-faint);
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .focus-note {
   position: relative;
-  padding: 0 0 12px 26px;
+  padding: 0 0 12px 18px;
 }
 
 .focus-note-dot {
   position: absolute;
-  left: 7px;
-  top: 6px;
-  width: 7px;
-  height: 7px;
+  left: 1px;
+  top: 8px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--f-azure), var(--f-iris));
-  box-shadow: 0 0 0 3px rgb(252 253 255 / 0.85);
+  background: var(--f-muted);
+  box-shadow: 0 0 0 3px var(--surface-muted);
 }
 
 .focus-note p {
   margin: 0;
-  padding: 9px 11px;
+  padding: 4px 6px;
   overflow-wrap: anywhere;
-  border-radius: 4px 14px 14px;
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.84), rgb(239 246 255 / 0.62));
-  box-shadow: inset 0 0 0 1px var(--f-line);
-  font-size: 12.8px;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.55;
-  transition:
-    background 200ms ease,
-    box-shadow 200ms ease;
+  transition: background 160ms ease;
 }
 
 .focus-note:hover p {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.58));
-  box-shadow:
-    inset 0 0 0 1px rgb(154 123 255 / 0.2),
-    0 6px 18px -12px rgb(76 86 140 / 0.6);
+  background: var(--hover);
+  box-shadow: none;
 }
 
-.focus-note:nth-of-type(2n) p {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.86), rgb(244 236 255 / 0.72));
-}
-
-.focus-note:nth-of-type(3n) p {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.86), rgb(255 237 229 / 0.72));
-}
-
-.focus-note:nth-of-type(2n) .focus-note-dot {
-  background: linear-gradient(135deg, var(--f-iris), var(--f-coral));
-}
-
-.focus-note:nth-of-type(3n) .focus-note-dot {
-  background: linear-gradient(135deg, var(--f-coral), var(--f-mint));
-}
-
-/* Assistant turn: prose on the luminous rail, marked by a diamond instead of
-   the user's circle so the thread reads as a conversation in one glance. */
+/* Assistant turn: clean editorial prose along the rail, no heavy card box. */
 .focus-reply {
   position: relative;
-  padding: 0 0 14px 26px;
+  padding: 0 0 16px 18px;
 }
 
 .focus-reply-dot {
   position: absolute;
-  left: 6px;
-  top: 12px;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: linear-gradient(135deg, var(--f-mint), var(--f-azure));
-  box-shadow: 0 0 0 3px rgb(252 253 255 / 0.85);
+  left: 1px;
+  top: 9px;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--surface-muted);
   transform: rotate(45deg);
 }
 
 .focus-reply-body {
-  padding: 10px 12px;
-  border-radius: 14px 14px 14px 4px;
-  background: rgb(255 255 255 / 0.58);
-  box-shadow: inset 0 0 0 1px var(--f-line);
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--f-ink);
   font-size: 12.8px;
-  line-height: 1.6;
-  transition: background 200ms ease;
+  line-height: 1.65;
+  transition: background 160ms ease;
 }
 
 .focus-reply-body:hover {
-  background: rgb(255 255 255 / 0.72);
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
 }
 
 .focus-reply-body > .markdown-body {
   font-size: 12.8px;
-  line-height: 1.62;
+  line-height: 1.65;
 }
 
 .focus-reply-body .markdown-body p + p {
@@ -376,13 +313,13 @@
 
 .focus-reply-body .markdown-body li {
   margin: 3px 0;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .focus-reply-body .markdown-body pre {
   margin: 6px 0;
-  padding: 8px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
   font-size: 11px;
   line-height: 1.5;
 }
@@ -398,8 +335,7 @@
   font-size: 11px;
 }
 
-/* The standard chat lets inline code run on one line; the rail is too narrow
-   for that, so long paths/identifiers wrap instead of widening the scroller. */
+/* Wrap inline code so narrow rails never scroll horizontally. */
 .focus-reply-body .md-inline-code {
   font-size: 11.5px;
   white-space: normal;
@@ -412,13 +348,12 @@
 }
 
 .focus-reply[data-streaming='1'] .focus-reply-body {
-  background: rgb(255 255 255 / 0.68);
+  background: transparent;
 }
 
-/* Next-step suggestions (`ui::suggest`) wear the rail's glass, not the
-   standard chat's card chrome. */
+/* Next-step suggestions (`ui::suggest`) keep flat 1px hairlines, zero blur. */
 .focus-chat .quick-replies {
-  padding: 0 0 12px 26px;
+  padding: 0 0 12px 18px;
 }
 
 .focus-chat .quick-replies-list {
@@ -426,27 +361,26 @@
 }
 
 .focus-chat .quick-replies-prompt {
-  color: var(--f-muted);
+  color: var(--f-faint);
   font-size: 11px;
 }
 
 .focus-chat .quick-reply {
   max-width: 100%;
   padding: 6px 10px;
-  border: 0;
-  border-radius: 12px;
-  background: rgb(255 255 255 / 0.62);
-  box-shadow: inset 0 0 0 1px var(--f-line);
+  border: 1px solid var(--f-line);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
   color: var(--f-muted);
   font-size: 12px;
-  backdrop-filter: blur(8px);
 }
 
 .focus-chat .quick-reply:hover {
-  border-color: transparent;
-  background: rgb(255 255 255 / 0.86);
-  box-shadow: inset 0 0 0 1px rgb(154 123 255 / 0.35);
-  color: var(--f-ink);
+  border-color: var(--accent);
+  background: var(--hover);
+  box-shadow: none;
+  color: var(--ink-strong);
 }
 
 .focus-chat .quick-reply-label {
@@ -459,16 +393,16 @@
 }
 
 .focus-chat .focus-regenerate {
-  margin: 0 0 12px 26px;
-  border: 0;
-  background: rgb(255 255 255 / 0.55);
-  box-shadow: inset 0 0 0 1px var(--f-line);
+  margin: 0 0 12px 18px;
+  border: 1px solid var(--f-line);
+  background: transparent;
+  box-shadow: none;
   color: var(--f-muted);
 }
 
 .focus-chat .focus-regenerate:hover {
-  background: rgb(255 255 255 / 0.82);
-  color: var(--f-ink);
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 
 .focus-jump {
@@ -482,44 +416,41 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--f-line);
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.82);
-  box-shadow:
-    inset 0 0 0 1px var(--f-line),
-    0 6px 16px -8px rgb(76 86 140 / 0.5);
-  backdrop-filter: blur(8px);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
   color: var(--f-ink);
   font-size: 12px;
   line-height: 1;
 }
 
 .focus-jump:hover {
-  background: #fff;
+  background: var(--hover);
 }
 
 .slot {
-  margin: 0 12px 12px;
+  margin: 0 16px 12px;
   min-height: 18px;
 }
 
 .focus-chat .slot {
-  margin: 0 14px 10px 26px;
+  margin: 0 16px 10px 36px;
   min-height: 0;
 }
 
 .focus-chat .slot small {
   display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgb(106 167 255 / 0.12);
-  color: #4f6fae;
-  font-size: 10px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
   letter-spacing: 0.04em;
 }
 
 .focus-chat .slot p {
-  margin: 4px 0 0;
+  margin: 3px 0 0;
   color: var(--f-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -527,37 +458,24 @@
 
 .focus-chat .composer {
   width: auto;
-  margin: 0 12px 8px;
+  margin: 0 16px 8px;
 }
 
 .focus-chat .ask {
   position: relative;
-  min-height: 52px;
-  padding: 8px 8px 8px 15px;
-  border: 1px solid transparent;
-  border-radius: 20px;
+  min-height: 48px;
+  padding: 7px 8px 7px 13px;
+  border: 1px solid var(--f-line);
+  border-radius: 12px;
   font-size: 13px;
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.78)) padding-box,
-    conic-gradient(
-        from 160deg,
-        rgb(106 167 255 / 0.92),
-        rgb(154 123 255 / 0.95),
-        rgb(255 154 122 / 0.92),
-        rgb(99 224 207 / 0.8),
-        rgb(106 167 255 / 0.92)
-      )
-      border-box;
-  box-shadow:
-    0 16px 36px -22px rgb(76 86 140 / 0.65),
-    inset 0 1px 0 rgb(255 255 255 / 0.9);
-  transition: box-shadow 240ms ease;
+  background: var(--surface);
+  box-shadow: none;
+  transition: border-color 160ms ease;
 }
 
 .focus-chat .ask:focus-within {
-  box-shadow:
-    0 20px 44px -22px rgb(120 110 255 / 0.85),
-    inset 0 1px 0 rgb(255 255 255 / 0.95);
+  border-color: var(--accent);
+  box-shadow: none;
 }
 
 .focus-chat .ask textarea::placeholder {
@@ -565,53 +483,52 @@
 }
 
 .focus-chat .send {
-  width: 38px;
-  height: 38px;
-  border-radius: 14px;
-  background: conic-gradient(from 160deg, var(--f-azure), var(--f-iris) 55%, var(--f-coral));
-  box-shadow:
-    0 8px 18px -6px rgb(123 105 255 / 0.75),
-    inset 0 1px 0 rgb(255 255 255 / 0.45);
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--ink-strong);
+  color: var(--surface);
+  box-shadow: none;
   transition:
-    transform 180ms ease,
-    filter 180ms ease;
+    opacity 150ms ease,
+    transform 150ms ease;
 }
 
 .focus-chat .send:hover {
-  transform: translateY(-1px) scale(1.03);
-  filter: saturate(1.12);
+  transform: none;
+  opacity: 0.86;
 }
 
 .focus-chat .send.is-stop {
-  background: linear-gradient(135deg, #ff8a7a, #e0556b);
-  box-shadow: 0 8px 18px -6px rgb(224 85 107 / 0.65);
+  background: var(--danger);
+  color: #fff;
+  box-shadow: none;
 }
 
 .focus-hint-list {
   list-style: none;
-  margin: 0 12px 10px;
+  margin: 0 16px 10px;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px 12px;
 }
 
 .focus-hint-list li {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 6px 3px 3px;
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.5);
-  box-shadow: inset 0 0 0 1px var(--f-line);
-  backdrop-filter: blur(8px);
-  color: var(--f-muted);
-  font-size: 10px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--f-faint);
+  font-size: 10.5px;
 }
 
 .focus-hint-keys {
   display: inline-flex;
-  gap: 3px;
+  gap: 2px;
   flex: none;
 }
 
@@ -621,22 +538,21 @@
   justify-content: center;
   min-width: 15px;
   height: 16px;
-  padding: 0 3px;
-  border-radius: 5px;
-  background: linear-gradient(180deg, #fff, #eef1f8);
-  box-shadow:
-    inset 0 0 0 1px rgb(27 29 42 / 0.07),
-    0 1px 0 rgb(27 29 42 / 0.05);
-  color: #596078;
+  padding: 0 4px;
+  border: 1px solid var(--f-line);
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--f-muted);
   font:
-    9px/1 'Cascadia Mono',
+    9.5px/1 'Cascadia Mono',
     ui-monospace,
     monospace;
 }
 
 .focus-chat .mode-dock {
   margin-top: 0;
-  padding: 0 12px 12px;
+  padding: 2px 16px 14px;
 }
 
 .focus-chat .dock-row {
@@ -647,151 +563,48 @@
 }
 
 .focus-chat .modes {
-  padding: 3px;
-  background: rgb(255 255 255 / 0.5);
+  padding: 2px;
+  border-radius: 8px;
+  background: transparent;
   box-shadow: inset 0 0 0 1px var(--f-line);
-  backdrop-filter: blur(8px);
 }
 
 .focus-chat .modes button {
-  padding: 5px 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
   font-size: 11.5px;
   color: var(--f-muted);
   transition:
-    color 160ms ease,
-    background 160ms ease;
+    color 150ms ease,
+    background 150ms ease;
 }
 
 .focus-chat .modes button.on {
-  background: linear-gradient(135deg, var(--f-azure), var(--f-iris));
-  color: #fff;
-  box-shadow: 0 3px 10px -3px rgb(120 110 255 / 0.7);
+  background: var(--hover);
+  color: var(--ink-strong);
+  box-shadow: none;
+  font-weight: 550;
 }
 
-.focus-chat .dock-gear {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.5);
+.focus-chat .dock-settings {
+  margin-top: 8px;
+  background: transparent;
   box-shadow: inset 0 0 0 1px var(--f-line);
   color: var(--f-muted);
+  backdrop-filter: blur(8px);
 }
 
-[data-theme='dark'] .focus-mode-label,
-[data-theme='dark'] .focus-hint-list li,
-[data-theme='dark'] .focus-chat .modes,
-[data-theme='dark'] .focus-chat .dock-gear {
-  background: rgb(255 255 255 / 0.06);
-}
-
-[data-theme='dark'] .focus-note p {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.03));
-}
-
-[data-theme='dark'] .focus-note:hover p {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.11), rgb(255 255 255 / 0.05));
-}
-
-[data-theme='dark'] .focus-note:nth-of-type(2n) p {
-  background: linear-gradient(135deg, rgb(154 123 255 / 0.14), rgb(255 255 255 / 0.03));
-}
-
-[data-theme='dark'] .focus-note:nth-of-type(3n) p {
-  background: linear-gradient(135deg, rgb(255 154 122 / 0.12), rgb(255 255 255 / 0.03));
-}
-
-[data-theme='dark'] .focus-note-dot {
-  box-shadow: 0 0 0 3px rgb(18 22 33 / 0.9);
-}
-
-[data-theme='dark'] .focus-reply-body {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.03));
-}
-
-[data-theme='dark'] .focus-reply-body:hover,
-[data-theme='dark'] .focus-reply[data-streaming='1'] .focus-reply-body {
-  background: linear-gradient(135deg, rgb(255 255 255 / 0.11), rgb(255 255 255 / 0.05));
-}
-
-[data-theme='dark'] .focus-reply-dot {
-  box-shadow: 0 0 0 3px rgb(18 22 33 / 0.9);
-}
-
-[data-theme='dark'] .focus-status[data-state='error'] .focus-status-label {
-  color: #f07171;
-}
-
-[data-theme='dark'] .focus-status[data-state='interrupted'] .focus-status-label {
-  color: #e0a44b;
-}
-
-[data-theme='dark'] .focus-chat .quick-reply,
-[data-theme='dark'] .focus-chat .focus-regenerate,
-[data-theme='dark'] .focus-jump {
-  background: rgb(255 255 255 / 0.06);
-}
-
-[data-theme='dark'] .focus-chat .quick-reply:hover,
-[data-theme='dark'] .focus-chat .focus-regenerate:hover,
-[data-theme='dark'] .focus-jump:hover {
-  background: rgb(255 255 255 / 0.11);
+.focus-chat .dock-settings:hover,
+.focus-chat .dock-settings:focus-visible {
+  background: var(--hover);
+  color: var(--ink-strong);
 }
 
 [data-theme='dark'] .focus-reply-body .markdown-body pre {
   background: #0c0f16;
 }
 
-[data-theme='dark'] .focus-chat .ask {
-  background: linear-gradient(180deg, rgb(30 36 52 / 0.94), rgb(24 29 43 / 0.8));
-  box-shadow:
-    0 18px 38px -22px rgb(0 0 0 / 0.8),
-    inset 0 0 0 1px rgb(255 255 255 / 0.08);
-}
-
-[data-theme='dark'] .focus-hint-keys kbd {
-  background: linear-gradient(180deg, #2a3142, #222837);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
-  color: #b9c0d6;
-}
-
-[data-theme='dark'] .focus-chat .slot small {
-  background: rgb(106 167 255 / 0.16);
-  color: #9fc0ff;
-}
-
-@keyframes focus-drift-a {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    transform: translate3d(34px, 20px, 0) scale(1.14);
-  }
-}
-
-@keyframes focus-drift-b {
-  from {
-    transform: translate3d(0, 0, 0) scale(1.05);
-  }
-  to {
-    transform: translate3d(-28px, 26px, 0) scale(0.94);
-  }
-}
-
-@keyframes focus-drift-c {
-  from {
-    transform: translate3d(0, 0, 0) scale(0.96);
-  }
-  to {
-    transform: translate3d(18px, -24px, 0) scale(1.12);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .focus-aurora span,
   .focus-live.is-running {
     animation: none;
   }

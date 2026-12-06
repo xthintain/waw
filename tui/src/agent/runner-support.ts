@@ -7,6 +7,8 @@ import {
   isRetryableLlmError,
   resolveLlmRetry,
   type LlmMessage,
+  type LlmUserContent,
+  type LlmUserContentPart,
   type LlmRetryPolicy,
   type LlmStreamItem,
 } from '@waw/llm-compat'
@@ -59,10 +61,43 @@ import type {
  */
 export const NON_STREAM_MIN_CHARS = 40
 
-/** Merge a batch of queued user messages into one prompt, numbered in order. */
-export function buildQueuedPrompt(users: QueuedUserInput[]): string {
-  const parts = users.map((u, i) => `[排队请求 ${i + 1}] ${u.text}`)
-  return `用户在对话进行中追加了以下排队请求，请一并处理（数量：${users.length}）：\n${parts.join('\n')}`
+/**
+ * One queued entry as the model should read it: its text, plus the images it
+ * carried.
+ *
+ * `content` is what the attachment mechanism built for that interjection
+ * (images inlined as `image_url`, other files folded into the text as path
+ * lines). Falling back to `text` keeps the plain case byte-identical.
+ */
+function queuedEntry(entry: QueuedUserInput): { text: string; images: LlmUserContentPart[] } {
+  const content = entry.content
+  if (content === undefined) return { text: entry.text, images: [] }
+  if (typeof content === 'string') return { text: content, images: [] }
+  const texts: string[] = []
+  const images: LlmUserContentPart[] = []
+  for (const part of content) {
+    if (part.type === 'text') texts.push(part.text)
+    else if (part.type === 'image_url') images.push(part)
+  }
+  return { text: texts.join('\n').trim() || entry.text, images }
+}
+
+/**
+ * Merge a batch of queued user messages into one prompt, numbered in order.
+ *
+ * Returns a plain string when nothing carried an image, so the common case
+ * stays one text message. With images it returns content parts: the same
+ * numbered text first, then every queued image. Dropping them here is what made
+ * a queued screenshot reach the model as bare text while the bubble showed its
+ * thumbnail.
+ */
+export function buildQueuedPrompt(users: QueuedUserInput[]): LlmUserContent {
+  const entries = users.map((entry) => queuedEntry(entry))
+  const lines = entries.map((entry, i) => `[排队请求 ${i + 1}] ${entry.text}`)
+  const body = `用户在对话进行中追加了以下排队请求，请一并处理（数量：${users.length}）：\n${lines.join('\n')}`
+  const images = entries.flatMap((entry) => entry.images)
+  if (images.length === 0) return body
+  return [{ type: 'text', text: body }, ...images]
 }
 
 /** Priority contract: the model should honor P1/P2/P3 (or judge itself). */

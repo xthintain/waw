@@ -2,6 +2,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState } from 'react'
 import { isTauriRuntime } from './isTauri'
 import { UiSlot } from '../plugin/UiSlot'
+import { Mark } from '../sidebar/Mark'
 
 function MinimizeIcon() {
   return (
@@ -95,7 +96,12 @@ export function TitleBar() {
       <header className="titlebar">
         <UiSlot id="titlebar.title">
           <div className="titlebar-title" data-tauri-drag-region>
-            WAW
+            {/* The sidebar already exposes the product name; this copy is
+                decorative, so hide the mark's role/aria-label here. */}
+            <span aria-hidden="true">
+              <Mark />
+            </span>
+            <span>WAW</span>
           </div>
         </UiSlot>
         <UiSlot id="titlebar.controls">

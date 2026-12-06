@@ -53,7 +53,7 @@
 
 ## 决策中心（agent 自己的工具，可选）
 
-- **两个中心**，插件入口都是 `/home/xthintain/laya-decision-center/decide.py`：
+- **两个中心**，插件入口都是 `~/laya-decision-center/decide.py`：
   - `base` → `http://127.0.0.1:8000`（官方 laya-multilingual 322M 零样本）；
   - `ft` → `http://127.0.0.1:8001`（微调 `laya-spec-decisions` + **规范 K3 注入** + **决策记忆**）。
     用法：`./decide.py --center ft|base ...`（`--server-kb N` 调注入条数），实测与边界见 `PLUGIN.md`。
@@ -80,7 +80,7 @@
   每做一次真实取舍就按 `decisions/README.md` 的格式追加；**攒到 200–300 条再谈训练**。
 - **训练结论（重要教训）**：用合成数据做小规模补丁微调**两轮都未过门槛**（K3 0.875→0.75；自然问法 0.500→0.444，
   见 `FINETUNE-EVAL.md`）——**不要再用合成数据微调**；真实记录的正确用法是「当记忆/上下文」，不是「当权重」。
-- **规范知识库**：`/home/xthintain/laya-decision-center/spec_kb/`（93 条 + BM25 IDF 重排，检索 hit@1 **0.917**，
+- **规范知识库**：`~/laya-decision-center/spec_kb/`（93 条 + BM25 IDF 重排，检索 hit@1 **0.917**，
   去重 Q39/Q54 后）。规范与项目母本有冲突项（规范 Q70 推荐 SSE、Q67 docker-compose，本项目选 WebSocket/dev-runtime）：
   用户指示「模型执行时以规范为主」，故**决策模型按规范**，**项目代码决策仍按本仓库母本**。
 - **运维**：base `laya-decision-center/run.sh`，ft `laya-decision-center/spec_center/run.sh`（镜像已烘焙规范库与决策记忆，

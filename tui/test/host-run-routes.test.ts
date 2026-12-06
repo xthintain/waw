@@ -108,6 +108,36 @@ describe('run state over HTTP', () => {
       }),
     )
   })
+
+  it('forwards a queued turn’s attachment ids, not just its text', async () => {
+    // The bug this pins: `/queue` used to read `{text, sessionId}` only, so a
+    // screenshot staged in the composer reached the kernel as bare text while
+    // the transcript showed its thumbnail.
+    const queue = vi.fn()
+    const base = await harness({ queue })
+    const ids = ['a'.repeat(64), 'b'.repeat(64)]
+    expect(
+      await (
+        await fetch(`${base}/queue`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text: '看这张图', sessionId: 's1', attachmentIds: ids }),
+        })
+      ).json(),
+    ).toEqual({ ok: true })
+    expect(queue).toHaveBeenCalledWith('看这张图', 's1', ids)
+  })
+
+  it('drops non-string attachment ids instead of failing the interjection', async () => {
+    const queue = vi.fn()
+    const base = await harness({ queue })
+    await fetch(`${base}/queue`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'hi', attachmentIds: ['ok', 7, null, ''] }),
+    })
+    expect(queue).toHaveBeenCalledWith('hi', undefined, ['ok'])
+  })
 })
 
 /**

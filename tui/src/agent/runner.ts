@@ -264,7 +264,28 @@ async function* runAgentInner(
       if (drained.length > 0) {
         messages.push({ role: 'user', content: buildQueuedPrompt(drained) })
         messages.push({ role: 'user', content: QUEUED_PRIORITY_REMINDER })
-        blocks.push(...drained.map((q) => ({ kind: 'user' as const, text: q.text })))
+        // The queued turn's files travel with it: the block keeps names/sizes
+        // (history never stores bytes), and `buildQueuedPrompt` already folded
+        // the images into the message above. Dropping them here is what made a
+        // queued screenshot vanish from the transcript after a reload.
+        blocks.push(
+          ...drained.map((q) => {
+            const files = q.attachments ?? []
+            return {
+              kind: 'user' as const,
+              text: q.text,
+              ...(files.length > 0
+                ? {
+                    attachments: files.map((a) => ({
+                      name: a.filename,
+                      size: a.size,
+                      contentType: a.contentType,
+                    })),
+                  }
+                : {}),
+            }
+          }),
+        )
         checkpoint(true)
       }
 

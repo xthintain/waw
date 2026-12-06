@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "allow-waw-browser"
+description = "Allow the shell UI to open, move, navigate and hide the embedded browser webview"
+commands.allow = [
+  "browser_open",
+  "browser_bounds",
+  "browser_info",
+  "browser_navigate",
+  "browser_action",
+  "browser_show",
+  "browser_hide",
+  "browser_close",
+  "browser_devtools",
+]

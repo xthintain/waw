@@ -38,7 +38,7 @@
 
 ### 4. VS Code 嵌入启动脚本写死 Administrator 用户目录
 
-- `desktop/vscode/scripts/code-oss-dev.ps1:65`：`'--user-data-dir=C:\Users\Administrator\.vscode-oss-dev'`。本机 `USERPROFILE=C:\Users\qthin` 且 `C:\Users\Administrator` 不存在；非提权进程也建不了该目录 → Electron 用户数据目录创建失败，dev 实例起不来。
+- `desktop/vscode/scripts/code-oss-dev.ps1:65`：`'--user-data-dir=C:\Users\Administrator\.vscode-oss-dev'`。本机 `USERPROFILE=C:\Users\<user>` 且 `C:\Users\Administrator` 不存在；非提权进程也建不了该目录 → Electron 用户数据目录创建失败，dev 实例起不来。
 - 其他入口（`.vscode/launch.json:245,287,331`、launch skill）都用 `${userHome}`/`$env:USERPROFILE`，只有该脚本不一致。
 - 同脚本 `:62-68` 用 `Start-Process -ArgumentList <数组>`，PowerShell 只以空格拼接、不加引号；仓库路径含空格时参数会被拆开（当前路径无空格，属潜伏问题）。
 

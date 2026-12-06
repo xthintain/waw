@@ -36,6 +36,7 @@ export function StandardSidebar() {
         <UiSlot id="sidebar.mark">
           <Mark />
         </UiSlot>
+        <span className="nav-rule" aria-hidden="true" />
         <UiSlot id="sidebar.plugin-slot">
           <PluginSlot />
         </UiSlot>
