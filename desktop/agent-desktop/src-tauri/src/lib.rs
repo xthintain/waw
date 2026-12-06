@@ -124,7 +124,7 @@ pub fn run() {
         #[cfg(target_os = "linux")]
         {
           use webkit2gtk::{InputMethodContextExt, WebViewExt};
-          if let Some(webview) = window.get_webview("main") {
+          if let Some(webview) = tauri::Manager::get_webview(app, "main") {
             let _ = webview.with_webview(|webview| {
               if let Some(ctx) = webview.inner().input_method_context() {
                 ctx.set_enable_preedit(true);
