@@ -37,6 +37,7 @@ export const NATIVE_TOOL_NAMES = [
   'skill::read',
   'code::map',
   'code::syntax',
+  'github::inspect',
   'web::fetch',
   'web::search',
   'cmd::apply_patch',
@@ -62,6 +63,7 @@ const SHADOW_SAFE = new Set<string>([
   'skill::read',
   'code::map',
   'code::syntax',
+  'github::inspect',
   'web::fetch',
   'web::search',
 ])
@@ -166,11 +168,16 @@ export function applyNativeToolRuntime(
     const name = tool.name
     registry.setHandler(name, async (args, ctx) => {
       if (!port.available()) return original(args, ctx)
+      const host = hostFor ? hostFor(name, args, ctx) : undefined
+      // `github::inspect` reads the token from the host config dir. It is an
+      // internal field, not part of the model-facing schema.
+      const nativeArgs =
+        host && typeof host.configDir === 'string' ? { ...args, __configDir: host.configDir } : args
       const invoke = () =>
-        port.call(name, args, {
+        port.call(name, nativeArgs, {
           workspaceRoot: resolveRoot(ctx.sessionId),
           sessionId: ctx.sessionId,
-          ...(hostFor ? { host: hostFor(name, args, ctx) } : {}),
+          ...(host ? { host } : {}),
           // The netdisk handlers own a 20s/60s bdy-core timeout; the outer RPC
           // must outlive that budget so the Go error, not a transport timeout,
           // reaches the model.

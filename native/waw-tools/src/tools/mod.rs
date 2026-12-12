@@ -2,6 +2,7 @@ pub mod apply_patch;
 pub mod bdy;
 pub mod code_map;
 pub mod fs;
+pub mod github;
 pub mod misc;
 pub mod patch_text;
 pub mod result;
@@ -38,6 +39,7 @@ pub fn catalog() -> Vec<(&'static str, ToolFn)> {
         ("fs::move", fs::move_path),
         ("code::map", code_map::run),
         ("code::syntax", syntax::run),
+        ("github::inspect", github::inspect),
         ("web::fetch", web::fetch),
         ("web::search", web::search),
         ("cmd::apply_patch", apply_patch::run),

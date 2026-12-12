@@ -36,6 +36,24 @@ afterEach(() => {
 })
 
 describe('native tool runtime bridge', () => {
+  it('passes the host config dir to github::inspect without changing the schema', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('github::inspect', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      (name) => (name === 'github::inspect' ? { configDir: '/host/config' } : undefined),
+    )
+    const result = await registry.get('github::inspect')?.handler({ repo: 'a/b' }, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(call).toHaveBeenCalledWith(
+      'github::inspect',
+      { repo: 'a/b', __configDir: '/host/config' },
+      expect.objectContaining({ host: { configDir: '/host/config' } }),
+    )
+  })
   it('routes a call through the port without replacing the definition', async () => {
     process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts'))

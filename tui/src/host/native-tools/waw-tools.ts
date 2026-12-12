@@ -240,6 +240,7 @@ export class WawTools {
     const posixOnly =
       name === 'code::map' ||
       name === 'code::syntax' ||
+      name === 'github::inspect' ||
       name === 'web::fetch' ||
       name === 'web::search' ||
       name === 'cmd::apply_patch' ||

@@ -104,7 +104,7 @@ fn searxng_base() -> String {
 
 /// `encodeURIComponent`: UTF-8 bytes, uppercase hex, and the six characters JS
 /// leaves unescaped.
-fn encode_uri_component(value: &str) -> String {
+pub(crate) fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.as_bytes() {
         let ch = *byte as char;
