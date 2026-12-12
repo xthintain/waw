@@ -38,6 +38,7 @@ export const NATIVE_TOOL_NAMES = [
   'code::map',
   'code::syntax',
   'github::inspect',
+  'github::search',
   'web::fetch',
   'web::search',
   'cmd::apply_patch',
@@ -64,6 +65,7 @@ const SHADOW_SAFE = new Set<string>([
   'code::map',
   'code::syntax',
   'github::inspect',
+  'github::search',
   'web::fetch',
   'web::search',
 ])

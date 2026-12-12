@@ -54,6 +54,24 @@ describe('native tool runtime bridge', () => {
       expect.objectContaining({ host: { configDir: '/host/config' } }),
     )
   })
+  it('passes the host config dir to github::search without changing the schema', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('github::search', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      (name) => (name === 'github::search' ? { configDir: '/host/config' } : undefined),
+    )
+    const result = await registry.get('github::search')?.handler({ query: 'pdf' }, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(call).toHaveBeenCalledWith(
+      'github::search',
+      { query: 'pdf', __configDir: '/host/config' },
+      expect.objectContaining({ host: { configDir: '/host/config' } }),
+    )
+  })
   it('routes a call through the port without replacing the definition', async () => {
     process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts'))
