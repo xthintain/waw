@@ -111,7 +111,7 @@ fn iso_time(time: SystemTime) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn io_error(op: &str, path: &Path, err: &io::Error) -> String {
+pub(crate) fn io_error(op: &str, path: &Path, err: &io::Error) -> String {
     let (code, message) = match err.kind() {
         io::ErrorKind::NotFound => ("ENOENT", "no such file or directory".to_string()),
         io::ErrorKind::PermissionDenied => ("EACCES", "permission denied".to_string()),

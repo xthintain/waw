@@ -49,6 +49,15 @@ export const NATIVE_TOOL_NAMES = [
   'bdy::rm',
   'bdy::cp',
   'bdy::mv',
+  'mem::create_entities',
+  'mem::create_relations',
+  'mem::add_observations',
+  'mem::delete_entities',
+  'mem::delete_observations',
+  'mem::delete_relations',
+  'mem::read_graph',
+  'mem::search_nodes',
+  'mem::open_nodes',
 ] as const
 
 /**
@@ -68,6 +77,9 @@ const SHADOW_SAFE = new Set<string>([
   'github::search',
   'web::fetch',
   'web::search',
+  'mem::read_graph',
+  'mem::search_nodes',
+  'mem::open_nodes',
 ])
 
 type RuntimeMode = 'ts' | 'rust' | 'shadow'

@@ -77,6 +77,7 @@ export function registerDesktopBuiltinTools(
       if (name === 'github::inspect' || name === 'github::search') {
         return { configDir: ports.configDir }
       }
+      if (name.startsWith('mem::')) return { configDir: ports.configDir }
       if (name !== 'skill::read') return undefined
       const id = String(args.id ?? '').trim()
       const server = ports.plugins.listServers().find((s) => s.id === id)

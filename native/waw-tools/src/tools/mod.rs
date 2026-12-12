@@ -8,6 +8,7 @@ pub mod github_plan;
 pub mod github_projection;
 pub mod github_rank;
 pub mod github_search;
+pub mod memory;
 pub mod misc;
 pub mod patch_text;
 pub mod result;
@@ -50,5 +51,14 @@ pub fn catalog() -> Vec<(&'static str, ToolFn)> {
         ("web::search", web::search),
         ("cmd::apply_patch", apply_patch::run),
         ("sandbox::envd", sandbox::envd),
+        ("mem::create_entities", memory::create_entities),
+        ("mem::create_relations", memory::create_relations),
+        ("mem::add_observations", memory::add_observations),
+        ("mem::delete_entities", memory::delete_entities),
+        ("mem::delete_observations", memory::delete_observations),
+        ("mem::delete_relations", memory::delete_relations),
+        ("mem::read_graph", memory::read_graph),
+        ("mem::search_nodes", memory::search_nodes),
+        ("mem::open_nodes", memory::open_nodes),
     ]
 }

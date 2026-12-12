@@ -72,6 +72,24 @@ describe('native tool runtime bridge', () => {
       expect.objectContaining({ host: { configDir: '/host/config' } }),
     )
   })
+  it('passes the host config dir to mem::read_graph without changing the schema', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('mem::read_graph', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      (name) => (name.startsWith('mem::') ? { configDir: '/host/config' } : undefined),
+    )
+    const result = await registry.get('mem::read_graph')?.handler({}, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(call).toHaveBeenCalledWith(
+      'mem::read_graph',
+      { __configDir: '/host/config' },
+      expect.objectContaining({ host: { configDir: '/host/config' } }),
+    )
+  })
   it('routes a call through the port without replacing the definition', async () => {
     process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts'))
