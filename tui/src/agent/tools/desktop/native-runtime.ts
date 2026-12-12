@@ -8,8 +8,8 @@
 // handler stays in place as the reference implementation and the fallback.
 //
 // Modes (WAW_TOOL_RUNTIME):
-//   ts      default; no Rust call
-//   rust    call Rust, fall back to TS only when the binary is unavailable
+//   rust    default; call Rust, fall back to TS only when the binary is unavailable
+//   ts      no Rust call
 //   shadow  call TS, also call Rust for side-effect-free tools, log any diff,
 //           and return the TS result
 import type { CallToolResult, ToolContext } from '../../types.js'
@@ -92,7 +92,9 @@ export type { RuntimeMode }
 
 function runtimeMode(): RuntimeMode {
   const raw = (process.env.WAW_TOOL_RUNTIME ?? '').trim().toLowerCase()
-  return raw === 'rust' || raw === 'shadow' ? raw : 'ts'
+  if (raw === 'ts') return 'ts'
+  if (raw === 'shadow') return 'shadow'
+  return 'rust'
 }
 
 /** Shell execution uses the native job only in `rust`, never in `shadow`. */

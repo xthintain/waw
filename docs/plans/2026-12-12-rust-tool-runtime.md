@@ -100,9 +100,9 @@ native/waw-tools（Rust，一 host 一进程）
 
 - 生成并提交 `tools-parity/catalog.snapshot.json`：121 个 TUI 工具的 `name/description/usage/inputSchema/source/scope/category` 摘要（SHA-256）；测试在任何字段漂移时失败。
 - 新建 `native/waw-tools`（Cargo workspace）：协议编解码、`hello/list/call/cancel/shutdown`、健康检查、错误映射；先实现 `misc::calc`、`misc::now`、`misc::echo`。
-- TS 侧 `RustToolPort` + `WAW_TOOL_RUNTIME=ts|rust|shadow`（默认 `ts`）；shadow 同时跑 TS 与 Rust，记录差异但返回 TS 结果。
+- TS 侧 `RustToolPort` + `WAW_TOOL_RUNTIME=rust|ts|shadow`（默认 `rust`；`ts` 为即时回退）；shadow 同时跑 TS 与 Rust，记录差异但返回 TS 结果。
 - 构建/安装：`pnpm build:waw-tools`、`install-extras` 增加二进制；host 用与 bdy 相同的查找顺序；Windows/macOS 交叉编译脚本。
-- 验收：`pnpm test` 全绿；3 个工具逐字节一致；shadow 零差异；不改变默认行为。
+- 验收：`pnpm test` 全绿；3 个工具逐字节一致；shadow 零差异；默认执行路径切到 Rust，`ts` 仍可即时回退。
 
 ### P1 — 无状态只读/文件族
 
@@ -171,7 +171,7 @@ native/waw-tools（Rust，一 host 一进程）
 - **长任务/流式**：shell 后台、workflow 节点、subagent 不在一期；P2 只做阻塞式 exec 与取消。
 - **平台差异**：Windows 的 shell、路径、编码、进程树；CI/本机双跑，必要时按平台保留 TS 实现（`cfg` 选择，不改语义）。
 - **双实现期**：TS 与 Rust 并存是最大风险；每族切换后设“两版观察期”，期间 shadow 必须零差异，再删 TS。
-- **回滚**：`WAW_TOOL_RUNTIME=ts` 即时回退；按族开关；无数据格式变更，回滚不需要迁移。
+- **回滚**：默认已是 Rust；`WAW_TOOL_RUNTIME=ts` 即时回退；按族开关；无数据格式变更，回滚不需要迁移。
 
 ## 9. 验收门槛
 
@@ -194,7 +194,7 @@ native/waw-tools（Rust，一 host 一进程）
 
 - `native/waw-tools`：Rust crate、框架 JSON-RPC、`hello/ping/call/cancel/shutdown`、`shell.start/poll/kill`、`bdy.rpc/bdy.stop`、`misc::{echo,calc,now}`、`fs::{read_file,write_file,stat_path,list_dir,mkdir,remove,move}`、`skill::read`、`code::map`、`code::syntax`、`github::inspect`、`github::search`、`web::fetch`、`web::search`、`cmd::apply_patch`、`cmd::goal::{get,update,control}`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::{create_entities,create_relations,add_observations,delete_entities,delete_observations,delete_relations,read_graph,search_nodes,open_nodes}`。
 - TS 侧：`host/native-tools/waw-tools.ts`（懒启动、并发 RPC、超时、stderr）、`NativeToolPort` 端口、`applyNativeToolRuntime` 包装器；定义与 handler 由原 family 文件持有，包装器只换执行处。
-- 开关：`WAW_TOOL_RUNTIME=ts|rust|shadow`；`rust` 下二进制缺失自动回退 TS，传输错误作为工具错误返回，不静默改路由。
+- 开关：`WAW_TOOL_RUNTIME=rust|ts|shadow`（默认 `rust`）；`rust` 下二进制缺失自动回退 TS，传输错误作为工具错误返回，不静默改路由；`WAW_TOOL_RUNTIME=ts` 即时回退。
 - 定义冻结：`tui/test/tool-catalog.snapshot.test.ts` + `tui/test/fixtures/tool-catalog.snapshot.json`（**121** 项，digest `329536f2…`）。
 - 一致性：`tui/test/native-tools-parity.test.ts`（fs/misc，真实 sidecar 对 TS handler）、`tui/test/native-skill-parity.test.ts`（skill，含 `.edited`、UTF-16 截断、越界/缺失/禁用）、`tui/test/native-code-parity.test.ts`（`code::map`，用 fake `CODEMAP_BIN` 覆盖 argv、ANSI/CLIXML、超长输出 UTF-16 截断、非零退出、取消）、`tui/test/native-web-parity.test.ts`（`web::fetch` + `web::search`；fake curl 与本地 HTTP server 覆盖状态行、截断、非零/非 2xx、无结果、取消）、`tui/test/native-patch-parity.test.ts`（`cmd::apply_patch`，两套独立 workspace 比较结果与全部落盘字节：Codex 增删改、CRLF、BOM/UTF-16、标准 diff、`-p0`、`diff` 别名、转义修复、越界与歧义上下文）、`tui/test/native-sandbox-parity.test.ts`（`sandbox::envd`，fake docker 覆盖状态/启动/创建/停止/重启/日志/失败/非法 action）、`tui/test/native-bdy-parity.test.ts`（六个 `bdy::*` 的参数形状、必填文案、凭据错误翻译、真实 RPC 方法）、`tui/test/native-syntax-parity.test.ts`（`code::syntax`：10 种语言/扩展名、强制语言、目录跳过、40 文件截断、无支持文件、路径围栏、Lua 回退）、`tui/test/native-github-inspect-parity.test.ts`（`github::inspect`：元数据/树/README/MCP/安装建议、subdir、includeReadme、404/500、URL 输入、README 截断、configDir token）、`tui/test/native-github-search-parity.test.ts`（`github::search`：mcp/skill/plugin/project/all lanes、中文扩展、拼写纠正、语言/limit、直达仓库、空结果、匿名/令牌、限速与 `rateLimit`，全部用本地 HTTP server 对拍完整 projection）、`tui/test/native-memory-parity.test.ts`（`mem::*`：完整 CRUD/search/open 序列、重复输入、缺失实体错误、空 query/names、legacy `memory.json` 导入、corrupt JSONL 跳过，结果与 `memory.jsonl` 字节双对拍）、`tui/test/native-goal-parity.test.ts`（`cmd::goal::*`：澄清/确认/激活/完成/暂停/恢复/清除全状态机、首次 seed、超长目标、cleared 读取、预算余量；结果与 `.waw/goals/<session>.json` 归一化时间戳后逐字对拍）、`tui/src/host/native-tools/native-bdy.test.ts`（Rust 单宿主 + TS transport：正常调用、超时回收、重建子进程）、`tui/src/host/native-tools/native-shell-job.test.ts`（真实 sidecar：输出形状、detach 后继续运行、abort、proxy env、task-kill 隔离）、`tui/src/agent/tools/shell-exec-native.test.ts`（原生 job 走前台预算：到期转任务且进程继续、短命令前台返回）。
 - `code::map` 的执行层：`native/waw-tools/src/shell.rs`（`resolveShellTarget` 等价选择、进程组 kill、60s 超时、`decodeShellOutput`、`capHeadTail`）；Windows 暂由 `WawTools.supports()` 保留 TS 分支，等 pwsh/cmd 命令构造有独立 parity 再开。

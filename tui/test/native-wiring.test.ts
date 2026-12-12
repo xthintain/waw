@@ -33,8 +33,8 @@ afterAll(() => {
 })
 
 describe.skipIf(!binary)('Rust runtime composition wiring', () => {
-  it('routes fs and misc calls through the port', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
+  it('routes fs and misc calls through the port by default', async () => {
+    delete process.env.WAW_TOOL_RUNTIME
     const composition = createComposition(
       { ...loadConfig(), workspaceRoot: root },
       { mode: 'desktop', ...(port ? { nativeTools: port } : {}) },

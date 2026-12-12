@@ -270,6 +270,7 @@ describe('native tool runtime bridge', () => {
   })
 
   it('leaves the registry untouched in ts mode', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'ts'
     const original = vi.fn(async () => text('ts'))
     const registry = registryWith('fs::read_file', original)
     const call = vi.fn(async () => text('rust'))
@@ -281,6 +282,22 @@ describe('native tool runtime bridge', () => {
     const result = await registry.get('fs::read_file')?.handler({}, ctx)
     expect(result?.content).toEqual([{ type: 'text', text: 'ts' }])
     expect(call).not.toHaveBeenCalled()
+  })
+
+  it('uses the native runtime when WAW_TOOL_RUNTIME is unset', async () => {
+    delete process.env.WAW_TOOL_RUNTIME
+    const original = vi.fn(async () => text('ts'))
+    const registry = registryWith('fs::read_file', original)
+    const call = vi.fn(async () => text('rust'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+    )
+    const result = await registry.get('fs::read_file')?.handler({}, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(original).not.toHaveBeenCalled()
+    expect(call).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a platform-unsupported tool on the TS handler', async () => {
