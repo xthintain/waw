@@ -170,7 +170,8 @@ pub fn run(args: &Value, workspace_root: &Path) -> ToolResult {
                 .to_string()
         });
     let path = format!(
-        "{}{delimiter}{}{delimiter}{}",
+        "{}{delimiter}{}{delimiter}{}{delimiter}{}",
+        home_dir().join(".waw").join("bin").to_string_lossy(),
         home_dir().join(".local").join("bin").to_string_lossy(),
         go_bin,
         env::var("PATH").unwrap_or_default(),

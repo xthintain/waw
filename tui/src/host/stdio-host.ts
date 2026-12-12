@@ -4,8 +4,11 @@
  */
 import { createInterface } from 'node:readline'
 import { createHostSession } from './session.js'
+import { applyHostEnv } from './host-env.js'
 import type { HostInbound, HostOutbound } from './protocol.js'
 import type { Reasoning } from '../ui-state/model.js'
+
+applyHostEnv()
 
 function write(msg: HostOutbound): void {
   process.stdout.write(`${JSON.stringify(msg)}\n`)

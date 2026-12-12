@@ -132,7 +132,11 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
       // `codemap` on PATH misses Go/user installs under a desktop launcher.
       const bin = process.env.CODEMAP_BIN?.trim() || 'codemap'
       const goBin = process.env.GOBIN?.trim() || join(homedir(), 'go', 'bin')
-      const pathPrefix = [join(homedir(), '.local', 'bin'), goBin].join(delimiter)
+      const pathPrefix = [
+        join(homedir(), '.waw', 'bin'),
+        join(homedir(), '.local', 'bin'),
+        goBin,
+      ].join(delimiter)
       const shell = resolveShellTarget()
       const result = await runShell({
         command: buildCodemapCommand(bin, argv, shell),

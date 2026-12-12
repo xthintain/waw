@@ -165,6 +165,9 @@ import { repairStaleRuns, type RepairedRun } from '../local/history.js'
 import { readPlan } from '../plugins/plan/store.js'
 import { restorePlanSnapshots } from '../plugins/plan/snapshot.js'
 import { restoreDesignSnapshots } from '../plugins/design-tree/snapshot.js'
+import { applyHostEnv } from './host-env.js'
+
+applyHostEnv()
 
 const PORT = Number(process.env.WAW_TUI_HOST_PORT || 5191)
 const HOST = process.env.WAW_TUI_HOST_BIND || '127.0.0.1'
