@@ -123,6 +123,15 @@ export function registerDesktopBuiltinTools(
       if (name.startsWith('cmd::goal::')) {
         return { sessionId: ctx.sessionId, workspaceRoot: ports.workspaceRoot }
       }
+      if (name === 'cmd::plan::get') {
+        return { sessionId: ctx.sessionId, workspaceRoot: ports.workspaceRoot }
+      }
+      if (name === 'llm::list_models') {
+        return {
+          models: ports.models.list(),
+          activeModelId: ports.config.llm.model,
+        }
+      }
       if (name !== 'skill::read') return undefined
       const id = String(args.id ?? '').trim()
       const server = ports.plugins.listServers().find((s) => s.id === id)

@@ -9,9 +9,11 @@ pub mod github_projection;
 pub mod github_rank;
 pub mod github_search;
 pub mod goal;
+pub mod llm;
 pub mod memory;
 pub mod misc;
 pub mod patch_text;
+pub mod plan;
 pub mod result;
 pub mod sandbox;
 pub mod skill;
@@ -55,6 +57,8 @@ pub fn catalog() -> Vec<(&'static str, ToolFn)> {
         ("cmd::goal::get", goal::get),
         ("cmd::goal::update", goal::update),
         ("cmd::goal::control", goal::control),
+        ("llm::list_models", llm::list_models),
+        ("cmd::plan::get", plan::get),
         ("mem::create_entities", memory::create_entities),
         ("mem::create_relations", memory::create_relations),
         ("mem::add_observations", memory::add_observations),

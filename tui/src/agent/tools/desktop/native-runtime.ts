@@ -45,6 +45,8 @@ export const NATIVE_TOOL_NAMES = [
   'cmd::goal::get',
   'cmd::goal::update',
   'cmd::goal::control',
+  'llm::list_models',
+  'cmd::plan::get',
   'sandbox::envd',
   'bdy::ls',
   'bdy::search',
@@ -84,6 +86,8 @@ const SHADOW_SAFE = new Set<string>([
   'mem::search_nodes',
   'mem::open_nodes',
   'cmd::goal::get',
+  'llm::list_models',
+  'cmd::plan::get',
 ])
 
 type RuntimeMode = 'ts' | 'rust' | 'shadow'
@@ -201,6 +205,10 @@ export function applyNativeToolRuntime(
       const nativeArgs: Record<string, unknown> = { ...args }
       if (host && typeof host.configDir === 'string') nativeArgs.__configDir = host.configDir
       if (host && typeof host.sessionId === 'string') nativeArgs.__sessionId = host.sessionId
+      if (host && Array.isArray(host.models)) nativeArgs.__models = host.models
+      if (host && typeof host.activeModelId === 'string') {
+        nativeArgs.__activeModelId = host.activeModelId
+      }
       const invoke = () =>
         port.call(name, nativeArgs, {
           workspaceRoot:
