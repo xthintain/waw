@@ -22,6 +22,20 @@ export class ToolRegistry {
     this.tools.set(definition.name, { definition, handler })
   }
 
+  /**
+   * Replace a handler while keeping the registered definition by reference.
+   *
+   * Used by runtime bridges (e.g. the Rust sidecar): the definition must not be
+   * re-declared, or a bridge could accidentally change the wire schema without
+   * touching the family file that owns it.
+   */
+  setHandler(name: string, handler: ToolHandler): boolean {
+    const tool = this.tools.get(name)
+    if (!tool) return false
+    this.tools.set(name, { definition: tool.definition, handler })
+    return true
+  }
+
   unregister(name: string): boolean {
     return this.tools.delete(name)
   }

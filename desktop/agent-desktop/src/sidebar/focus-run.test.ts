@@ -11,7 +11,7 @@ describe('focusRunStatus', () => {
   it('reports the tool phase while running', () => {
     expect(focusRunStatus(true, '思考中', null)).toEqual({
       state: 'running',
-      label: 'thinking',
+      label: '思考中',
       elapsedMs: null,
     })
   })

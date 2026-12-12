@@ -8,6 +8,7 @@
  * the conversation each event names, whether or not it is the active one.
  */
 import { describe, expect, it } from 'vitest'
+import { THINKING_STEP_LABEL } from '../lib/run-steps'
 import type { Action } from '../store/actions'
 import type { TuiFeedCtx } from './feed-types'
 import { dispatchTuiAgentEvent, resetTuiFeedMapSeq } from './tui-feed-map'
@@ -55,7 +56,7 @@ describe('run trail from the event stream', () => {
       ctx,
     )
 
-    expect(steps()).toEqual(['elsewhere:thinking', 'elsewhere:核对远端端口'])
+    expect(steps()).toEqual([`elsewhere:${THINKING_STEP_LABEL}`, 'elsewhere:核对远端端口'])
   })
 
   it('never puts body text phases in the trail', () => {

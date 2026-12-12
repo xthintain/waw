@@ -21,3 +21,14 @@ export function showsVerification(
   if (!verification) return false
   return verification.status !== 'failed' || issues.length > 0
 }
+
+/**
+ * How many features the last verify actually re-checked, when it was
+ * incremental. `null` means the whole tree (no scope, or scope == checked) —
+ * the panel then shows just the total.
+ */
+export function reverifiedCount(verification: DesignVerification | undefined): number | null {
+  const scope = verification?.scope
+  if (!verification || !scope || scope.length === 0) return null
+  return scope.length < verification.checked ? scope.length : null
+}

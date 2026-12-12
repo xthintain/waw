@@ -7,6 +7,7 @@ import {
   confirmNodes,
   createDesignTree,
   deleteNode,
+  featureFingerprint,
   moveNode,
   nextNode,
   nodeById,
@@ -392,5 +393,75 @@ describe('dependencies', () => {
     }
     const issues = structuralIssues(broken)
     expect(issues.some((issue) => issue.code === 'missing_dependency')).toBe(true)
+  })
+})
+
+describe('incremental verification inputs', () => {
+  it('fingerprints the feature subtree and ignores fields the verifier cannot read', () => {
+    const { tree, featureId, capId } = withNodes()
+    const before = featureFingerprint(tree, featureId)
+    const touched: DesignTree = {
+      ...tree,
+      nodes: tree.nodes.map((node) =>
+        node.id === capId
+          ? { ...node, note: '自检记录', updatedAt: '2026-02-02T00:00:00.000Z' }
+          : node,
+      ),
+    }
+    expect(featureFingerprint(touched, featureId)).toBe(before)
+
+    const changed: DesignTree = {
+      ...tree,
+      nodes: tree.nodes.map((node) =>
+        node.id === capId ? { ...node, tag: `${node.tag}；补充验收` } : node,
+      ),
+    }
+    expect(featureFingerprint(changed, featureId)).not.toBe(before)
+  })
+
+  it('does not let a sibling feature invalidate the fingerprint', () => {
+    const { tree, featureId } = withNodes()
+    const added = addNode(tree, {
+      id: 'f2',
+      parentId: 'm1',
+      kind: 'feature',
+      title: '退出',
+      tag: '清理会话',
+      at: AT,
+    })
+    if (!added.ok) throw new Error(added.error)
+    const withSibling = added.tree
+    const before = featureFingerprint(withSibling, featureId)
+    const edited: DesignTree = {
+      ...withSibling,
+      nodes: withSibling.nodes.map((node) =>
+        node.id === 'f2' ? { ...node, tag: '清理会话与 token' } : node,
+      ),
+    }
+    expect(featureFingerprint(edited, featureId)).toBe(before)
+    expect(featureFingerprint(edited, 'f2')).not.toBe(featureFingerprint(withSibling, 'f2'))
+  })
+
+  it('requires 概述/机制/验收 once a tag uses headings, and leaves free text alone', () => {
+    const { tree, capId } = withNodes()
+    expect(structuralIssues(tree).some((issue) => issue.code === 'tag_shape')).toBe(false)
+
+    const partial = updateNode(tree, {
+      nodeId: capId,
+      tag: '## 概述\n表单校验\n\n## 机制\n- 空值拦截',
+      at: AT,
+    })
+    if (!partial.ok) throw new Error(partial.error)
+    expect(
+      structuralIssues(partial.tree).find((issue) => issue.code === 'tag_shape')?.message,
+    ).toContain('验收')
+
+    const complete = updateNode(partial.tree, {
+      nodeId: capId,
+      tag: '## 概述\n表单校验\n\n## 机制\n- 空值拦截\n\n## 验收\n单测覆盖三种失败',
+      at: AT,
+    })
+    if (!complete.ok) throw new Error(complete.error)
+    expect(structuralIssues(complete.tree).some((issue) => issue.code === 'tag_shape')).toBe(false)
   })
 })

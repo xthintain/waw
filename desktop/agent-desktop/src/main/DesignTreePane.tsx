@@ -49,7 +49,7 @@ import {
 } from '../lib/design-tree-execution'
 import { designChildren, designNodePath } from '../lib/design-tree-rows'
 import { designTextRows, type DesignTextRow } from '../lib/design-tree-text'
-import { panelIssues, showsVerification } from '../lib/design-tree-verification'
+import { panelIssues, reverifiedCount, showsVerification } from '../lib/design-tree-verification'
 import { isDemoMode } from '../lib/demo-mode'
 
 const KIND_LABEL: Record<DesignNodeKind, string> = {
@@ -120,6 +120,9 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
   const execution = tree?.execution
   const control = controlFor(tree)
   const stale = Boolean(verification && tree && verification.revision !== tree.revision)
+  // Incremental verify only re-checks a subset; say so instead of letting the
+  // total read as if the whole tree had just been paid for again.
+  const reverified = reverifiedCount(verification)
   const run =
     verification?.runId && sessionId
       ? sidePaneItems(sessionId).find(
@@ -444,7 +447,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
                         : ''
                     }`
                   : verification.status === 'passed'
-                    ? `验证通过 · ${verification.checked} 个功能`
+                    ? `验证通过 · ${verification.checked} 个功能${reverified ? `（本次重验 ${reverified} 项）` : ''}`
                     : `验证未通过 · ${issues.length} 项`}
               </span>
             ) : null}

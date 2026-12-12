@@ -8,7 +8,13 @@ import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
 import { ToolExecutor, type RemoteLineCounter } from './tool-executor.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
-import type { BdyNetdiskPort, HostRestartPort, TreePort } from './desktop-ports/types.js'
+import type {
+  BdyNetdiskPort,
+  HostRestartPort,
+  NativeShellJobPort,
+  NativeToolPort,
+  TreePort,
+} from './desktop-ports/types.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { isOnDemandDesktopTool } from './tools/desktop/on-demand-policy.js'
 import { TREE_TOOL_NAMES } from './tools/desktop/tree.js'
@@ -362,6 +368,10 @@ export function createComposition(
      * passes nothing still gets the tools — they answer that they are unwired.
      */
     bdy?: BdyNetdiskPort
+    /** The Rust tool runtime, when the host owns a waw-tools child. */
+    nativeTools?: NativeToolPort
+    /** Native shell jobs for the foreground budget. */
+    nativeShell?: NativeShellJobPort
     /** The host's engineering-tree view, for `cmd::tree::*`. */
     tree?: TreePort
     /** The host's self-restart control, for `host::restart`. */
@@ -827,6 +837,8 @@ export function createComposition(
     ...(tasks ? { tasks } : {}),
     ...(mode === 'desktop' ? {} : { surfaces: { report: false, suggest: false } }),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
+    ...(opts.nativeTools ? { nativeTools: opts.nativeTools } : {}),
+    ...(opts.nativeShell ? { nativeShell: opts.nativeShell } : {}),
     ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
     ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),

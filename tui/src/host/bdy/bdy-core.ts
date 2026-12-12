@@ -82,6 +82,15 @@ export function summarizeBdyLog(line: string): string | null {
   return body ? `bdy-core: ${body.slice(0, 300)}` : null
 }
 
+export interface BdyTransport {
+  call<T>(
+    method: string,
+    params?: unknown,
+    opts?: { timeoutMs?: number; recycleOnTimeout?: boolean },
+  ): Promise<T>
+  stopAndWait(): Promise<void>
+}
+
 export class BdyCore {
   private child: ChildProcessWithoutNullStreams | null = null
   private rpc: BdyRpcClient | null = null
@@ -89,7 +98,10 @@ export class BdyCore {
   private queue: Promise<unknown> = Promise.resolve()
   private lastError = ''
 
-  constructor(private readonly configDir: string) {}
+  constructor(
+    private readonly configDir: string,
+    private readonly transport?: BdyTransport,
+  ) {}
 
   available(): boolean {
     return resolveBdyBinary() !== null
@@ -135,6 +147,10 @@ export class BdyCore {
    * await this before touching the file. The next `call` spawns a new child.
    */
   async stopAndWait(): Promise<void> {
+    if (this.transport) {
+      await this.transport.stopAndWait()
+      return
+    }
     this.rpc?.close()
     this.rpc = null
     const child = this.child
@@ -170,8 +186,9 @@ export class BdyCore {
   private async callNow<T>(
     method: string,
     params: unknown,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; recycleOnTimeout?: boolean },
   ): Promise<T> {
+    if (this.transport) return this.transport.call<T>(method, params, opts)
     this.ensureStarted()
     if (!this.rpc) throw new Error(this.unavailableReason())
     return (await this.rpc.call(method, params, opts)) as T
@@ -218,10 +235,10 @@ export class BdyCore {
 const clients = new Map<string, BdyCore>()
 
 /** One child per host process, keyed by config dir (the host has exactly one). */
-export function bdyCoreFor(configDir: string): BdyCore {
+export function bdyCoreFor(configDir: string, transport?: BdyTransport): BdyCore {
   let client = clients.get(configDir)
   if (!client) {
-    client = new BdyCore(configDir)
+    client = new BdyCore(configDir, transport)
     clients.set(configDir, client)
   }
   return client

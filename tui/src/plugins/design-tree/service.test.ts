@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BundledNested } from '../../plugin/bundled.js'
 import { BUILTIN_TEMPLATES } from '../workflow/builtin-templates.js'
 import { WorkflowRuns } from '../workflow/runs.js'
-import { createDesignService, type DesignVerifier } from './service.js'
-import { nodeById } from './tree.js'
+import { createDesignService, type DesignVerifier, type DesignVerifierOutcome } from './service.js'
+import { featureFingerprint, nodeById } from './tree.js'
 import { readDesignTree, writeDesignTree } from './store.js'
 import { INTEGRATE_SYSTEM } from './run/prompt.js'
 
@@ -42,6 +42,46 @@ async function seeded(service: ReturnType<typeof createDesignService>) {
   const capId = capability.tree?.nodes.find((node) => node.title === '表单校验')?.id
   if (!capId) throw new Error('capability id missing')
   return { moduleId, featureId, capId }
+}
+
+/** Walk every node through start → complete → confirm (tree order is fine). */
+async function confirmAll(service: ReturnType<typeof createDesignService>) {
+  const tree = await service.read('s1')
+  if (!tree) throw new Error('tree missing')
+  for (const node of tree.nodes) {
+    await service.startNode(node.id, 's1')
+    await service.completeNode({ nodeId: node.id }, 's1')
+    await service.confirmNodes([node.id], 's1')
+  }
+}
+
+/** A verifier that passes whatever scope it is given and records that scope. */
+function scopeVerifier(scopes: string[][]): DesignVerifier {
+  return {
+    start: async (tree, _sessionId, scope) => {
+      const features = scope?.features ?? []
+      scopes.push(features.map((feature) => feature.id))
+      return {
+        ok: true,
+        runId: `run-${scopes.length}`,
+        result: Promise.resolve({
+          ok: true,
+          checked: features.length,
+          issues: [],
+          features: Object.fromEntries(
+            features.map((feature) => [
+              feature.id,
+              {
+                fingerprint: featureFingerprint(tree, feature.id),
+                ok: true,
+                checkedAt: new Date().toISOString(),
+              },
+            ]),
+          ),
+        }),
+      }
+    },
+  }
 }
 
 describe('design service', () => {
@@ -469,5 +509,76 @@ describe('design service execution', () => {
 
     release({ ok: true, checked: 1, issues: [] })
     await verification
+  })
+
+  it('re-verifies only the feature whose subtree changed', async () => {
+    const scopes: string[][] = []
+    const service = createDesignService(root, undefined, scopeVerifier(scopes))
+    const { moduleId, featureId } = await seeded(service)
+    const second = await service.addNode(
+      { parentId: moduleId, kind: 'feature', title: '退出', tag: '清理会话' },
+      's1',
+    )
+    const secondId = second.tree?.nodes.find((node) => node.title === '退出')?.id
+    if (!secondId) throw new Error('second feature id missing')
+    await service.addNode(
+      { parentId: secondId, kind: 'capability', title: '删除 token', tag: '清 cookie' },
+      's1',
+    )
+    await confirmAll(service)
+
+    expect((await service.verify('s1')).ok).toBe(true)
+    expect(scopes[0]).toEqual([featureId, secondId])
+
+    // Editing the plan sends the node back to pending; confirm it again.
+    await service.updateNode({ nodeId: secondId, tag: '清理会话与 token' }, 's1')
+    await service.startNode(secondId, 's1')
+    await service.completeNode({ nodeId: secondId }, 's1')
+    await service.confirmNodes([secondId], 's1')
+    expect((await service.verify('s1')).ok).toBe(true)
+    expect(scopes[1]).toEqual([secondId])
+  })
+
+  it('re-stamps a pass without a model call when nothing changed', async () => {
+    const scopes: string[][] = []
+    const service = createDesignService(root, undefined, scopeVerifier(scopes))
+    await seeded(service)
+    await confirmAll(service)
+
+    expect((await service.verify('s1')).ok).toBe(true)
+    const again = await service.verify('s1')
+    expect(again.ok).toBe(true)
+    expect(scopes).toHaveLength(1)
+    expect(again.tree?.verification?.scope).toEqual([])
+    expect(again.tree?.verification?.checked).toBe(1)
+  })
+
+  it('locks the tree while verification runs', async () => {
+    let release: (value: DesignVerifierOutcome) => void = () => {}
+    const verifier: DesignVerifier = {
+      start: async () => ({
+        ok: true,
+        runId: 'run-lock',
+        result: new Promise((resolve) => {
+          release = resolve
+        }),
+      }),
+    }
+    const service = createDesignService(root, undefined, verifier)
+    const { capId } = await seeded(service)
+    await confirmAll(service)
+
+    const verification = service.verify('s1')
+    await vi.waitFor(async () => {
+      expect((await service.read('s1'))?.verification?.status).toBe('running')
+    })
+    const edit = await service.updateNode({ nodeId: capId, tag: '改一下' }, 's1')
+    expect(edit.ok).toBe(false)
+    expect(edit.error).toContain('验证运行中')
+    const closed = await service.close('done', 's1')
+    expect(closed.ok).toBe(false)
+
+    release({ ok: true, checked: 1, issues: [] })
+    expect((await verification).ok).toBe(true)
   })
 })

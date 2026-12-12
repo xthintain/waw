@@ -10,6 +10,7 @@ import {
   isWatchCommand,
   DEFAULT_MAX_OUTPUT,
   type ShellJob,
+  type SpawnShellJobOptions,
 } from '../run-shell.js'
 import { resolveShellTarget, type ShellTarget } from '../shell-target.js'
 import type { TaskRegistry, TaskStatus } from '../task-registry.js'
@@ -25,6 +26,11 @@ export interface ShellTaskRuntime {
   tasks: TaskRegistry
   /** Default wait before detaching, from `config.tasks.foregroundMs`. */
   foregroundMs: number
+  /**
+   * Where the process actually lives. The Rust sidecar owns it when the host
+   * wired a native shell port; the TS runner remains the reference.
+   */
+  spawnJob?: (options: SpawnShellJobOptions) => ShellJob
 }
 
 export interface ShellBudgetRequest {
@@ -168,7 +174,7 @@ async function execShellLocked(
       }
     }
   } else {
-    job = spawnShellJob({
+    job = (runtime.spawnJob ?? spawnShellJob)({
       command: request.command,
       cwd: request.cwd,
       signal: request.signal,

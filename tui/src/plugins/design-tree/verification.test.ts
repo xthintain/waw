@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignTree } from '@waw/shared-types'
-import { buildVerificationPrompt, parseVerdict, verdictOf } from './verification.js'
+import type { WorkflowPrompt } from '../workflow/types.js'
+import {
+  buildVerificationPrompt,
+  createWorkflowDesignVerifier,
+  parseVerdict,
+  verdictOf,
+} from './verification.js'
 
 const AT = '2026-01-01T00:00:00.000Z'
 
@@ -126,5 +132,55 @@ describe('design verification', () => {
     expect(result.ok).toBe(false)
     expect(result.issues[0]?.code).toBe('no_verdict')
     expect(result.issues[0]?.message).toContain('timeout')
+  })
+
+  it('builds a graph for the given features only', () => {
+    const t = tree()
+    const only = t.nodes.filter((node) => node.id === 'f2')
+    const { prompt, featureIds } = buildVerificationPrompt(t, only)
+    expect(featureIds).toEqual(['f2'])
+    expect(Object.keys(prompt).sort()).toEqual(['agent_1', 'out_1'])
+    expect(prompt.agent_1?.inputs?.prompt).toContain('退出')
+  })
+
+  it('keeps the verdicts that finished when the run times out', () => {
+    const result = verdictOf(tree(), {
+      status: 'failed',
+      error: 'run timed out after 900s',
+      outputs: { f1: '{"ok":true,"missing":[]}' },
+    })
+    expect(result.ok).toBe(false)
+    expect(result.features?.f1?.ok).toBe(true)
+    expect(result.features?.f2?.ok).toBe(false)
+    expect(result.issues).toEqual([expect.objectContaining({ nodeId: 'f2', code: 'no_verdict' })])
+    expect(result.error).toContain('timed out')
+  })
+
+  it('retries only the features whose reply did not parse', async () => {
+    const t = tree()
+    const prompts: WorkflowPrompt[] = []
+    const replies: Array<Record<string, string>> = [
+      { f1: '这不是 JSON', f2: '{"ok":true,"missing":[]}' },
+      { f1: '{"ok":true,"missing":[]}' },
+    ]
+    let batch = 0
+    const verifier = createWorkflowDesignVerifier(() => ({
+      start(input) {
+        prompts.push(input.prompt)
+        batch = prompts.length - 1
+        return { id: `run-${batch + 1}` }
+      },
+      async wait() {
+        return { status: 'completed', outputs: replies[batch] }
+      },
+    }))
+    const started = await verifier.start(t, 's1')
+    if (!started.ok) throw new Error(started.error)
+    const outcome = await started.result
+    expect(prompts).toHaveLength(2)
+    expect(Object.keys(prompts[1]!).sort()).toEqual(['agent_1', 'out_1'])
+    expect(outcome.ok).toBe(true)
+    expect(outcome.checked).toBe(2)
+    expect(outcome.features?.f1?.ok).toBe(true)
   })
 })

@@ -2,6 +2,54 @@
 
 本文件为 Agent 在本工作区执行任务时必须遵守的硬性规则，与 `CLAUDE.md` 一起注入每轮上下文。
 
+## 项目概览
+
+WAW（pnpm monorepo，包名 `webui-agent-workspace`，当前 `0.7.0`）是自托管的 AI Agent 工作区：同一套 agent 内核支撑三个用户端形态 —— 多用户 Web dashboard（`services/*` + `web/`）、独立终端 agent（`tui/`，从 agent-service fork 后独立演进，进程内内核、直连 LLM）、Tauri 2 桌面壳（`desktop/agent-desktop`，后端是 TUI 内核宿主 `:5191`）；另有 Go 写的无 UI 远端工具面（`native/waw-remote-agent`，只做工具、不调 LLM、不持密钥）。运行经 WebSocket 流式输出，断线不杀 run、重连 `sync` 补发；会话 / 记忆 / 工作流持久化在 PostgreSQL，会话计划是 `.waw/plans/` 下的 JSON（TUI 共用同一份）。
+
+后端 NestJS（Fastify，非 Express）+ Prisma 微服务；前端 React + Vite（CSR）+ Zustand + React Query；工作流是自研图引擎（节点语义沿用 ComfyUI `INPUT_TYPES`/`RETURN_TYPES`，`@comfyorg/litegraph` 画布）。源码与文档以中文为主，提交信息用 Conventional Commits，版本号由提交历史推导。
+
+pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。**`desktop/` 与 `native/` 不在 workspace 内**——根 `pnpm -r build|test|typecheck` 不会构建或测试它们；`services/workspace-service` 只是仅含 README 的预留骨架。
+
+## 快速开始 / 常用命令（均已核对 `package.json`）
+
+```bash
+pnpm install                 # 原生依赖已在 pnpm-workspace.yaml 的 allowBuilds 白名单；新增未列入的才需 pnpm approve-builds
+pnpm setup                   # 生成 .env（若缺）+ 准备嵌入式 PostgreSQL + prisma db push
+pnpm start:local             # PG + auth/agent/gateway + web + 单入口反代 → http://127.0.0.1:8787/（无需 Docker）
+pnpm stop:local / pnpm status:local
+pnpm dev                     # 热重载：gateway:3000 agent:3001 auth:3002 web:5173（需外部 PostgreSQL）
+pnpm db:init / pnpm db:serve # 仅数据库：一次性初始化 / 常驻
+
+pnpm build                   # 全部 workspace 成员（agent/auth 的 build 内含 prisma generate）
+pnpm build:backend           # shared-types + plan-core + auth/agent/gateway（不含 llm-compat）
+pnpm test                    # = pnpm -r test（不含 Go 与 desktop/）
+pnpm --filter @waw/agent-service test -- workflow-runner.test.ts   # 单个测试文件
+pnpm --filter @waw/web test -- test/chat-page.test.tsx             # web 用 jsdom
+pnpm lint                    # eslint . && node scripts/check-boundaries.mjs
+pnpm lint:eslint / pnpm lint:boundaries
+pnpm typecheck               # pnpm -r typecheck
+go -C native/bdy-core test ./...
+go -C native/waw-remote-agent test ./...
+pnpm test:waw-tools            # cargo test native/waw-tools（Rust 工具运行时）
+
+pnpm --filter @waw/tui build && pnpm --filter @waw/tui start       # 终端 agent
+pnpm --filter @waw/tui host                                        # 内核宿主 :5191
+pnpm --dir desktop/agent-desktop install --ignore-workspace        # --ignore-workspace 必须
+pnpm --dir desktop/agent-desktop dev                               # 桌面 UI http://127.0.0.1:5190/
+pnpm build:bdy-core && pnpm --dir desktop/agent-desktop tauri:build:bin   # 桌面二进制（缺 bdy-core 直接报错）
+pnpm build:waw-tools                                                       # Rust 工具运行时（native/waw-tools/dist）
+```
+
+提交前最低门禁：`pnpm lint`（含模块边界检查）+ 受影响包的测试；前端 / 交互 / 布局改动还要在 8787 真实浏览器验证（见下节）。
+
+## Rust 工具运行时（waw-tools，渐进迁移）
+
+- `native/waw-tools` 是工具**执行层**的 Rust sidecar（stdio 4 字节大端长度 + JSON，和 bdy-core 同协议），一个宿主一个子进程；工具定义、描述、schema、审批 / 黑名单 / 路径策略仍全部在 TS，Rust 不读配置、不做权限判断。
+- 开关：`WAW_TOOL_RUNTIME=ts`（默认）/ `rust` / `shadow`（TS 结果为准，只对无副作用工具双跑并打印差异）。二进制：`WAW_TOOLS_BIN` → 仓库 `dist` → `target/release` → `$WAW_EXTRAS_DIR/bin`。
+- 首批只迁 `misc::{echo,calc,now}`、`fs::*` 7 个、`skill::read`；`code::map` / `github::*` 等依赖完整 shell / 搜索引擎的族仍在 TS，按计划分批迁。
+- 定义冻结：`tui/test/tool-catalog.snapshot.test.ts` 对 121 个工具的 name/description/usage/schema/source/scope/category 做摘要；改定义必须显式更新 fixture，不能在迁移里顺带改。
+- 构建 / 测试：`pnpm build:waw-tools`、`pnpm test:waw-tools`；`install-extras.mjs` 已把 `waw-tools` 纳入 extras。
+
 ## 问题排查铁律（必须遵守）
 
 **禁止简单归责**：遇到 Bug / 异常 / 行为不符时，不得凭表面现象或单一文件臆断结论，不得把问题轻率归咎于「没上线」「缓存」「前端状态」「配置」等单一原因。
@@ -31,7 +79,7 @@
 | 5173     | Vite          | 仅 `pnpm dev`                     |
 | 8787     | dev-runtime   | 仅 `pnpm start:local`             |
 
-- 部署命令：`pnpm deploy:domain` 或 `bash scripts/deploy-local-domain-bg.sh`（用户**明确说部署**时才执行）。
+- 部署命令：`pnpm deploy:domain`（= `bash scripts/deploy-local-domain.sh`）或后台变体 `bash scripts/deploy-local-domain-bg.sh`（用户**明确说部署**时才执行）。
 - 部署详情与排障：[`docs/deploy-local.md`](docs/deploy-local.md)。
 - 前端生产 env：`VITE_API_URL=/api`；WS 走同源 `/agent`，**不要**写 `https://` 或独立 nginx 端口。
 - gateway 静态目录：`WEB_DIST=<repo>/web/dist`（systemd unit 已配置）。
@@ -110,6 +158,26 @@
 
 **执行**：`pnpm lint` 已包含 `node scripts/check-boundaries.mjs`；`scripts/boundaries-baseline.json` 必须保持为空，新增依赖方向要先改设计与 `docs/architecture.md` §2.1，不得加基线。
 
+## 命名与文件归属（从仓库观察所得）
+
+- 文件 kebab-case（`session-run.service.ts`）；React 组件 PascalCase 且与文件同名（`SettingsPage.tsx`）。不要新建 `misc/`、`utils.ts`、`helpers.ts`、`common.ts` 这类无主文件或目录。
+- 后端目录名即业务域（`session/`、`plugin-hub/`、`llm-hub/`、`bdy/`）；Nest 构件层后缀固定 `*.controller.ts` / `*.gateway.ts` / `*.service.ts` / `*.guard.ts`；工具单工具 `*.tool.ts`（`shell-exec.tool.ts`），成族 `*.tools.ts`（`memory.tools.ts`）。
+- 前端按界面区块分（`components/<区块>/`），页面进 `pages/`，状态 `stores/<域>.store.ts`，纯函数进 `lib/`，hook 用 `useXxx.ts`；CSS 一区块一文件，入口只写 `@import`，**加载顺序本身是规则**（主题与插件覆盖依赖它）。
+- 测试与被测模块同名 `*.test.ts`，放同目录或包内 `test/`（agent-service / tui / web 的 vitest 两者都收；web 用 jsdom + Testing Library）。
+- 提交信息 Conventional Commits：`commitlint.config.cjs` 限定 subject ≤72，husky 的 `pre-commit` 跑 `pnpm lint-staged`、`commit-msg` 跑 commitlint。
+
+## 坑（实测会浪费时间）
+
+- `pnpm format:check` 目前 **exit 1**：约 60 个既有未格式化文件（`web/src/styles` 与 `desktop/agent-desktop/src` 的 CSS、`scripts/*.mjs`、设计板 HTML）。只格式化自己改的文件：`npx prettier --write --end-of-line auto <files>`，**不要** `pnpm format` / `prettier --write .` 全量重排（会改出无关 diff，还会被 lint-staged 带进提交）。
+- `pnpm test` 覆盖不到 Go 与 `desktop/`：Go 用 `go -C native/bdy-core test ./...`、`go -C native/waw-remote-agent test ./...`；Rust 工具运行时用 `pnpm test:waw-tools`；`desktop/agent-desktop` 有自己的 vitest；`desktop/backend` 无 runner。
+- 根 `engines` 是 `>=20`，但 `tui` 要求 `>=22.13`（Ink 7 + React 19）——改 TUI 或其宿主时用 Node 22。
+- `start:local` 与 systemd 跑的都是 **dist** 产物：后端改动要 `pnpm --filter @waw/agent-service build` 再重启；`start:local` 的内部端口默认 `18000/18001/18002/18173`，占用时顺延，真实值看 `.waw/runtime.json`（`.waw/` 与 `.env` 均被 gitignore）。
+- `desktop/`、`native/` 不在 workspace：`pnpm --dir desktop/agent-desktop install --ignore-workspace` 必须带 flag；`pnpm build:backend` 不含 `@waw/llm-compat`，干净检出先 `pnpm build`。
+- `infra/systemd/*.service` 里的绝对路径是作者机器的安装产物，仓库搬家后要同步 unit 再 `systemctl --user daemon-reload`。
+- 工作流 runner 单测在 vitest 下自动内联执行（需要 `WORKFLOW_INLINE=1` 的场景已在测试文件内自设）；TUI 的 PTY 测试走 `pnpm --filter @waw/tui test:pty`，需先 build 且依赖 node-pty 原生构建。
+- 仓库**没有 CI**（无 `.github/`），门禁全在本地；发版 = 打 tag + 本机构建 + `gh release`。密钥只放未跟踪的 `.env` / `infra/docker.env` / `config.toml`，仓库只提交 `.example`。
+
 ## 其他约定
 
 - 工具调用、文件读写、部署纪律、计划先行等见 `CLAUDE.md`；与本文件冲突时以更严格者为准。
+- 文档：运行 / 协议 / 数据流 `docs/architecture.md`，技术决策（Q 编号）`docs/project-principles.md`，部署排障 `docs/deploy-local.md`，版本与发版 `docs/versioning.md`，TUI `docs/tui.md`，工程计划 `docs/plans/`，桌面子项目 `desktop/CLAUDE.md`。

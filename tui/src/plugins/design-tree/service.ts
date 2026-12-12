@@ -13,8 +13,10 @@ import type {
   DesignExecution,
   DesignExecutionEntry,
   DesignIssue,
+  DesignNode,
   DesignNodeStatus,
   DesignTree,
+  DesignVerifiedFeature,
 } from '@waw/shared-types'
 import { sessionKey } from '../session-file.js'
 import { buildDesignDag, normalizeMaxConcurrent } from './run/dag-spec.js'
@@ -38,6 +40,12 @@ import {
   updateNode,
   type DesignMutation,
 } from './tree.js'
+import {
+  carriedFeatures,
+  dirtyFeatures,
+  mergeOutcomeFeatures,
+  verificationForModel,
+} from './verification-plan.js'
 
 /** 树变了：`tree === null` 表示被清除。 */
 export type DesignChange = (tree: DesignTree | null, sessionId?: string) => void
@@ -47,6 +55,14 @@ export type DesignVerifierOutcome = {
   checked: number
   issues: DesignIssue[]
   error?: string
+  /** 每个功能的结论；增量验证用它合并「本轮重验」与「沿用上次」。 */
+  features?: Record<string, DesignVerifiedFeature>
+}
+
+/** 增量验证的输入：本轮要重验的功能，加上其余功能的上次结论。 */
+export type DesignVerifierScope = {
+  features: DesignNode[]
+  carried: Record<string, DesignVerifiedFeature>
 }
 
 export type DesignVerifierStart =
@@ -59,7 +75,11 @@ export type DesignVerifierStart =
  * plan ↔ spec uses).
  */
 export interface DesignVerifier {
-  start(tree: DesignTree, sessionId: string): Promise<DesignVerifierStart>
+  start(
+    tree: DesignTree,
+    sessionId: string,
+    scope?: DesignVerifierScope,
+  ): Promise<DesignVerifierStart>
 }
 
 export interface DesignServiceResult {
@@ -127,7 +147,8 @@ export interface DesignService {
   confirmNodes(nodeIds: string[], sessionId?: string): Promise<DesignServiceResult>
   /** User-only (panel): send a node back for more work. */
   rejectNode(nodeId: string, note?: string, sessionId?: string): Promise<DesignServiceResult>
-  verify(sessionId?: string): Promise<DesignServiceResult>
+  /** 完整性验证：默认只重验变化/未通过的功能；`full` 强制整棵树。 */
+  verify(sessionId?: string, options?: { full?: boolean }): Promise<DesignServiceResult>
   /** Parallel implementation of the executable leaves, with dependency blocking. */
   startExecution(input: StartDesignExecutionInput, sessionId?: string): Promise<DesignServiceResult>
   cancelExecution(sessionId?: string): Promise<DesignServiceResult>
@@ -180,6 +201,11 @@ export function createDesignService(
           revision: verification.revision,
           ...(verification.runId ? { runId: verification.runId } : {}),
           checked: verification.checked,
+          // Keep the per-feature records: the interruption says nothing about
+          // the features that had already passed, and the next verify can carry
+          // them instead of paying for the whole tree again.
+          ...(verification.features ? { features: verification.features } : {}),
+          ...(verification.scope ? { scope: verification.scope } : {}),
           issues: [
             {
               // Not a user-facing failure: the next turn's design-tree snapshot
@@ -256,6 +282,16 @@ export function createDesignService(
       return {
         ok: false,
         error: '并行实现运行中，不能改设计树；先 cmd::design::run action="cancel" 停止',
+      }
+    }
+    // Verification reads the tree as a snapshot; an edit mid-run would make the
+    // fingerprints (and therefore the verdict) describe a tree that no longer
+    // exists. `read` has already turned dead runs into `failed`, so a status of
+    // `running` here is a run this process is actually waiting on.
+    if (snapshot.verification?.status === 'running') {
+      return {
+        ok: false,
+        error: '完整性验证运行中，不能改设计树；等它结束后再改（验证本身是阻塞的）',
       }
     }
     const result = operation(snapshot)
@@ -463,15 +499,18 @@ export function createDesignService(
         ),
       ),
 
-    verify(sessionId) {
+    verify(sessionId, options) {
       type Prepared =
         | { ok: false; result: DesignServiceResult }
         | {
             ok: true
+            kind: 'running'
             revision: number
             runId: string
+            scope: string[]
             running: Promise<DesignVerifierOutcome>
           }
+        | { ok: true; kind: 'passed'; result: DesignServiceResult }
 
       return serialized(sessionId, async (): Promise<Prepared> => {
         const tree = await read(sessionId)
@@ -490,10 +529,9 @@ export function createDesignService(
             result: { ok: false, error: '并行实现正在运行；停止或等它结束后再 verify' },
           }
         }
-        if (
-          tree.verification?.status === 'running' &&
-          tree.verification.revision === tree.revision
-        ) {
+        // Scope by run id, not revision: `read` has already turned dead runs
+        // into `failed`, so `running` here means this process is waiting on it.
+        if (tree.verification?.status === 'running') {
           return {
             ok: false,
             result: {
@@ -502,6 +540,15 @@ export function createDesignService(
             },
           }
         }
+
+        const features = tree.nodes.filter((node) => node.kind === 'feature')
+        if (features.length === 0) {
+          return {
+            ok: false,
+            result: { ok: false, error: '设计树里没有 feature 节点，无从验证' },
+          }
+        }
+        const carried = carriedFeatures(tree)
 
         // Structural problems are free to find and would waste one model call
         // per feature. Refuse before starting the workflow.
@@ -515,6 +562,9 @@ export function createDesignService(
               revision: tree.revision,
               checked: 0,
               issues,
+              // Keep the per-feature records: after the structure is fixed, an
+              // unchanged feature does not need a second model call.
+              ...(Object.keys(carried).length > 0 ? { features: carried } : {}),
             },
           }
           await writeDesignTree(workspaceRoot, failed)
@@ -530,6 +580,29 @@ export function createDesignService(
           }
         }
 
+        // Incremental: re-check only features whose subtree changed or that
+        // failed last time. `full` is the escape hatch for code changes that
+        // never touched the tree.
+        const dirty = dirtyFeatures(tree, features, carried, options)
+
+        if (dirty.length === 0) {
+          const passed: DesignTree = {
+            ...tree,
+            verification: {
+              status: 'passed',
+              at: now(),
+              revision: tree.revision,
+              checked: features.length,
+              issues: [],
+              features: carried,
+              scope: [],
+            },
+          }
+          await writeDesignTree(workspaceRoot, passed)
+          onChange?.(passed, sessionId)
+          return { ok: true, kind: 'passed', result: { ok: true, tree: passed } }
+        }
+
         if (!verifier) {
           return {
             ok: false,
@@ -540,7 +613,10 @@ export function createDesignService(
           }
         }
 
-        const start = await verifier.start(tree, sessionKey(sessionId))
+        const start = await verifier.start(tree, sessionKey(sessionId), {
+          features: dirty,
+          carried,
+        })
         if (!start.ok) return { ok: false, result: { ok: false, error: start.error } }
 
         const running: DesignTree = {
@@ -552,14 +628,34 @@ export function createDesignService(
             runId: start.runId,
             checked: 0,
             issues: [],
+            // Written up front so a process restart keeps the last verdicts for
+            // the features this run is not re-checking.
+            features: carried,
+            scope: dirty.map((feature) => feature.id),
           },
         }
-        await writeDesignTree(workspaceRoot, running)
+        // Register before writing: a concurrent `read` (panel GET, turn start)
+        // that sees `running` must not mistake this live run for an orphan and
+        // hand the tree back as `failed` — the lock depends on it.
         activeVerifications.add(start.runId)
+        try {
+          await writeDesignTree(workspaceRoot, running)
+        } catch (err) {
+          activeVerifications.delete(start.runId)
+          throw err
+        }
         onChange?.(running, sessionId)
-        return { ok: true, revision: tree.revision, runId: start.runId, running: start.result }
+        return {
+          ok: true,
+          kind: 'running',
+          revision: tree.revision,
+          runId: start.runId,
+          scope: dirty.map((feature) => feature.id),
+          running: start.result,
+        }
       }).then(async (prepared): Promise<DesignServiceResult> => {
         if (!prepared.ok) return prepared.result
+        if (prepared.kind === 'passed') return prepared.result
         let outcome: DesignVerifierOutcome
         try {
           outcome = await prepared.running
@@ -575,26 +671,36 @@ export function createDesignService(
           return await serialized(sessionId, async (): Promise<DesignServiceResult> => {
             const tree = await read(sessionId)
             if (!tree) return { ok: false, error: '设计树在验证期间被删除' }
-            const issues =
-              outcome.issues.length > 0
-                ? outcome.issues
-                : outcome.error
-                  ? [{ code: 'no_verdict' as const, message: outcome.error }]
-                  : []
+            const current = tree.nodes.filter((node) => node.kind === 'feature')
+            const merged = mergeOutcomeFeatures(
+              tree,
+              current,
+              outcome,
+              carriedFeatures(tree),
+              now(),
+            )
+            const perFeature = current.flatMap((feature) => merged[feature.id]?.issues ?? [])
+            const issues = perFeature.length > 0 ? perFeature : outcome.issues
+            const passed =
+              outcome.ok &&
+              issues.length === 0 &&
+              current.length > 0 &&
+              current.every((feature) => merged[feature.id]?.ok === true)
             const finished: DesignTree = {
               ...tree,
               verification: {
-                status: outcome.ok && issues.length === 0 ? 'passed' : 'failed',
+                status: passed ? 'passed' : 'failed',
                 at: now(),
                 revision: prepared.revision,
                 ...(tree.verification?.runId ? { runId: tree.verification.runId } : {}),
-                checked: outcome.checked,
+                checked: passed ? current.length : outcome.checked,
                 issues,
+                features: merged,
+                scope: prepared.scope,
               },
             }
             await writeDesignTree(workspaceRoot, finished)
             onChange?.(finished, sessionId)
-            const passed = finished.verification?.status === 'passed'
             return {
               ok: passed,
               tree: finished,
@@ -791,6 +897,9 @@ export function createDesignService(
         if (tree.execution?.status === 'running') {
           return { ok: false, error: '并行实现运行中；停止或等它结束后再 close' }
         }
+        if (tree.verification?.status === 'running') {
+          return { ok: false, error: '完整性验证运行中；等它结束后再 close' }
+        }
         if (status === 'done') {
           const blocked = closeGate(tree)
           if (blocked) return { ok: false, error: blocked }
@@ -806,6 +915,9 @@ export function createDesignService(
         if (!tree) return { ok: true, tree: null }
         if (tree.execution?.status === 'running') {
           return { ok: false, error: '并行实现运行中；先停止再清除设计树' }
+        }
+        if (tree.verification?.status === 'running') {
+          return { ok: false, error: '完整性验证运行中；等它结束后再清除设计树' }
         }
         const cleared: DesignTree = { ...tree, status: 'cleared' }
         await writeDesignTree(workspaceRoot, cleared)
@@ -842,7 +954,7 @@ export function summaryForModel(tree: DesignTree | null): Record<string, unknown
       inProgress: inProgress ? { id: inProgress.id, title: inProgress.title } : null,
       awaitingConfirmation: awaiting.map((node) => ({ id: node.id, title: node.title })),
       nextUp: next ? { id: next.id, title: next.title, kind: next.kind } : null,
-      verification: tree.verification ?? null,
+      verification: verificationForModel(tree.verification),
       hint: '整棵树在桌面右侧副栏的「设计树」页签里，不要贴进聊天。一次只推进一个分支：start_node → 实现 → complete_node → 自检后 confirm_node。收尾前必须 verify。',
     },
   }

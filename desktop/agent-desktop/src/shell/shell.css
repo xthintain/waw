@@ -21,8 +21,9 @@
   color: #1c212b;
 }
 
-/* The titlebar reuses the sidebar mark at icon size. It is decorative here
-   (the "WAW" text next to it is the readable name). */
+/* The titlebar is the one place the product still shows its mark, at icon size;
+   the sidebar no longer carries it. Decorative here — the "WAW" text next to it
+   is the readable name. */
 .titlebar-title .mark {
   display: block;
   flex: none;

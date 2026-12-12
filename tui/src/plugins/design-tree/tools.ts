@@ -13,6 +13,7 @@ import { jsonResult } from '../../agent/tools/_result.js'
 import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 import { nodeById, pathOf, structuralIssues } from './tree.js'
 import { summaryForModel, type DesignService, type DesignServiceResult } from './service.js'
+import { verificationForModel } from './verification-plan.js'
 
 export const DESIGN_TOOL_NAMES = [
   'cmd::design::open',
@@ -490,15 +491,23 @@ export function designTools(deps: {
       {
         name: 'cmd::design::verify',
         description:
-          '阻塞式完整性验证：先跑结构检查（tag 为空、功能无子节点、同级重名、未完成节点），通过后启动并发工作流——每个 feature 一个只读 Agent，核对工作区里是否真的按 tag 实现；工作流进度实时显示在副栏。工具要等验证结束才返回。',
-        inputSchema: { type: 'object', properties: {} },
+          '阻塞式完整性验证：先跑结构检查（tag 为空/缺段、功能无子节点、同级重名、未完成节点），通过后启动并发工作流——每个需要核对的功能一个只读 Agent，核对工作区里是否真的按 tag 实现；工作流进度实时显示在副栏。默认增量：只重验子树变过或上次没通过的功能，其余沿用上次结论；full=true 才整棵树重跑。工具要等验证结束才返回。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            full: {
+              type: 'boolean',
+              description: 'true = 忽略上次结论，整棵树全部重验（默认 false，增量）',
+            },
+          },
+        },
         usage:
-          '本次设计（含对现有项目的整体性修改/更新）的实现全部完成并确认后调用。不通过就按返回的 issues 补实现或补描述，再 verify；验证通过且树未再变更才允许 close。',
+          '本次设计（含对现有项目的整体性修改/更新）的实现全部完成并确认后调用。不通过就按返回的 issues 补实现或补描述，再 verify（只会重跑上次没通过/改过的功能）。验证通过且树未再变更才允许 close。若代码改动没有经过设计树（树没变但工作区变了），用 full=true 强制全量。',
         source: 'builtin',
         category: 'cmd',
       },
-      async (_args, ctx) => {
-        const result = await service.verify(ctx.sessionId)
+      async (args, ctx) => {
+        const result = await service.verify(ctx.sessionId, args.full === true ? { full: true } : {})
         if (!result.ok) {
           return jsonResult(
             {
@@ -512,7 +521,10 @@ export function designTools(deps: {
             true,
           )
         }
-        return jsonResult({ ok: true, verification: result.tree?.verification ?? null })
+        return jsonResult({
+          ok: true,
+          verification: verificationForModel(result.tree?.verification),
+        })
       },
     ],
     [

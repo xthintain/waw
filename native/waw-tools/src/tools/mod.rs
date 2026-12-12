@@ -1,0 +1,46 @@
+pub mod apply_patch;
+pub mod bdy;
+pub mod code_map;
+pub mod fs;
+pub mod misc;
+pub mod patch_text;
+pub mod result;
+pub mod sandbox;
+pub mod skill;
+pub mod syntax;
+pub mod text_encoding;
+pub mod web;
+
+use result::ToolResult;
+use serde_json::Value;
+use std::path::Path;
+
+pub type ToolFn = fn(&Value, &Path) -> ToolResult;
+
+/// The tools this build actually implements.
+///
+/// Descriptions and schemas deliberately do NOT live here: the TS registry is
+/// still the single source of truth for what the model sees. This list is only
+/// the execution surface, and a name missing here is a bug in the host wiring,
+/// not a silent fallback (the TS wrapper keeps its own handler until the
+/// feature flag says otherwise).
+pub fn catalog() -> Vec<(&'static str, ToolFn)> {
+    vec![
+        ("misc::echo", misc::echo),
+        ("misc::calc", misc::calc),
+        ("misc::now", misc::now),
+        ("fs::read_file", fs::read_file),
+        ("fs::write_file", fs::write_file),
+        ("fs::stat_path", fs::stat_path),
+        ("fs::list_dir", fs::list_dir),
+        ("fs::mkdir", fs::mkdir),
+        ("fs::remove", fs::remove),
+        ("fs::move", fs::move_path),
+        ("code::map", code_map::run),
+        ("code::syntax", syntax::run),
+        ("web::fetch", web::fetch),
+        ("web::search", web::search),
+        ("cmd::apply_patch", apply_patch::run),
+        ("sandbox::envd", sandbox::envd),
+    ]
+}

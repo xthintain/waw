@@ -1,7 +1,6 @@
 import { Tip } from '../components/ui/Tip'
 import { UiSlot } from '../plugin/UiSlot'
 import { setSidebarCollapsed } from '../shell/layout-prefs'
-import { Mark } from './Mark'
 import { ModeDock } from './ModeDock'
 import { PluginSlot } from './PluginSlot'
 import { SessionList } from './SessionList'
@@ -11,32 +10,31 @@ export function StandardSidebar() {
   return (
     <UiSlot id="sidebar">
       <aside className="nav" aria-label="工作区">
-        <Tip label="收起侧栏 · Ctrl+B">
-          <button
-            type="button"
-            className="nav-collapse"
-            aria-label="收起侧栏（Ctrl+B）"
-            onClick={() => setSidebarCollapsed(true)}
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="13"
-              height="13"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+        <div className="nav-head">
+          <UiSlot id="sidebar.mark" />
+          <Tip label="收起侧栏 · Ctrl+B">
+            <button
+              type="button"
+              className="nav-collapse"
+              aria-label="收起侧栏（Ctrl+B）"
+              onClick={() => setSidebarCollapsed(true)}
             >
-              <path d="M10 3.5 5.5 8 10 12.5" />
-            </svg>
-          </button>
-        </Tip>{' '}
-        <UiSlot id="sidebar.mark">
-          <Mark />
-        </UiSlot>
-        <span className="nav-rule" aria-hidden="true" />
+              <svg
+                viewBox="0 0 16 16"
+                width="13"
+                height="13"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 3.5 5.5 8 10 12.5" />
+              </svg>
+            </button>
+          </Tip>
+        </div>
         <UiSlot id="sidebar.plugin-slot">
           <PluginSlot />
         </UiSlot>

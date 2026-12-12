@@ -108,6 +108,62 @@ export function subtreeOf(tree: DesignTree, nodeId: string): DesignNode[] {
   return out
 }
 
+/**
+ * Content fingerprint of one feature subtree (the feature itself + descendants).
+ *
+ * Incremental verification compares this against the record the last verify
+ * left behind: an unchanged subtree keeps its verdict, a changed one is checked
+ * again. Fields that do not change what the verifier reads (order, note,
+ * timestamps, confirmation time) are deliberately excluded — re-ordering
+ * siblings must not buy a model call.
+ */
+export function featureFingerprint(tree: DesignTree, featureId: string): string {
+  const rows = subtreeOf(tree, featureId)
+    .slice()
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((node) =>
+      [
+        node.id,
+        node.kind,
+        node.status,
+        node.title,
+        (node.dependsOn ?? []).slice().sort().join(','),
+        node.tag,
+      ].join('\u0001'),
+    )
+    .join('\u0002')
+  // FNV-1a. Collisions would only skip a re-check, so the length rides along.
+  let hash = 0x811c9dc5
+  for (let i = 0; i < rows.length; i += 1) {
+    hash ^= rows.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${(hash >>> 0).toString(16)}:${rows.length}`
+}
+
+/** The tag sections the method book makes mandatory once a tag uses headings. */
+const TAG_REQUIRED_SECTIONS = ['概述', '机制', '验收'] as const
+
+/**
+ * Headed tags must carry the skill's minimum sections; free text stays legal.
+ *
+ * Legacy trees wrote the plan as one paragraph and the skill promises they keep
+ * rendering, so the check only applies once a tag opts into headings.
+ */
+function tagShapeIssue(node: DesignNode): DesignIssue | null {
+  const headings = [...node.tag.matchAll(/^#{1,3}[ \t]+(.+?)[ \t]*$/gm)].map((match) =>
+    match[1]!.trim(),
+  )
+  if (headings.length === 0) return null
+  const missing = TAG_REQUIRED_SECTIONS.filter((name) => !headings.includes(name))
+  if (missing.length === 0) return null
+  return {
+    nodeId: node.id,
+    code: 'tag_shape',
+    message: `「${node.title}」的 tag 缺少 ${missing.join('、')} 段（新写的 tag 按 概述/机制/策略/架构/边界/验收 分层；旧自由文本不受影响）`,
+  }
+}
+
 /** Root → node, inclusive. Empty when the id is unknown. */
 export function pathOf(tree: DesignTree, nodeId: string | null | undefined): DesignNode[] {
   if (!nodeId) return []
@@ -603,6 +659,9 @@ export function structuralIssues(tree: DesignTree): DesignIssue[] {
         code: 'empty_tag',
         message: `「${node.title}」没有 tag（详细计划）`,
       })
+    } else {
+      const shape = tagShapeIssue(node)
+      if (shape) issues.push(shape)
     }
     if (node.status === 'blocked') {
       issues.push({

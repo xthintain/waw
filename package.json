@@ -43,6 +43,9 @@
     "prepare": "husky",
     "build:bdy-core": "bash native/bdy-core/build.sh",
     "build:bdy-core:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File native/bdy-core/build.ps1",
+    "build:waw-tools": "bash native/waw-tools/build.sh",
+    "build:waw-tools:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File native/waw-tools/build.ps1",
+    "test:waw-tools": "cargo test --manifest-path native/waw-tools/Cargo.toml",
     "smoke:remote-agent": "bash scripts/smoke-remote-agent.sh"
   },
   "devDependencies": {

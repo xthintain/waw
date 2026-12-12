@@ -32,6 +32,23 @@ describe('brand assets', () => {
     })
   })
 
+  it('keeps the animated run spinner on a small alpha mask', () => {
+    // WebKitGTK runs convertToLuminanceMask() on the *source* image for every
+    // paint of a luminance mask. A 1024² source inside an infinite spin burns
+    // a full core; the spinner gets its own 64² alpha copy instead.
+    expect(pngHeader(join(root, 'public', 'waw-spin.png'))).toMatchObject({
+      width: 64,
+      height: 64,
+      colorType: 6,
+    })
+    const css = readFileSync(join(root, 'src', 'styles', 'run-status.css'), 'utf8')
+    const start = css.indexOf('.run-status-spin {')
+    const block = css.slice(start, css.indexOf('}', start) + 1)
+    expect(block).toContain("mask-image: url('/waw-spin.png')")
+    expect(block).toContain('mask-mode: alpha')
+    expect(block).not.toContain('luminance')
+  })
+
   it('ships the icon source and generated app images at their canonical sizes', () => {
     expect(pngHeader(join(icons, 'icon-source.png'))).toMatchObject({ width: 1024, height: 1024 })
     // install-local.sh copies icon.png into hicolor/512x512, so its size matters.

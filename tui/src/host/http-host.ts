@@ -134,6 +134,10 @@ import { BdyService } from './bdy/bdy-service.js'
 import { bdyNetdiskPort } from './bdy/bdy-netdisk-port.js'
 import { bdyTreePort } from './bdy/bdy-tree-port.js'
 import { bdyCoreFor } from './bdy/bdy-core.js'
+import { WawTools } from './native-tools/waw-tools.js'
+import { WawToolsShellJobs } from './native-tools/native-shell-job.js'
+import { NativeBdyTransport } from './native-tools/native-bdy.js'
+import { nativeToolRuntimeMode } from '../agent/tools/desktop/native-runtime.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
 import type { SpecModuleApi } from '../plugins/spec/index.js'
@@ -182,11 +186,19 @@ const INSTANCE = `${process.pid}-${Date.now()}`
  *
  * Created BEFORE the session, because the session hands the kernel a view of it.
  */
-const bdyCore = bdyCoreFor(configDir)
+const nativeTools = new WawTools()
+const nativeShell = new WawToolsShellJobs(nativeTools)
+const nativeBdy =
+  process.platform !== 'win32' && nativeToolRuntimeMode() === 'rust' && nativeTools.available()
+    ? new NativeBdyTransport(nativeTools, configDir)
+    : undefined
+const bdyCore = bdyCoreFor(configDir, nativeBdy)
 const bdyService = new BdyService(bdyCore)
 setDefaultGithubConfigDir(configDir)
 const session = createHostSession(undefined, {
   bdy: bdyNetdiskPort(bdyService),
+  nativeTools,
+  nativeShell,
   // The tree pack is added to the tool surface per conversation: only a local
   // project that carries `.bdynd` advertises it.
   tree: bdyTreePort({
@@ -791,6 +803,7 @@ function shutdown(reason: string, code = 0): void {
     } catch {
       /* never started, or already gone */
     }
+    nativeTools.close()
   })().finally(() => {
     // SSE responses are active connections: server.close() waits for them, so
     // end them or a quit with the window's event stream open would hang until

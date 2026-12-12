@@ -242,9 +242,25 @@ export type DesignIssue = {
     | 'no_verdict'
     | 'missing_dependency'
     | 'dependency_cycle'
+    /** tag 已按标题分层，但缺少 概述 / 机制 / 验收 这几段。 */
+    | 'tag_shape'
     /** 上次验证随进程/对话中断，没有结论；只给模型，不当作给用户的错误。 */
     | 'interrupted'
   message: string
+}
+
+/**
+ * 一个功能节点上一次验证的结论，供增量验证使用。
+ *
+ * `fingerprint` 覆盖该 feature 自身的 tag 与全部子孙的内容；下一次 verify
+ * 只重跑指纹变化或上次未通过的功能，其余沿用这里的结论。
+ */
+export type DesignVerifiedFeature = {
+  fingerprint: string
+  ok: boolean
+  checkedAt: string
+  /** 失败时的逐项问题；通过时缺省。 */
+  issues?: DesignIssue[]
 }
 
 export type DesignVerification = {
@@ -257,6 +273,10 @@ export type DesignVerification = {
   /** 已验证的功能数。 */
   checked: number
   issues: DesignIssue[]
+  /** 每个功能的上次结论；增量验证据此跳过未变化的功能。 */
+  features?: Record<string, DesignVerifiedFeature>
+  /** 本轮真正重验的 feature id；空数组表示全部沿用上次结论。 */
+  scope?: string[]
 }
 
 /**

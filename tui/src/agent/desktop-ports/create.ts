@@ -3,7 +3,14 @@ import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
 import { localRootFor } from '../session-workspace.js'
-import type { BdyNetdiskPort, DesktopToolPorts, HostRestartPort, TreePort } from './types.js'
+import type {
+  BdyNetdiskPort,
+  DesktopToolPorts,
+  HostRestartPort,
+  NativeShellJobPort,
+  NativeToolPort,
+  TreePort,
+} from './types.js'
 import type { AgentEvent } from '../../feed/events.js'
 import { createReportService } from '../../report/service.js'
 import { createSuggestService } from '../../suggest/service.js'
@@ -28,6 +35,10 @@ export function createDesktopToolPorts(input: {
   surfaces?: { report?: boolean; suggest?: boolean }
   /** The host's bdy-core view, when it has one. See `DesktopToolPorts.bdy`. */
   bdy?: BdyNetdiskPort
+  /** The Rust tool runtime, when this host owns a waw-tools child. */
+  nativeTools?: NativeToolPort
+  /** Native shell jobs for the desktop foreground budget. */
+  nativeShell?: NativeShellJobPort
   /** The host's engineering-tree view. See `DesktopToolPorts.tree`. */
   tree?: TreePort
   /** The self-restart control. See `DesktopToolPorts.hostRestart`. */
@@ -93,6 +104,8 @@ export function createDesktopToolPorts(input: {
     ...(report ? { report } : {}),
     ...(suggest ? { suggest } : {}),
     ...(input.bdy ? { bdy: input.bdy } : {}),
+    ...(input.nativeTools ? { nativeTools: input.nativeTools } : {}),
+    ...(input.nativeShell ? { nativeShell: input.nativeShell } : {}),
     ...(input.tree ? { tree: input.tree } : {}),
     ...(input.hostRestart ? { hostRestart: input.hostRestart } : {}),
     ...(input.onEvent ? { emit: (event) => input.onEvent?.(event) } : {}),

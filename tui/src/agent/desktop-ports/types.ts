@@ -5,6 +5,48 @@ import type { TaskRegistry } from '../task-registry.js'
 import type { ReportService } from '../../report/service.js'
 import type { SuggestService } from '../../suggest/service.js'
 import type { AgentEvent } from '../../feed/events.js'
+import type { ShellJob, SpawnShellJobOptions } from '../run-shell.js'
+import type { CallToolResult } from '../types.js'
+
+/**
+ * The Rust tool runtime (`native/waw-tools`), when this host owns a child.
+ *
+ * The port is deliberately narrow: it executes a name the TS registry already
+ * knows and returns the same `CallToolResult` shape a TS handler would. It does
+ * NOT own definitions, approvals, path policy or the tool surface — those stay
+ * in the agent layer, so a missing binary can never make a tool name vanish or
+ * change what the model is told.
+ *
+ * Absent means "this host did not wire the Rust runtime"; the TS handlers stay
+ * in charge and the feature flag is a no-op.
+ */
+export interface NativeToolPort {
+  available(): boolean
+  unavailableReason(): string
+  /** Some tools depend on a platform quirk the sidecar has not implemented. */
+  supports?(name: string): boolean
+  call(
+    name: string,
+    args: Record<string, unknown>,
+    opts: {
+      workspaceRoot: string
+      sessionId?: string | null
+      host?: Record<string, unknown>
+      signal?: AbortSignal
+      timeoutMs?: number
+    },
+  ): Promise<CallToolResult>
+}
+
+/**
+ * A shell job owned by the Rust sidecar. The port is deliberately only a
+ * process/job primitive: approval, cwd resolution, foreground budget and task
+ * adoption stay in `shell::exec` and `execShellWithBudget`.
+ */
+export interface NativeShellJobPort {
+  available(): boolean
+  spawn(options: SpawnShellJobOptions): ShellJob
+}
 
 /**
  * The netdisk half of `bdy-core`, as the `bdy::*` tools need it.
@@ -354,6 +396,10 @@ export type DesktopToolPorts = {
    * discover.
    */
   bdy?: BdyNetdiskPort
+  /** The Rust tool runtime, when this host owns a waw-tools child. */
+  nativeTools?: NativeToolPort
+  /** Native shell jobs for the desktop foreground budget. */
+  nativeShell?: NativeShellJobPort
   /**
    * The engineering-tree tools, when this host owns a bdy-core child.
    *

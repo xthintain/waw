@@ -7,7 +7,8 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { formatRunDuration } from '../lib/run-clock-format'
-import { isBodyPhase } from '../lib/run-steps'
+import { isBodyPhase, stepFromPhase, THINKING_STEP_LABEL } from '../lib/run-steps'
+import { useThinkingPhrase } from '../lib/use-thinking-phrase'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, sessionRun, useDesktop } from '../store'
 import type { LastRunSummary, RunTrailStep } from '../types'
@@ -49,6 +50,12 @@ export function RunStatus() {
   const runStartedAt = ownsRun ? (live?.startedAt ?? null) : null
   const lastRun = !ownsRun && state.lastRun?.sessionId === session.id ? state.lastRun : null
   const trail = state.runTrailBySession[session.id] ?? EMPTY_TRAIL
+  const latest = trail.length > 0 ? trail[trail.length - 1]! : null
+  // Only while the model is actually thinking: a finished think keeps its step
+  // at the end of the trail, and reading a pun while the answer streams would
+  // say the wrong thing about what the run is doing.
+  const thinkingLive = ownsRun && stepFromPhase(runPhase ?? '') === THINKING_STEP_LABEL
+  const livePhrase = useThinkingPhrase(thinkingLive, `${session.id}:${runStartedAt ?? 0}`)
   const [historyOpen, setHistoryOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
@@ -123,13 +130,24 @@ export function RunStatus() {
     return <UiSlot id="chat.run-status" />
 
   const terminal = !ownsRun ? lastRun : null
-  const latest = trail.length > 0 ? trail[trail.length - 1] : null
   const fallbackLabel = ownsRun
     ? isBodyPhase(runPhase)
       ? '运行中'
       : runPhase || '运行中'
     : runPhase || '已完成'
-  const headline = latest ? latest.label : terminal ? null : fallbackLabel
+  // A finished think leaves its step at the end of the trail. While the answer
+  // streams the strip names the current beat; once the run is over the outcome
+  // word already says what happened, so the step word is left out entirely.
+  const trailHeadline = latest
+    ? latest.label === THINKING_STEP_LABEL
+      ? ownsRun && isBodyPhase(runPhase)
+        ? '回复中'
+        : null
+      : latest.label
+    : terminal
+      ? null
+      : fallbackLabel
+  const headline = livePhrase ?? trailHeadline
   // The latest step's own cost, frozen once it is over. The live step is
   // ticked in the headline; tiny calls stay bare (a wall of `0.1s` says
   // nothing, a `25.0s` answers the question).
@@ -193,7 +211,18 @@ export function RunStatus() {
         >
           {headline ? (
             <span className="run-status-step" data-current={ownsRun ? '1' : undefined}>
-              <span className="run-status-step-label">{headline}</span>
+              <span className="run-status-step-label">
+                {livePhrase ? (
+                  <>
+                    {/* Decoration for the eye only: the live region keeps
+                        announcing the phase word, not a new pun every 5 s. */}
+                    <span aria-hidden="true">{livePhrase}</span>
+                    <span className="sr-only">{THINKING_STEP_LABEL}</span>
+                  </>
+                ) : (
+                  headline
+                )}
+              </span>
               {latest === liveStep ? (
                 <span className="run-status-step-time" data-live="1" ref={stepTimeRef} />
               ) : latestFrozen != null && latestFrozen >= 1_000 ? (

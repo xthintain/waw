@@ -28,7 +28,8 @@ import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'
 import { forgetSessionModel, setSessionModel } from '../llm/session-models'
 import { formatRunDuration } from '../lib/run-clock-format'
-import { stepFromPhase } from '../lib/run-steps'
+import { stepFromPhase, THINKING_STEP_LABEL } from '../lib/run-steps'
+import { useThinkingPhrase } from '../lib/use-thinking-phrase'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionRun, useDesktop } from '../store'
 import type { Project, Session } from '../types'
@@ -421,6 +422,7 @@ export function SessionList() {
                           <span className="sub" title={formatExactWhen(session.updatedAt)}>
                             {sessionRun(state, session.id) ? (
                               <SessionRunStatus
+                                sessionId={session.id}
                                 startedAt={sessionRun(state, session.id)!.startedAt}
                                 phase={sessionRun(state, session.id)!.phase}
                               />
@@ -448,9 +450,11 @@ export function SessionList() {
 
 /** Compact twin of the run status bar above the composer (spinner + phase + clock). */
 function SessionRunStatus({
+  sessionId,
   startedAt,
   phase,
 }: {
+  sessionId: string
   startedAt: number | null
   phase: string | null
 }) {
@@ -462,11 +466,25 @@ function SessionRunStatus({
     return () => window.clearInterval(id)
   }, [startedAt])
 
+  // The row mirrors the strip above the composer, thinking lines included: it
+  // must not fall back to the bare phase word the strip deliberately dropped.
+  const thinking = stepFromPhase(phase ?? '') === THINKING_STEP_LABEL
+  const livePhrase = useThinkingPhrase(thinking, `${sessionId}:${startedAt ?? 0}`)
   const label = (phase ? stepFromPhase(phase) : null) ?? '运行中'
   return (
     <span className="row-run" role="status" aria-live="polite">
       <i className="run-status-spin" aria-hidden />
-      <span className="row-run-label">{label}</span>
+      <span className="row-run-label">
+        {livePhrase ? (
+          <>
+            {/* Eyes only; the live region keeps announcing the stable word. */}
+            <span aria-hidden="true">{livePhrase}</span>
+            <span className="sr-only">{THINKING_STEP_LABEL}</span>
+          </>
+        ) : (
+          label
+        )}
+      </span>
       {startedAt != null ? (
         <span className="row-run-time">{formatRunDuration(Math.max(0, now - startedAt))}</span>
       ) : null}

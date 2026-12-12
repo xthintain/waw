@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
+import type { NativeToolPort } from '../agent/desktop-ports/types.js'
 import { parseReasoningDialect } from '@waw/llm-compat'
 import {
   deleteSessionFile,
@@ -70,6 +71,8 @@ export function kernelFeed(
      * has no opinion about it, and the CLI passes nothing (it has no child).
      */
     bdy?: BdyNetdiskPort
+    /** The host's Rust tool runtime; forwarded to the composition. */
+    nativeTools?: NativeToolPort
     /** The host's engineering-tree view; forwarded to the composition. */
     tree?: TreePort
     /** The host's self-restart control; forwarded to the composition. */
@@ -634,6 +637,7 @@ export function kernelFeed(
     reasoningEffort: () => effort,
     ...(fixedLlm ? { llm: fixedLlm } : {}),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
+    ...(opts.nativeTools ? { nativeTools: opts.nativeTools } : {}),
     ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
     ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),

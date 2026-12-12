@@ -61,6 +61,11 @@ const NATIVE = [
     dir: join(repo, 'native', 'waw-remote-agent'),
     build: win ? 'build:remote-agent:win' : 'build:remote-agent',
   },
+  {
+    name: 'waw-tools',
+    dir: join(repo, 'native', 'waw-tools'),
+    build: win ? 'build:waw-tools:win' : 'build:waw-tools',
+  },
 ]
 
 function exeName(name) {

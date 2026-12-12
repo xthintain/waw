@@ -7,9 +7,11 @@
  * wallpaper, that theme's accent — the wallpaper palette is declared on `.desk`
  * and does not follow `data-theme`.
  *
- * `alt` is the product name: the sidebar renders it once, at the top, and a
- * screen reader announcing "WAW" is the truthful reading of a logo. A masked
- * span has no `alt`, so `role="img"` + `aria-label` carry the same meaning.
+ * `alt` is the product name: the titlebar renders it next to the "WAW" text and
+ * the focus rail uses it as its header glyph — both are places where a screen
+ * reader announcing "WAW" is the truthful reading of a logo. A masked span has
+ * no `alt`, so `role="img"` + `aria-label` carry the same meaning (the titlebar
+ * wraps it in `aria-hidden` because the text beside it already says the name).
  */
 export function Mark() {
   return <span className="mark" role="img" aria-label="WAW" />

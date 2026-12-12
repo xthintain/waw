@@ -1,6 +1,9 @@
 /**
- * 完整性验证：每个 feature 一个只读 Agent 节点，并发核对其后代是否真的按 tag
- * 实现，结论汇总成 passed / failed。
+ * 完整性验证：每个需要核对的功能一个只读 Agent 节点，并发核对其后代是否真的
+ * 按 tag 实现，结论汇总成 passed / failed。
+ *
+ * 验证是增量的：service 只把「子树指纹变了」或「上次没通过」的 feature 传进来，
+ * 其余功能的结论按 `carried` 原样带过去。这里的职责只覆盖本次要跑的功能。
  *
  * 图是 `Agent → Output`，`Output.key` 用 feature 的节点 id，于是 run.outputs
  * 直接按节点取结论。资源上限在 `RESOURCES`：并发 4、900s、禁网、不唤醒——
@@ -9,9 +12,10 @@
  * 模型调用是唯一昂贵的一步，所以结构检查（免费）已在 service 里先跑过，这里
  * 只处理「代码里到底实现了没有」。
  */
-import type { DesignIssue, DesignNode, DesignTree } from '@waw/shared-types'
+import type { DesignIssue, DesignNode, DesignTree, DesignVerifiedFeature } from '@waw/shared-types'
 import type { WorkflowPrompt } from '../workflow/types.js'
-import type { DesignVerifier, DesignVerifierOutcome } from './service.js'
+import type { DesignVerifier, DesignVerifierOutcome, DesignVerifierScope } from './service.js'
+import { featureFingerprint, subtreeOf } from './tree.js'
 
 /** The slice of the workflow module's run registry this module needs. */
 export interface DesignWorkflowPort {
@@ -47,16 +51,13 @@ const SYSTEM_PROMPT = [
   '只输出一行严格 JSON，不要 Markdown 代码围栏、不要解释。',
 ].join('\n')
 
+/** Every feature node, in tree order — the unit verification works in. */
+export function verifiableFeatures(tree: DesignTree): DesignNode[] {
+  return tree.nodes.filter((node) => node.kind === 'feature')
+}
+
 function featurePrompt(tree: DesignTree, feature: DesignNode): string {
-  const descendants: DesignNode[] = []
-  const collect = (id: string) => {
-    for (const node of tree.nodes.filter((row) => row.parentId === id)) {
-      descendants.push(node)
-      collect(node.id)
-    }
-  }
-  collect(feature.id)
-  const checks = descendants
+  const checks = subtreeOf(tree, feature.id)
     .filter((node) => node.kind === 'capability' || node.kind === 'description')
     .map(
       (node) =>
@@ -69,7 +70,7 @@ function featurePrompt(tree: DesignTree, feature: DesignNode): string {
     // host's start directory instead, and the agent would look in the wrong place.
     '在本会话绑定的工作区中按相对路径核对。',
     `本次要验证的功能：${feature.title}`,
-    `功能的 tag：${feature.tag.replace(/\n/g, '\n')}`,
+    `功能的 tag：${feature.tag}`,
     '',
     '应实现的能力/描述（逐个核对）：',
     ...(checks.length > 0 ? checks : ['（该功能没有 capability/description 子节点）']),
@@ -81,33 +82,39 @@ function featurePrompt(tree: DesignTree, feature: DesignNode): string {
   ].join('\n')
 }
 
-/** Build the graph: one Agent per feature, each wired to its own Output slot. */
-export function buildVerificationPrompt(tree: DesignTree): {
+/**
+ * Build the graph for the given features: one Agent + Output pair each.
+ *
+ * Defaults to the whole tree, but incremental verification passes only the
+ * features that actually need a fresh check.
+ */
+export function buildVerificationPrompt(
+  tree: DesignTree,
+  features: DesignNode[] = verifiableFeatures(tree),
+): {
   prompt: WorkflowPrompt
   featureIds: string[]
 } {
   const prompt: WorkflowPrompt = {}
   const featureIds: string[] = []
-  tree.nodes
-    .filter((node) => node.kind === 'feature')
-    .forEach((feature, index) => {
-      const agentId = `agent_${index + 1}`
-      const outId = `out_${index + 1}`
-      featureIds.push(feature.id)
-      prompt[agentId] = {
-        class_type: 'Agent',
-        inputs: {
-          prompt: featurePrompt(tree, feature),
-          system: SYSTEM_PROMPT,
-        },
-        _meta: { title: `验证 · ${feature.title}` },
-      }
-      prompt[outId] = {
-        class_type: 'Output',
-        inputs: { value: [agentId, 0], key: feature.id },
-        _meta: { title: `结论 · ${feature.title}` },
-      }
-    })
+  features.forEach((feature, index) => {
+    const agentId = `agent_${index + 1}`
+    const outId = `out_${index + 1}`
+    featureIds.push(feature.id)
+    prompt[agentId] = {
+      class_type: 'Agent',
+      inputs: {
+        prompt: featurePrompt(tree, feature),
+        system: SYSTEM_PROMPT,
+      },
+      _meta: { title: `验证 · ${feature.title}` },
+    }
+    prompt[outId] = {
+      class_type: 'Output',
+      inputs: { value: [agentId, 0], key: feature.id },
+      _meta: { title: `结论 · ${feature.title}` },
+    }
+  })
   return { prompt, featureIds }
 }
 
@@ -151,59 +158,62 @@ export function parseVerdict(raw: unknown): {
 }
 
 /**
- * Turn a finished run into the tree's verdict.
+ * Turn one finished batch into per-feature records and a flat verdict.
  *
  * A feature whose reply could not be parsed is `no_verdict`, not a pass: the
- * whole point of this gate is that silence never counts as proof.
+ * whole point of this gate is that silence never counts as proof. A run that
+ * timed out still parses whatever outputs made it out, so features that did
+ * finish keep their verdict and only the rest are reported as unchecked.
  */
 export function verdictOf(
   tree: DesignTree,
   run: { status: string; outputs?: Record<string, unknown>; error?: string },
+  options: {
+    features?: DesignNode[]
+    carried?: Record<string, DesignVerifiedFeature>
+    at?: string
+  } = {},
 ): DesignVerifierOutcome {
-  const featureIds = tree.nodes.filter((node) => node.kind === 'feature').map((node) => node.id)
-  if (run.status !== 'completed') {
-    return {
-      ok: false,
-      checked: 0,
-      issues: [
-        {
-          code: 'no_verdict',
-          message: `验证工作流 ${run.status}${run.error ? `：${run.error}` : ''}`,
-        },
-      ],
-      ...(run.error ? { error: run.error } : {}),
-    }
-  }
-  const issues: DesignIssue[] = []
-  let checked = 0
+  const at = options.at ?? new Date().toISOString()
+  const features = options.features ?? verifiableFeatures(tree)
+  const records: Record<string, DesignVerifiedFeature> = { ...(options.carried ?? {}) }
   const outputs = run.outputs ?? {}
-  for (const featureId of featureIds) {
-    const feature = tree.nodes.find((node) => node.id === featureId)
-    if (!feature) continue
-    const verdict = parseVerdict(outputs[featureId])
+  for (const feature of features) {
+    const verdict = parseVerdict(outputs[feature.id])
     if (!verdict) {
-      issues.push({
-        nodeId: featureId,
-        code: 'no_verdict',
-        message: `「${feature.title}」的验证没有返回可解析结论`,
-      })
+      const message =
+        run.status === 'completed'
+          ? `「${feature.title}」的验证没有返回可解析结论`
+          : `「${feature.title}」没有完成核对：验证工作流 ${run.status}${run.error ? `（${run.error}）` : ''}`
+      records[feature.id] = {
+        fingerprint: featureFingerprint(tree, feature.id),
+        ok: false,
+        checkedAt: at,
+        issues: [{ nodeId: feature.id, code: 'no_verdict', message }],
+      }
       continue
     }
-    checked += 1
-    if (verdict.ok && verdict.missing.length === 0) continue
+    const issues: DesignIssue[] = []
+    if (verdict.ok && verdict.missing.length === 0) {
+      records[feature.id] = {
+        fingerprint: featureFingerprint(tree, feature.id),
+        ok: true,
+        checkedAt: at,
+      }
+      continue
+    }
     if (verdict.missing.length === 0) {
       issues.push({
-        nodeId: featureId,
+        nodeId: feature.id,
         code: 'not_implemented',
         message: `「${feature.title}」未实现${verdict.evidence ? `：${verdict.evidence}` : ''}`,
       })
-      continue
     }
     for (const missing of verdict.missing) {
       const targetId =
-        missing.nodeId && tree.nodes.some((n) => n.id === missing.nodeId)
+        missing.nodeId && tree.nodes.some((node) => node.id === missing.nodeId)
           ? missing.nodeId
-          : featureId
+          : feature.id
       const title = tree.nodes.find((node) => node.id === targetId)?.title ?? feature.title
       issues.push({
         nodeId: targetId,
@@ -211,34 +221,91 @@ export function verdictOf(
         message: `「${title}」${missing.what ? `：${missing.what}` : '未按其 tag 实现'}`,
       })
     }
+    records[feature.id] = {
+      fingerprint: featureFingerprint(tree, feature.id),
+      ok: issues.length === 0,
+      checkedAt: at,
+      issues,
+    }
   }
-  return { ok: issues.length === 0, checked, issues }
+  // Flat issues in tree order: the panel lists them as the tree does, and a
+  // carried-forward feature contributes the issues that failed it last time.
+  const issues: DesignIssue[] = []
+  for (const feature of verifiableFeatures(tree)) {
+    const record = records[feature.id]
+    if (record?.issues?.length) issues.push(...record.issues)
+  }
+  // Features that returned a parseable verdict (ok or missing items); a
+  // `no_verdict` record was not checked. Carried records were parsed by the
+  // verify that produced them and count too.
+  const checked = verifiableFeatures(tree).filter((feature) => {
+    const record = records[feature.id]
+    if (!record) return false
+    return record.ok || !(record.issues ?? []).some((issue) => issue.code === 'no_verdict')
+  }).length
+  return {
+    ok: features.every((feature) => records[feature.id]?.ok === true),
+    checked,
+    issues,
+    ...(run.status !== 'completed'
+      ? { error: `验证工作流 ${run.status}${run.error ? `：${run.error}` : ''}` }
+      : {}),
+    features: records,
+  }
 }
 
 export function createWorkflowDesignVerifier(
   port: () => DesignWorkflowPort | undefined,
 ): DesignVerifier {
   return {
-    async start(tree, sessionId) {
+    async start(tree, sessionId, scope?: DesignVerifierScope) {
       const runs = port()
       if (!runs) {
         return { ok: false, error: 'workflow 模块未开启（/modules 打开 workflow 后重试）' }
       }
-      const { prompt } = buildVerificationPrompt(tree)
-      if (Object.keys(prompt).length === 0) {
-        return { ok: false, error: '设计树里没有 feature 节点，无从验证' }
+      const features = scope?.features ?? verifiableFeatures(tree)
+      if (features.length === 0) {
+        return { ok: false, error: '设计树里没有需要验证的 feature 节点，无从验证' }
       }
-      const run = runs.start({
-        sessionId,
-        prompt,
-        label: `设计完整性验证 · ${tree.title}`,
-        resources: RESOURCES,
-      })
-      return {
-        ok: true,
-        runId: run.id,
-        result: runs.wait(run.id).then((summary) => verdictOf(tree, summary)),
+      const carried = scope?.carried ?? {}
+      const at = new Date().toISOString()
+      const startBatch = (batch: DesignNode[]) => {
+        const { prompt } = buildVerificationPrompt(tree, batch)
+        const run = runs.start({
+          sessionId,
+          prompt,
+          label: `设计完整性验证 · ${tree.title}`,
+          resources: RESOURCES,
+        })
+        return { runId: run.id, summary: runs.wait(run.id) }
       }
+      const first = startBatch(features)
+      const result = (async (): Promise<DesignVerifierOutcome> => {
+        const summary = await first.summary
+        let outcome = verdictOf(tree, summary, { features, carried, at })
+        // One retry for replies we could not parse — but only when the run
+        // itself finished. A timed-out batch would just time out again.
+        if (summary.status === 'completed') {
+          const retry = features.filter((feature) =>
+            (outcome.features?.[feature.id]?.issues ?? []).some(
+              (issue) => issue.code === 'no_verdict',
+            ),
+          )
+          if (retry.length > 0) {
+            const second = startBatch(retry)
+            // Deliberately not reported as `verification.runId`: the panel keeps
+            // streaming the first run's progress and this retry ends right after.
+            const again = await second.summary
+            outcome = verdictOf(tree, again, {
+              features: retry,
+              carried: outcome.features ?? carried,
+              at,
+            })
+          }
+        }
+        return outcome
+      })()
+      return { ok: true, runId: first.runId, result }
     },
   }
 }

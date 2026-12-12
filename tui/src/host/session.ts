@@ -22,7 +22,13 @@ import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
 import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
 import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
-import type { BdyNetdiskPort, HostRestartPort, TreePort } from '../agent/desktop-ports/types.js'
+import type {
+  BdyNetdiskPort,
+  HostRestartPort,
+  NativeShellJobPort,
+  NativeToolPort,
+  TreePort,
+} from '../agent/desktop-ports/types.js'
 import { existingDesktopPluginDirs } from './desktop-plugins.js'
 
 export type HostSession = {
@@ -69,6 +75,10 @@ export function createHostSession(
      * netdisk tools, the timeline and the settings routes.
      */
     bdy?: BdyNetdiskPort
+    /** The host's Rust tool runtime, when it owns a waw-tools child. */
+    nativeTools?: NativeToolPort
+    /** Native shell jobs, when the host routes shell execution to waw-tools. */
+    nativeShell?: NativeShellJobPort
     /** The host's engineering-tree view, for `cmd::tree::*`. */
     tree?: TreePort
     /**
@@ -91,6 +101,8 @@ export function createHostSession(
   const feed = kernelFeed(cfg, {
     mode: 'desktop',
     ...(ports.bdy ? { bdy: ports.bdy } : {}),
+    ...(ports.nativeTools ? { nativeTools: ports.nativeTools } : {}),
+    ...(ports.nativeShell ? { nativeShell: ports.nativeShell } : {}),
     ...(ports.tree ? { tree: ports.tree } : {}),
     ...(ports.hostRestart ? { hostRestart: ports.hostRestart } : {}),
     ...(ports.archivedSessions ? { archivedSessions: ports.archivedSessions } : {}),

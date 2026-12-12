@@ -14,22 +14,27 @@
   font-size: 12px;
 }
 
-/* 运行指示：直接复用新版螺旋花瓣标做 luminance 遮罩，随主题 --accent 着色。 */
+/* 运行指示：螺旋花瓣标做 alpha 遮罩，随主题 --accent 着色。
+   必须用小尺寸 alpha 蒙版：WebKitGTK 对 luminance 蒙版每次绘制都会把源图整张
+   转成亮度图（`ImageBuffer::convertToLuminanceMask`），1024² 的原标 + 旋转动画
+   会稳定烧掉一个核；`waw-spin.png` 是同一图案的 64² 版本，alpha 通道即形状。 */
 .run-status-spin {
   flex: none;
   width: 15px;
   height: 15px;
   background-color: var(--accent);
-  mask-image: url('/waw-mark.png');
-  mask-mode: luminance;
+  mask-image: url('/waw-spin.png');
+  mask-mode: alpha;
   mask-size: contain;
   mask-repeat: no-repeat;
   mask-position: center;
-  -webkit-mask-image: url('/waw-mark.png');
-  -webkit-mask-source-type: luminance;
+  -webkit-mask-image: url('/waw-spin.png');
+  -webkit-mask-source-type: alpha;
   -webkit-mask-size: contain;
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-position: center;
+  /* 独立合成层：旋转只重绘这 15px，不带动整页 paint。 */
+  will-change: transform;
   animation: tool-spin 3.2s linear infinite;
 }
 

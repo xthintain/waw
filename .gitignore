@@ -85,6 +85,9 @@ services/agent-service/*.png
 # bdy-core 构建产物（stdio JSON-RPC Go 二进制）
 native/bdy-core/dist/
 native/bdy-core/bdy-core
+# waw-tools 构建产物（Rust 工具运行时）
+native/waw-tools/target/
+native/waw-tools/dist/
 
 # TUI 设计稿（本地预览页，零代码引用；已提交的 4 个历史板子仍跟踪，新增的不入 git）
 tui/*-board.html

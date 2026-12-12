@@ -7,6 +7,7 @@ import { runShell } from '../../run-shell.js'
 import { execShellWithBudget } from '../shell-budget.js'
 import { SHELL_APPROVAL_REQUIRED, evaluateShellPolicy } from '../../shell-policy.js'
 import { resolveShellTarget } from '../../shell-target.js'
+import { nativeToolRuntimeMode } from './native-runtime.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 
 /** Meta tools the model must not be able to switch off (aligned with web). */
@@ -44,10 +45,17 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
   // The budget runtime is handed in here, not read from the config inside the
   // handler: a test can then register a shell with no tasks at all and keep the
   // old blocking behaviour.
+  const nativeShell = ports.nativeShell
   const runtime = ports.tasks
     ? {
         tasks: ports.tasks,
         foregroundMs: (ports.config.tasks ?? DEFAULT_TASKS).foregroundMs,
+        ...(nativeShell && nativeToolRuntimeMode() === 'rust' && nativeShell.available()
+          ? {
+              spawnJob: (options: Parameters<typeof nativeShell.spawn>[0]) =>
+                nativeShell.spawn(options),
+            }
+          : {}),
       }
     : undefined
   registerShellExecTool(registry, ports.shellPolicy, runtime)

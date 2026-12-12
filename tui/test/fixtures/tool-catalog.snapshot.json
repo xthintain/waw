@@ -1,0 +1,491 @@
+{
+  "schema": "waw-tool-catalog/1",
+  "count": 121,
+  "digest": "329536f2b9fd3910dde18fe8effeab5fe78f7795794fb64914ed1227ccd7dc12",
+  "tools": [
+    {
+      "name": "bdy::cp",
+      "digest": "543f83e081a1d5dda76629e3d383f54937691b77702577f124c5c849b93fd199"
+    },
+    {
+      "name": "bdy::ls",
+      "digest": "d807b641a65d00618128cbed473ed7e1be2da2f021b113409446ed404a1e2824"
+    },
+    {
+      "name": "bdy::mkdir",
+      "digest": "0831e305c4cab6e1586757a2caa7a65172e8f5a878fc972be77c57d563a5b081"
+    },
+    {
+      "name": "bdy::mv",
+      "digest": "679e1bd0003c44821602b3381a5d6e08348657b922de94cf317badde1c907889"
+    },
+    {
+      "name": "bdy::rm",
+      "digest": "38883fe5e99a1ef715d7aea901ce25323ade0d327a4261d5ba9e970f0ff1a274"
+    },
+    {
+      "name": "bdy::search",
+      "digest": "fe18bf1df64e1ce513a06b267c0b716886c8e3d39f73b761df547247a342604d"
+    },
+    {
+      "name": "browser_use",
+      "digest": "e53072185150d89729add13c1168d9b759f4831f10ebdd260e3aba1c8bf28686"
+    },
+    {
+      "name": "cmd::apply_patch",
+      "digest": "bb5c6b6aa95e6b6d209db030a5774c3b6782d750143233a6aa400a75ac2ff4b4"
+    },
+    {
+      "name": "cmd::design::add_node",
+      "digest": "2373078a854fd23f11e31b617fe71a8310a9427d3b7f40db527af290d04e3a00"
+    },
+    {
+      "name": "cmd::design::close",
+      "digest": "9efa5043ce059486e613066db44429c16b0ee853bc388ad987ba325ae4405230"
+    },
+    {
+      "name": "cmd::design::complete_node",
+      "digest": "2c35a46057b03fc2f1f5b3cb1454c679ce2966dd6e9b5fff704d0c113625b534"
+    },
+    {
+      "name": "cmd::design::confirm_node",
+      "digest": "5a6dc6e76bf8664551118c8060d99a85df030ca28024fb3be07af06df9873fef"
+    },
+    {
+      "name": "cmd::design::delete_node",
+      "digest": "dbe2c47564078e0ed2388d747f7ee6683fa26bd27e0fc24cc7e9f476ef4e8dc7"
+    },
+    {
+      "name": "cmd::design::get",
+      "digest": "a4957c88b6f2ad615bd0707ed22b910d3f97e52a1b98a6fa9a2ff215663923df"
+    },
+    {
+      "name": "cmd::design::move_node",
+      "digest": "c603d84e9f869185f05aa9302843eccabd10eea520028b008394506a796406be"
+    },
+    {
+      "name": "cmd::design::open",
+      "digest": "3d99da7c591ed69a959efd3ba732d444d23b5b279c8686b48c12693ebd26aac0"
+    },
+    {
+      "name": "cmd::design::run",
+      "digest": "f529128843190fbcba9f39c1554f02a5473749aa35f914a12fde47b1d761373c"
+    },
+    {
+      "name": "cmd::design::start_node",
+      "digest": "473c69e05d5136b62713c325ec870ca48c8dfa82ad9866189ed0dbb28b8d4826"
+    },
+    {
+      "name": "cmd::design::update_node",
+      "digest": "6195a45cd67d08fd3bb1cb1658019d59c306f25dce9199e008d580e9dff9ca71"
+    },
+    {
+      "name": "cmd::design::verify",
+      "digest": "52147ea967ace3154420239028130c13d60a658425d8f03c7f7df8a68e5eb7f6"
+    },
+    {
+      "name": "cmd::goal::control",
+      "digest": "06b93d2947e4e749332e2fd9e39be842eaaaade1dd88be3f4db7659f71cf99b8"
+    },
+    {
+      "name": "cmd::goal::get",
+      "digest": "dd9cf91c99a50dc6d21ed568ad3e4264361536b45cd8c2c829c1da9950d2060a"
+    },
+    {
+      "name": "cmd::goal::update",
+      "digest": "33bc29df5b42f20019d8a4e35e35c6ec472351ca338311a0116b3756573ae43e"
+    },
+    {
+      "name": "cmd::plan::add_todo",
+      "digest": "627fcc796918708bb6234eba84ed2ac217c5e753e75cadb128e127f4f967a9f2"
+    },
+    {
+      "name": "cmd::plan::clear",
+      "digest": "69d609216b1b3cb39f6acb3439fc81381145d028f7d19ac1d30bff5376ad070f"
+    },
+    {
+      "name": "cmd::plan::create",
+      "digest": "d9c77efe8c03803c6d5979b7522f192904d5408b098604edf6323d4bb64eabb7"
+    },
+    {
+      "name": "cmd::plan::delete_todo",
+      "digest": "d827d4716057f75fedd31e20e59423fe55c41189212373c7fc5496ea9f88529d"
+    },
+    {
+      "name": "cmd::plan::get",
+      "digest": "2621e69076718381ad193fe82f71d46a0ca2b33ae26acb8bf936ab7c286f4e56"
+    },
+    {
+      "name": "cmd::plan::update",
+      "digest": "c62f4fe1008e8b2e3c5d527de9cbb7982b1ea8f25b246ac9aefdb84a56d577e0"
+    },
+    {
+      "name": "cmd::plan::update_todo",
+      "digest": "d1aa2601fb588d05b8d580394ef9653f7903c7c1b12f42ba0883bbaf4b2dc9dd"
+    },
+    {
+      "name": "cmd::scheduler",
+      "digest": "36e093a826dba8ff8079647fe3a4edeb05b13d338e6ccccd1552d3d3e96ec4f4"
+    },
+    {
+      "name": "cmd::subagent",
+      "digest": "0ca18394a71d21f4489649301b7dfd72d499295ecaadba51948c9b59f1dd13e9"
+    },
+    {
+      "name": "cmd::task",
+      "digest": "67da6d7151d6a908e1cb96b7e67637bc7d184d9fd8184acf8bd6a155e28dd9be"
+    },
+    {
+      "name": "code::map",
+      "digest": "0244f09d2f10beb6ce9b8c4a8e7f79cf24f7d72e1535b32753919016f11553c8"
+    },
+    {
+      "name": "code::syntax",
+      "digest": "f1241fa4f71c3730292116ff43c6021bb8b578ffa43aa9d91ee68592e9251996"
+    },
+    {
+      "name": "fs::list_dir",
+      "digest": "43fefaed82a963402d5d763fbc8e816afb53177ab5c686c6cb12aab164dde57f"
+    },
+    {
+      "name": "fs::mkdir",
+      "digest": "905349f8cf8e565991f0ef952dc59ab44046accb8c742cd9114b7783fdbf83d4"
+    },
+    {
+      "name": "fs::move",
+      "digest": "c1c1c735431fcb4e829c54d8ac030871931202c601e697903197011615ea53a6"
+    },
+    {
+      "name": "fs::read_file",
+      "digest": "df67457437b04112ee2480988c3fca11a2165edfe6796e8bfd91254af5508d58"
+    },
+    {
+      "name": "fs::remove",
+      "digest": "bc98b0238b63ef8e84ac52d5269ea70f44dd7f7976196537393f1d9b6de9e509"
+    },
+    {
+      "name": "fs::stat_path",
+      "digest": "d8674fd101355e9944e9c98a2eb2c4fa35e1dd4098bc02601f3c58d47bed6b62"
+    },
+    {
+      "name": "fs::write_file",
+      "digest": "c6a8c5df798dc874452161fcfab567a8ef84ece8aaffd2263b0faf8fa3f5829f"
+    },
+    {
+      "name": "github::inspect",
+      "digest": "a2b30447e7d7784d95ea4dcc0d48a42ee8994305bab91e63112e1a40ed60475b"
+    },
+    {
+      "name": "github::search",
+      "digest": "3454da08bf15580fc701906786c76d368e816c4ab7c319f680bf371c04b12679"
+    },
+    {
+      "name": "host::restart",
+      "digest": "cfad0245f82e1e5426b50515c79e54dbbeb10bbe16a6794602c2b90632767942"
+    },
+    {
+      "name": "llm::list_models",
+      "digest": "c3c6e62c81346e519685fcae868c8662d117b66b8bbd7cffd5be7d49853f703b"
+    },
+    {
+      "name": "mem::add_observations",
+      "digest": "aabed0e3f0cd4e7b9078d157fab4024b816e12990de56bc4da4905fd24e0d12c"
+    },
+    {
+      "name": "mem::create_entities",
+      "digest": "59a212dd20b9afdbdbb371f34b68193f1bf83955e9bcb36da1fd4f644801c786"
+    },
+    {
+      "name": "mem::create_relations",
+      "digest": "4391a58dae75413f959bd0c6870a74afbbdfd8fbdd9c94bbddcc8bb97fcf569b"
+    },
+    {
+      "name": "mem::delete_entities",
+      "digest": "a46d7f1638a676fe4ff1a091415c3be1781a80581ea7563e2694930b2e183363"
+    },
+    {
+      "name": "mem::delete_observations",
+      "digest": "36a8070facb8dd80f3548473c1d96ccd52802b7ef912cfb506ae81e2f47b4c77"
+    },
+    {
+      "name": "mem::delete_relations",
+      "digest": "8b44025159d720d493502b9de5624a82004011963fde317b91b6957c89ec88c1"
+    },
+    {
+      "name": "mem::open_nodes",
+      "digest": "dcf2a436d824bcc0ea2f40fe80d392ab46772fb81d1b2bdeb47fb4bf0368c211"
+    },
+    {
+      "name": "mem::read_graph",
+      "digest": "dfc930fc5f1a881789b598a280e3d8a62168a54c077ebf61a6fcac3fb0814727"
+    },
+    {
+      "name": "mem::search_nodes",
+      "digest": "09abe6826c00eb778d7788d2ce9416562cad2db8821c22e4777d6886d8145e34"
+    },
+    {
+      "name": "misc::ask_human",
+      "digest": "8650fce4eb2859441e8a0e0f19efc535b00e6047bc2779d7bb46d16fef0b7ec4"
+    },
+    {
+      "name": "misc::calc",
+      "digest": "31a4e7beb6521b721cf9f735a80eb02b5777e5eeb999fcf547797240d4a01e5b"
+    },
+    {
+      "name": "misc::echo",
+      "digest": "c164f7b1a384b6485378b6158fcb41dd6da03effdcc87579e07a33989dcc58ab"
+    },
+    {
+      "name": "misc::now",
+      "digest": "29b7308a9a742ad5ea00f2b3e0cf9d797126df4f26bd2449a5c07d7b1a4c8ac9"
+    },
+    {
+      "name": "misc::remote_agent_daemon",
+      "digest": "7f0cb1bf571189c3cb16253f4e45eb5e2a0761a2bc3d96784719a48fd2c17853"
+    },
+    {
+      "name": "plugin::configure",
+      "digest": "bf4c864349a18ae719624591f776f39dab46b0fda6b2cb3776ffdce6979e8752"
+    },
+    {
+      "name": "plugin::help",
+      "digest": "09eed057ee1da4c7293c674e8fe987df78e12c5d3be5bec0bec667f5b4e41f38"
+    },
+    {
+      "name": "plugin::import",
+      "digest": "3815c1eedcb0d99e9bf34c3850b894473a184a3f9a86a034ea01e629bc388d97"
+    },
+    {
+      "name": "plugin::install",
+      "digest": "acbeb005b17d9c095e5c6ded03c669ac3d3cdff1973d242b848df593fe3978b2"
+    },
+    {
+      "name": "plugin::list",
+      "digest": "6e7fa5362c18591c4643a4ae404cbbde80bdb9ef2a322a827e494069cf789e63"
+    },
+    {
+      "name": "plugin::reload",
+      "digest": "fe8bad8cfbc2694209b106e908a250b62350b9d63e72f457463ecb4f57c19003"
+    },
+    {
+      "name": "plugin::search",
+      "digest": "1a8a345010d7436a655ca166cfd91ca7299bd91af99dc524d2dbe29b0c4f5d8f"
+    },
+    {
+      "name": "plugin::uninstall",
+      "digest": "3246c3226177dc52adf298b06ccbc8f0af982f55c6772631b4b062c4a2e4d2ec"
+    },
+    {
+      "name": "sandbox::e2b",
+      "digest": "222354b65433432f4d9ee87963499d70cbebabcc9b41fe24f30d5d5b931017a7"
+    },
+    {
+      "name": "sandbox::envd",
+      "digest": "02214c5e60b5b38e6af66728a18dccc4314d54fc6aac137d3a56c9dd79600e93"
+    },
+    {
+      "name": "session::read_compacted",
+      "digest": "09fece2ea3683eadcd858d346446647448d4688f22d707eb7f56c75828276fdc"
+    },
+    {
+      "name": "session::search_context",
+      "digest": "99a28ebfa286e5f2df1830ca2566c68aa42175d9907d2db645708f0c3d7ee2bb"
+    },
+    {
+      "name": "session::set_title",
+      "digest": "359988e8441e2da0fc2a479a0ec449c595ac04367959c301c88f90e801eff336"
+    },
+    {
+      "name": "shell::disable",
+      "digest": "1e5d50e67fc0953e53cef0eebb41d0577e785a41a745efbbc88c261fbf71d1f8"
+    },
+    {
+      "name": "shell::enable",
+      "digest": "c40f169c13b9addf1163530e394178004c13a3a9f01089005f9f79ee6f7d5119"
+    },
+    {
+      "name": "shell::exec",
+      "digest": "dcb92f83168cbd36a0dcb9a2deaee3f5130c400d8b861ba109bd4d8c77ea5650"
+    },
+    {
+      "name": "shell::list",
+      "digest": "04cab3d3cc2c5a695555294084ea286e53fb8638784eedd300c11be61d244b15"
+    },
+    {
+      "name": "shell::register",
+      "digest": "fb7cde96e4b036a77cd44ceef7d1d3cbff97c81991037b7eb67472334387b475"
+    },
+    {
+      "name": "shell::set_proxy",
+      "digest": "94c0de684cbd6d5b280c62db4f7ec2da30c097c8a88bf7e995a05467c73285e1"
+    },
+    {
+      "name": "skill::read",
+      "digest": "dd8a4cc364f61164fb19313300c7b47a4f124b081d6f3b651ccb7640f8a4b451"
+    },
+    {
+      "name": "slash::scan",
+      "digest": "393eb70420ca74a517330be177d05e229fa03d76d88506929c9e39c6bac46224"
+    },
+    {
+      "name": "spec::analyze",
+      "digest": "4d025abf46233aeb1d4442e5dc58c7b1a916f561569d00789c61260df0446775"
+    },
+    {
+      "name": "spec::checklist",
+      "digest": "5c7f449e2fea088036c9f27499ae5e2ed1d1c959b27e3f93be27dc4c53b36dfd"
+    },
+    {
+      "name": "spec::clarify",
+      "digest": "c50ff2bdf18533b1e899ba60950318e1cf38de9f9972bbe14b786b2ee3f5c25f"
+    },
+    {
+      "name": "spec::constitution",
+      "digest": "8c8715a24a2a0bcf47a8ee4c28bb3096cd1a56d1fc38d0e4c58b6bd4d1fcc3b5"
+    },
+    {
+      "name": "spec::contracts",
+      "digest": "d24a8841844dc7ebf64f6326ba44d2e97d93dfda1d496d63d10e6bbeece043dd"
+    },
+    {
+      "name": "spec::data-model",
+      "digest": "1881575f9e7e4d28e1cdf7d327cbc29ab40e3f467576ed66d39d6427f6aa6f5c"
+    },
+    {
+      "name": "spec::implement",
+      "digest": "759abe10f157caaea862aad26ea319ec327cd87d0f09c2866fb81bda7a68d7c0"
+    },
+    {
+      "name": "spec::index",
+      "digest": "f76f07462b81165b158ad724032051122faca0346499467dd812d2fe29435e53"
+    },
+    {
+      "name": "spec::new",
+      "digest": "03a5f21c932a5d8a6e55f1ec0e2a5407fe42c2ace1e5888c97db921ff967abbc"
+    },
+    {
+      "name": "spec::plan",
+      "digest": "2d47c23ed2f50129fd0b0e58ad10626c4287e7799aca6c85630957b134ab9684"
+    },
+    {
+      "name": "spec::quickstart",
+      "digest": "d3e224a21689e820a57878066fa67f19a4ecc8307ca38fa8fb5d23742ffde134"
+    },
+    {
+      "name": "spec::read",
+      "digest": "6440a25cc7feb7b91d408b8c8c2c9d35b9863c2fd2e5324a79895aaefd328c13"
+    },
+    {
+      "name": "spec::research",
+      "digest": "463462a97b627b1988bd91a33b24dcfb8d06f9a494a399c51782538745ba230a"
+    },
+    {
+      "name": "spec::specify",
+      "digest": "88d2f1dd7bfab800376b7d10eecdc5c8c4bc1ce85365cc4a39a38cd7d2fbcaee"
+    },
+    {
+      "name": "spec::tasks",
+      "digest": "56637bf9bde6813d9d088871a1182b11d37f0bce086546c6f987c0e7cda7dad2"
+    },
+    {
+      "name": "spec::tests",
+      "digest": "5c8950f3bd1ad7754129a0489065ee7f721948494eaf5c19d3bfc740712857c1"
+    },
+    {
+      "name": "spec::verify",
+      "digest": "dc5f7c0b127ebe41eab40fb9d245d1520ad206a04236bc1eba0e83ccb759b67f"
+    },
+    {
+      "name": "tool::load",
+      "digest": "31695af862d55445d992079cb8f8653d86bc11895f3d2e9bc91d830b066be711"
+    },
+    {
+      "name": "tool::search",
+      "digest": "b1087ad194cd53c869d9789c6ceb567751739dacdb13159f1474691d10851249"
+    },
+    {
+      "name": "ui::present",
+      "digest": "21f15c322eaf2ac2f3b09af74d75984b3c957e396882baefe3890c4efb76b98f"
+    },
+    {
+      "name": "ui::report",
+      "digest": "dd434cb9b3a0e01b1e0e56f85a391915327deff607892c407af5d9a92964a4a8"
+    },
+    {
+      "name": "ui::suggest",
+      "digest": "7c16d59c1e53e8caf31e23b4b790853e91179089437c99318d0528f89bf4bec3"
+    },
+    {
+      "name": "web::fetch",
+      "digest": "fc46579970e714da598a91a24cc891228e270982175da1624a97f2dd77162574"
+    },
+    {
+      "name": "web::search",
+      "digest": "7f2025a174c29719df13dc2592ff1045dc405bf1a9e8cb8d42f91fba41f758f4"
+    },
+    {
+      "name": "workflow::build_link",
+      "digest": "937b23e076206f20f0f2d92a616d38bbe0a00098549aa29cb5a4d401e7df16a7"
+    },
+    {
+      "name": "workflow::explore",
+      "digest": "af69313f9ec787bcd7db86658176066db05aa20c2973e5f29a31efabbad846b6"
+    },
+    {
+      "name": "workflow::fill_run",
+      "digest": "23e8d072d8481bf37fe1a59e8049e27412c4b6946a2a150780c7f0d268ec384e"
+    },
+    {
+      "name": "workflow::get_node_info",
+      "digest": "be4bf8b3f03c66186a007a6aaee6733d8dce0a9a9c46bd9037b9e4bb263dcd0f"
+    },
+    {
+      "name": "workflow::get_run",
+      "digest": "685cc5f99551f55b360e9b0b7fcc42973833ea01b5911b9c63c48b44ded92eb4"
+    },
+    {
+      "name": "workflow::get_template",
+      "digest": "edc6d3ba1ec8e9fc54362b672fc968448b53c98691a8c7595e9cad019339b24f"
+    },
+    {
+      "name": "workflow::list_nodes",
+      "digest": "21f19b87547ec435e24feb2d72cb31c5f831de00fd1aefa60560463509b33025"
+    },
+    {
+      "name": "workflow::list_runs",
+      "digest": "76d21ff73e48e7d16db6dca03bb44d67575ef3e5000f1fe171f8344e84d3497a"
+    },
+    {
+      "name": "workflow::list_templates",
+      "digest": "cb0d7c1ae8ebcba9eec63435909c27d0e06905759a9f6fdf2c2364b9e89c0fb3"
+    },
+    {
+      "name": "workflow::patch_template",
+      "digest": "82a0fba468e3e47fe0f3ce24c45e0c189dfd8af0234e46c1d86496652d6ca9e5"
+    },
+    {
+      "name": "workflow::run",
+      "digest": "34791bdca2ff852a4426524e74ac2105aaa171216c9561aa8c207b4eca8c486c"
+    },
+    {
+      "name": "workflow::save_template",
+      "digest": "ac6eee9139c858cc178b7a578b06c1b3150deb42dc017308b558aa748754fb3a"
+    },
+    {
+      "name": "workflow::update_template",
+      "digest": "82dbb98c515179fbda13f66d0e06fdb04d4c712750ed5237eb2fc60d2693c476"
+    },
+    {
+      "name": "workflow::validate",
+      "digest": "c848a6d0eab9218635c0c3361477d9352c0ea63c54fb9c218c489c10a4a180e5"
+    },
+    {
+      "name": "workspace::read_image",
+      "digest": "434fde71b45dbf56fb02621312483fe4a709143536db0e924fd32fc137cf928e"
+    },
+    {
+      "name": "workspace::switch",
+      "digest": "2379696987155636392164da68e68af16631c5574080ab939b8a74eae1d4188c"
+    }
+  ]
+}

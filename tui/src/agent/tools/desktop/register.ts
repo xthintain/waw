@@ -18,6 +18,7 @@ import { registerDesktopTreeTools } from './tree.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
+import { applyNativeToolRuntime } from './native-runtime.js'
 
 /**
  * Register the full desktop-native tool surface (deduped names).
@@ -62,6 +63,35 @@ export function registerDesktopBuiltinTools(
   // Only a host that can replace its own process offers the restart tool; the
   // terminal and the stdio host have no supervisor behind them.
   if (ports.hostRestart) registerDesktopHostTools(registry, ports.hostRestart)
+
+  // Optional Rust execution layer. Applied AFTER registration so the family
+  // definitions are the ones that stay on the wire; see native-runtime.ts.
+  applyNativeToolRuntime(
+    registry,
+    ports.nativeTools,
+    (sessionId) => ports.rootFor(sessionId),
+    (name, args) => {
+      if (name.startsWith('bdy::')) {
+        return ports.bdy ? { configDir: ports.configDir } : undefined
+      }
+      if (name !== 'skill::read') return undefined
+      const id = String(args.id ?? '').trim()
+      const server = ports.plugins.listServers().find((s) => s.id === id)
+      const status = ports.plugins.status().find((s) => s.id === id)
+      return {
+        skillsDir: ports.config.skillsDir,
+        skill:
+          server && server.transport === 'file'
+            ? {
+                id: server.id,
+                name: server.name,
+                files: server.skill?.files ?? [],
+                enabled: status ? status.enabled !== false : true,
+              }
+            : null,
+      }
+    },
+  )
 
   // The assertion is about the CORE pack: every name that is not a host surface
   // must be registered, so a renamed tool or a dropped registrar fails loudly at

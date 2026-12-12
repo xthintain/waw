@@ -537,11 +537,22 @@ specs/<NNN>-<slug>/
   可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；
   已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新
   验证。任何节点变化都会让 `revision` +1，旧验证结论随之过期。
-- **完整性验证**：`verify` 先跑结构检查（空 tag、feature 无子节点、同级重名、
-  未完成），再启动并发工作流（每个 feature 一个只读 `Agent` → `Output`，
-  `maxConcurrent: 4`、`timeoutSec: 900`、`network: deny`），工具同步等待结果
-  （`WorkflowRuns.wait`）。解析失败记为 `no_verdict`，不会当作通过。
-  `close status="done"` 要求 `verification.status === 'passed'` 且
+- **完整性验证（增量）**：`verify` 先跑结构检查（空 tag、tag 缺段、feature
+  无子节点、同级重名、未完成），再只为「子树指纹变了或上次没通过」的 feature
+  启动并发工作流（每个 feature 一个只读 `Agent` → `Output`，`maxConcurrent: 4`、
+  `timeoutSec: 900`、`network: deny`），工具同步等待结果（`WorkflowRuns.wait`）。
+  其余 feature 沿用 `verification.features` 的上次结论；全部未变时直接重盖
+  `passed`（`scope: []`），不启动 run。`full: true` 才整棵树重跑。
+  `verification.features[featureId] = { fingerprint, ok, checkedAt, issues? }`，
+  指纹覆盖 feature 自身与全部子孙的 id / kind / 状态 / 标题 / 依赖 / tag
+  （`tree.ts` 的 `featureFingerprint`），note 与顺序不算——它们不进验证员的输入。
+- **超时与解析失败**：超时/失败的 run 仍会解析已产出的 Output：完成的功能保留
+  结论，其余记 `no_verdict`（带 `nodeId`），工具错误带上 run 的失败原因。run 正常
+  结束但个别回复解析不出来时，只对这些功能重试一次。
+- **验证期间锁树**：`mutate` / `close` / `clear` 在 `verification.status === 'running'`
+  时一律拒绝；`running` 的守卫按 `activeVerifications` 里的 runId 判断，不再按
+  revision（`read` 已把死掉的 run 改写成 `failed`）。解析失败记为 `no_verdict`，
+  不会当作通过。`close status="done"` 要求 `verification.status === 'passed'` 且
   `verification.revision === tree.revision`。
 - **验证中断的恢复**：run 只在内存里。进程在验证中死亡后，磁盘上残留的
   `running` 会被 service 的 `read` 改写成 `failed`（issue code `interrupted`），
@@ -687,8 +698,10 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
 ## 项目时间线（bdy-core 快照 / 回溯 / 分叉）
 
 桌面端把「工作区文件 + 当时那段对话」存成同一个节点，项目行下给出一条可折叠的时间线。宿主
-（`tui/src/host/bdy/`）**直接 spawn** `native/bdy-core`，不经 gateway / agent-service，语义与
-web 工程树一致。
+（`tui/src/host/bdy/`）默认**直接 spawn** `native/bdy-core`，不经 gateway / agent-service，语义与
+web 工程树一致。`WAW_TOOL_RUNTIME=rust` 时改为 `native/waw-tools` 的 `BdyHost` **单宿主持有**
+（`bdy.rpc` / `bdy.stop`），TS 时间线与 `bdy::*` 原生工具复用同一子进程；Windows 与 `ts` 模式仍走
+TS 直连。
 
 - **构建**：`pnpm build:bdy-core`（产物 `native/bdy-core/dist/bdy-core`，`BDY_CORE_BIN` 可覆盖）；
   宿主 cwd 是 `<repo>/tui`，默认候选 `../native/bdy-core/dist/bdy-core[.exe]`。缺失时 `/tree/*`

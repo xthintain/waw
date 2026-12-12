@@ -15,9 +15,12 @@ export function isBodyPhase(phase: string | null | undefined): boolean {
   return /回复|正文|输出中|writing|stream/i.test(phase)
 }
 
+/** The trail's stable word for a thinking beat; the strip dresses it up. */
+export const THINKING_STEP_LABEL = '思考中'
+
 export function stepFromPhase(phase: string): string | null {
   if (isBodyPhase(phase)) return null
-  if (/思考|think/i.test(phase)) return 'thinking'
+  if (/思考|think/i.test(phase)) return THINKING_STEP_LABEL
   if (/等待确认|hitl/i.test(phase)) return '等待确认'
   if (/生成中|^run$/i.test(phase)) return null
   if (/^工具\s*·|^完成\s*·|^失败\s*·/.test(phase)) return null

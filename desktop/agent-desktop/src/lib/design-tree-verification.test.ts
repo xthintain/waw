@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignIssue, DesignVerification } from '@waw/shared-types'
-import { panelIssues, showsVerification } from './design-tree-verification'
+import { panelIssues, reverifiedCount, showsVerification } from './design-tree-verification'
 
 function verification(
   status: DesignVerification['status'],
@@ -38,5 +38,20 @@ describe('showsVerification', () => {
 
     const running = verification('running', [])
     expect(showsVerification(running, panelIssues(running))).toBe(true)
+  })
+})
+
+describe('reverifiedCount', () => {
+  it('reports a subset scope', () => {
+    const incremental = { ...verification('passed', []), checked: 5, scope: ['f2'] }
+    expect(reverifiedCount(incremental)).toBe(1)
+  })
+
+  it('is quiet for a full run and for a fast-path re-stamp', () => {
+    const full = { ...verification('passed', []), checked: 2, scope: ['f1', 'f2'] }
+    expect(reverifiedCount(full)).toBeNull()
+    const restamped = { ...verification('passed', []), checked: 2, scope: [] }
+    expect(reverifiedCount(restamped)).toBeNull()
+    expect(reverifiedCount(undefined)).toBeNull()
   })
 })
