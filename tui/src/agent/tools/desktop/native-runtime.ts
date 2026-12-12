@@ -42,6 +42,9 @@ export const NATIVE_TOOL_NAMES = [
   'web::fetch',
   'web::search',
   'cmd::apply_patch',
+  'cmd::goal::get',
+  'cmd::goal::update',
+  'cmd::goal::control',
   'sandbox::envd',
   'bdy::ls',
   'bdy::search',
@@ -80,6 +83,7 @@ const SHADOW_SAFE = new Set<string>([
   'mem::read_graph',
   'mem::search_nodes',
   'mem::open_nodes',
+  'cmd::goal::get',
 ])
 
 type RuntimeMode = 'ts' | 'rust' | 'shadow'
@@ -169,6 +173,12 @@ export function applyNativeToolRuntime(
     args: Record<string, unknown>,
     ctx: ToolContext,
   ) => Record<string, unknown> | undefined,
+  onNativeResult?: (
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    result: CallToolResult,
+  ) => void,
 ): void {
   if (!port) return
   const mode = runtimeMode()
@@ -183,13 +193,18 @@ export function applyNativeToolRuntime(
     registry.setHandler(name, async (args, ctx) => {
       if (!port.available()) return original(args, ctx)
       const host = hostFor ? hostFor(name, args, ctx) : undefined
-      // `github::inspect` reads the token from the host config dir. It is an
-      // internal field, not part of the model-facing schema.
-      const nativeArgs =
-        host && typeof host.configDir === 'string' ? { ...args, __configDir: host.configDir } : args
+      // Internal fields are not part of the model-facing schema: configDir
+      // carries the token path, and goal tools need the raw session id for
+      // `<workspace>/.waw/goals/<sessionKey>.json`.
+      const nativeArgs: Record<string, unknown> = { ...args }
+      if (host && typeof host.configDir === 'string') nativeArgs.__configDir = host.configDir
+      if (host && typeof host.sessionId === 'string') nativeArgs.__sessionId = host.sessionId
       const invoke = () =>
         port.call(name, nativeArgs, {
-          workspaceRoot: resolveRoot(ctx.sessionId),
+          workspaceRoot:
+            host && typeof host.workspaceRoot === 'string'
+              ? host.workspaceRoot
+              : resolveRoot(ctx.sessionId),
           sessionId: ctx.sessionId,
           ...(host ? { host } : {}),
           // The netdisk handlers own a 20s/60s bdy-core timeout; the outer RPC
@@ -209,6 +224,7 @@ export function applyNativeToolRuntime(
             process.stderr.write(`[waw-tools] ${name} is not in this binary; using TS\n`)
             return original(args, ctx)
           }
+          onNativeResult?.(name, args, ctx, result)
           return result
         } catch (error) {
           // A transport/tool-runtime failure is a tool failure, not a reason to

@@ -1,6 +1,9 @@
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
+import type { CallToolResult, ToolContext } from '../../types.js'
 import type { OnDemandCatalog } from '../tool-search-load.js'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { DESKTOP_TOOL_NAMES, HOST_SURFACE_TOOLS } from '../desktop-tool-names.js'
 import { registerDesktopMiscTools } from './misc.js'
 import { registerDesktopHostTools } from './host.js'
@@ -19,6 +22,45 @@ import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
 import { applyNativeToolRuntime } from './native-runtime.js'
+
+/**
+ * The goal plugin emits `goal_updated` from its TS handler. When the execution
+ * layer moves to Rust, that handler no longer runs, so the wrapper replays the
+ * event from the native result. `clear` is the one case where the result says
+ * `goal: null` but the event carries the cleared record, hence the disk read.
+ */
+export function emitNativeGoal(
+  ports: DesktopToolPorts,
+  name: string,
+  ctx: ToolContext,
+  result: CallToolResult,
+): void {
+  if (!name.startsWith('cmd::goal::') || name === 'cmd::goal::get') return
+  if (result.isError === true) return
+  const text = result.content.find((block) => block.type === 'text')?.text
+  if (!text) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text) as unknown
+  } catch {
+    return
+  }
+  if (!parsed || typeof parsed !== 'object' || !('goal' in parsed)) return
+  let goal = (parsed as { goal: unknown }).goal
+  if (name === 'cmd::goal::control' && goal === null) {
+    const id = ctx.sessionId
+    const key = id && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : 'current'
+    try {
+      goal = JSON.parse(
+        readFileSync(join(ports.workspaceRoot, '.waw', 'goals', `${key}.json`), 'utf8'),
+      ) as unknown
+    } catch {
+      // A missing/unreadable file still means "no active goal"; the feed can
+      // clear the bar even if the cleared record is gone.
+    }
+  }
+  ports.emit?.({ type: 'goal_updated', goal: goal as never, sessionId: ctx.sessionId })
+}
 
 /**
  * Register the full desktop-native tool surface (deduped names).
@@ -70,7 +112,7 @@ export function registerDesktopBuiltinTools(
     registry,
     ports.nativeTools,
     (sessionId) => ports.rootFor(sessionId),
-    (name, args) => {
+    (name, args, ctx) => {
       if (name.startsWith('bdy::')) {
         return ports.bdy ? { configDir: ports.configDir } : undefined
       }
@@ -78,6 +120,9 @@ export function registerDesktopBuiltinTools(
         return { configDir: ports.configDir }
       }
       if (name.startsWith('mem::')) return { configDir: ports.configDir }
+      if (name.startsWith('cmd::goal::')) {
+        return { sessionId: ctx.sessionId, workspaceRoot: ports.workspaceRoot }
+      }
       if (name !== 'skill::read') return undefined
       const id = String(args.id ?? '').trim()
       const server = ports.plugins.listServers().find((s) => s.id === id)
@@ -95,6 +140,7 @@ export function registerDesktopBuiltinTools(
             : null,
       }
     },
+    (name, _args, ctx, result) => emitNativeGoal(ports, name, ctx, result),
   )
 
   // The assertion is about the CORE pack: every name that is not a host surface

@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { ToolRegistry } from '../../tool-registry.js'
 import type { CallToolResult, ToolContext } from '../../types.js'
 import { applyNativeToolRuntime } from './native-runtime.js'
+import { emitNativeGoal } from './register.js'
 
 const ctx: ToolContext = {
   requestId: 'test',
@@ -90,6 +95,88 @@ describe('native tool runtime bridge', () => {
       expect.objectContaining({ host: { configDir: '/host/config' } }),
     )
   })
+  it('passes the session and fixed workspace root to cmd::goal::*', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('cmd::goal::get', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/bound/project',
+      (name) =>
+        name.startsWith('cmd::goal::')
+          ? { sessionId: 's1', workspaceRoot: '/host/workspace' }
+          : undefined,
+    )
+    const result = await registry.get('cmd::goal::get')?.handler({}, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(call).toHaveBeenCalledWith(
+      'cmd::goal::get',
+      { __sessionId: 's1' },
+      expect.objectContaining({
+        workspaceRoot: '/host/workspace',
+        sessionId: 's1',
+        host: { sessionId: 's1', workspaceRoot: '/host/workspace' },
+      }),
+    )
+  })
+
+  it('notifies the result observer only after a successful native call', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('cmd::goal::control', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    const observe = vi.fn()
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      () => ({ sessionId: 's1' }),
+      observe,
+    )
+    await registry.get('cmd::goal::control')?.handler({ action: 'pause' }, ctx)
+    expect(observe).toHaveBeenCalledWith(
+      'cmd::goal::control',
+      { action: 'pause' },
+      ctx,
+      expect.objectContaining({ content: [{ type: 'text', text: 'rust' }] }),
+    )
+  })
+
+  it('replays goal_updated after native updates and uses the cleared record for clear', () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-goal-event-'))
+    const emit = vi.fn()
+    const ports = { workspaceRoot: root, emit } as unknown as DesktopToolPorts
+    try {
+      const update = emitNativeGoal(ports, 'cmd::goal::update', ctx, {
+        content: [{ type: 'text', text: '{"goal":{"status":"awaiting_confirm"}}' }],
+        isError: false,
+      })
+      expect(update).toBeUndefined()
+      expect(emit).toHaveBeenLastCalledWith({
+        type: 'goal_updated',
+        goal: { status: 'awaiting_confirm' },
+        sessionId: 's1',
+      })
+
+      mkdirSync(join(root, '.waw', 'goals'), { recursive: true })
+      writeFileSync(
+        join(root, '.waw', 'goals', 's1.json'),
+        '{"objective":"x","status":"cleared","startedAt":"t","updatedAt":"t","tokensUsed":0,"timeUsedSeconds":0,"iterationCount":0}\n',
+      )
+      emitNativeGoal(ports, 'cmd::goal::control', ctx, {
+        content: [{ type: 'text', text: '{"goal":null}' }],
+        isError: false,
+      })
+      expect(emit).toHaveBeenLastCalledWith({
+        type: 'goal_updated',
+        goal: expect.objectContaining({ objective: 'x', status: 'cleared' }),
+        sessionId: 's1',
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('routes a call through the port without replacing the definition', async () => {
     process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts'))

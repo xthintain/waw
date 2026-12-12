@@ -1,6 +1,6 @@
 # Rust 工具运行时（waw-tools）迁移计划
 
-> 状态：**执行中**。P0 + P1/P2 首片（`misc::{echo,calc,now}`、`fs::*`、`skill::read`、`code::map`、`code::syntax`、`github::inspect`、`github::search`、`web::fetch`、`web::search`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`）加上 P3 的 `mem::*` 9 个，共 **34** 个已落地；`shell::exec` 的**执行/job 层**已接入 Rust（策略、审批、预算与任务采纳仍在 TS）；`bdy-core` 已改为 Rust sidecar 单宿主，TS 时间线通过 `bdy.rpc` 复用同一子进程。本文只定方向、边界与顺序。
+> 状态：**执行中**。P0 + P1/P2 首片（`misc::{echo,calc,now}`、`fs::*`、`skill::read`、`code::map`、`code::syntax`、`github::inspect`、`github::search`、`web::fetch`、`web::search`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`）加上 P3 的 `mem::*` 9 个与 `cmd::goal::{get,update,control}`，共 **37** 个已落地；`shell::exec` 的**执行/job 层**已接入 Rust（策略、审批、预算与任务采纳仍在 TS）；`bdy-core` 已改为 Rust sidecar 单宿主，TS 时间线通过 `bdy.rpc` 复用同一子进程。本文只定方向、边界与顺序。
 >
 > 硬约束：**工具立意完全不变**——工具名、中文描述、`usage`、JSON Schema、结果形状、审批/黑名单/作用域语义、落盘格式逐项保持；Rust 只替换执行层，不借迁移改产品行为。
 
@@ -124,7 +124,7 @@ native/waw-tools（Rust，一 host 一进程）
 
 ### P3 — 状态文件族（需单独确认）
 
-`memory` 9（**已迁**，JSONL 格式与 legacy 导入已对拍）、`spec` 17、`plan` 7、`goal` 3、`code::syntax`（tree-sitter，**已迁**）。
+`memory` 9（**已迁**，JSONL 格式与 legacy 导入已对拍）、`goal` 3（**已迁**，`.waw/goals` 原子写 + 事件桥接已对拍）、`spec` 17、`plan` 7、`code::syntax`（tree-sitter，**已迁**）。
 
 这些不是“执行层”而是**服务层**：迁 Rust 意味着 JSON/JSONL 落盘格式、并发锁、模板生成、版本兼容全部由 Rust 接管。可做，但应独立立项，先写存储契约与迁移/回滚方案；不建议与 P1/P2 混在一起。
 
@@ -190,13 +190,13 @@ native/waw-tools（Rust，一 host 一进程）
 
 ## 11. 交付记录（2026-12-12）
 
-已落地（P0 + P1 首片）：
+已落地（P0–P3 部分）：
 
-- `native/waw-tools`：Rust crate、框架 JSON-RPC、`hello/ping/call/cancel/shutdown`、`shell.start/poll/kill`、`bdy.rpc/bdy.stop`、`misc::{echo,calc,now}`、`fs::{read_file,write_file,stat_path,list_dir,mkdir,remove,move}`、`skill::read`、`code::map`、`code::syntax`、`github::inspect`、`github::search`、`web::fetch`、`web::search`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::{create_entities,create_relations,add_observations,delete_entities,delete_observations,delete_relations,read_graph,search_nodes,open_nodes}`。
+- `native/waw-tools`：Rust crate、框架 JSON-RPC、`hello/ping/call/cancel/shutdown`、`shell.start/poll/kill`、`bdy.rpc/bdy.stop`、`misc::{echo,calc,now}`、`fs::{read_file,write_file,stat_path,list_dir,mkdir,remove,move}`、`skill::read`、`code::map`、`code::syntax`、`github::inspect`、`github::search`、`web::fetch`、`web::search`、`cmd::apply_patch`、`cmd::goal::{get,update,control}`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::{create_entities,create_relations,add_observations,delete_entities,delete_observations,delete_relations,read_graph,search_nodes,open_nodes}`。
 - TS 侧：`host/native-tools/waw-tools.ts`（懒启动、并发 RPC、超时、stderr）、`NativeToolPort` 端口、`applyNativeToolRuntime` 包装器；定义与 handler 由原 family 文件持有，包装器只换执行处。
 - 开关：`WAW_TOOL_RUNTIME=ts|rust|shadow`；`rust` 下二进制缺失自动回退 TS，传输错误作为工具错误返回，不静默改路由。
 - 定义冻结：`tui/test/tool-catalog.snapshot.test.ts` + `tui/test/fixtures/tool-catalog.snapshot.json`（**121** 项，digest `329536f2…`）。
-- 一致性：`tui/test/native-tools-parity.test.ts`（fs/misc，真实 sidecar 对 TS handler）、`tui/test/native-skill-parity.test.ts`（skill，含 `.edited`、UTF-16 截断、越界/缺失/禁用）、`tui/test/native-code-parity.test.ts`（`code::map`，用 fake `CODEMAP_BIN` 覆盖 argv、ANSI/CLIXML、超长输出 UTF-16 截断、非零退出、取消）、`tui/test/native-web-parity.test.ts`（`web::fetch` + `web::search`；fake curl 与本地 HTTP server 覆盖状态行、截断、非零/非 2xx、无结果、取消）、`tui/test/native-patch-parity.test.ts`（`cmd::apply_patch`，两套独立 workspace 比较结果与全部落盘字节：Codex 增删改、CRLF、BOM/UTF-16、标准 diff、`-p0`、`diff` 别名、转义修复、越界与歧义上下文）、`tui/test/native-sandbox-parity.test.ts`（`sandbox::envd`，fake docker 覆盖状态/启动/创建/停止/重启/日志/失败/非法 action）、`tui/test/native-bdy-parity.test.ts`（六个 `bdy::*` 的参数形状、必填文案、凭据错误翻译、真实 RPC 方法）、`tui/test/native-syntax-parity.test.ts`（`code::syntax`：10 种语言/扩展名、强制语言、目录跳过、40 文件截断、无支持文件、路径围栏、Lua 回退）、`tui/test/native-github-inspect-parity.test.ts`（`github::inspect`：元数据/树/README/MCP/安装建议、subdir、includeReadme、404/500、URL 输入、README 截断、configDir token）、`tui/test/native-github-search-parity.test.ts`（`github::search`：mcp/skill/plugin/project/all lanes、中文扩展、拼写纠正、语言/limit、直达仓库、空结果、匿名/令牌、限速与 `rateLimit`，全部用本地 HTTP server 对拍完整 projection）、`tui/test/native-memory-parity.test.ts`（`mem::*`：完整 CRUD/search/open 序列、重复输入、缺失实体错误、空 query/names、legacy `memory.json` 导入、corrupt JSONL 跳过，结果与 `memory.jsonl` 字节双对拍）、`tui/src/host/native-tools/native-bdy.test.ts`（Rust 单宿主 + TS transport：正常调用、超时回收、重建子进程）、`tui/src/host/native-tools/native-shell-job.test.ts`（真实 sidecar：输出形状、detach 后继续运行、abort、proxy env、task-kill 隔离）、`tui/src/agent/tools/shell-exec-native.test.ts`（原生 job 走前台预算：到期转任务且进程继续、短命令前台返回）。
+- 一致性：`tui/test/native-tools-parity.test.ts`（fs/misc，真实 sidecar 对 TS handler）、`tui/test/native-skill-parity.test.ts`（skill，含 `.edited`、UTF-16 截断、越界/缺失/禁用）、`tui/test/native-code-parity.test.ts`（`code::map`，用 fake `CODEMAP_BIN` 覆盖 argv、ANSI/CLIXML、超长输出 UTF-16 截断、非零退出、取消）、`tui/test/native-web-parity.test.ts`（`web::fetch` + `web::search`；fake curl 与本地 HTTP server 覆盖状态行、截断、非零/非 2xx、无结果、取消）、`tui/test/native-patch-parity.test.ts`（`cmd::apply_patch`，两套独立 workspace 比较结果与全部落盘字节：Codex 增删改、CRLF、BOM/UTF-16、标准 diff、`-p0`、`diff` 别名、转义修复、越界与歧义上下文）、`tui/test/native-sandbox-parity.test.ts`（`sandbox::envd`，fake docker 覆盖状态/启动/创建/停止/重启/日志/失败/非法 action）、`tui/test/native-bdy-parity.test.ts`（六个 `bdy::*` 的参数形状、必填文案、凭据错误翻译、真实 RPC 方法）、`tui/test/native-syntax-parity.test.ts`（`code::syntax`：10 种语言/扩展名、强制语言、目录跳过、40 文件截断、无支持文件、路径围栏、Lua 回退）、`tui/test/native-github-inspect-parity.test.ts`（`github::inspect`：元数据/树/README/MCP/安装建议、subdir、includeReadme、404/500、URL 输入、README 截断、configDir token）、`tui/test/native-github-search-parity.test.ts`（`github::search`：mcp/skill/plugin/project/all lanes、中文扩展、拼写纠正、语言/limit、直达仓库、空结果、匿名/令牌、限速与 `rateLimit`，全部用本地 HTTP server 对拍完整 projection）、`tui/test/native-memory-parity.test.ts`（`mem::*`：完整 CRUD/search/open 序列、重复输入、缺失实体错误、空 query/names、legacy `memory.json` 导入、corrupt JSONL 跳过，结果与 `memory.jsonl` 字节双对拍）、`tui/test/native-goal-parity.test.ts`（`cmd::goal::*`：澄清/确认/激活/完成/暂停/恢复/清除全状态机、首次 seed、超长目标、cleared 读取、预算余量；结果与 `.waw/goals/<session>.json` 归一化时间戳后逐字对拍）、`tui/src/host/native-tools/native-bdy.test.ts`（Rust 单宿主 + TS transport：正常调用、超时回收、重建子进程）、`tui/src/host/native-tools/native-shell-job.test.ts`（真实 sidecar：输出形状、detach 后继续运行、abort、proxy env、task-kill 隔离）、`tui/src/agent/tools/shell-exec-native.test.ts`（原生 job 走前台预算：到期转任务且进程继续、短命令前台返回）。
 - `code::map` 的执行层：`native/waw-tools/src/shell.rs`（`resolveShellTarget` 等价选择、进程组 kill、60s 超时、`decodeShellOutput`、`capHeadTail`）；Windows 暂由 `WawTools.supports()` 保留 TS 分支，等 pwsh/cmd 命令构造有独立 parity 再开。
 - `web::fetch` / `web::search` 的执行层：`native/waw-tools/src/tools/web.rs`，复用 `shell.rs` 的 curl 命令行、35s 超时与状态标记解析；fetch 保留 2000 字符（UTF-16）body 截断，search 保留 SearXNG 结果形状、300 字符 content 与无结果提示。Windows 同样由 `WawTools.supports()` 保留 TS。
 - `cmd::apply_patch` 的执行层：`native/waw-tools/src/tools/apply_patch.rs` + `patch_text.rs` + `text_encoding.rs`；Codex 解析/落盘与 TS 的 `apply-patch-text.ts` 对齐，标准 diff 走 `git apply` 两次（默认、`-p0`），无效补丁保留原来的 hint 文案；`edits` ledger 由 `native-runtime.ts` 用同一份 TS parser 补挂，避免 Rust/TS 两套统计。Windows 暂保留 TS。
@@ -204,6 +204,7 @@ native/waw-tools（Rust，一 host 一进程）
 - `code::syntax` 的执行层：`native/waw-tools/src/tools/syntax.rs`，用原生 tree-sitter grammar 覆盖 rust/go/python/ts/tsx/js/jsx/java/cpp/c/csharp；文件遍历、40 文件上限、路径围栏、诊断形状与错误文案对齐 TS。Lua 仍走 `luaparse`：原生 handler 返回内部 marker，`native-runtime.ts` 回退整个调用到 TS（纯只读，重复执行无副作用）。Windows 暂保留 TS。
 - `github::inspect` / `github::search` 的执行层：`github::inspect` 在 `native/waw-tools/src/tools/github.rs`，经 **curl**（与 `web::*` 同一条 shell 路径，不引入 TLS 栈）读取仓库元数据、recursive tree、README/package 内容，复刻 README 清洗、MCP 提示、分类与安装建议；`github::search` 由 `github_plan.rs`（纯规划：中英扩展、拼写纠正、类别推断、lanes）、`github_rank.rs`（分类、字段模糊评分、RRF/多路/新鲜度重排）、`github_search.rs`（多路检索、令牌驱动的代码检索、TTL 缓存）、`github_http.rs`（curl/auth/限速头）与 `github_projection.rs`（模型可见字段与 UTF-16 截断）组成。token 仍按 `GITHUB_TOKEN` > `<configDir>/github.json` 的优先级解析，`configDir` 由 native-runtime 以内部字段 `__configDir` 注入。Windows 暂保留 TS。
 - `mem::*` 的执行层：`native/waw-tools/src/tools/memory.rs` 逐字节复刻 `tui/src/plugins/memory/tools.ts` 的 JSONL 存储（实体在前、关系在后、紧凑 JSON、无尾换行）、legacy `memory.json` 导入、损坏行跳过与大小写不敏感子串检索；`configDir` 同样经内部字段 `__configDir` 注入。写入型工具不进入 `SHADOW_SAFE`，只有 read/search/open 允许 shadow。
+- `cmd::goal::*` 的执行层：`native/waw-tools/src/tools/goal.rs` 复刻 `.waw/goals/<sessionKey>.json` 的原子写（临时文件 + rename）、损坏文件 quarantine、`updatedAt` 刷新、澄清/完成/暂停/恢复/清除状态机与 `remainingTokens`；`sessionId` 经内部字段 `__sessionId`、固定根经 internal `host.workspaceRoot` 注入（goal 不是按会话项目绑定，必须与插件一致）。`clear` 的 native 结果只含 `goal:null`，desktop wrapper 在调用成功后读回 cleared 文件再发 `goal_updated`，保持 UI 事件与 TS 一致。
 - `shell::exec` 的执行/job 层：`native/waw-tools/src/shell_jobs.rs`（start/poll/kill、进程组、输出分块、shutdown 收口）+ `tui/src/host/native-tools/native-shell-job.ts`（`ShellJob` 适配、detach、输出回放）。`shell::exec` 的 handler、审批、黑名单、cwd 解析、前台预算和 `TaskRegistry` 采纳仍在 TS；`WAW_TOOL_RUNTIME=rust` 且 POSIX 才使用原生 job，`shadow` 不双跑。Windows 继续走 TS pwsh/cmd。
 - `bdy::*` 的执行层：`native/waw-tools/src/tools/bdy.rs` 复刻 TS 的参数规整与三类可操作错误文案；真正的 bdy-core 子进程改由 `native/waw-tools/src/bdy_host.rs` 单宿主持有，TS 的 `BdyCore`/时间线通过 `NativeBdyTransport` → `bdy.rpc` 复用同一子进程。超时/回收仍在 TS 队列里决定（`recycleOnTimeout` 透传），Windows 继续走 TS（避免 `.mjs` 测试启动差异与双宿主）。
 - `bdy` 协议：`bdy.rpc { configDir, method, params?, timeoutMs?, recycleOnTimeout? }` / `bdy.stop`；超时返回内部标记 `__bdy_timeout__:<ms>`，TS transport 映射回 `BdyTimeoutError`，不改变模型看到的文案。
@@ -213,6 +214,6 @@ native/waw-tools（Rust，一 host 一进程）
 刻意未在首片交付：
 
 - `shell::exec`：审批、黑名单、预算、后台 detach、任务接管仍在 TS；Rust `shell.rs` 只负责前台命令与 job 原语，`shell_jobs.rs` 承接 `shell.start/poll/kill`。
-- `spec` / `plan` / `goal` / `design` / `workflow` 等状态型工具：仍按 P3/P4，不在首片范围内（`mem::*` 已完成）。
+- `spec` / `plan` / `design` / `workflow` 等状态型工具：仍按 P3/P4，不在当前范围（`mem::*`、`cmd::goal::*` 已完成）。
 
-下一步（按原计划）：`mem::*` 已接通；`spec` / `plan` / `goal` 这些文件状态族仍需先写存储契约再迁；真实网络下的 GitHub 限流行为仍待有 token 的环境复验。
+下一步（按原计划）：`cmd::goal::*` 已接通；`spec` / `plan` 这些文件状态族仍需先写存储契约再迁（plan 还要保留 `plan_updated` 与 configDir 快照）；真实网络下的 GitHub 限流行为仍待有 token 的环境复验。
