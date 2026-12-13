@@ -477,6 +477,7 @@ impl ConversationMemory {
             .purge(session_id.to_owned(), user_id.to_owned())
             .await?;
         if let Some(cache) = &self.inner.cache {
+            let _guard = self.inner.cache_lock.lock().await;
             let _ = cache
                 .delete(session_id.to_owned(), user_id.to_owned())
                 .await;
@@ -570,10 +571,12 @@ impl Inner {
         strict: bool,
     ) -> Result<bool, MemoryError> {
         let _guard = self.flush_lock.lock().await;
-        let snapshot = self.with_bucket(session_id, user_id, |bucket| bucket.snapshot.clone());
+        let Some(snapshot) = self.snapshot_if_present(session_id, user_id) else {
+            return Ok(false);
+        };
         let written = self
             .store
-            .write(session_id.to_owned(), snapshot.clone(), strict)
+            .write(session_id.to_owned(), snapshot, strict)
             .await?;
         if written {
             let _ = self.cache_write(session_id, user_id).await;
@@ -586,10 +589,20 @@ impl Inner {
             return Ok(());
         };
         let _guard = self.cache_lock.lock().await;
-        let snapshot = self.with_bucket(session_id, user_id, |bucket| bucket.snapshot.clone());
+        let Some(snapshot) = self.snapshot_if_present(session_id, user_id) else {
+            return Ok(());
+        };
         cache
             .set(session_id.to_owned(), user_id.to_owned(), snapshot)
             .await
+    }
+
+    fn snapshot_if_present(&self, session_id: &str, user_id: &str) -> Option<MemorySnapshot> {
+        let key = bucket_key(user_id, session_id);
+        let mut l1 = write_lock(&self.l1);
+        let bucket = l1.get_mut(&key)?;
+        bucket.last_access = Instant::now();
+        Some(bucket.snapshot.clone())
     }
 }
 
