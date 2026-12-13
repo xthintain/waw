@@ -27,6 +27,7 @@ use waw_db::repos::workspace::{
 use waw_db::{format_prisma_datetime, DbError};
 use waw_runtime::ConversationMemory;
 
+use crate::agent::AgentRuntime;
 use crate::catalog::ToolCatalog;
 
 /// Shared service state. DB-backed fields stay optional so tests can exercise
@@ -40,6 +41,7 @@ pub struct AgentServiceState {
     pub llm_hub: Option<LlmHubRepository>,
     pub workspace_settings: Option<WorkspaceSettingsRepository>,
     pub projects: Option<WorkspaceProjectRepository>,
+    pub agent: Option<Arc<AgentRuntime>>,
 }
 
 impl AgentServiceState {
@@ -61,6 +63,7 @@ impl AgentServiceState {
             llm_hub: Some(llm_hub),
             workspace_settings: Some(workspace_settings),
             projects: Some(projects),
+            agent: None,
         }
     }
 }
@@ -100,6 +103,7 @@ pub fn router(state: AgentServiceState) -> Router {
 
     Router::new()
         .route("/health", get(health))
+        .route("/agent", get(crate::ws::agent_socket))
         .merge(protected)
         .layer(middleware::from_fn(request_id_middleware))
         .with_state(state)
@@ -793,6 +797,7 @@ mod tests {
             llm_hub: None,
             workspace_settings: None,
             projects: None,
+            agent: None,
         }
     }
 

@@ -126,6 +126,7 @@ rust/
 
 - run loop / WS / sync / interrupt / resume / HITL / plans / goals / scheduler / subagent；REST 控制器按域分批。
 - 出口：Web 端真实对话 + 工具调用 + 断线重连；Node 与 Rust 事件序列对拍。
+- 进度（2026-12-13）：REST 会话域已对拍；`/agent` 的 `run` / `sync` / `interrupt` / `hitl_response` 已落地并完成事件与 `sessionMeta` / `context_stats` 对拍（`misc::echo` 单轮 token 序列 3/3/32/42/45 双端一致）；`queue` / `resume` / `history_load` / `goal_control` / `plan_control`、压缩、system prompt、真实 provider 与调度器仍待做。
 
 ### Phase 4：TUI / Desktop 宿主
 

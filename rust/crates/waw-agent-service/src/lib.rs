@@ -9,10 +9,15 @@
 //! `waw-auth` codec the gateway uses. Errors mirror Nest's exception envelope:
 //! `{ statusCode, message, requestId }`.
 
+pub mod agent;
 pub mod api;
 pub mod catalog;
 pub mod config;
+pub mod llm;
+pub mod ws;
 
+pub use agent::AgentRuntime;
 pub use api::{router, AgentServiceState};
 pub use catalog::ToolCatalog;
 pub use config::AgentServiceConfig;
+pub use llm::HubLlm;

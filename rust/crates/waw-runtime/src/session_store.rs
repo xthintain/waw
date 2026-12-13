@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value};
 use waw_agent::{iso8601_ms, BoxFuture, CheckpointStatus, RunCheckpoint, SessionStore, StoreError};
+use waw_contracts::llm::{LlmMessage, LlmUserContent};
+use waw_contracts::session::SessionMessageRole;
 use waw_db::SessionMemoryService;
 
 use crate::memory::ConversationMemory;
@@ -41,9 +43,42 @@ impl SessionStore for DbSessionStore {
     ) -> BoxFuture<'static, Result<(), StoreError>> {
         let store = self.clone();
         Box::pin(async move {
+            let previous = store.memory.get_llm_messages(&session_id, &user_id);
+            let appended = messages
+                .iter()
+                .skip(previous.len())
+                .cloned()
+                .collect::<Vec<_>>();
             store
                 .memory
                 .set_llm_messages(&session_id, &user_id, messages);
+            for message in appended {
+                match message {
+                    LlmMessage::User { content } => {
+                        store.memory.append_ui_message(
+                            &session_id,
+                            &user_id,
+                            SessionMessageRole::User,
+                            user_text(content),
+                            None,
+                            None,
+                        );
+                    }
+                    LlmMessage::Assistant { content, .. } => {
+                        if let Some(text) = content.filter(|text| !text.is_empty()) {
+                            store.memory.append_ui_message(
+                                &session_id,
+                                &user_id,
+                                SessionMessageRole::Assistant,
+                                text,
+                                None,
+                                None,
+                            );
+                        }
+                    }
+                    LlmMessage::Tool { .. } => {}
+                }
+            }
             Ok(())
         })
     }
@@ -67,6 +102,20 @@ impl SessionStore for DbSessionStore {
                 .map(|_| ())
                 .map_err(|error| StoreError::new(error.to_string()))
         })
+    }
+}
+
+fn user_text(content: LlmUserContent) -> String {
+    match content {
+        LlmUserContent::Text(text) => text,
+        LlmUserContent::Parts(parts) => parts
+            .into_iter()
+            .filter_map(|part| match part {
+                waw_contracts::llm::LlmUserContentPart::Text { text } => Some(text),
+                waw_contracts::llm::LlmUserContentPart::ImageUrl { .. } => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
     }
 }
 

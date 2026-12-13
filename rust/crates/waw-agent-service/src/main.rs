@@ -9,13 +9,15 @@ use tracing_subscriber::EnvFilter;
 use waw_agent_service::api::router;
 use waw_agent_service::catalog::ToolCatalog;
 use waw_agent_service::config::AgentServiceConfig;
-use waw_agent_service::AgentServiceState;
+use waw_agent_service::{AgentRuntime, AgentServiceState, HubLlm};
 use waw_auth::JwtCodec;
 use waw_db::repos::llm_hub::LlmHubRepository;
 use waw_db::repos::sessions::SessionRepository;
 use waw_db::repos::workspace::{WorkspaceProjectRepository, WorkspaceSettingsRepository};
 use waw_db::{Db, SessionMemoryService};
-use waw_runtime::ConversationMemory;
+use waw_llm::ProviderRegistry;
+use waw_runtime::{ConversationMemory, WawToolsExecutor};
+use waw_tools_host::WawToolsHost;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -45,15 +47,42 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let memory = ConversationMemory::from_service(SessionMemoryService::new(db.clone()));
     let llm_hub = LlmHubRepository::new(db.clone());
     let workspace_settings = WorkspaceSettingsRepository::new(db.clone());
-    let projects = WorkspaceProjectRepository::new(db);
+    let projects = WorkspaceProjectRepository::new(db.clone());
+    let catalog = Arc::new(catalog);
+
+    let tools_host = WawToolsHost::discover();
+    match tools_host.hello(std::time::Duration::from_secs(5)).await {
+        Ok(snapshot) => tracing::info!(
+            event = "agent_service.tools.ready",
+            count = snapshot.tool_count(),
+            version = %snapshot.version
+        ),
+        Err(error) => tracing::warn!(
+            event = "agent_service.tools.unavailable",
+            error = %error,
+            "native tool sidecar unavailable; tool calls will fail"
+        ),
+    }
+    let llm_registry = Arc::new(ProviderRegistry::with_reqwest()?);
+    let workspace_root = std::env::current_dir()?;
+    let agent = AgentRuntime::new(
+        HubLlm::new(llm_hub.clone(), llm_registry),
+        WawToolsExecutor::new(tools_host, catalog.definitions().to_vec(), workspace_root),
+        memory.clone(),
+        sessions.clone(),
+        llm_hub.clone(),
+        workspace_settings.clone(),
+        projects.clone(),
+    );
     let state = AgentServiceState {
         jwt: JwtCodec::new(&config.jwt_secret),
-        catalog: Arc::new(catalog),
+        catalog,
         sessions: Some(sessions),
         memory: Some(memory),
         llm_hub: Some(llm_hub),
         workspace_settings: Some(workspace_settings),
         projects: Some(projects),
+        agent: Some(Arc::new(agent)),
     };
 
     let listener = tokio::net::TcpListener::bind((config.bind.as_str(), config.port)).await?;
