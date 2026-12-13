@@ -99,6 +99,14 @@ pub fn router(state: AgentServiceState) -> Router {
         .route("/sessions/{id}/archive", post(archive_session))
         .route("/sessions/{id}/unarchive", post(unarchive_session))
         .route("/sessions/{id}/context", get(session_context))
+        .route("/workspaces", get(list_workspaces))
+        .route("/llm-hub", get(llm_hub_snapshot))
+        .route("/remote-targets", get(list_remote_targets))
+        .route("/plugin-hub", get(list_plugins))
+        .route(
+            "/plugin-hub/refresh-slots",
+            axum::routing::post(refresh_plugins),
+        )
         .route("/sessions/{id}/schedules", get(session_schedules))
         .route(
             "/sessions/{id}/schedules/{job_id}",
@@ -108,6 +116,7 @@ pub fn router(state: AgentServiceState) -> Router {
 
     Router::new()
         .route("/health", get(health))
+        .route("/client-logs", axum::routing::post(accept_client_logs))
         .route("/agent", get(crate::ws::agent_socket))
         .merge(protected)
         .layer(middleware::from_fn(request_id_middleware))
@@ -574,6 +583,150 @@ async fn cancel_schedule(
         Ok(None) => error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
         Err(error) => db_error_response(error, &request_id),
     }
+}
+
+async fn list_workspaces(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+) -> Response {
+    let request_id = id.0;
+    let Some(projects) = state.projects.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "workspace store unavailable",
+            &request_id,
+        );
+    };
+    ensure_default_workspace(&state, &user.sub).await;
+    match projects.list(&user.sub, false).await {
+        Ok(rows) => Json(
+            rows.iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "id": row.id,
+                        "userId": row.user_id,
+                        "name": row.name,
+                        "primaryRoot": row.primary_root,
+                        "extraRoots": row.extra_roots,
+                        "remoteTargetId": row.remote_target_id,
+                        "archived": row.archived,
+                        "createdAt": format_prisma_datetime(&row.created_at),
+                        "updatedAt": format_prisma_datetime(&row.updated_at),
+                        "sessionCount": row.session_count,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn llm_hub_snapshot(
+    State(state): State<AgentServiceState>,
+    Extension(id): Extension<RequestId>,
+) -> Response {
+    let request_id = id.0;
+    let Some(hub) = state.llm_hub.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "llm hub unavailable",
+            &request_id,
+        );
+    };
+    match hub.load().await {
+        Ok(snapshot) => {
+            let active = snapshot.settings.active_model_id.clone();
+            let providers = snapshot
+                .providers
+                .iter()
+                .map(|row| {
+                    let has_key = row.api_key.as_deref().is_some_and(|key| !key.is_empty());
+                    let mut value = serde_json::json!({
+                        "id": row.id,
+                        "name": row.name,
+                        "presetId": row.preset_id,
+                        "baseUrl": row.base_url,
+                        "wireFormat": row.wire_format,
+                        "authStrategy": row.auth_strategy,
+                        "temperature": row.temperature,
+                        "websiteUrl": row.website_url,
+                        "category": row.category,
+                        "hasApiKey": has_key,
+                        "createdAt": format_prisma_datetime(&row.created_at),
+                        "updatedAt": format_prisma_datetime(&row.updated_at),
+                    });
+                    if has_key {
+                        if let Some(key) = &row.api_key {
+                            let tail: String = key
+                                .chars()
+                                .rev()
+                                .take(4)
+                                .collect::<Vec<_>>()
+                                .into_iter()
+                                .rev()
+                                .collect();
+                            value["apiKeyMasked"] = serde_json::json!(format!("••••{tail}"));
+                        }
+                    }
+                    value
+                })
+                .collect::<Vec<_>>();
+            let models = snapshot
+                .models
+                .iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "id": row.id,
+                        "providerId": row.provider_id,
+                        "modelId": row.model_id,
+                        "label": row.label,
+                        "active": active.as_deref() == Some(row.id.as_str()),
+                        "enabled": row.enabled,
+                        "capabilities": row.capabilities.clone().unwrap_or_else(|| serde_json::json!({
+                            "chat": true,
+                            "vision": true,
+                            "imageGeneration": true,
+                        })),
+                        "contextTokens": row.context_tokens,
+                        "compressThresholdTokens": row.compress_threshold_tokens,
+                        "maxOutputTokens": row.max_output_tokens,
+                        "reasoningEnabled": row.reasoning_enabled,
+                        "reasoningDialect": row.reasoning_dialect,
+                        "supportedReasoningEfforts": row.supported_reasoning_efforts,
+                        "defaultReasoningEffort": row.default_reasoning_effort,
+                        "reasoningEffortMap": row.reasoning_effort_map,
+                        "createdAt": format_prisma_datetime(&row.created_at),
+                        "updatedAt": format_prisma_datetime(&row.updated_at),
+                    })
+                })
+                .collect::<Vec<_>>();
+            Json(serde_json::json!({
+                "providers": providers,
+                "models": models,
+                "activeModelId": active,
+            }))
+            .into_response()
+        }
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn list_remote_targets() -> Json<Value> {
+    Json(serde_json::json!([]))
+}
+
+async fn list_plugins() -> Json<Value> {
+    Json(serde_json::json!([]))
+}
+
+async fn refresh_plugins() -> Json<Value> {
+    Json(serde_json::json!([]))
+}
+
+async fn accept_client_logs() -> StatusCode {
+    StatusCode::NO_CONTENT
 }
 
 async fn context_limits(state: &AgentServiceState, row: &SessionRow) -> (u64, u64) {

@@ -25,6 +25,8 @@ use uuid::Uuid;
 use waw_agent::{execute_run, EventSink, ReserveOutcome, RunRequest, SyncSnapshot};
 use waw_contracts::AgentStreamEvent as Event;
 use waw_contracts::{AgentStreamEvent, CheckpointSummary, LlmReasoningEffort, SessionRuntimeMeta};
+use waw_db::repos::sessions::CreateSessionInput;
+use waw_db::repos::workspace::CreateWorkspaceProject;
 
 use crate::agent::{extra_roots, AgentRuntime};
 use crate::api::{AgentServiceState, AuthenticatedUser};
@@ -405,13 +407,52 @@ async fn context_limits(runtime: &Arc<AgentRuntime>, model_id: Option<&str>) -> 
     (128_000, 600)
 }
 
+async fn default_workspace_id(runtime: &Arc<AgentRuntime>, user_id: &str) -> Option<String> {
+    if std::env::var("WAW_MULTI_WORKSPACE").as_deref() == Ok("0") {
+        return None;
+    }
+    let rows = runtime.projects.list(user_id, false).await.ok()?;
+    if let Some(project) = rows
+        .iter()
+        .find(|project| project.name == "默认工作区")
+        .or_else(|| rows.first())
+    {
+        return Some(project.id.clone());
+    }
+    let root = runtime
+        .settings
+        .get_global()
+        .await
+        .ok()
+        .flatten()
+        .map(|row| row.workspace_root)
+        .filter(|root| !root.trim().is_empty())
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|path| path.display().to_string())
+        })?;
+    runtime
+        .projects
+        .create(CreateWorkspaceProject {
+            user_id: user_id.to_owned(),
+            name: "默认工作区".to_owned(),
+            primary_root: root.trim().to_owned(),
+            extra_roots: Vec::new(),
+            remote_target_id: None,
+        })
+        .await
+        .ok()
+        .map(|project| project.id)
+}
+
 async fn start_run(
     runtime: &Arc<AgentRuntime>,
     user: &AuthenticatedUser,
     sink: &Arc<dyn EventSink>,
     data: &Value,
 ) {
-    let session_id = string_field(data, "sessionId");
+    let mut session_id = string_field(data, "sessionId");
     let input = string_field(data, "input");
     if session_id.is_empty() {
         sink.emit(Event::Error {
@@ -423,11 +464,30 @@ async fn start_run(
     let session = match runtime.session_repo.get(&user.sub, &session_id).await {
         Ok(Some(session)) => session,
         Ok(None) => {
-            sink.emit(Event::Error {
-                message: "session not found".to_owned(),
-                request_id: Uuid::new_v4().to_string(),
-            });
-            return;
+            let workspace_id = default_workspace_id(runtime, &user.sub).await;
+            match runtime
+                .session_repo
+                .create(CreateSessionInput {
+                    user_id: user.sub.clone(),
+                    title: Some("新会话".to_owned()),
+                    git_branch: None,
+                    git_remote: None,
+                    workspace_id,
+                })
+                .await
+            {
+                Ok(session) => {
+                    session_id = session.id.clone();
+                    session
+                }
+                Err(error) => {
+                    sink.emit(Event::Error {
+                        message: format!("session create failed: {error}"),
+                        request_id: Uuid::new_v4().to_string(),
+                    });
+                    return;
+                }
+            }
         }
         Err(error) => {
             sink.emit(Event::Error {
