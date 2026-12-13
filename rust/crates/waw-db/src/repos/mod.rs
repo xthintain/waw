@@ -37,8 +37,9 @@ pub use remote_targets::{
     CreateRemoteTarget, RemoteTargetRecord, RemoteTargetRow, RemoteTargetsRepository,
 };
 pub use sessions::{
-    CreateSessionInput, SessionMemoryRow, SessionMemoryUpsert, SessionMetaPatch, SessionOutcome,
-    SessionRepository, SessionRow, SessionRunRepository, SessionRunRow, StartSessionRun,
+    CreateSessionInput, SessionMemoryRepository, SessionMemoryRow, SessionMemoryUpsert,
+    SessionMetaPatch, SessionOutcome, SessionRepository, SessionRow, SessionRunRepository,
+    SessionRunRow, StartSessionRun,
 };
 pub use workflow::{
     CreateWorkflowRun, CreateWorkflowTemplate, UpdateWorkflowTemplate, WorkflowRepository,

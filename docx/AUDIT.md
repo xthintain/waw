@@ -112,3 +112,10 @@
   ```
 - **P1-DEV-01（MEDIUM，OAuth HTTP deviation）**：Node `GET /auth/oauth/:provider` 实际返回 `200 {"message":"unexpected: <provider>","provider":...}`，因为 controller 未 `await` 异步 `oauthLogin()`；Rust 返回诚实的 `未配置` / `策略待接入` 消息。两者都不签发 token。当前 conformance suite **不包含 OAuth**，切换前需决定「保留 Rust 诚实消息」或「镜像 Node 的 unhandled-promise 行为」；前者更正确，后者才是逐字 parity。未改任何一侧。
 - 未完成：gateway `/agent` 真实 WS 对拍需要 Node agent-service `:13001` 与 Rust agent（Phase 3）；本轮仅验证 T005 的字节透明单测。auth/gateway 的 systemd 双栈与流量切换未执行（需用户明确“部署”）。
+
+## Phase 2 Data/Session Progress
+
+- `waw-db/src/memory.rs`：冻结 Node `waw_session_memory` 的 checkpoint 封装（`_wawGoalStore` / `_wawPlanStore`）、`decodeCheckpointFromPg` / `encodeCheckpointForPg`、snapshot richness 选择规则，以及 `SessionMemoryService` 的 PG 读写（写时按 session owner 对齐 `userId`，strict 模式缺 session 报错）。
+- 单元测试：`cargo test -p waw-db --lib memory` → **7 passed**。
+- 真实 DB：在嵌入式 PostgreSQL 上跑隔离 schema 的 `db_roundtrip` → **3/3 passed**（含 `session_memory_snapshot_roundtrip`，验证 checkpoint/goal/plan 写入与读回、purge、cascade）。
+- 边界：本切片只做 PG 持久化腿；L1 进程缓存、300 ms 防抖、Redis L2、30 分钟 idle sweep、以及与 `waw_agent::SessionStore` 的适配器仍在后续任务，未声称完成 Phase 2 出口。

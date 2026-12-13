@@ -29,6 +29,7 @@ pub mod db;
 pub mod error;
 pub mod ids;
 pub mod json;
+pub mod memory;
 pub mod repos;
 pub mod schema;
 
@@ -36,4 +37,9 @@ pub use datetime::{format_prisma_datetime, now_utc, truncate_to_millis};
 pub use db::{Db, DbOptions, TxFuture};
 pub use error::DbError;
 pub use ids::{cuid, new_uuid, remote_target_id, session_id, workspace_project_id, CuidGenerator};
+pub use memory::{
+    decode_checkpoint_from_pg, encode_checkpoint_for_pg, pick_richer_snapshot, snapshot_richness,
+    DecodedCheckpoint, MemoryError, MemorySnapshot, SessionMemoryService, StoredMemory,
+    GOAL_STORE_KEY, PLAN_STORE_KEY,
+};
 pub use repos::*;

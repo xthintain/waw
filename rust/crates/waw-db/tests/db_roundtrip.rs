@@ -16,19 +16,21 @@
 
 use std::env;
 use std::error::Error;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use waw_contracts::{SessionGoal, SessionPlan};
 use waw_db::datetime;
 use waw_db::json::json_structurally_eq;
 use waw_db::{
     AuthUserRepository, CreateRemoteTarget, CreateSessionInput, CreateUserInput, CreateWorkflowRun,
     CreateWorkflowTemplate, CreateWorkspaceProject, Db, DbOptions, E2bHistoryRepository,
-    LlmHubRepository, LlmModelRecord, LlmProviderRecord, PluginHubEntryRecord, PluginHubRepository,
-    RecordE2bSandbox, RemoteTargetRecord, RemoteTargetsRepository, SessionMemoryUpsert,
-    SessionMetaPatch, SessionRepository, StartSessionRun, UpdateWorkflowTemplate,
-    WorkflowRepository, WorkflowRunPatch, WorkspaceProjectPatch, WorkspaceProjectRepository,
-    WorkspaceSettingsRepository,
+    LlmHubRepository, LlmModelRecord, LlmProviderRecord, MemorySnapshot, PluginHubEntryRecord,
+    PluginHubRepository, RecordE2bSandbox, RemoteTargetRecord, RemoteTargetsRepository,
+    SessionMemoryService, SessionMemoryUpsert, SessionMetaPatch, SessionRepository,
+    StartSessionRun, UpdateWorkflowTemplate, WorkflowRepository, WorkflowRunPatch,
+    WorkspaceProjectPatch, WorkspaceProjectRepository, WorkspaceSettingsRepository,
 };
 
 const WAW_SQL: &str = include_str!(concat!(
@@ -116,11 +118,17 @@ impl TestDb {
 }
 
 fn unique_suffix() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock after epoch")
         .as_nanos();
-    format!("{}_{}", std::process::id(), nanos % 1_000_000_000_000)
+    format!(
+        "{}_{}_{}",
+        std::process::id(),
+        nanos % 1_000_000_000_000,
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 #[tokio::test]
@@ -628,6 +636,83 @@ async fn run_waw_checks(test: &TestDb) -> Result<(), Box<dyn Error>> {
         waw_db::json::as_array_or_empty(Some(Value::Array(vec![json!(1)]))),
         json!([1])
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires WAW_RUST_TEST_DATABASE_URL or TEST_DATABASE_URL"]
+async fn session_memory_snapshot_roundtrip() -> Result<(), Box<dyn Error>> {
+    let Some(test) = TestDb::create().await? else {
+        return Ok(());
+    };
+    let result = run_memory_checks(&test).await;
+    test.cleanup().await;
+    result
+}
+
+async fn run_memory_checks(test: &TestDb) -> Result<(), Box<dyn Error>> {
+    let user_id = "memory-user";
+    let sessions = SessionRepository::new(test.db.clone());
+    let session = sessions
+        .create(CreateSessionInput {
+            user_id: user_id.to_owned(),
+            title: Some("memory".to_owned()),
+            git_branch: None,
+            git_remote: None,
+            workspace_id: None,
+        })
+        .await?;
+    let memory = SessionMemoryService::new(test.db.clone());
+
+    let goal: SessionGoal = serde_json::from_value(json!({
+        "objective": "ship",
+        "status": "active",
+        "startedAt": "2026-12-13T00:00:00.000Z",
+        "updatedAt": "2026-12-13T00:00:00.000Z",
+        "tokensUsed": 3,
+        "timeUsedSeconds": 0.25,
+        "iterationCount": 1
+    }))?;
+    let plan: SessionPlan = serde_json::from_value(json!({
+        "id": "p1",
+        "sessionId": session.id,
+        "kind": "project",
+        "title": "memory",
+        "objective": "port",
+        "status": "active",
+        "todos": [],
+        "planDir": ".waw/plans/p1",
+        "createdAt": "2026-12-13T00:00:00.000Z",
+        "updatedAt": "2026-12-13T00:00:00.000Z"
+    }))?;
+    let checkpoint = json!({
+        "requestId": "req-1",
+        "sessionId": session.id,
+        "userId": user_id,
+        "status": "interrupted",
+        "messages": [],
+        "updatedAt": "2026-12-13T00:00:00.000Z"
+    });
+    let snapshot = MemorySnapshot {
+        llm_messages: vec![],
+        ui_messages: vec![],
+        checkpoint: Some(checkpoint.clone()),
+        goal: Some(goal),
+        plan: Some(plan),
+    };
+    assert!(memory.write(&session.id, &snapshot, true).await?);
+
+    let loaded = memory
+        .read(&session.id, user_id)
+        .await?
+        .expect("memory row");
+    assert_eq!(loaded.checkpoint.as_ref(), Some(&checkpoint));
+    assert_eq!(loaded.goal.expect("goal").objective, "ship");
+    assert_eq!(loaded.plan.expect("plan").id, "p1");
+
+    assert!(memory.purge(&session.id, user_id).await?);
+    assert!(memory.read(&session.id, user_id).await?.is_none());
 
     Ok(())
 }

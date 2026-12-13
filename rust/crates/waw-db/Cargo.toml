@@ -19,6 +19,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 uuid = { version = "1", features = ["v4"] }
 serde_json = "1"
 thiserror = "2"
+waw-contracts = { path = "../waw-contracts" }
 
 [dev-dependencies]
 regex = "1"
