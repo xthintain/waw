@@ -1,0 +1,341 @@
+//! Host-side tools that do not live in the native sidecar.
+//!
+//! `session::set_title` is the first such tool: Node implements it in the
+//! service process against the session store, not in `native/waw-tools`. The
+//! wrapper keeps the sidecar executor for every other name, so the advertised
+//! 79-tool surface and each definition stay exactly as frozen.
+
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::io::AsyncReadExt;
+use waw_agent::{BoxFuture, Cancellation, ToolCall, ToolError, ToolExecutor};
+use waw_contracts::tools::{CallToolResult, ToolContent, ToolDefinition};
+use waw_db::repos::sessions::SessionRepository;
+use waw_db::repos::workspace::WorkspaceSettingsRepository;
+
+/// Session-title tool limits, frozen from `set-session-title.tool.ts`.
+const DEFAULT_SESSION_TITLE: &str = "新会话";
+const SESSION_TITLE_MAX_LEN: usize = 40;
+
+#[derive(Clone)]
+pub struct HostTools {
+    inner: std::sync::Arc<dyn ToolExecutor>,
+    sessions: SessionRepository,
+    settings: WorkspaceSettingsRepository,
+    definitions: std::sync::Arc<Vec<ToolDefinition>>,
+}
+
+impl HostTools {
+    pub fn new(
+        inner: std::sync::Arc<dyn ToolExecutor>,
+        sessions: SessionRepository,
+        settings: WorkspaceSettingsRepository,
+        definitions: Vec<ToolDefinition>,
+    ) -> Self {
+        Self {
+            inner,
+            sessions,
+            settings,
+            definitions: std::sync::Arc::new(definitions),
+        }
+    }
+
+    async fn set_session_title(&self, call: &ToolCall) -> Result<CallToolResult, ToolError> {
+        let Some(title) = call.args.get("title") else {
+            return Ok(error_text("title must be a string"));
+        };
+        let Some(title) = title.as_str() else {
+            return Ok(error_text("title must be a string"));
+        };
+        let normalized = match normalize_title(title) {
+            Ok(title) => title,
+            Err(message) => return Ok(error_text(message)),
+        };
+        if !self
+            .sessions
+            .rename(&call.context.user_id, &call.context.session_id, &normalized)
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(error_text("session not found"));
+        }
+        Ok(CallToolResult {
+            content: vec![ToolContent::Text {
+                text: serde_json::json!({ "ok": true, "title": normalized }).to_string(),
+            }],
+            is_error: None,
+            hooks: None,
+        })
+    }
+
+    async fn shell_exec(
+        &self,
+        call: &ToolCall,
+        cancel: Cancellation,
+    ) -> Result<CallToolResult, ToolError> {
+        let command = call
+            .args
+            .get("command")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .trim();
+        if command.is_empty() {
+            return Ok(error_text("command is required"));
+        }
+        let policy = self.shell_policy().await;
+        if let Err(block) =
+            crate::shell_policy::evaluate(command, &policy.blacklist, &policy.whitelist)
+        {
+            return Ok(error_text(&block.reason));
+        }
+        let mut cwd = self
+            .resolve_cwd(call, policy.allow_custom_cwd)
+            .await
+            .unwrap_or_else(|| policy.workspace_root.clone());
+        if !std::path::Path::new(&cwd).is_dir() {
+            cwd = std::env::current_dir()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| ".".into());
+        }
+        let timeout_ms = call
+            .args
+            .get("timeoutMs")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(30_000)
+            .clamp(1, 600_000);
+        run_shell(command, &cwd, timeout_ms, cancel).await
+    }
+
+    async fn shell_policy(&self) -> ShellPolicy {
+        let row = self.settings.get_global().await.ok().flatten();
+        let mut policy = ShellPolicy {
+            blacklist: crate::shell_policy::DEFAULT_BLACKLIST
+                .iter()
+                .map(|rule| (*rule).to_owned())
+                .collect(),
+            whitelist: Vec::new(),
+            allow_custom_cwd: false,
+            workspace_root: std::env::current_dir()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| ".".into()),
+        };
+        let Some(row) = row else {
+            return policy;
+        };
+        if !row.workspace_root.trim().is_empty() {
+            policy.workspace_root = row.workspace_root;
+        }
+        if let Some(shell) = row.shell_policy.get("shell").or(Some(&row.shell_policy)) {
+            if let Some(blacklist) = shell.get("blacklist").and_then(|value| value.as_array()) {
+                let rules: Vec<String> = blacklist
+                    .iter()
+                    .filter_map(|value| value.as_str())
+                    .map(|rule| rule.trim().to_owned())
+                    .filter(|rule| !rule.is_empty())
+                    .collect();
+                if !rules.is_empty() {
+                    policy.blacklist = rules;
+                }
+            }
+            if let Some(whitelist) = shell.get("whitelist").and_then(|value| value.as_array()) {
+                policy.whitelist = whitelist
+                    .iter()
+                    .filter_map(|value| value.as_str())
+                    .map(|rule| rule.trim().to_owned())
+                    .collect();
+            }
+            if let Some(allow) = shell
+                .get("allowCustomCwd")
+                .and_then(|value| value.as_bool())
+            {
+                policy.allow_custom_cwd = allow;
+            }
+        }
+        policy
+    }
+
+    async fn resolve_cwd(&self, call: &ToolCall, allow_custom_cwd: bool) -> Option<String> {
+        let root = call
+            .context
+            .primary_root
+            .clone()
+            .or_else(|| std::env::current_dir().ok()?.to_str().map(str::to_owned))?;
+        let requested = call.args.get("cwd").and_then(|value| value.as_str());
+        let requested = if allow_custom_cwd { requested } else { None };
+        let Some(requested) = requested.filter(|value| !value.trim().is_empty()) else {
+            return Some(root);
+        };
+        let requested = std::path::Path::new(requested);
+        let candidate = if requested.is_absolute() {
+            requested.to_path_buf()
+        } else {
+            std::path::Path::new(&root).join(requested)
+        };
+        let candidate = tokio::fs::canonicalize(candidate).await.ok()?;
+        let mut allowed = false;
+        for path in std::iter::once(root.clone()).chain(call.context.writable_roots.iter().cloned())
+        {
+            if let Ok(path) = tokio::fs::canonicalize(path).await {
+                if candidate.starts_with(path) {
+                    allowed = true;
+                    break;
+                }
+            }
+        }
+        allowed.then(|| candidate.to_string_lossy().into_owned())
+    }
+}
+
+struct ShellPolicy {
+    blacklist: Vec<String>,
+    whitelist: Vec<String>,
+    allow_custom_cwd: bool,
+    workspace_root: String,
+}
+
+async fn run_shell(
+    command: &str,
+    cwd: &str,
+    timeout_ms: u64,
+    cancel: Cancellation,
+) -> Result<CallToolResult, ToolError> {
+    const OUTPUT_LIMIT: usize = 1024 * 1024;
+    let mut child = tokio::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| ToolError::new(format!("command exec failed: {error}")))?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let stdout_task = tokio::spawn(async move {
+        let mut buffer = Vec::new();
+        let _ = (&mut stdout)
+            .take(OUTPUT_LIMIT as u64 + 1)
+            .read_to_end(&mut buffer)
+            .await;
+        buffer
+    });
+    let stderr_task = tokio::spawn(async move {
+        let mut buffer = Vec::new();
+        let _ = (&mut stderr)
+            .take(OUTPUT_LIMIT as u64 + 1)
+            .read_to_end(&mut buffer)
+            .await;
+        buffer
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let mut timed_out = false;
+    let mut cancelled = false;
+    let status = loop {
+        if cancel.is_cancelled() {
+            cancelled = true;
+            let _ = child.kill().await;
+            break None;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill().await;
+            break None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => tokio::time::sleep(Duration::from_millis(25)).await,
+            Err(error) => {
+                let _ = child.kill().await;
+                return Err(ToolError::new(format!("command exec failed: {error}")));
+            }
+        }
+    };
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+    if cancelled {
+        return Ok(error_text("command interrupted"));
+    }
+    let truncated = stdout.len() > OUTPUT_LIMIT || stderr.len() > OUTPUT_LIMIT;
+    let stdout = String::from_utf8_lossy(&stdout[..stdout.len().min(OUTPUT_LIMIT)]).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr[..stderr.len().min(OUTPUT_LIMIT)]).into_owned();
+    let exit_code = status.and_then(|status| status.code());
+    let payload = serde_json::json!({
+        "exitCode": exit_code,
+        "timedOut": timed_out,
+        "truncated": truncated,
+        "cwd": cwd,
+        "stdout": stdout,
+        "stderr": stderr,
+    });
+    Ok(CallToolResult {
+        content: vec![ToolContent::Text {
+            text: serde_json::to_string_pretty(&payload).unwrap_or_default(),
+        }],
+        is_error: (timed_out || exit_code.unwrap_or(0) != 0).then_some(true),
+        hooks: None,
+    })
+}
+
+impl ToolExecutor for HostTools {
+    fn definitions(&self) -> Vec<ToolDefinition> {
+        (*self.definitions).clone()
+    }
+
+    fn call(
+        &self,
+        call: ToolCall,
+        cancel: Cancellation,
+    ) -> BoxFuture<'static, Result<CallToolResult, ToolError>> {
+        if call.tool == "session::set_title" {
+            let tools = self.clone();
+            return Box::pin(async move { tools.set_session_title(&call).await });
+        }
+        if call.tool == "shell::exec" {
+            let tools = self.clone();
+            return Box::pin(async move { tools.shell_exec(&call, cancel).await });
+        }
+        self.inner.call(call, cancel)
+    }
+}
+
+fn normalize_title(raw: &str) -> Result<String, &'static str> {
+    let title = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return Err("title must not be empty");
+    }
+    if title == DEFAULT_SESSION_TITLE {
+        return Err("title must not be the default placeholder");
+    }
+    Ok(title.chars().take(SESSION_TITLE_MAX_LEN).collect())
+}
+
+fn error_text(message: &str) -> CallToolResult {
+    CallToolResult {
+        content: vec![ToolContent::Text {
+            text: message.to_owned(),
+        }],
+        is_error: Some(true),
+        hooks: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_normalization_matches_node() {
+        assert_eq!(
+            normalize_title("  hello   world "),
+            Ok("hello world".to_owned())
+        );
+        assert_eq!(normalize_title(""), Err("title must not be empty"));
+        assert_eq!(
+            normalize_title("新会话"),
+            Err("title must not be the default placeholder")
+        );
+        assert_eq!(normalize_title(&"字".repeat(50)), Ok("字".repeat(40)));
+    }
+}

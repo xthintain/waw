@@ -66,9 +66,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let llm_registry = Arc::new(ProviderRegistry::with_reqwest()?);
     let workspace_root = std::env::current_dir()?;
     let definitions = catalog.definitions().to_vec();
+    let tools = Arc::new(waw_agent_service::host_tools::HostTools::new(
+        Arc::new(WawToolsExecutor::new(
+            tools_host,
+            definitions.clone(),
+            workspace_root,
+        )),
+        sessions.clone(),
+        workspace_settings.clone(),
+        definitions.clone(),
+    ));
     let agent = AgentRuntime::new(
         HubLlm::new(llm_hub.clone(), llm_registry),
-        WawToolsExecutor::new(tools_host, definitions.clone(), workspace_root),
+        tools,
         memory.clone(),
         sessions.clone(),
         llm_hub.clone(),

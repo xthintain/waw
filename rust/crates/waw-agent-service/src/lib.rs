@@ -13,8 +13,10 @@ pub mod agent;
 pub mod api;
 pub mod catalog;
 pub mod config;
+pub mod host_tools;
 pub mod llm;
 pub mod prompts;
+pub mod shell_policy;
 pub mod ws;
 
 pub use agent::AgentRuntime;

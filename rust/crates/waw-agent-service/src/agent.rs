@@ -15,7 +15,7 @@ use waw_agent::{
 use waw_db::repos::sessions::SessionRepository;
 use waw_db::repos::workspace::{WorkspaceProjectRepository, WorkspaceSettingsRepository};
 use waw_db::SessionMemoryService;
-use waw_runtime::{ConversationMemory, DbSessionStore, WawToolsExecutor};
+use waw_runtime::{ConversationMemory, DbSessionStore};
 
 use crate::llm::HubLlm;
 
@@ -39,7 +39,7 @@ pub struct AgentRuntime {
 impl AgentRuntime {
     pub fn new(
         llm: HubLlm,
-        tools: WawToolsExecutor,
+        tools: Arc<dyn ToolExecutor>,
         memory: ConversationMemory,
         session_repo: SessionRepository,
         llm_hub: waw_db::repos::llm_hub::LlmHubRepository,
@@ -48,7 +48,7 @@ impl AgentRuntime {
     ) -> Self {
         Self {
             llm: Arc::new(llm),
-            tools: Arc::new(tools),
+            tools,
             sessions: Arc::new(DbSessionStore::with_memory(memory.clone())),
             clock: Arc::new(SystemClock),
             registry: Arc::new(RunRegistry::default()),
