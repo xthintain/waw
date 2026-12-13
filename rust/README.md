@@ -22,11 +22,12 @@ protocol, or schema changes, and no runtime traffic is routed here yet.
 | `waw-conformance` | black-box conformance harness                              | T012         |
 | `waw-runtime`     | composition adapters (agent core ↔ DB/LLM/tools)           | Phase 2      |
 
-Every crate now has a Batch 1 implementation (contracts, repositories, auth,
+Every Batch 1 crate now has an implementation (contracts, repositories, auth,
 gateway, LLM adapters, tools host, agent core, host, workflow, plugins, and the
 conformance harness). The 11 stubs existed up front because an empty
 `crates/*` glob would break `cargo metadata` (RT-01); their implementations
-landed in the subsequent waves.
+landed in the subsequent waves. `waw-runtime` was added in Phase 2 as the
+composition-root adapter crate.
 
 ## Toolchain
 
