@@ -209,13 +209,126 @@ impl HostTools {
     async fn plan_get(&self, call: &ToolCall) -> CallToolResult {
         let root = crate::plan::workspace_root(&self.settings).await;
         let plan = crate::plan::read_plan(&root, &call.context.session_id);
-        let body = crate::plan::summary(plan.as_ref());
-        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
-        CallToolResult {
-            content: vec![ToolContent::Text { text }],
-            is_error: None,
-            hooks: None,
+        json_result(crate::plan::summary(plan.as_ref()), false)
+    }
+
+    async fn plan_update_todo(&self, call: &ToolCall) -> CallToolResult {
+        let Some(todo_id) = call.args.get("todoId").and_then(|value| value.as_str()) else {
+            return error_text("todoId must be a string");
+        };
+        let title = call.args.get("title").and_then(|value| value.as_str());
+        let status = call.args.get("status").and_then(|value| value.as_str());
+        let status = match status {
+            None => None,
+            Some("pending") => Some(waw_contracts::session::PlanTodoStatus::Pending),
+            Some("in_progress") => Some(waw_contracts::session::PlanTodoStatus::InProgress),
+            Some("completed") => Some(waw_contracts::session::PlanTodoStatus::Completed),
+            Some("skipped") => Some(waw_contracts::session::PlanTodoStatus::Skipped),
+            Some(_) => {
+                return error_text("status must be pending, in_progress, completed or skipped")
+            }
+        };
+        let stage = call.args.get("stage").and_then(|value| value.as_str());
+        let stage = match stage {
+            None => None,
+            Some("locate") => Some(waw_contracts::session::PlanStage::Locate),
+            Some("implement") => Some(waw_contracts::session::PlanStage::Implement),
+            Some("verify") => Some(waw_contracts::session::PlanStage::Verify),
+            Some(_) => return error_text("stage must be locate, implement or verify"),
+        };
+        if title.is_none() && status.is_none() && stage.is_none() {
+            return error_text("provide title, status and/or stage");
         }
+        let root = crate::plan::workspace_root(&self.settings).await;
+        let Some(plan) = crate::plan::read_plan(&root, &call.context.session_id) else {
+            return error_text("no active plan or todo");
+        };
+        let next = match crate::plan::update_todo(&plan, todo_id, title, status, stage) {
+            Ok(next) => next,
+            Err(message) => return error_text(&message),
+        };
+        let next = crate::plan::persist(&root, &call.context.session_id, &next);
+        let mut body = crate::plan::summary(Some(&next));
+        if let Some(object) = body.as_object_mut() {
+            object.insert("ok".into(), serde_json::Value::Bool(true));
+        }
+        json_result(body, false)
+    }
+
+    async fn plan_delete_todo(&self, call: &ToolCall) -> CallToolResult {
+        let Some(todo_id) = call.args.get("todoId").and_then(|value| value.as_str()) else {
+            return error_text("todoId must be a string");
+        };
+        let root = crate::plan::workspace_root(&self.settings).await;
+        let Some(plan) = crate::plan::read_plan(&root, &call.context.session_id) else {
+            return error_text("no active plan or todo");
+        };
+        let next = match crate::plan::delete_todo(&plan, todo_id) {
+            Ok(next) => next,
+            Err(message) => return error_text(&message),
+        };
+        let next = crate::plan::persist(&root, &call.context.session_id, &next);
+        let mut body = crate::plan::summary(Some(&next));
+        if let Some(object) = body.as_object_mut() {
+            object.insert("ok".into(), serde_json::Value::Bool(true));
+        }
+        json_result(body, false)
+    }
+
+    async fn plan_update_status(&self, call: &ToolCall) -> CallToolResult {
+        let status = call.args.get("status").and_then(|value| value.as_str());
+        let status = match status {
+            Some("done") => waw_contracts::session::SessionPlanStatus::Done,
+            Some("active") => waw_contracts::session::SessionPlanStatus::Active,
+            _ => return error_text("status must be \"done\" or \"active\""),
+        };
+        let root = crate::plan::workspace_root(&self.settings).await;
+        let Some(plan) = crate::plan::read_plan(&root, &call.context.session_id) else {
+            return error_text("no active plan");
+        };
+        if status == waw_contracts::session::SessionPlanStatus::Done {
+            let open: Vec<&waw_contracts::session::PlanTodoItem> =
+                crate::plan::open_must_todos(&plan);
+            if !open.is_empty() {
+                let body = serde_json::json!({
+                    "error": format!(
+                        "{} must-complete todo(s) are still open; close or skip them before ending the plan",
+                        open.len()
+                    ),
+                    "openTodos": open
+                        .iter()
+                        .map(|todo| serde_json::json!({
+                            "id": todo.id,
+                            "title": todo.title,
+                            "status": todo.status,
+                        }))
+                        .collect::<Vec<_>>(),
+                });
+                return json_result(body, true);
+            }
+        }
+        let next = crate::plan::set_status(&plan, status);
+        let next = crate::plan::persist(&root, &call.context.session_id, &next);
+        let mut body = crate::plan::summary(Some(&next));
+        if let Some(object) = body.as_object_mut() {
+            object.insert("ok".into(), serde_json::Value::Bool(true));
+            object.insert(
+                "ended".into(),
+                serde_json::Value::Bool(status == waw_contracts::session::SessionPlanStatus::Done),
+            );
+        }
+        json_result(body, false)
+    }
+
+    async fn plan_clear(&self, call: &ToolCall) -> CallToolResult {
+        let root = crate::plan::workspace_root(&self.settings).await;
+        if let Some(plan) = crate::plan::read_plan(&root, &call.context.session_id) {
+            crate::plan::clear_plan(&root, &call.context.session_id, &plan);
+        }
+        json_result(
+            serde_json::json!({ "ok": true, "plan": null, "cleared": true }),
+            false,
+        )
     }
 
     async fn shell_exec(
@@ -465,6 +578,22 @@ impl ToolExecutor for HostTools {
             let tools = self.clone();
             return Box::pin(async move { Ok(tools.plan_get(&call).await) });
         }
+        if call.tool == "cmd::plan::update_todo" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.plan_update_todo(&call).await) });
+        }
+        if call.tool == "cmd::plan::delete_todo" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.plan_delete_todo(&call).await) });
+        }
+        if call.tool == "cmd::plan::update" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.plan_update_status(&call).await) });
+        }
+        if call.tool == "cmd::plan::clear" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.plan_clear(&call).await) });
+        }
         self.inner.call(call, cancel)
     }
 }
@@ -486,6 +615,16 @@ fn error_text(message: &str) -> CallToolResult {
             text: message.to_owned(),
         }],
         is_error: Some(true),
+        hooks: None,
+    }
+}
+
+fn json_result(value: serde_json::Value, is_error: bool) -> CallToolResult {
+    CallToolResult {
+        content: vec![ToolContent::Text {
+            text: serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()),
+        }],
+        is_error: is_error.then_some(true),
         hooks: None,
     }
 }
