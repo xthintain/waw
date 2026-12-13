@@ -2536,6 +2536,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "uuid",
+ "waw-contracts",
 ]
 
 [[package]]
