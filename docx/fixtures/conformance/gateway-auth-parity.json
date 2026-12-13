@@ -1,0 +1,108 @@
+{
+  "schema": "waw-conformance-suite/1",
+  "name": "gateway-auth-live-parity",
+  "description": "Phase 1 live gateway parity for health, /api/auth proxy, and the Node-shaped gateway error body. Baseline and candidate must point at gateways whose auth upstream uses the same database.",
+  "timeoutMs": 5000,
+  "normalization": {
+    "schema": "waw-conformance-normalization/1",
+    "jsonRules": [
+      { "pointer": "/requestId", "kind": "request-id" },
+      { "pointer": "/accessToken", "kind": "token" },
+      { "pointer": "/refreshToken", "kind": "token" }
+    ],
+    "headerRules": []
+  },
+  "cases": [
+    {
+      "kind": "http",
+      "name": "health.gateway",
+      "method": "GET",
+      "path": "/health",
+      "expected": {
+        "status": 200,
+        "headers": { "content-type": "application/json; charset=utf-8" },
+        "jsonBody": {
+          "status": "ok",
+          "requestId": "per-request",
+          "service": "gateway"
+        }
+      }
+    },
+    {
+      "kind": "http-sequence",
+      "name": "gateway.auth.login-me",
+      "steps": [
+        {
+          "name": "login",
+          "method": "POST",
+          "path": "/api/auth/local/login",
+          "jsonBody": {
+            "email": "parity-seed@example.com",
+            "password": "password1"
+          },
+          "capture": { "accessToken": "/accessToken" },
+          "expected": {
+            "status": 200,
+            "match": "subset",
+            "headers": { "content-type": "application/json; charset=utf-8" },
+            "jsonBody": { "email": "parity-seed@example.com" }
+          }
+        },
+        {
+          "name": "me",
+          "method": "GET",
+          "path": "/api/auth/me",
+          "headers": { "authorization": "Bearer {{accessToken}}" },
+          "expected": {
+            "status": 200,
+            "match": "subset",
+            "headers": { "content-type": "application/json; charset=utf-8" },
+            "jsonBody": { "email": "parity-seed@example.com" }
+          }
+        }
+      ]
+    },
+    {
+      "kind": "http",
+      "name": "gateway.auth.wrong-password",
+      "method": "POST",
+      "path": "/api/auth/local/login",
+      "jsonBody": {
+        "email": "parity-seed@example.com",
+        "password": "wrong-password-1"
+      },
+      "expected": {
+        "status": 400,
+        "headers": { "content-type": "application/json; charset=utf-8" },
+        "jsonBody": {
+          "statusCode": 400,
+          "message": {
+            "message": "邮箱或密码错误",
+            "error": "Bad Request",
+            "statusCode": 400
+          },
+          "requestId": "per-request"
+        }
+      }
+    },
+    {
+      "kind": "http",
+      "name": "gateway.auth.missing-bearer",
+      "method": "GET",
+      "path": "/api/auth/me",
+      "expected": {
+        "status": 401,
+        "headers": { "content-type": "application/json; charset=utf-8" },
+        "jsonBody": {
+          "statusCode": 401,
+          "message": {
+            "message": "missing bearer token",
+            "error": "Unauthorized",
+            "statusCode": 401
+          },
+          "requestId": "per-request"
+        }
+      }
+    }
+  ]
+}

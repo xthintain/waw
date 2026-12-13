@@ -91,3 +91,23 @@
 - 所有真实 DB 测试默认 `#[ignore]`，只有 `WAW_RUST_TEST_DATABASE_URL`/`TEST_DATABASE_URL` 才运行；Batch 1 未连生产 DB。
 - 未做浏览器验证：Batch 1 没有前端/交互改动；现有 Node 服务未切换，`8787` 不受影响。
 - **未提交**：按仓库纪律等用户确认后再 commit / 推送。
+
+## Phase 1 Live Parity Audit
+
+- 环境：嵌入式 PostgreSQL 已启动（`:5432`）；Node auth `:13003`、Node gateway `:13004`、Rust auth `:13002`、Rust gateway `:13000` 四进程同时运行，共用同一数据库与 `JWT_SECRET`。
+- Auth 黑盒：`docx/fixtures/conformance/auth-parity.json` 对 Node/Rust 各跑一遍，`health + login + refresh + me + old-refresh replay + wrong password + missing bearer` → **4/4 cases passed**（`rust/target/conformance/auth-parity-report.json`）。
+- Gateway 黑盒：`docx/fixtures/conformance/gateway-auth-parity.json` 对 Node/Rust gateway 各跑一遍，`health + /api/auth/login + /api/auth/me + wrong password + missing bearer` → **4/4 cases passed**（`rust/target/conformance/gateway-auth-parity-report.json`）。
+- SPA：Node/Rust gateway `GET /` 的 `sha256` 完全一致（`f89cf87b…`）。
+- 复现命令：
+  ```bash
+  bash scripts/rust-conformance/run.sh --run \
+    --baseline http://127.0.0.1:13003 --candidate http://127.0.0.1:13002 \
+    --suite /home/xthintain/gitRepo/waw/docx/fixtures/conformance/auth-parity.json \
+    --report /home/xthintain/gitRepo/waw/rust/target/conformance/auth-parity-report.json
+  bash scripts/rust-conformance/run.sh --run \
+    --baseline http://127.0.0.1:13004 --candidate http://127.0.0.1:13000 \
+    --suite /home/xthintain/gitRepo/waw/docx/fixtures/conformance/gateway-auth-parity.json \
+    --report /home/xthintain/gitRepo/waw/rust/target/conformance/gateway-auth-parity-report.json
+  ```
+- **P1-DEV-01（MEDIUM，OAuth HTTP deviation）**：Node `GET /auth/oauth/:provider` 实际返回 `200 {"message":"unexpected: <provider>","provider":...}`，因为 controller 未 `await` 异步 `oauthLogin()`；Rust 返回诚实的 `未配置` / `策略待接入` 消息。两者都不签发 token。当前 conformance suite **不包含 OAuth**，切换前需决定「保留 Rust 诚实消息」或「镜像 Node 的 unhandled-promise 行为」；前者更正确，后者才是逐字 parity。未改任何一侧。
+- 未完成：gateway `/agent` 真实 WS 对拍需要 Node agent-service `:13001` 与 Rust agent（Phase 3）；本轮仅验证 T005 的字节透明单测。auth/gateway 的 systemd 双栈与流量切换未执行（需用户明确“部署”）。
