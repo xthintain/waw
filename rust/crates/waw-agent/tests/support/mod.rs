@@ -370,6 +370,7 @@ pub fn request(
         limit_tokens: None,
         threshold_tokens: None,
         compaction: None,
+        action_queue: None,
         retry: RetryPolicy {
             attempts: 0,
             ..RetryPolicy::default()

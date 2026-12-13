@@ -80,6 +80,7 @@
 //!    `runOutcome` expression (only an abort yields `interrupted`) and keeps
 //!    the separate `error` event as the failure signal.
 
+pub mod action_queue;
 pub mod active_run;
 pub mod cancellation;
 pub mod coalescer;

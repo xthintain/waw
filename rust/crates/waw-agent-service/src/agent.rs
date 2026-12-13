@@ -5,12 +5,13 @@
 //! sidecar. Keeping the adapters here means the core stays transport- and
 //! storage-free, and every integration point can be replaced in tests.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use waw_agent::{
-    BoxFuture, Cancellation, Clock, ExecutionRoots, Llm, RunPorts, RunRegistry, SessionStore,
-    ToolExecutor, Workspace, WorkspaceError,
+    action_queue::ActionQueue, BoxFuture, Cancellation, Clock, ExecutionRoots, Llm, RunPorts,
+    RunRegistry, SessionStore, ToolExecutor, Workspace, WorkspaceError,
 };
 use waw_db::repos::sessions::SessionRepository;
 use waw_db::repos::workspace::{WorkspaceProjectRepository, WorkspaceSettingsRepository};
@@ -34,6 +35,8 @@ pub struct AgentRuntime {
     pub projects: WorkspaceProjectRepository,
     pub definitions: Arc<Vec<waw_contracts::tools::ToolDefinition>>,
     pub settings: WorkspaceSettingsRepository,
+    /// Per-run user action queues keyed `user:session`.
+    pub queues: Arc<Mutex<HashMap<String, Arc<ActionQueue>>>>,
 }
 
 impl AgentRuntime {
@@ -63,6 +66,7 @@ impl AgentRuntime {
             settings: workspace_settings,
             session_repo,
             definitions: Arc::new(Vec::new()),
+            queues: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 

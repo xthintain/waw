@@ -595,6 +595,51 @@ fn tool_errors_fail_the_run() {
 }
 
 #[test]
+fn queued_user_messages_are_merged_before_the_next_model_turn() {
+    let registry = Arc::new(RunRegistry::new());
+    let sink = CaptureSink::new();
+    let llm = Arc::new(ScriptedLlm::new(vec![Script::Items(vec![
+        text("done"),
+        finish("end_turn"),
+    ])]));
+    let ports = default_ports(Arc::clone(&llm));
+    let queue = Arc::new(waw_agent::action_queue::ActionQueue::new());
+    queue.push_user("also do this".into(), vec!["spec.pdf".into()]);
+    let mut run = request(
+        "run-queue",
+        "user-a",
+        "session-1",
+        "first",
+        Some(sink.as_sink()),
+    );
+    run.action_queue = Some(Arc::clone(&queue));
+
+    let completion = block_on(execute_run(Arc::clone(&registry), ports, run));
+    assert!(matches!(completion, RunCompletion::Done { .. }));
+    let sent = llm.requests();
+    assert_eq!(sent.len(), 1);
+    let texts: Vec<String> = sent[0]
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            LlmMessage::User { content } => Some(match content {
+                LlmUserContent::Text(text) => text.clone(),
+                LlmUserContent::Parts(_) => String::new(),
+            }),
+            _ => None,
+        })
+        .collect();
+    assert!(texts
+        .iter()
+        .any(|text| text.contains("[排队请求 1] also do this")));
+    assert!(texts.iter().any(|text| text.contains("[附件: spec.pdf]")));
+    assert!(texts
+        .iter()
+        .any(|text| text.starts_with("（系统提示）以下是用户在运行期间追加的排队请求")));
+    assert!(queue.dequeue_users().is_none());
+}
+
+#[test]
 fn hard_limit_compacts_once_before_the_next_model_turn() {
     let registry = Arc::new(RunRegistry::new());
     let sink = CaptureSink::new();

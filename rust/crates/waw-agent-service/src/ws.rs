@@ -22,7 +22,9 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use uuid::Uuid;
 
-use waw_agent::{execute_run, EventSink, ReserveOutcome, RunRequest, SyncSnapshot};
+use waw_agent::{
+    action_queue::ActionQueue, execute_run, EventSink, ReserveOutcome, RunRequest, SyncSnapshot,
+};
 use waw_contracts::AgentStreamEvent as Event;
 use waw_contracts::{AgentStreamEvent, CheckpointSummary, LlmReasoningEffort, SessionRuntimeMeta};
 use waw_db::repos::sessions::CreateSessionInput;
@@ -360,7 +362,8 @@ async fn handle_client_text(
         "sync" => sync_session(runtime, user, sink, &data).await,
         "interrupt" => interrupt_run(runtime, user, sink, &data),
         "hitl_response" => respond_hitl(runtime, user, sink, &data).await,
-        "queue" | "resume" | "history_load" | "goal_control" | "plan_control" => {
+        "queue" => queue_input(runtime, user, sink, &data),
+        "resume" | "history_load" | "goal_control" | "plan_control" => {
             sink.emit(Event::Notice {
                 session_id: string_field(&data, "sessionId"),
                 request_id: None,
@@ -369,6 +372,51 @@ async fn handle_client_text(
         }
         _ => {}
     }
+}
+
+fn queue_input(
+    runtime: &Arc<AgentRuntime>,
+    user: &AuthenticatedUser,
+    sink: &Arc<dyn EventSink>,
+    data: &Value,
+) {
+    let session_id = string_field(data, "sessionId");
+    let input = string_field(data, "input");
+    let key = format!("{}:{}", user.sub, session_id);
+    let queue = runtime
+        .queues
+        .lock()
+        .expect("queue registry poisoned")
+        .get(&key)
+        .cloned();
+    let Some(queue) = queue else {
+        sink.emit(Event::Error {
+            message: "当前无运行中的对话，请直接发送".to_owned(),
+            request_id: String::new(),
+        });
+        return;
+    };
+    let attachments = data
+        .get("attachments")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.get("filename")
+                        .and_then(Value::as_str)
+                        .or_else(|| item.get("name").and_then(Value::as_str))
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let seq = queue.push_user(input.clone(), attachments);
+    sink.emit(Event::Queued {
+        session_id,
+        seq,
+        text: input,
+    });
 }
 
 fn string_field(value: &Value, name: &str) -> String {
@@ -498,6 +546,13 @@ async fn start_run(
         }
     };
     let request_id = Uuid::new_v4().to_string();
+    let action_queue = Arc::new(ActionQueue::new());
+    let queue_key = format!("{}:{}", user.sub, session_id);
+    runtime
+        .queues
+        .lock()
+        .expect("queue registry poisoned")
+        .insert(queue_key.clone(), Arc::clone(&action_queue));
     if let Ok(()) = runtime.memory.hydrate(&session_id, &user.sub).await {
         // hydrate failure degrades to the L1 snapshot, like the Node adapter.
     }
@@ -563,13 +618,21 @@ async fn start_run(
             &runtime.definitions,
             roots.primary_root.as_deref(),
         )),
+        action_queue: Some(Arc::clone(&action_queue)),
         retry: waw_agent::RetryPolicy::default(),
         delivery: Some(context_sink),
     };
     let registry = Arc::clone(&runtime.registry);
     let ports = runtime.ports();
+    let queues = Arc::clone(&runtime.queues);
     tokio::spawn(async move {
         let _ = execute_run(registry, ports, request).await;
+        let mut queues = queues.lock().expect("queue registry poisoned");
+        if let Some(existing) = queues.get(&queue_key) {
+            if Arc::ptr_eq(existing, &action_queue) {
+                queues.remove(&queue_key);
+            }
+        }
     });
 }
 

@@ -26,6 +26,7 @@ use waw_contracts::{
     RunOutcome as WireRunOutcome, ToolContent, SESSION_BINDING_CALL_ID, SESSION_BINDING_TOOL,
 };
 
+use crate::action_queue::{merged_user_prompt, ActionQueue, QUEUED_INPUT_PRIORITY_REMINDER};
 use crate::active_run::{ActiveRunHandle, ReserveOutcome, ReserveRequest, RunGuard, RunRegistry};
 use crate::compaction::{
     compress_context_if_needed, estimate_message_tokens, CompactionOptions, HARD_LIMIT_RATIO,
@@ -99,6 +100,8 @@ pub struct RunRequest {
     pub threshold_tokens: Option<u64>,
     /// Reminders supplied by the service when this run hits the hard limit.
     pub compaction: Option<CompactionOptions>,
+    /// User messages typed while this run is streaming (Node `ActionQueue`).
+    pub action_queue: Option<Arc<ActionQueue>>,
     pub retry: RetryPolicy,
     /// Initial delivery; a background run may have none and attach on `sync`.
     pub delivery: Option<Arc<dyn crate::ports::EventSink>>,
@@ -322,6 +325,17 @@ impl RunLoop<'_> {
             }
             if !compaction_attempted {
                 compaction_attempted = self.compact_if_needed(&mut messages).await;
+            }
+            if let Some(queue) = &self.request.action_queue {
+                if let Some(users) = queue.dequeue_users() {
+                    messages.push(LlmMessage::User {
+                        content: LlmUserContent::Text(merged_user_prompt(&users)),
+                    });
+                    messages.push(LlmMessage::User {
+                        content: LlmUserContent::Text(QUEUED_INPUT_PRIORITY_REMINDER.to_owned()),
+                    });
+                    self.save_messages(&messages).await;
+                }
             }
             self.enter(RunPhase::Streaming);
             let definitions = self.ports.tools.definitions();
