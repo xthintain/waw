@@ -1,0 +1,2191 @@
+{
+  "schema": "waw-agent-tool-surface/1",
+  "count": 79,
+  "order": "registration-order",
+  "tools": [
+    {
+      "name": "misc::echo",
+      "description": "原样返回输入文本，用于验证工具链路是否通畅",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "要原样返回的文本"
+          }
+        },
+        "required": ["text"]
+      },
+      "usage": "原样返回输入文本，用于验证工具链路是否通畅。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "misc::calc",
+      "description": "两个数的四则运算：a op b，op 取 add/sub/mul/div",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "number",
+            "description": "左操作数"
+          },
+          "op": {
+            "type": "string",
+            "enum": ["add", "sub", "mul", "div"],
+            "description": "运算类型"
+          },
+          "b": {
+            "type": "number",
+            "description": "右操作数"
+          }
+        },
+        "required": ["a", "op", "b"]
+      },
+      "usage": "两个数四则运算（add/sub/mul/div）。用于精确计算，不要在正文手算。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "misc::now",
+      "description": "返回当前 UTC 时间，ISO 8601 格式",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "返回当前 UTC 时间（ISO 8601）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "web::fetch",
+      "description": "GET 请求一个 URL，返回 HTTP 状态码与响应体文本（截断到 2000 字符）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "要请求的完整 URL"
+          }
+        },
+        "required": ["url"]
+      },
+      "usage": "GET 请求一个 URL，返回 HTTP 状态码与响应体文本（截断到 2000 字符）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "web::search",
+      "description": "联网搜索（经本地 searxng 元搜索引擎）。返回结构化结果（标题/URL/摘要）。用于查询外部信息、调研规范/文档、获取最新资料。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "搜索关键词（英文加引号可精确匹配）"
+          },
+          "limit": {
+            "type": "number",
+            "description": "返回结果数上限（默认 6，最大 20）"
+          },
+          "language": {
+            "type": "string",
+            "description": "语言（如 en/zh，默认 en）"
+          }
+        },
+        "required": ["query"]
+      },
+      "usage": "联网搜索（经 searxng），返回结构化结果（标题/URL/摘要）。查询外部信息、调研规范/文档、获取最新资料时使用。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "code::map",
+      "description": "Map the current workspace with the local codemap CLI: directory tree, import/dependency flow, who-imports-a-file, or git diff vs a ref. Read-only. Prefer this over shell::exec for structure questions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["structure", "deps", "importers", "diff"],
+            "description": "structure = tree (default); deps = import/function flow; importers = who depends on file; diff = changed files vs ref"
+          },
+          "path": {
+            "type": "string",
+            "description": "Subdirectory or file to analyze (relative to workspace root). Default: root."
+          },
+          "file": {
+            "type": "string",
+            "description": "Required for importers: relative path of the file to check."
+          },
+          "depth": {
+            "type": "number",
+            "description": "Tree / reverse-dep depth. structure default 4; importers default 2."
+          },
+          "ref": {
+            "type": "string",
+            "description": "Git ref for diff (default main)."
+          },
+          "exclude": {
+            "type": "string",
+            "description": "Extra exclude patterns, comma-separated. Always includes node_modules,dist,.git,coverage,.turbo,.codemap."
+          },
+          "only": {
+            "type": "string",
+            "description": "Only these extensions, comma-separated, e.g. ts,tsx."
+          },
+          "json": {
+            "type": "boolean",
+            "description": "Ask CLI for JSON output when supported."
+          }
+        }
+      },
+      "usage": "查仓库结构/依赖/影响面时用 code::map，不要用 shell 跑 codemap。structure 看目录；deps 看 import 流；改某文件前 importers+file；大改前 diff。",
+      "source": "builtin",
+      "category": "code",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "code::syntax",
+      "description": "Syntax-check source files (rust, go, python, ts/js, java, c/c++, c#, lua) using in-process tree-sitter grammars bundled with the service. Optional LSP/compiler fallback. Returns diagnostics (file, line, column, message).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "File or directory relative to workspace root. Directory walks supported languages (skips node_modules/dist/.git)."
+          },
+          "language": {
+            "type": "string",
+            "enum": ["rust", "go", "python", "ts", "js", "java", "cpp", "c", "csharp", "lua"],
+            "description": "Force language. Default: detect from extension."
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "改完代码后用 code::syntax 查语法。解析器打在 agent-service 里（tree-sitter），不依赖本机 rustc/tsc。path 给文件或目录；返回 JSON：ok + diagnostics（backend=parser|lsp|compiler）。",
+      "source": "builtin",
+      "category": "code",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::create_entities",
+      "description": "Create multiple new entities in the knowledge graph (entityType + observations). Ignores names that already exist.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The name of the entity"
+                },
+                "entityType": {
+                  "type": "string",
+                  "description": "The type of the entity"
+                },
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "An array of observation contents associated with the entity"
+                }
+              },
+              "required": ["name", "entityType", "observations"]
+            }
+          }
+        },
+        "required": ["entities"]
+      },
+      "usage": "向知识图谱记忆新建实体（name + entityType + observations）；重名忽略。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::create_relations",
+      "description": "Create multiple new relations between entities in the knowledge graph (from -> to, relationType). Skips duplicates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "description": "The name of the entity where the relation starts"
+                },
+                "to": {
+                  "type": "string",
+                  "description": "The name of the entity where the relation ends"
+                },
+                "relationType": {
+                  "type": "string",
+                  "description": "The type of the relation"
+                }
+              },
+              "required": ["from", "to", "relationType"]
+            }
+          }
+        },
+        "required": ["relations"]
+      },
+      "usage": "在知识图谱记忆实体间新建有向关系；重复跳过。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::add_observations",
+      "description": "Add new observations to existing entities in the knowledge graph. Errors if an entity is not found.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "observations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityName": {
+                  "type": "string",
+                  "description": "The name of the entity to add to"
+                },
+                "contents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "An array of observation contents to add"
+                }
+              },
+              "required": ["entityName", "contents"]
+            }
+          }
+        },
+        "required": ["observations"]
+      },
+      "usage": "给已有记忆实体追加观察条目；实体不存在报错。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::delete_entities",
+      "description": "Delete multiple entities and their associated relations from the knowledge graph.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entityNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "An array of entity names to delete"
+          }
+        },
+        "required": ["entityNames"]
+      },
+      "usage": "删除知识图谱记忆实体及其关联关系。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::delete_observations",
+      "description": "Delete specific observations from entities in the knowledge graph.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deletions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityName": {
+                  "type": "string",
+                  "description": "The name of the entity"
+                },
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The observation contents to delete"
+                }
+              },
+              "required": ["entityName", "observations"]
+            }
+          }
+        },
+        "required": ["deletions"]
+      },
+      "usage": "删除知识图谱记忆中实体的指定观察条目。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::delete_relations",
+      "description": "Delete multiple relations from the knowledge graph.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "relationType": {
+                  "type": "string"
+                }
+              },
+              "required": ["from", "to", "relationType"]
+            }
+          }
+        },
+        "required": ["relations"]
+      },
+      "usage": "删除知识图谱记忆中的指定关系。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::read_graph",
+      "description": "Read the entire knowledge graph (all entities and relations).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "读取知识图谱记忆全文（实体 + 关系）。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::search_nodes",
+      "description": "Search for nodes in the knowledge graph based on a query (case-insensitive substring match on name / entityType / observations).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The search query to match against entity names, types, and observation content"
+          }
+        },
+        "required": ["query"]
+      },
+      "usage": "检索知识图谱记忆：对名称/类型/观察内容做大小写不敏感的子串匹配。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "mem::open_nodes",
+      "description": "Open specific nodes in the knowledge graph by their names.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "An array of entity names to retrieve"
+          }
+        },
+        "required": ["names"]
+      },
+      "usage": "按名称打开知识图谱记忆中的指定实体及其关联。",
+      "source": "builtin",
+      "category": "memory",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "shell::exec",
+      "description": "在工作区默认 cwd 下执行 shell（会话绑定远程则在远端；Linux 走 POSIX sh）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell（按平台解释语法）；不要把 JSON 的 \\\" 写进命令。受 Shell 黑白名单与内置破坏性规则约束；命中会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY 环境变量。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "原样 shell 命令（非 JSON 转义串）。示例：ls、grep -rn \"foo\" src。进程已在默认 cwd 启动，勿再 cd 到该路径；勿在命令里写 \\\"。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选工作目录。仅当工作区策略 allowCustomCwd=true 时生效；否则请用相对路径。"
+          },
+          "timeoutMs": {
+            "type": "number",
+            "description": "超时毫秒，默认 30000"
+          }
+        },
+        "required": ["command"]
+      },
+      "usage": "执行 shell 命令（Linux 走 POSIX sh）。command 写原样 shell（勿把 JSON 的 \" 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。",
+      "source": "builtin",
+      "category": "shell",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "shell::set_proxy",
+      "description": "设置/清除工作区级 shell 代理。传 url 后所有 shell::exec / shell::register 命令自动注入 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY 环境变量走代理；传空 url 或省略 url 即清除代理。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080。传空字符串即关闭代理。"
+          },
+          "noProxy": {
+            "type": "string",
+            "description": "可选：不走代理的主机，逗号分隔，如 localhost,127.0.0.1"
+          }
+        },
+        "required": []
+      },
+      "usage": "设置 shell 代理：传 url 生效于后续 shell 命令；传空 url 清除；noProxy 可选。",
+      "source": "builtin",
+      "category": "shell",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::read_file",
+      "description": "读取工作区内文件全文。会话绑定远程目标时走远端 RPC，否则本机（可多 root）。相对路径相对 primary 根。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件路径（相对或绝对，须在可写根内）"
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "读取文件全文；相对路径相对 primary 根。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::write_file",
+      "description": "写入工作区内文件（默认创建父目录）。会话绑定远程目标时走远端 RPC，否则本机（可多 root）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "mkdir": {
+            "type": "boolean",
+            "description": "是否创建父目录，默认 true"
+          }
+        },
+        "required": ["path", "content"]
+      },
+      "usage": "写入文件（默认创建父目录）。内容给原始文本（真实换行/引号），勿自写转义序列。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::stat_path",
+      "description": "对工作区内路径做 stat（size/isDir/mode/modTime）。远程会话走远端 RPC，否则本机（可多 root）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "对路径做 stat（size/isDir/mode/modTime）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::list_dir",
+      "description": "列出工作区内目录条目。远程会话走远端 RPC list_dir，否则本机 readdir。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目录路径，默认 ."
+          }
+        }
+      },
+      "usage": "列出目录条目（name/isDir/size/modTime）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::mkdir",
+      "description": "在工作区内创建目录（含父目录）。远程会话走远端 RPC。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "创建目录（递归）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::remove",
+      "description": "删除工作区内文件或目录。目录默认须为空；recursive=true 递归删除。远程走 RPC。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "recursive": {
+            "type": "boolean",
+            "description": "是否递归删除目录，默认 false"
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "删除文件或目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "fs::move",
+      "description": "在工作区内移动/重命名。远程会话走远端 RPC move。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": ["from", "to"]
+      },
+      "usage": "移动或重命名文件/目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::apply_patch",
+      "description": "将补丁应用到当前工作区。唯一参数是 patch（unified diff 或 *** Begin Patch）。没有 git 开关、没有 --allow-empty。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patch": {
+            "type": "string",
+            "description": "补丁正文。JSON 字符串里用真正的换行，不要写成两个字符反斜杠+n。不要 markdown 围栏，不要附加 --allow-empty。"
+          }
+        },
+        "required": ["patch"]
+      },
+      "usage": "唯一参数 patch。写标准 unified diff（---/+++ /@@）或 Codex（*** Begin Patch / *** Update File:）。JSON 协议会编码换行，不要在补丁里手打 \\n 两个字符。没有 --allow-empty 或其他 git 参数；空补丁会失败。先读目标文件再打补丁。",
+      "source": "builtin",
+      "category": "cmd",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "workspace::read_image",
+      "description": "读取工作区或截图中的图片。截图请主动调用本工具。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "图片路径（相对或绝对，须在可写根内）"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "可选：关注图中哪些内容"
+          },
+          "model": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "description": "auto | low | high（默认 auto）"
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "按 path 读取工作区图片。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "workspace::switch",
+      "description": "切换执行工作区（须 HITL）。传 path：在当前用户工作区中按规范化绝对路径查找，已存在同 primaryRoot 的工作区则把本会话迁入，否则用 workspaceName（缺省取路径 basename）新建工作区并迁入，同时该工作区成为新执行根；传 workspaceId：把本会话迁回指定工作区（同一份对话历史，不复制记录）。禁止只改全局 settings。多工作区关闭时：path 永久改全局 workspaceRoot。目标 path 须为已存在目录。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目标根目录（绝对路径，或相对当前 primary/全局根）。命中既有工作区 primaryRoot 则复用；否则新建工作区并迁入（与 workspaceId 二选一）。"
+          },
+          "workspaceName": {
+            "type": "string",
+            "description": "可选。新建工作区的显示名；缺省取 path 的 basename。仅在新建时生效（命中既有工作区时忽略）。"
+          },
+          "workspaceId": {
+            "type": "string",
+            "description": "目标工作区 Project id：把当前会话迁入该 Project（回迁到之前的工作区；与 path 二选一）。"
+          },
+          "reason": {
+            "type": "string",
+            "description": "切换原因（可选，会展示在授权弹窗中）"
+          }
+        },
+        "required": []
+      },
+      "usage": "切换执行工作区（须 HITL）。path 按查/建/迁切换（可带 workspaceName 命名新工作区）；workspaceId 回迁到已有工作区。目标路径须为已存在目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "shell::register",
+      "description": "向本进程注册一个临时扩展工具（本轮自动 load）。实现仅为 shell 模板：commandTemplate 中用 {{arg}} 插值。不可覆盖内置工具名。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "工具名（小写字母开头，[a-z0-9_]）"
+          },
+          "description": {
+            "type": "string"
+          },
+          "commandTemplate": {
+            "type": "string",
+            "description": "bash 命令模板，如 echo {{message}}"
+          },
+          "inputSchema": {
+            "type": "object",
+            "description": "可选 JSON Schema（properties）；默认接受任意对象参数"
+          }
+        },
+        "required": ["name", "description", "commandTemplate"]
+      },
+      "usage": "向本进程注册临时扩展工具（shell 模板，commandTemplate 中用 {{arg}} 插值）。不可覆盖内置名。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "shell::disable",
+      "description": "临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "usage": "禁用本会话工具广告。不可禁用元工具。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "shell::enable",
+      "description": "重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "usage": "重新启用此前禁用的工具；传 names/name，空则启用全部。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "shell::list",
+      "description": "列出本轮工具广告状态：enabled / disabled / advertised 扩展工具。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "列出本轮工具广告状态：enabled/disabled/advertised 扩展工具。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "sandbox::e2b",
+      "description": "在内部隔离 E2B 沙箱中执行命令/文件操作/生命周期管理，做安全测试而不影响整体系统。action 可选：run_command（执行命令）、write_file / read_file（沙箱文件系统）、list（沙箱信息）、kill（销毁沙箱）、connect（设置连接地址，支持局域网自托管）、get_config（查看当前连接配置）。run_command 受 shell 黑名单约束，命中会弹窗请求批准。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "run_command",
+              "write_file",
+              "read_file",
+              "list",
+              "kill",
+              "connect",
+              "get_config",
+              "list_history",
+              "connect_from_history"
+            ],
+            "description": "要执行的子操作"
+          },
+          "command": {
+            "type": "string",
+            "description": "run_command：要在沙箱内执行的命令"
+          },
+          "path": {
+            "type": "string",
+            "description": "write_file/read_file：沙箱内文件路径"
+          },
+          "data": {
+            "type": "string",
+            "description": "write_file：要写入的内容"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "run_command：工作目录（可选）"
+          },
+          "timeoutMs": {
+            "type": "number",
+            "description": "run_command：超时毫秒（可选）"
+          },
+          "user": {
+            "type": "string",
+            "description": "run_command：以指定用户执行（可选）"
+          },
+          "envs": {
+            "type": "object",
+            "description": "run_command：附加环境变量（可选）",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "apiUrl": {
+            "type": "string",
+            "description": "connect：E2B API 地址（如 http://192.168.1.10:3000）"
+          },
+          "sandboxUrl": {
+            "type": "string",
+            "description": "connect：沙箱地址（如 http://192.168.1.10:49983）"
+          },
+          "apiKey": {
+            "type": "string",
+            "description": "connect：API key（可选）"
+          },
+          "domain": {
+            "type": "string",
+            "description": "connect：域名（可选）"
+          },
+          "template": {
+            "type": "string",
+            "description": "connect：模板名（可选，默认 base）"
+          },
+          "debug": {
+            "type": "boolean",
+            "description": "connect：是否 debug 直连本地 envd（可选）"
+          },
+          "id": {
+            "type": "string",
+            "description": "connect_from_history：历史记录 id"
+          },
+          "sandboxId": {
+            "type": "string",
+            "description": "connect_from_history：按 sandboxId 复用"
+          }
+        },
+        "required": ["action"]
+      },
+      "usage": "在内部隔离 E2B 沙箱中执行命令/文件操作/生命周期管理，做安全测试。action：run_command/write_file/read_file/list/kill/connect/get_config 等。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "sandbox::envd",
+      "description": "管理本地自托管 E2B 的 envd Docker 容器：start（拉起/创建）、stop（停止）、restart（重启）、status（状态）、logs（日志）。envd 是 E2B 沙箱内的运行时守护进程，SDK debug 模式直连其端口。经 Docker Engine API（dockerode）操作，不经 shell。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["status", "start", "stop", "restart", "logs"],
+            "description": "status=查询; start=拉起; stop=停止; restart=重启; logs=查看日志"
+          },
+          "tail": {
+            "type": "number",
+            "description": "logs：显示末尾 N 行（默认 50）"
+          }
+        },
+        "required": ["action"]
+      },
+      "usage": "管理本地自托管 E2B 的 envd Docker 容器：status/start/stop/restart/logs。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "browser_use",
+      "description": "使用 browser-use CLI 自动化浏览器。传入 browser-use Python 脚本；可选 url 会先 new_tab。截图请保存到工作区路径后用 read_image 查看。需本机已安装 browser-use 且 Chrome 开启远程调试。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "browser-use Python 脚本体（可调用 new_tab、page_info、js 等）"
+          },
+          "url": {
+            "type": "string",
+            "description": "可选：执行 script 前先打开的 URL"
+          },
+          "timeoutMs": {
+            "type": "number",
+            "description": "超时毫秒，默认 120000"
+          }
+        },
+        "required": ["script"]
+      },
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "misc::ask_human",
+      "description": "Ask the human operator a question and wait for their reply (human-in-the-loop). Use when a decision, confirmation or missing information blocks the work. Provide 2–6 concrete options when the answer is a choice; the UI always adds an \"Other\" free-text option.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Question shown to the human (Markdown allowed). State the decision and its consequence; do not inline the options here."
+          },
+          "options": {
+            "type": "array",
+            "description": "Concrete answers the human can pick. Keep 2–6; the UI always appends \"Other / 自定义\".",
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "Short text shown on the option"
+                },
+                "value": {
+                  "type": "string",
+                  "description": "Value returned to the model; defaults to label"
+                },
+                "description": {
+                  "type": "string",
+                  "description": "One line on the consequence or trade-off"
+                }
+              },
+              "required": ["label"]
+            }
+          }
+        },
+        "required": ["prompt"]
+      },
+      "usage": "向人工操作者提问并等待回复（human-in-the-loop）。需要确认、取舍或缺失信息时使用；选项放在 options 里（2–6 个），界面会固定追加「Other / 自定义」让用户自由回答。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "skill::read",
+      "description": "读取随包技能书的正文（id 见系统提示「技能书」段）。书是知识，不是工具：不会执行，只返回 Markdown。只读当前阶段需要的那一本。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "技能书 id，如 waw-stage-locate / waw-stage-implement / waw-stage-verify"
+          }
+        },
+        "required": ["id"]
+      },
+      "usage": "读技能书正文：skill::read { id }。进入新阶段时读对应那一本，读完按书中步骤做。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "ui::present",
+      "category": "ui",
+      "description": "Show anything to the user in a sandboxed gallery (images, files, Mermaid, markdown, HTML) and wait for a selection. Default 3×3 (nine) grid; optional css/html restyles the iframe only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Dialog title / what the user should do"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["pick_one", "pick_many", "confirm"],
+            "description": "pick_one (default), pick_many, or confirm (view then continue)"
+          },
+          "allowSkip": {
+            "type": "boolean",
+            "description": "If true, user may skip without selecting"
+          },
+          "layout": {
+            "type": "string",
+            "enum": ["nine", "grid", "list", "row", "custom"],
+            "description": "nine=3-column square cells; grid/list/row; custom=html-first. Default nine if ≤9 items."
+          },
+          "css": {
+            "type": "string",
+            "description": "Extra CSS inside the sandbox after default skin. No url()/@import. Override .waw-card etc."
+          },
+          "html": {
+            "type": "string",
+            "description": "Sandbox gallery inner HTML. Use {{cards}} to embed default cards. Clickable nodes need data-present-id."
+          },
+          "items": {
+            "type": "array",
+            "description": "Cards: image | file | mermaid | markdown | text | html",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Returned on selection; auto i1,i2… if omitted"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["image", "file", "mermaid", "markdown", "text", "html"]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "Workspace path for image/file"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "https image URL"
+                },
+                "dataUrl": {
+                  "type": "string",
+                  "description": "data:image/(png|jpeg|gif|webp);base64,..."
+                },
+                "mermaid": {
+                  "type": "string"
+                },
+                "markdown": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "html": {
+                  "type": "string",
+                  "description": "kind=html card inner HTML (sanitized)"
+                },
+                "filename": {
+                  "type": "string"
+                }
+              },
+              "required": ["kind"]
+            }
+          }
+        },
+        "required": ["items"]
+      },
+      "usage": "把要给人看的东西放进聊天主页面的隔离画廊（截图、文件、Mermaid、Markdown、自定义 HTML），等人选择。不要用弹窗；不要把大图/图源贴进正文。\n\n排版 layout（默认：≤9 项用 nine 九宫格，否则 grid）：\n- nine：三列方形宫格，适合 1–9 张图/卡片（超过 9 会往下排，仍三列）\n- grid：自适应多列；list：单列；row：横向滑；custom：以 html 为主\n\n隔离区（iframe sandbox，无父页 DOM/Cookie）：\n- 默认皮肤已有 .waw-gallery / .waw-card / .waw-media / .is-selected\n- css：追加到默认皮肤之后，可覆盖（禁止 url() / @import）\n- html：替换画廊内部；写 {{cards}} 可套用默认卡片。可点元素必须带 data-present-id=\"<item.id>\"\n- 不要注入 script；宿主已处理点选与回传\n\nitems[].kind：image|file|mermaid|markdown|text|html\n图/文件：path（工作区内）只预览，不复制、不移动、不进上传库；或 https url / dataUrl。html 项用 html 字段写卡片内部片段。\nmode：pick_one（默认）/ pick_many / confirm。allowSkip 可跳过。\n用户可能在画廊下写 comment：不符合意愿、都不选、只要某一张。工具结果里会带回 action/selected/comment，按 comment 调整后再展示。\n\n九宫格示例：layout=nine，9 张 image。对比示例：layout=list 或 css 把 .waw-gallery 改成两列。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "ui::layout_spec",
+      "category": "ui",
+      "description": "Return the body layout contract (element spec + usage rules) for long structured answers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "usage": "写长回答、复盘、方案、文档类正文前调用一次，取回完整版式契约（元素规格 + 使用规则）。\n\n返回内容固定（无需入参）：\n- 规则：结论先行、证据与风险、标题层级、表格/代码/Mermaid/提示块/来源的用法；\n- 规格：每种元素在渲染端的样子（字号行高间距仅供参考，不要写成样式）。\n\n调用后按契约组织正文即可；短回答不必调用。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "bdy::ls",
+      "description": "列出百度网盘目录。默认 cmd 空间（/apps/baiduyunStorage）；相对路径相对该根。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目录路径，缺省为空间根"
+          },
+          "space": {
+            "type": "string",
+            "description": "cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）",
+            "enum": ["cmd", "home"]
+          }
+        }
+      },
+      "usage": "列网盘目录。默认 /apps/baiduyunStorage；整盘用 space=home。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "bdy::search",
+      "description": "按文件名关键字搜索百度网盘（远程 search，递归）。默认 cmd 空间。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "搜索关键字"
+          },
+          "path": {
+            "type": "string",
+            "description": "搜索起始目录，缺省为空间根"
+          },
+          "space": {
+            "type": "string",
+            "description": "cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）",
+            "enum": ["cmd", "home"]
+          }
+        },
+        "required": ["key"]
+      },
+      "usage": "网盘文件名搜索；key 必填，path 为起始目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "bdy::mkdir",
+      "description": "在百度网盘创建目录（默认 -p 创建父目录）。对齐 bdy cmd mkdir。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "要创建的远程目录"
+          },
+          "parents": {
+            "type": "boolean",
+            "description": "是否创建父目录，默认 true"
+          },
+          "space": {
+            "type": "string",
+            "description": "cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）",
+            "enum": ["cmd", "home"]
+          }
+        },
+        "required": ["path"]
+      },
+      "usage": "创建网盘目录；默认递归创建父目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "bdy::rm",
+      "description": "删除百度网盘文件或目录。对齐 bdy cmd rm/delete（filemanager delete）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "单个路径"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "多个路径"
+          },
+          "space": {
+            "type": "string",
+            "description": "cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）",
+            "enum": ["cmd", "home"]
+          }
+        }
+      },
+      "usage": "删除网盘路径；给 path 或 paths。不可恢复，路径必须明确。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "bdy::cp",
+      "description": "复制百度网盘文件/目录（filemanager copy）。to 以 / 结尾视为目标目录。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "源路径"
+          },
+          "to": {
+            "type": "string",
+            "description": "目标路径或目录（目录请以 / 结尾）"
+          },
+          "space": {
+            "type": "string",
+            "description": "cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）",
+            "enum": ["cmd", "home"]
+          }
+        },
+        "required": ["from", "to"]
+      },
+      "usage": "复制网盘对象；to 以 / 结尾则放到该目录并保留原名。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "bdy::mv",
+      "description": "移动/重命名百度网盘文件/目录（filemanager move）。to 以 / 结尾视为目标目录。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "源路径"
+          },
+          "to": {
+            "type": "string",
+            "description": "目标路径或目录（目录请以 / 结尾）"
+          },
+          "space": {
+            "type": "string",
+            "description": "cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）",
+            "enum": ["cmd", "home"]
+          }
+        },
+        "required": ["from", "to"]
+      },
+      "usage": "移动或重命名网盘对象；to 以 / 结尾则移入该目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "llm::list_models",
+      "category": "llm",
+      "description": "列出当前 LLM Hub 已配置的全部模型。返回每条的 Hub id（给 cmd::subagent 的 task.modelId 用）、上游 modelId、供应商名、是否为当前 active。不含 API Key。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "派发 cmd::subagent 前先调用，用返回的 `id` 填 `task.modelId`（Hub UUID）。也可用上游 `modelId` 名，但 id 最稳。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "session::set_title",
+      "description": "Set the sidebar title for this chat thread. Call once early in a new conversation when the title is still the default placeholder. Prefer a short Chinese summary of the user intent (≤40 chars).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Short thread title shown in the sidebar (≤40 chars)."
+          }
+        },
+        "required": ["title"]
+      },
+      "usage": "侧栏标题仍为默认占位时，本轮尽早调用，用 ≤40 字中文标题概括用户意图；只需一次。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::goal::get",
+      "description": "Return the active thread goal for this session, if any.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "返回当前会话活跃的 thread goal（若有）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::goal::update",
+      "description": "Update the thread goal: awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["awaiting_confirm", "complete"],
+            "description": "awaiting_confirm after clarify; complete after a real completion audit."
+          },
+          "clarifiedObjective": {
+            "type": "string",
+            "description": "Required when status is awaiting_confirm."
+          }
+        },
+        "required": ["status"]
+      },
+      "usage": "澄清后标 awaiting_confirm（含 clarifiedObjective）；审计通过后标 complete。不可 pause/clear。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::plan::create",
+      "description": "Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem) with locate → implement → verify stages. Requires HITL (30s auto-approve). Only currentTodo advances one-at-a-time; read the stage book named in its `skill` field. TODOs live on disk/UI — not in model context.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objective": {
+            "type": "string",
+            "description": "What to plan for"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["project", "feature", "problem"]
+          },
+          "weight": {
+            "type": "string",
+            "enum": ["quick", "standard", "deep"],
+            "description": "quick：一两处文件、可逆、一条命令可验收；standard：默认；deep：跨层/协议/数据/发布/不可逆"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["objective"]
+      },
+      "usage": "进入 plan 模式：创建有序必须完成 TODO 计划（project|feature|problem），weight 选规模（quick|standard|deep），含 locate → implement → verify 三阶段。需 HITL（30s 自动同意）。一次只推进 currentTodo；阶段书见其 skill 字段（skill::read）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::plan::update_todo",
+      "description": "Patch a plan TODO: title, status and/or stage. Completing current auto-assigns next. A group cannot be current; close its children instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "todoId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "Optional new title"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "in_progress", "completed", "skipped"]
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["locate", "implement", "verify"]
+          }
+        },
+        "required": ["todoId"]
+      },
+      "usage": "更新计划 TODO：标题、状态与/或阶段。完成 current 会自动分配下一个。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::plan::delete_todo",
+      "description": "Delete one plan TODO.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "todoId": {
+            "type": "string"
+          }
+        },
+        "required": ["todoId"]
+      },
+      "usage": "删除一个计划 TODO。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::plan::update",
+      "description": "End or reopen the active plan. status \"done\" is the explicit close and requires every must-complete TODO to be closed (call update_todo for the remaining ones first). status \"active\" reopens a finished plan. A plan left active keeps the conversation running.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["done", "active"],
+            "description": "done ends the plan"
+          }
+        },
+        "required": ["status"]
+      },
+      "usage": "结束或重新打开计划：done=显式结束（要求 must todo 全部关闭）；active=重新打开。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::plan::clear",
+      "description": "Clear the active plan and exit plan mode.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "清空活跃计划并退出 plan 模式。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::plan::get",
+      "description": "Short summary: progress + currentTodo only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "返回计划简要：进度 + currentTodo。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "session::search_context",
+      "description": "Search conversation history across sessions from database/memory. Use query terms for keyword match; use filterNotes to record subjective filter intent; use exclude to omit unwanted topics. Returns excerpts with session title, role, and score.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Keywords to match (space-separated). Translate subjective filters into concrete terms, e.g. \"EINVAL ffs_ready kernel\"."
+          },
+          "filterNotes": {
+            "type": "string",
+            "description": "Optional subjective filter description (echoed in results for audit), e.g. \"only debugging threads about USB gadget\"."
+          },
+          "exclude": {
+            "type": "string",
+            "description": "Exclude hits containing these terms (space-separated)."
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "Limit search to one session owned by the user."
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["current", "all"],
+            "description": "current = active session only; all = all sessions (default all)."
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "description": "Include archived sessions when scope=all."
+          },
+          "source": {
+            "type": "string",
+            "enum": ["ui", "llm", "both"],
+            "description": "ui = display messages; llm = model feed; both (default)."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Filter by role: user, assistant, system, tool."
+          },
+          "matchMode": {
+            "type": "string",
+            "enum": ["all", "any"],
+            "description": "all = every query term must match; any = any term (default any)."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Max hits (default 30, max 100)."
+          },
+          "maxSessions": {
+            "type": "number",
+            "description": "Max sessions to scan when scope=all (default 50)."
+          },
+          "since": {
+            "type": "string",
+            "description": "ISO datetime: only messages after this time."
+          },
+          "until": {
+            "type": "string",
+            "description": "ISO datetime: only messages before this time."
+          }
+        },
+        "required": ["query"]
+      },
+      "usage": "跨会话搜索对话历史（数据库/内存）。用关键词匹配，支持过滤/排除，返回带评分摘要。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::install",
+      "description": "安装插件到项目本地（data/plugins/<id>）并写入 Hub 元数据。ref 可以是 npm 包名（browser-use-mcp、@scope/pkg）、GitHub 仓库（owner/repo、owner/repo/subdir@branch、完整 URL）或 ClawHub skill（owner/slug，建议加 clawhub: 前缀）——后两者按目录自动识别 skill / plugin 书。可用 list_plugins / configure_plugin / reload_plugin / uninstall_plugin 管理。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "npm 包名、GitHub 引用（owner/repo[/subdir][@branch]）或 ClawHub 引用（clawhub:owner/slug）"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["auto", "npm", "github", "clawhub"],
+            "description": "默认 auto：clawhub: 前缀 → ClawHub；含 / 的引用按 GitHub 处理；@scope/pkg 仍是 npm"
+          },
+          "subdir": {
+            "type": "string",
+            "description": "GitHub 书根子目录（如 skills/pdf）"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hub 中显示名称（可选，默认从包名/目录名推导）"
+          },
+          "version": {
+            "type": "string",
+            "description": "npm 版本号，或 GitHub branch/tag/SHA（可选）"
+          },
+          "pluginDescription": {
+            "type": "string",
+            "description": "Hub 中显示的插件说明（可选）"
+          }
+        },
+        "required": ["ref"]
+      },
+      "usage": "安装插件到项目本地：npm 包或 GitHub 仓库（owner/repo[/subdir][@branch]）。安装成功后工具自动注册（仅 MCP）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::import",
+      "description": "从 Claude Code（.mcp.json / mcpServers JSON）或 Codex（config.toml 的 [mcp_servers.*]）配置文本导入 stdio MCP 并安装到 Hub。HTTP/SSE 会跳过。单包 npm 安装请用 install_plugin。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "完整配置文本（JSON 或 TOML）"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["auto", "claude", "codex"],
+            "description": "默认 auto：自动识别格式"
+          },
+          "onExists": {
+            "type": "string",
+            "enum": ["skip", "error", "replace"],
+            "description": "同名已安装时：skip（默认）/ error / replace"
+          }
+        },
+        "required": ["content"]
+      },
+      "usage": "从 Claude Code(.mcp.json) 或 Codex(config.toml) 配置文本导入 stdio MCP 并安装到 Hub。HTTP/SSE 跳过。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::list",
+      "description": "列出插件 Hub：含 loaded（进程已激活）/useCount。扩展工具对模型完整可调用需 load_tools；请用 search_tools 搜工具名。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "usage": "列出插件 Hub：含 loaded/useCount。扩展工具对模型完整可调用需 load_tools。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::configure",
+      "description": "更新已安装插件配置：可改 name、description、env、version（version 变更会触发本地重装）。不可改内置/env 只读项。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "插件 id（list_plugins 返回）"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "npm 版本；变更则重装到 data/plugins/<id>"
+          },
+          "env": {
+            "type": "object",
+            "description": "合并写入 MCP env（字符串键值）",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["id"]
+      },
+      "usage": "更新已安装插件配置：可改 name/description/env/version。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::reload",
+      "description": "重新加载插件：传入 id 则重载单个（npm 包会 ensure 本地安装）；不传 id 则重载全部。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "可选；省略则 reload all"
+          }
+        }
+      },
+      "usage": "重新加载插件：传 id 重载单个，不传重载全部。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::uninstall",
+      "description": "删除插件：断开 MCP、移除 Hub 元数据，并删除项目本地 data/plugins/<id> 安装目录。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "插件 id"
+          }
+        },
+        "required": ["id"]
+      },
+      "usage": "删除插件：断开 MCP、移除 Hub 元数据并删除本地安装目录。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "plugin::search",
+      "description": "搜索 skill/mcp/plugin（已安装 Hub + npm，或 GitHub 全仓库 / ClawHub skill 市场）。可用 loadId 激活已安装插件进程，或 loadRef 安装并激活 npm 包。扩展工具要对本轮模型可调用，请再用 load_tools。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "关键词（名称/描述/包名）"
+          },
+          "limit": {
+            "type": "number",
+            "description": "返回条数，默认 12，最大 30"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["auto", "npm", "github", "clawhub"],
+            "description": "github = 搜 GitHub 仓库，命中后可用 plugin::install 传 owner/repo；clawhub = 搜 ClawHub skill，命中后传 clawhub:owner/slug 安装；默认 auto = 已安装 + npm"
+          },
+          "loadId": {
+            "type": "string",
+            "description": "可选：激活已安装插件 id（连接进程）"
+          },
+          "loadRef": {
+            "type": "string",
+            "description": "可选：npm 包名，未安装则本地安装后激活"
+          },
+          "version": {
+            "type": "string",
+            "description": "配合 loadRef 的版本"
+          }
+        },
+        "required": ["q"]
+      },
+      "usage": "搜索 skill/mcp/plugin（已安装 Hub + npm，source=github / clawhub 时搜对应市场）。可用 loadId 激活、loadRef 安装并激活。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "tool::search",
+      "description": "搜索已连接/已注册的扩展工具（MCP 等），返回名称与简要用法。不含内置工具。需要调用时先 load_tools 加载详情。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "关键词（工具名/描述/插件名）"
+          },
+          "limit": {
+            "type": "number",
+            "description": "返回条数，默认 20，最大 50"
+          }
+        },
+        "required": ["q"]
+      },
+      "usage": "搜索已连接/已注册的扩展工具（MCP 等），返回名称与简要用法。需要调用时先 search_tools 再 load_tools。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "tool::load",
+      "description": "将扩展工具的详细用法加载到本轮上下文，并加入可调用的 tools 列表。不含内置工具（内置已始终可用）。可传 names 数组。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "要加载的工具名列表"
+          },
+          "name": {
+            "type": "string",
+            "description": "单个工具名（与 names 二选一或合并）"
+          }
+        }
+      },
+      "usage": "将扩展工具的详细用法加载到本轮上下文，并加入可调用的 tools 列表。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "misc::remote_agent_daemon",
+      "description": "控制远程 Go agent 的守护进程：可 stop 其 worker（保留 daemon 常驻）、start/restart 重启 worker、status 查询，按 agentId 指定目标。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "目标远程 agent id（如 pod-a）"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["status", "stop", "start", "restart"],
+            "description": "status=查询; stop=关闭worker(留daemon); start=经daemon拉起worker; restart=重启worker"
+          }
+        },
+        "required": ["agentId", "action"]
+      },
+      "usage": "控制远程 Go agent 的守护进程：status/stop/start/restart，按 agentId 指定目标。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "workflow::list_nodes",
+      "usage": "列出工作流可用节点类型（ComfyUI 风格 class_type/输入输出类型/分类）。创建图之前先调用。",
+      "description": "列出工作流可用节点类型（ComfyUI 风格 class_type / 输入输出类型 / 分类）。创建图之前先调用以了解可连线类型。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "可选：按 category 过滤，如 input/agent/text"
+          },
+          "q": {
+            "type": "string",
+            "description": "可选：关键词搜索 display_name / aliases"
+          }
+        }
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::get_node_info",
+      "usage": "获取单个节点的完整 INPUT_TYPES/RETURN_TYPES。",
+      "description": "获取单个节点的完整 INPUT_TYPES / RETURN_TYPES（对齐 ComfyUI object_info）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "class_type": {
+            "type": "string",
+            "description": "节点 class_type，如 Agent、TextCombine"
+          }
+        },
+        "required": ["class_type"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::validate",
+      "usage": "校验 ComfyUI API format 的 prompt 图（拓扑/必填/槽位类型）。提交 run / 存模板前应调用；也可传 templateId 免回填整图。",
+      "description": "校验 ComfyUI API format 的 prompt 图（拓扑、必填输入、槽位类型兼容）。提交 run / 存模板前应调用。支持两种方式：① 传 prompt（整张图对象）；② 传 templateId（自动读取该模板的图校验，免回填整图）。既无 prompt 也无 templateId 时请先用 workflow::list_templates + workflow::get_template 取得图，或用 workflow::list_nodes 建图；禁止传空串/空对象，二次校验失败后不要重复空调用。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "description": "可选。传模板 id 时自动读取该模板的 prompt 图进行校验，免回填整图（二选一，优先于 prompt）。"
+          },
+          "prompt": {
+            "type": "object",
+            "description": "要校验的整张 prompt 图：nodeId → { class_type, inputs } 的对象。必须是对象，不可传空串/空对象。与 templateId 二选一。"
+          }
+        }
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::save_template",
+      "usage": "将合法 prompt 图保存为用户工作流模板。",
+      "description": "将合法 prompt 图保存为用户工作流模板（出现在「工作流」页）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "object"
+          }
+        },
+        "required": ["name", "prompt"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::list_templates",
+      "usage": "列出当前用户已保存的工作流模板。",
+      "description": "列出当前用户已保存的工作流模板（id / 名称 / 说明 / 更新时间）。修改模板前先调用以确认 templateId。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "可选：按名称或说明关键词过滤"
+          }
+        }
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::get_template",
+      "usage": "读取单个工作流模板的完整内容，用于在原文上修改。",
+      "description": "读取单个工作流模板的完整内容（含 prompt 图），用于在原模板上修改。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "description": "模板 id（来自 workflow_list_templates）"
+          }
+        },
+        "required": ["templateId"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::update_template",
+      "usage": "直接修改已有工作流模板（名称/说明/prompt 图）。",
+      "description": "直接修改已有工作流模板（名称 / 说明 / prompt 图）。改图前建议先 workflow_get_template，再 workflow::validate，最后调用本工具写回。属于内置工具。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "description": "要修改的模板 id"
+          },
+          "name": {
+            "type": "string",
+            "description": "可选：新名称"
+          },
+          "description": {
+            "type": "string",
+            "description": "可选：新说明"
+          },
+          "prompt": {
+            "type": "object",
+            "description": "可选：完整替换的 ComfyUI API prompt 图"
+          }
+        },
+        "required": ["templateId"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::patch_template",
+      "usage": "【批量/增量编辑】对已有工作流模板逐点打补丁（addNode/removeNode/renameNode/setInput/setLink/removeInput/updateNode），无需重建整张图。",
+      "description": "增量批量修改工作流模板的 prompt 图：以 ops 数组表达一系列逐点操作（addNode 增节点、removeNode 删节点、renameNode 改节点 id、setInput 设字面量、setLink 连边、removeInput 删输入、updateNode 批量改节点），一次调用可提交多个操作，模型无需每次传整张 prompt 图，避免空格占位与一次性全量改写。返回 applied/skipped/errors 与校验结果。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "description": "要修改的模板 id"
+          },
+          "ops": {
+            "type": "array",
+            "description": "一组顺序执行的补丁操作。op 字段取值：addNode / removeNode / renameNode / setInput / setLink / removeInput / updateNode。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "description": "操作类型：addNode / removeNode / renameNode / setInput / setLink / removeInput / updateNode"
+                },
+                "nodeId": {
+                  "type": "string",
+                  "description": "目标节点 id（如 \"1\"）"
+                },
+                "class_type": {
+                  "type": "string",
+                  "description": "addNode 用：节点 class_type，如 InputText / Agent / TextCombine / Output"
+                },
+                "inputs": {
+                  "type": "object",
+                  "description": "addNode/updateNode 用：节点 inputs（字面量或边引用）"
+                },
+                "title": {
+                  "type": "string",
+                  "description": "addNode/updateNode 用：可选节点标题"
+                },
+                "onExists": {
+                  "type": "string",
+                  "description": "addNode 用：nodeId 已存在时 error(默认)/overwrite"
+                },
+                "strict": {
+                  "type": "boolean",
+                  "description": "removeNode 用：true 则下游仍引用时报错；默认自动清除引用"
+                },
+                "newId": {
+                  "type": "string",
+                  "description": "renameNode 用：新节点 id"
+                },
+                "updateLinks": {
+                  "type": "boolean",
+                  "description": "renameNode 用：同时更新指向旧 id 的边引用（默认 true）"
+                },
+                "field": {
+                  "type": "string",
+                  "description": "setInput/setLink/removeInput 用：字段名，如 text/value/prompt"
+                },
+                "value": {
+                  "description": "setInput 用：字面量值"
+                },
+                "src": {
+                  "type": "string",
+                  "description": "setLink 用：源节点 id"
+                },
+                "slot": {
+                  "type": "number",
+                  "description": "setLink 用：源输出槽位，默认 0"
+                },
+                "replaceAll": {
+                  "type": "boolean",
+                  "description": "updateNode 用：true 则先清空全部 inputs 再写入"
+                }
+              },
+              "required": ["op", "nodeId"]
+            }
+          },
+          "validateAfter": {
+            "type": "boolean",
+            "description": "可选：补丁后是否立即校验整图（默认 true）"
+          }
+        },
+        "required": ["templateId", "ops"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::run",
+      "usage": "提交工作流 Run：图为 ComfyUI API prompt，或传 templateId 用其图运行。返回 run 摘要。",
+      "description": "提交工作流 Run：Agent 节点对话写入绑定会话。可用两种方式指定图：① 传 prompt（整张图对象）；② 传 templateId（自动读取该模板的图运行，免回填整图，推荐用于模型修改模板后运行）。sessionId 可省略，默认绑定当前对话会话。返回 run 摘要。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "可选。省略时自动使用当前对话 sessionId"
+          },
+          "templateId": {
+            "type": "string",
+            "description": "可选。传模板 id 时自动读取该模板的 prompt 图运行，免回填整图（与 prompt 二选一，优先）。"
+          },
+          "prompt": {
+            "type": "object",
+            "description": "可选。整张 prompt 图对象（与 templateId 二选一）。"
+          },
+          "memoryMb": {
+            "type": "number"
+          },
+          "timeoutSec": {
+            "type": "number"
+          },
+          "maxConcurrent": {
+            "type": "number",
+            "description": "可选。全局并发上限：>0 时启用动态排队（就绪节点在额度内逐个放行，适合 input 扇出到多个 Collect 时错峰，避免一次性打满）；0/缺省=同一层全并发。"
+          }
+        }
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::fill_run",
+      "usage": "【模板填参专用】只填可编辑入参 fills（key 为 nodeId.field），系统用模板图提交 Run。",
+      "description": "【模板填参专用】当前会话已从工作流页绑定模板时使用：只填写可编辑入参 fills（key 为 nodeId.field），系统用模板图提交 Run。不要传完整 prompt，不要调用 workflow::run / workflow::validate。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fills": {
+            "type": "object",
+            "description": "槽位键 → 值。键格式 nodeId.field，例如 \"1.text\"",
+            "additionalProperties": true
+          },
+          "note": {
+            "type": "string",
+            "description": "可选：填参说明（不写入图）"
+          }
+        },
+        "required": ["fills"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "workflow::build_link",
+      "usage": "构造 ComfyUI 风格边引用 [srcNodeId, outputSlot]，用于组装 prompt.inputs。",
+      "description": "构造一条 ComfyUI 风格边引用 [srcNodeId, outputSlot]。用于组装 prompt.inputs 字段。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "src_node_id": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "number",
+            "description": "源节点输出槽位，从 0 起"
+          }
+        },
+        "required": ["src_node_id", "slot"]
+      },
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具",
+      "source": "builtin"
+    },
+    {
+      "name": "cmd::subagent",
+      "category": "cmd",
+      "description": "派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。task.modelId 填 llm::list_models 返回的 Hub id（或上游模型名）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。子 agent 轮数上限固定 100 轮（到上限时工具会关闭，会再要求它用已有信息输出总结）；子 agent 没有人工通道（misc::ask_human 不可用），需要用户确认的问题让它写进总结。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。后台任务完成后会自动唤醒主对话续跑（无需手动轮询）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["run", "status", "wait"],
+            "description": "run（默认）派发；status 查询后台结果（非阻塞）；wait 等待后台完成并返回。"
+          },
+          "task": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "string"
+              },
+              "system": {
+                "type": "string"
+              },
+              "modelId": {
+                "type": "string",
+                "description": "LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。"
+              }
+            },
+            "required": ["prompt"]
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "system": {
+                  "type": "string"
+                },
+                "modelId": {
+                  "type": "string",
+                  "description": "LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。"
+                }
+              },
+              "required": ["prompt"]
+            }
+          },
+          "concurrency": {
+            "type": "number",
+            "description": "并发数（默认并行全部）"
+          },
+          "memoryMb": {
+            "type": "number",
+            "description": "资源：内存上限 MB（可选）"
+          },
+          "timeoutSec": {
+            "type": "number",
+            "description": "资源：超时秒（可选）"
+          },
+          "background": {
+            "type": "boolean",
+            "description": "true 则后台派发，立即返回 runId"
+          },
+          "runId": {
+            "type": "string",
+            "description": "status/wait 查询用：后台任务 id"
+          }
+        },
+        "required": []
+      },
+      "usage": "派发隔离子 agent。派发前用 llm::list_models 取模型 Hub id，写入 task.modelId。未指定则继承本轮主对话模型。background:true 后台派发（立即返回 runId，完成后自动唤醒主对话）。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    },
+    {
+      "name": "cmd::scheduler",
+      "category": "cmd",
+      "description": "设置定时器与目标任务：到时间自动唤醒当前对话执行目标任务（经服务端接口直接发送，不使用用户气泡）。action=schedule（默认）登记定时任务；action=cancel 取消；action=list 列出当前定时任务。到点若该会话已有运行中的对话，任务会自动入队排队（绝不覆盖、不丢失），等当前对话处理完再执行。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["schedule", "cancel", "list"],
+            "description": "schedule（默认）登记定时任务；cancel 取消（需 id）；list 列出全部。"
+          },
+          "id": {
+            "type": "string",
+            "description": "任务 id（自定义；缺省自动生成）。cancel 时必填。"
+          },
+          "runAt": {
+            "type": "string",
+            "description": "ISO 8601 触发时间（如 2026-08-29T13:30:00+08:00）或 epoch 毫秒字符串。与 delayMs 二选一。"
+          },
+          "delayMs": {
+            "type": "number",
+            "description": "相对延时毫秒（如 60000 = 1 分钟后）。与 runAt 二选一。"
+          },
+          "intervalMs": {
+            "type": "number",
+            "description": "重复间隔毫秒（可选；缺省一次性任务）。"
+          },
+          "task": {
+            "type": "string",
+            "description": "到点唤醒对话执行的目标任务描述。"
+          }
+        },
+        "required": []
+      },
+      "usage": "设置定时器与目标任务：每次到时间自动唤醒对话执行目标任务（不用用户气泡，经服务端接口直接发送）。到点若该会话有 run 在跑则入队排队、绝不覆盖。action=schedule/cancel/list。",
+      "source": "builtin",
+      "pluginId": "hub:builtin",
+      "pluginName": "内置工具"
+    }
+  ]
+}

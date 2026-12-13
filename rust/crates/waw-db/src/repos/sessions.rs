@@ -601,10 +601,10 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 fn insert_session_sql(table: &str) -> String {
     format!(
         "INSERT INTO {table} \
-         (\"id\", \"userId\", \"title\", \"archived\", \"activeModelId\", \"reasoningEffort\", \
-          \"gitBranch\", \"gitRemote\", \"boundWorkflowTemplateId\", \"remoteTargetId\", \
+         (\"id\", \"userId\", \"title\", \"archived\", \
+          \"gitBranch\", \"gitRemote\", \
           \"workspaceId\", \"createdAt\", \"updatedAt\") \
-         VALUES ($1, $2, $3, $4, NULL, NULL, $5, $6, NULL, NULL, $7, $8, $9) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
          RETURNING {SESSION_COLUMNS}"
     )
 }

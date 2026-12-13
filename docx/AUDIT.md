@@ -122,3 +122,13 @@
 - `waw-runtime::memory`：`ConversationMemory` 实现 Node 的 L1 进程缓存、300 ms 防抖刷 PG、checkpoint/goal/plan 立即刷写、`hydrate` 的 richer-snapshot 规则、`sweep_idle` 与 `purge`。`SnapshotStore` / `SnapshotCache` 两个端口让 PG/Redis/测试替身可替换；无 Tokio runtime 时只更新 L1，需显式 `flush_now`。普通变更立即写 L2、防抖写 PG，checkpoint 等恢复状态立即 flush；`DbSessionStore` 走该缓存层。`cargo test -p waw-runtime` → **13 passed**。
 - `waw-runtime::redis_cache`：`RedisSnapshotCache` 使用精确 key `waw:mem:<userId>:<sessionId>`、7 天 TTL、camelCase 快照 JSON；连接失败返回 `CacheError` 由上层降级，不阻塞 run。
 - `waw-runtime::tools`：`WawToolsExecutor` 把 `waw_agent::ToolExecutor` 接到 `waw-tools` sidecar；`definitions_from_catalog` 从冻结的 121 项目录按 `hello.tools` 过滤出可执行定义；`Cancellation` 通过 25 ms 轮询桥接到 sidecar token；非 sidecar 工具在 spawn 前直接返回 `not available in the native sidecar`。真实二进制 smoke：`WAW_TOOLS_BIN=… cargo test -p waw-runtime --test sidecar_smoke -- --ignored` → **1 passed**（`hello` 39 项 + `misc::echo` 往返）。
+
+## Phase 3 Agent-Service HTTP Progress
+
+- 新增 `rust/crates/waw-agent-service`（axum + `waw-auth` HS256 + `waw-db` + `waw-runtime`）；启动时执行 `current_schema()` / `assert_waw_schema()`，加载 Agent 工具面后监听 `PORT`（默认 3001）。
+- 已实现：`GET /health`、`GET /tools`、`GET /tools/catalog`、`GET /agents`、`GET /sessions`、`POST /sessions`、`GET /sessions/running`、`DELETE /sessions/:id`、`DELETE /sessions`。JWT 校验、Nest 错误信封 `{statusCode,message,requestId}`、request-id 透传、创建会话 201、删除 204 与 Node 对齐。
+- **工具面口径**：Node agent-service 实际注册 79 项（registration order），不是 TUI 的 121 项目录。新增冻结 fixture `docx/fixtures/contracts/agent-service-tools.json`（79 项，含 `pluginId` / `pluginName` / `category` / `usage` / `source` 原样）；`GET /tools` 与 `/tools/catalog` 在真实 Node/Rust 双进程下与 Node 输出 **JSON 深度相等**（79/79）。121 项目录继续只服务共享内核与 sidecar 执行面。
+- `GET /agents` 读取 `waw_llm_hub_settings.activeModelId` → `waw_llm_models` → `waw_llm_providers`，返回 Node 同款 `name` / `model`；同库实测与 Node 输出 **JSON 深度相等**。
+- 真实 DB smoke（嵌入式 PostgreSQL，Node auth `:13003` 签发 token、Rust service `:13010`、Node agent-service `:13001`）：`/health` 200；`/tools` 79 项；`POST /sessions` → **201** 并写入 `waw_sessions`（含默认 `workspaceId`，`reasoningEffort` 与 Node 一样回 `off`）；`GET /sessions` 读回；`DELETE /sessions/:id` → **204**；session 删除同时 `ConversationMemory::purge`。
+- 测试：`cargo test -p waw-agent-service` → **9 passed**；workspace `cargo test --workspace`、`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 全绿。
+- 尚未实现：`/agent` WebSocket、run loop 组合、sync/resume/interrupt、HITL、plans/goals、scheduler/subagent；因此 Node agent-service 仍是唯一可对话服务，**未切换流量、未部署**。`/tools` 的 79 项中只有 39 项能由 native sidecar 执行，剩余 40 项在 Rust run loop 接入前必须诚实报不可用。

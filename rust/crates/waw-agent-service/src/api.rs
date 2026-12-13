@@ -1,0 +1,661 @@
+//! Axum router, JWT middleware, and Phase 3 session/tool endpoints.
+
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get};
+use axum::{Extension, Json, Router};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use waw_auth::{JwtCodec, JwtVerifyError, TokenType};
+use waw_contracts::session::Session;
+use waw_contracts::tools::{ToolCatalogEntry, ToolDefinition};
+use waw_contracts::LlmReasoningEffort;
+use waw_db::repos::llm_hub::LlmHubRepository;
+use waw_db::repos::sessions::{CreateSessionInput, SessionRepository, SessionRow};
+use waw_db::repos::workspace::{
+    CreateWorkspaceProject, WorkspaceProjectRepository, WorkspaceSettingsRepository,
+};
+use waw_db::{format_prisma_datetime, DbError};
+use waw_runtime::ConversationMemory;
+
+use crate::catalog::ToolCatalog;
+
+/// Shared service state. DB-backed fields stay optional so tests can exercise
+/// auth/tools without a live PostgreSQL.
+#[derive(Clone)]
+pub struct AgentServiceState {
+    pub jwt: JwtCodec,
+    pub catalog: Arc<ToolCatalog>,
+    pub sessions: Option<SessionRepository>,
+    pub memory: Option<ConversationMemory>,
+    pub llm_hub: Option<LlmHubRepository>,
+    pub workspace_settings: Option<WorkspaceSettingsRepository>,
+    pub projects: Option<WorkspaceProjectRepository>,
+}
+
+impl AgentServiceState {
+    /// Production state.
+    pub fn new(
+        jwt: JwtCodec,
+        catalog: ToolCatalog,
+        sessions: SessionRepository,
+        memory: ConversationMemory,
+        llm_hub: LlmHubRepository,
+        workspace_settings: WorkspaceSettingsRepository,
+        projects: WorkspaceProjectRepository,
+    ) -> Self {
+        Self {
+            jwt,
+            catalog: Arc::new(catalog),
+            sessions: Some(sessions),
+            memory: Some(memory),
+            llm_hub: Some(llm_hub),
+            workspace_settings: Some(workspace_settings),
+            projects: Some(projects),
+        }
+    }
+}
+
+/// Request id propagated from the gateway (`x-request-id`) or generated here.
+#[derive(Debug, Clone)]
+pub struct RequestId(pub String);
+
+/// Verified access-token identity.
+#[derive(Debug, Clone)]
+pub struct AuthenticatedUser {
+    pub sub: String,
+    pub email: String,
+}
+
+/// Build the HTTP router.
+pub fn router(state: AgentServiceState) -> Router {
+    let protected = Router::new()
+        .route("/agents", get(list_agents))
+        .route("/tools", get(list_tools))
+        .route("/tools/catalog", get(list_tool_catalog))
+        .route(
+            "/sessions",
+            get(list_sessions)
+                .post(create_session)
+                .delete(clear_sessions),
+        )
+        .route("/sessions/running", get(running_sessions))
+        .route("/sessions/{id}", delete(delete_session))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+
+    Router::new()
+        .route("/health", get(health))
+        .merge(protected)
+        .layer(middleware::from_fn(request_id_middleware))
+        .with_state(state)
+}
+
+async fn request_id_middleware(mut request: Request, next: Next) -> Response {
+    let id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    request.extensions_mut().insert(RequestId(id));
+    next.run(request).await
+}
+
+async fn require_auth(
+    State(state): State<AgentServiceState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let request_id = current_request_id(&request);
+    let Some(header) = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "missing bearer token",
+            &request_id,
+        );
+    };
+    let Some(token) = header.strip_prefix("Bearer ") else {
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "missing bearer token",
+            &request_id,
+        );
+    };
+    match state
+        .jwt
+        .verify(token, TokenType::Access, Utc::now().timestamp())
+    {
+        Ok(payload) => {
+            request.extensions_mut().insert(AuthenticatedUser {
+                sub: payload.sub,
+                email: payload.email,
+            });
+            next.run(request).await
+        }
+        Err(error) => error_response(
+            StatusCode::UNAUTHORIZED,
+            &auth_error_message(&error),
+            &request_id,
+        ),
+    }
+}
+
+fn auth_error_message(error: &JwtVerifyError) -> String {
+    error.message()
+}
+
+fn current_request_id(request: &Request) -> String {
+    request
+        .extensions()
+        .get::<RequestId>()
+        .map(|id| id.0.clone())
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+/// Nest exception envelope: `{ statusCode, message, requestId }`.
+#[derive(Debug, Serialize)]
+struct ErrorEnvelope {
+    #[serde(rename = "statusCode")]
+    status_code: u16,
+    message: String,
+    #[serde(rename = "requestId")]
+    request_id: String,
+}
+
+fn error_response(status: StatusCode, message: &str, request_id: &str) -> Response {
+    (
+        status,
+        Json(ErrorEnvelope {
+            status_code: status.as_u16(),
+            message: message.to_owned(),
+            request_id: request_id.to_owned(),
+        }),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Serialize)]
+struct HealthBody {
+    status: &'static str,
+    #[serde(rename = "requestId")]
+    request_id: String,
+    service: &'static str,
+}
+
+async fn health(Extension(id): Extension<RequestId>) -> Json<HealthBody> {
+    Json(HealthBody {
+        status: "ok",
+        request_id: id.0,
+        service: "agent-service",
+    })
+}
+
+async fn list_tools(State(state): State<AgentServiceState>) -> Json<Vec<ToolDefinition>> {
+    Json(state.catalog.definitions().to_vec())
+}
+
+async fn list_tool_catalog(State(state): State<AgentServiceState>) -> Json<Vec<ToolCatalogEntry>> {
+    Json(state.catalog.entries().to_vec())
+}
+
+async fn list_agents(State(state): State<AgentServiceState>) -> Json<Value> {
+    let (name, model) = active_profile(&state).await;
+    let tools: Vec<&str> = state
+        .catalog
+        .definitions()
+        .iter()
+        .map(|definition| definition.name.as_str())
+        .collect();
+    Json(json!([{
+        "id": "default",
+        "userId": "system",
+        "name": name,
+        "model": model,
+        "tools": tools,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+    }]))
+}
+
+async fn ensure_default_workspace(state: &AgentServiceState, user_id: &str) -> Option<String> {
+    if std::env::var("WAW_MULTI_WORKSPACE").as_deref() == Ok("0") {
+        return None;
+    }
+    let settings = state.workspace_settings.as_ref()?;
+    let projects = state.projects.as_ref()?;
+    let root = match settings.get_global().await {
+        Ok(Some(row)) if !row.workspace_root.trim().is_empty() => row.workspace_root,
+        Ok(_) => std::env::var("WORKSPACE_ROOT")
+            .ok()
+            .filter(|root| !root.trim().is_empty())
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|path| path.display().to_string())
+            })?,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent_service.workspace.settings_failed",
+                error = %error,
+                "cannot bootstrap default workspace"
+            );
+            return None;
+        }
+    };
+    let rows = match projects.list(user_id, false).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent_service.workspace.list_failed",
+                error = %error,
+                "cannot bootstrap default workspace"
+            );
+            return None;
+        }
+    };
+    if let Some(project) = rows
+        .iter()
+        .find(|project| project.name == "默认工作区")
+        .or_else(|| rows.first())
+    {
+        return Some(project.id.clone());
+    }
+    match projects
+        .create(CreateWorkspaceProject {
+            user_id: user_id.to_owned(),
+            name: "默认工作区".to_owned(),
+            primary_root: root.trim().to_owned(),
+            extra_roots: Vec::new(),
+            remote_target_id: None,
+        })
+        .await
+    {
+        Ok(project) => Some(project.id),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent_service.workspace.create_failed",
+                error = %error,
+                "cannot bootstrap default workspace"
+            );
+            None
+        }
+    }
+}
+
+async fn active_profile(state: &AgentServiceState) -> (String, String) {
+    if let Some(hub) = &state.llm_hub {
+        match hub.load().await {
+            Ok(snapshot) => {
+                if let Some(active_id) = snapshot.settings.active_model_id.as_deref() {
+                    let model = snapshot.models.iter().find(|model| model.id == active_id);
+                    if let Some(model) = model {
+                        let provider = snapshot
+                            .providers
+                            .iter()
+                            .find(|provider| provider.id == model.provider_id);
+                        if let Some(provider) = provider {
+                            return (provider.name.clone(), model.model_id.clone());
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent_service.llm_hub.load_failed",
+                    error = %error,
+                    "falling back to stub agent profile"
+                );
+            }
+        }
+    }
+    let default_model =
+        std::env::var("LLM_DEFAULT_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_owned());
+    let model = if std::env::var("LLM_API_KEY").is_ok_and(|key| !key.is_empty()) {
+        default_model
+    } else {
+        format!("stub({default_model})")
+    };
+    ("Default Agent".to_owned(), model)
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct ListSessionsQuery {
+    #[serde(rename = "includeArchived")]
+    include_archived: Option<String>,
+}
+
+async fn list_sessions(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Query(query): Query<ListSessionsQuery>,
+) -> Response {
+    let request_id = id.0;
+    let _ = ensure_default_workspace(&state, &user.sub).await;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    let include_archived = matches!(query.include_archived.as_deref(), Some("1") | Some("true"));
+    match sessions.list(&user.sub, include_archived).await {
+        Ok(rows) => Json(rows.iter().map(to_session).collect::<Vec<_>>()).into_response(),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn running_sessions(Extension(_user): Extension<AuthenticatedUser>) -> Json<Value> {
+    Json(json!({"sessionIds": [], "outcomes": {}}))
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CreateSessionBody {
+    title: Option<String>,
+    #[serde(rename = "workspaceId")]
+    workspace_id: Option<String>,
+    #[serde(rename = "gitBranch")]
+    git_branch: Option<String>,
+    #[serde(rename = "gitRemote")]
+    git_remote: Option<String>,
+}
+
+async fn create_session(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    body: Option<Json<CreateSessionBody>>,
+) -> Response {
+    let body = body.map(|Json(body)| body).unwrap_or_default();
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    let title = body
+        .title
+        .map(|title| title.trim().chars().take(80).collect::<String>())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "新会话".to_owned());
+    let default_workspace = ensure_default_workspace(&state, &user.sub).await;
+    let input = CreateSessionInput {
+        user_id: user.sub,
+        title: Some(title),
+        git_branch: body.git_branch,
+        git_remote: body.git_remote,
+        workspace_id: body.workspace_id.or(default_workspace),
+    };
+    match sessions.create(input).await {
+        Ok(row) => (StatusCode::CREATED, Json(to_session(&row))).into_response(),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn delete_session(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(session_id): Path<String>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    match sessions.delete(&user.sub, &session_id).await {
+        Ok(true) => {
+            if let Some(memory) = &state.memory {
+                let _ = memory.purge(&session_id, &user.sub).await;
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn clear_sessions(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    match sessions.clear_active(&user.sub).await {
+        Ok(ids) => {
+            if let Some(memory) = &state.memory {
+                for id in &ids {
+                    let _ = memory.purge(id, &user.sub).await;
+                }
+            }
+            Json(json!({"deleted": ids})).into_response()
+        }
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+fn db_error_response(error: DbError, request_id: &str) -> Response {
+    tracing::error!(
+        event = "agent_service.db_error",
+        error = %error,
+        request_id = request_id,
+        "session database operation failed"
+    );
+    error_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal server error",
+        request_id,
+    )
+}
+
+fn to_session(row: &SessionRow) -> Session {
+    Session {
+        id: row.id.clone(),
+        user_id: row.user_id.clone(),
+        title: row.title.clone(),
+        created_at: format_prisma_datetime(&row.created_at),
+        updated_at: format_prisma_datetime(&row.updated_at),
+        archived: row.archived.then_some(true),
+        active_model_id: row.active_model_id.clone(),
+        reasoning_effort: Some(
+            row.reasoning_effort
+                .as_deref()
+                .and_then(LlmReasoningEffort::from_wire)
+                .unwrap_or(LlmReasoningEffort::Off),
+        ),
+        git_branch: row.git_branch.clone(),
+        git_remote: row.git_remote.clone(),
+        bound_workflow_template_id: row.bound_workflow_template_id.clone(),
+        remote_target_id: row.remote_target_id.clone(),
+        workspace_id: row.workspace_id.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request as HttpRequest;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    use waw_contracts::tools::{ToolCatalogFixture, ToolCatalogRow};
+
+    fn catalog() -> ToolCatalog {
+        ToolCatalog::from_fixture(ToolCatalogFixture {
+            schema: "waw-tool-catalog/1".to_owned(),
+            count: 1,
+            order: "name-asc-code-unit".to_owned(),
+            tools: vec![ToolCatalogRow {
+                name: "misc::echo".to_owned(),
+                description: Some("Echo text".to_owned()),
+                usage: Some("misc::echo".to_owned()),
+                input_schema: serde_json::json!({"type": "object"}),
+                source: None,
+                scope: None,
+                category: Some("misc".to_owned()),
+            }],
+        })
+        .expect("catalog")
+    }
+
+    fn state() -> AgentServiceState {
+        AgentServiceState {
+            jwt: JwtCodec::new("test-secret"),
+            catalog: Arc::new(catalog()),
+            sessions: None,
+            memory: None,
+            llm_hub: None,
+            workspace_settings: None,
+            projects: None,
+        }
+    }
+
+    fn token(state: &AgentServiceState) -> String {
+        state.jwt.sign(
+            "user-1",
+            "user@example.com",
+            TokenType::Access,
+            3600,
+            Utc::now().timestamp(),
+            "jti-1",
+        )
+    }
+
+    async fn body_json(response: Response) -> Value {
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        serde_json::from_slice(&bytes).expect("json")
+    }
+
+    #[tokio::test]
+    async fn health_is_public_and_has_the_node_shape() {
+        let response = router(state())
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/health")
+                    .header("x-request-id", "req-1")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(body["status"], "ok");
+        assert_eq!(body["requestId"], "req-1");
+        assert_eq!(body["service"], "agent-service");
+    }
+
+    #[tokio::test]
+    async fn tools_require_a_bearer_and_return_the_frozen_surface() {
+        let app = router(state());
+        let unauthorized = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/tools")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        let body = body_json(unauthorized).await;
+        assert_eq!(body["statusCode"], 401);
+        assert_eq!(body["message"], "missing bearer token");
+
+        let authorized = app
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/tools")
+                    .header("authorization", format!("Bearer {}", token(&state())))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(authorized.status(), StatusCode::OK);
+        let body = body_json(authorized).await;
+        assert_eq!(body.as_array().expect("array").len(), 1);
+        assert_eq!(body[0]["name"], "misc::echo");
+    }
+
+    #[test]
+    fn null_reasoning_effort_serializes_as_off() {
+        let row = SessionRow {
+            id: "s1".to_owned(),
+            user_id: "u1".to_owned(),
+            title: "t".to_owned(),
+            archived: false,
+            active_model_id: None,
+            reasoning_effort: None,
+            git_branch: None,
+            git_remote: None,
+            bound_workflow_template_id: None,
+            remote_target_id: None,
+            workspace_id: None,
+            created_at: chrono::DateTime::from_timestamp(0, 0)
+                .expect("time")
+                .naive_utc(),
+            updated_at: chrono::DateTime::from_timestamp(0, 0)
+                .expect("time")
+                .naive_utc(),
+        };
+        let session = to_session(&row);
+        assert_eq!(session.reasoning_effort, Some(LlmReasoningEffort::Off));
+        assert_eq!(session.archived, None);
+    }
+
+    #[tokio::test]
+    async fn expired_tokens_return_the_jwt_error() {
+        let state = state();
+        let token = state.jwt.sign(
+            "user-1",
+            "user@example.com",
+            TokenType::Access,
+            1,
+            Utc::now().timestamp() - 10,
+            "jti-1",
+        );
+        let response = router(state.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/tools")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(body_json(response).await["message"], "token expired");
+    }
+}
