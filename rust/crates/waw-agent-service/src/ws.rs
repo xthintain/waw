@@ -644,7 +644,11 @@ async fn sync_session(
 ) {
     let session_id = string_field(data, "sessionId");
     let _ = runtime.memory.hydrate(&session_id, &user.sub).await;
-    let snapshot = runtime.memory.snapshot(&session_id, &user.sub);
+    let mut snapshot = runtime.memory.snapshot(&session_id, &user.sub);
+    let plan_root = crate::plan::workspace_root(&runtime.settings).await;
+    if let Some(plan) = crate::plan::read_plan(&plan_root, &session_id) {
+        snapshot.plan = Some(plan);
+    }
     let checkpoint = snapshot
         .checkpoint
         .clone()

@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod config;
 pub mod host_tools;
 pub mod llm;
+pub mod plan;
 pub mod prompts;
 pub mod search_context;
 pub mod shell_policy;

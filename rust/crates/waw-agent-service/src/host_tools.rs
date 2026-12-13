@@ -206,6 +206,18 @@ impl HostTools {
         }
     }
 
+    async fn plan_get(&self, call: &ToolCall) -> CallToolResult {
+        let root = crate::plan::workspace_root(&self.settings).await;
+        let plan = crate::plan::read_plan(&root, &call.context.session_id);
+        let body = crate::plan::summary(plan.as_ref());
+        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+        CallToolResult {
+            content: vec![ToolContent::Text { text }],
+            is_error: None,
+            hooks: None,
+        }
+    }
+
     async fn shell_exec(
         &self,
         call: &ToolCall,
@@ -448,6 +460,10 @@ impl ToolExecutor for HostTools {
         if call.tool == "session::search_context" {
             let tools = self.clone();
             return Box::pin(async move { Ok(tools.search_context(&call).await) });
+        }
+        if call.tool == "cmd::plan::get" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.plan_get(&call).await) });
         }
         self.inner.call(call, cancel)
     }
