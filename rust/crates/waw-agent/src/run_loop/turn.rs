@@ -12,7 +12,11 @@ use super::{CompletedTurn, ParsedCall, TurnEnd, EMPTY_STREAM_MESSAGE};
 
 enum Attempt {
     Completed(CompletedTurn),
-    Cancelled,
+    /// Cancelled mid-stream; `text` is the current turn's uncommitted output
+    /// (Node `onPartialText` at abort time).
+    Cancelled {
+        text: String,
+    },
     Failed {
         error: LlmError,
         text: String,
@@ -37,7 +41,9 @@ impl super::RunLoop<'_> {
         let mut attempt: u32 = 0;
         loop {
             if self.handle.cancel().is_cancelled() {
-                return TurnEnd::Cancelled;
+                return TurnEnd::Cancelled {
+                    text: String::new(),
+                };
             }
             let request = LlmRequest {
                 request_id: self.request.request_id.clone(),
@@ -59,11 +65,17 @@ impl super::RunLoop<'_> {
                 Err(error) => match self.retry_step(&error, &mut attempt, "", "").await {
                     RetryStep::Retry => continue,
                     RetryStep::Fail(message) => return TurnEnd::Failed(message),
-                    RetryStep::Cancelled => return TurnEnd::Cancelled,
+                    RetryStep::Cancelled => {
+                        // The retry retracted this attempt's text; nothing of
+                        // the current turn is still on screen.
+                        return TurnEnd::Cancelled {
+                            text: String::new(),
+                        };
+                    }
                 },
             };
             match self.collect_attempt(stream).await {
-                Attempt::Cancelled => return TurnEnd::Cancelled,
+                Attempt::Cancelled { text } => return TurnEnd::Cancelled { text },
                 Attempt::Completed(completed) => {
                     if !completed.saw_item {
                         return TurnEnd::Failed(EMPTY_STREAM_MESSAGE.to_string());
@@ -76,7 +88,9 @@ impl super::RunLoop<'_> {
                     thinking,
                 } => {
                     if self.handle.cancel().is_cancelled() {
-                        return TurnEnd::Cancelled;
+                        // A cancel observed right after a failed attempt keeps
+                        // the attempt's text as the turn's partial output.
+                        return TurnEnd::Cancelled { text };
                     }
                     match self
                         .retry_step(&error, &mut attempt, &text, &thinking)
@@ -84,7 +98,11 @@ impl super::RunLoop<'_> {
                     {
                         RetryStep::Retry => continue,
                         RetryStep::Fail(message) => return TurnEnd::Failed(message),
-                        RetryStep::Cancelled => return TurnEnd::Cancelled,
+                        RetryStep::Cancelled => {
+                            return TurnEnd::Cancelled {
+                                text: String::new(),
+                            };
+                        }
                     }
                 }
             }
@@ -100,7 +118,7 @@ impl super::RunLoop<'_> {
         loop {
             let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
             if self.handle.cancel().is_cancelled() {
-                return Attempt::Cancelled;
+                return Attempt::Cancelled { text };
             }
             match next {
                 None => {

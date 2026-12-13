@@ -16,7 +16,7 @@ use serde_json::Value;
 use waw_agent::{
     BoxFuture, Cancellation, Llm, LlmError, LlmEventStream, LlmRequest, LlmStreamItem,
 };
-use waw_contracts::llm::{LlmAuthStrategy, LlmWireFormat};
+use waw_contracts::llm::{LlmAuthStrategy, LlmReasoningEffort, LlmWireFormat};
 use waw_db::repos::llm_hub::{LlmHubRepository, LlmModelRow, LlmProviderRow};
 use waw_db::DbError;
 use waw_llm::{
@@ -70,6 +70,105 @@ impl HubLlm {
 
 fn db_error(error: DbError) -> LlmError {
     LlmError::permanent(format!("llm hub lookup failed: {error}"))
+}
+
+/// Node `resolveRunModelRef`'s three explicit outcomes. Callers must keep
+/// `MissingRequested` an error: silently swapping in the active model makes
+/// "picked A, request landed on B" impossible to debug.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunModelRef {
+    /// Resolved Hub entry id; absent when the Hub holds no models at all.
+    Found(Option<String>),
+    /// The client explicitly named a model that does not exist.
+    MissingRequested(String),
+    /// The session-bound model vanished; fall back to the Hub active model.
+    StaleSessionModel { hub: Option<String>, stale: String },
+}
+
+/// Resolve which Hub entry one run uses (explicit ref → session binding →
+/// Hub active), matching `LlmHubService.resolveRunModelRef`.
+pub(crate) async fn resolve_run_model_ref(
+    hub: &LlmHubRepository,
+    requested: Option<&str>,
+    session_model: Option<&str>,
+) -> Result<RunModelRef, DbError> {
+    let snapshot = hub.load().await?;
+    let active = snapshot.settings.active_model_id.as_deref();
+    if let Some(want) = requested.map(str::trim).filter(|value| !value.is_empty()) {
+        return Ok(match resolve_model_ref_in(&snapshot.models, active, want) {
+            Some(id) => RunModelRef::Found(Some(id)),
+            None => RunModelRef::MissingRequested(want.to_owned()),
+        });
+    }
+    if let Some(bound) = session_model
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Ok(
+            match resolve_model_ref_in(&snapshot.models, active, bound) {
+                Some(id) => RunModelRef::Found(Some(id)),
+                None => RunModelRef::StaleSessionModel {
+                    hub: snapshot.settings.active_model_id.clone(),
+                    stale: bound.to_owned(),
+                },
+            },
+        );
+    }
+    Ok(RunModelRef::Found(
+        snapshot.settings.active_model_id.clone(),
+    ))
+}
+
+/// Hub id, then upstream model name / label; an ambiguous name prefers the
+/// active entry, then creation order (Node `resolveHubModelRefIn`).
+fn resolve_model_ref_in(
+    models: &[LlmModelRow],
+    active: Option<&str>,
+    want: &str,
+) -> Option<String> {
+    let want = want.trim();
+    if want.is_empty() {
+        return active.map(str::to_owned);
+    }
+    if let Some(model) = models.iter().find(|model| model.id == want) {
+        return Some(model.id.clone());
+    }
+    let named = models
+        .iter()
+        .filter(|model| model.model_id == want || model.label.as_deref() == Some(want))
+        .collect::<Vec<_>>();
+    let first = named.first()?;
+    Some(
+        named
+            .iter()
+            .find(|model| Some(model.id.as_str()) == active)
+            .map(|model| model.id.clone())
+            .unwrap_or_else(|| first.id.clone()),
+    )
+}
+
+/// Node `resolveReasoningEffort`: run override → session override → model
+/// default → `off`.
+pub(crate) async fn resolve_reasoning_effort(
+    hub: &LlmHubRepository,
+    hub_model: Option<&str>,
+    session_override: Option<&str>,
+    run_override: Option<LlmReasoningEffort>,
+) -> LlmReasoningEffort {
+    if let Some(effort) = run_override {
+        return effort;
+    }
+    if let Some(effort) = session_override.and_then(LlmReasoningEffort::from_wire) {
+        return effort;
+    }
+    if let Some(id) = hub_model {
+        if let Ok(Some(model)) = hub.find_model(id).await {
+            if let Some(effort) = LlmReasoningEffort::from_wire(&model.default_reasoning_effort) {
+                return effort;
+            }
+        }
+    }
+    LlmReasoningEffort::Off
 }
 
 fn wire_format(name: &str) -> Result<LlmWireFormat, LlmError> {
@@ -294,6 +393,61 @@ mod tests {
         assert_eq!(profile.base_url, "http://127.0.0.1:9/v1");
         assert_eq!(profile.temperature, 0.2);
         assert!(!format!("{profile:?}").contains("not-printed"));
+    }
+
+    fn hub_model(id: &str, model_id: &str, label: Option<&str>) -> LlmModelRow {
+        LlmModelRow {
+            id: id.into(),
+            provider_id: "p-1".into(),
+            model_id: model_id.into(),
+            label: label.map(str::to_owned),
+            enabled: true,
+            capabilities: None,
+            context_tokens: 128_000,
+            compress_threshold_tokens: 600,
+            max_output_tokens: 4096,
+            reasoning_enabled: false,
+            reasoning_dialect: "openai".into(),
+            supported_reasoning_efforts: Vec::new(),
+            default_reasoning_effort: "off".into(),
+            reasoning_effort_map: None,
+            created_at: chrono::NaiveDateTime::default(),
+            updated_at: chrono::NaiveDateTime::default(),
+        }
+    }
+
+    #[test]
+    fn model_refs_match_id_name_and_label_and_prefer_active() {
+        let models = vec![
+            hub_model("hub-1", "upstream-a", Some("Fast")),
+            hub_model("hub-2", "shared", Some("Shared one")),
+            hub_model("hub-3", "shared", None),
+        ];
+        assert_eq!(
+            resolve_model_ref_in(&models, None, "hub-2"),
+            Some("hub-2".to_owned())
+        );
+        assert_eq!(
+            resolve_model_ref_in(&models, None, "upstream-a"),
+            Some("hub-1".to_owned())
+        );
+        assert_eq!(
+            resolve_model_ref_in(&models, None, "Fast"),
+            Some("hub-1".to_owned())
+        );
+        assert_eq!(
+            resolve_model_ref_in(&models, Some("hub-3"), "shared"),
+            Some("hub-3".to_owned())
+        );
+        assert_eq!(
+            resolve_model_ref_in(&models, None, "shared"),
+            Some("hub-2".to_owned())
+        );
+        assert_eq!(resolve_model_ref_in(&models, None, "missing"), None);
+        assert_eq!(
+            resolve_model_ref_in(&models, Some("hub-1"), ""),
+            Some("hub-1".to_owned())
+        );
     }
 
     #[test]

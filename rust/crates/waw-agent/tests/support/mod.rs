@@ -96,11 +96,15 @@ pub enum Script {
     Items(Vec<Result<LlmStreamItem, LlmError>>),
     /// Return `Pending` on the first poll, then stream the items.
     PendingThen(Vec<Result<LlmStreamItem, LlmError>>),
+    /// Stream `index` items, park one poll (self-waking), then stream the rest.
+    PendingAt(usize, Vec<Result<LlmStreamItem, LlmError>>),
 }
 
 struct VecStream {
     items: VecDeque<Result<LlmStreamItem, LlmError>>,
-    pending_once: bool,
+    pause_at: Option<usize>,
+    paused: bool,
+    yielded: usize,
 }
 
 impl Stream for VecStream {
@@ -108,12 +112,17 @@ impl Stream for VecStream {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
-        if this.pending_once {
-            this.pending_once = false;
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
+        if let Some(item) = this.items.pop_front() {
+            if !this.paused && this.pause_at == Some(this.yielded) {
+                this.paused = true;
+                this.items.push_front(item);
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            this.yielded += 1;
+            return Poll::Ready(Some(item));
         }
-        Poll::Ready(this.items.pop_front())
+        Poll::Ready(None)
     }
 }
 
@@ -152,14 +161,17 @@ impl Llm for ScriptedLlm {
         self.requests.lock().unwrap().push(request);
         let script = self.scripts.lock().unwrap().pop_front();
         Box::pin(async move {
-            let (items, pending_once) = match script {
-                Some(Script::Items(items)) => (items, false),
-                Some(Script::PendingThen(items)) => (items, true),
-                None => (Vec::new(), false),
+            let (items, pause_at) = match script {
+                Some(Script::Items(items)) => (items, None),
+                Some(Script::PendingThen(items)) => (items, Some(0)),
+                Some(Script::PendingAt(index, items)) => (items, Some(index)),
+                None => (Vec::new(), None),
             };
             let stream: LlmEventStream = Box::pin(VecStream {
                 items: items.into(),
-                pending_once,
+                pause_at,
+                paused: false,
+                yielded: 0,
             });
             Ok(stream)
         })

@@ -144,6 +144,12 @@ pub fn checkpoint_to_json(checkpoint: &RunCheckpoint) -> Result<Value, serde_jso
         "messages".to_owned(),
         serde_json::to_value(&checkpoint.messages)?,
     );
+    if let Some(partial) = &checkpoint.partial_assistant_text {
+        object.insert(
+            "partialAssistantText".to_owned(),
+            Value::String(partial.clone()),
+        );
+    }
     if let Some(pending) = &checkpoint.pending_hitl {
         object.insert("pendingHitl".to_owned(), serde_json::to_value(pending)?);
     }
@@ -179,6 +185,7 @@ mod tests {
             user_id: "u1".to_owned(),
             status,
             messages: vec![],
+            partial_assistant_text: None,
             pending_hitl: None,
             updated_at: "2026-12-13T00:00:00.000Z".to_owned(),
         }
@@ -194,6 +201,14 @@ mod tests {
         assert_eq!(value["messages"], serde_json::json!([]));
         assert_eq!(value["updatedAt"], "2026-12-13T00:00:00.000Z");
         assert!(value.get("pendingHitl").is_none());
+    }
+
+    #[test]
+    fn interrupted_checkpoint_keeps_the_partial_assistant_text() {
+        let mut cp = checkpoint(CheckpointStatus::Interrupted);
+        cp.partial_assistant_text = Some("half-streamed".to_owned());
+        let value = checkpoint_to_json(&cp).expect("json");
+        assert_eq!(value["partialAssistantText"], "half-streamed");
     }
 
     #[test]

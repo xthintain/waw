@@ -181,6 +181,9 @@ pub struct RunCheckpoint {
     pub user_id: String,
     pub status: CheckpointStatus,
     pub messages: Vec<LlmMessage>,
+    /// Assistant text streamed before an interrupt but not yet part of
+    /// `messages`; resume reattaches it (Node `partialAssistantText`).
+    pub partial_assistant_text: Option<String>,
     pub pending_hitl: Option<PendingHitl>,
     pub updated_at: String,
 }

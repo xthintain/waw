@@ -12,8 +12,9 @@ use support::{
     TestClock,
 };
 use waw_agent::{
-    execute_run, ControlError, RetryPolicy, RunCompletion, RunRegistry, BUSY_SESSION_MESSAGE,
-    DUPLICATE_CALL_ID_NOTICE, EMPTY_MESSAGES_MESSAGE, EMPTY_STREAM_MESSAGE, HITL_TOOL,
+    execute_run, CheckpointStatus, ControlError, RetryPolicy, RunCompletion, RunRegistry,
+    BUSY_SESSION_MESSAGE, DUPLICATE_CALL_ID_NOTICE, EMPTY_MESSAGES_MESSAGE, EMPTY_STREAM_MESSAGE,
+    HITL_TOOL,
 };
 use waw_contracts::{
     AgentStreamEvent, ContextStatsReason, InterruptedReason, LlmMessage, LlmUserContent,
@@ -197,6 +198,54 @@ fn interrupt_cancels_mid_stream_without_emitting_late_tokens() {
             ..
         }
     )));
+}
+
+#[test]
+fn interrupted_checkpoint_carries_the_current_turns_partial_text() {
+    let registry = Arc::new(RunRegistry::new());
+    let sink = CaptureSink::new();
+    // First token arrives, the next poll parks, then the interrupt lands before
+    // the following token is consumed: only "half" belongs to this turn.
+    let llm = Arc::new(ScriptedLlm::new(vec![Script::PendingAt(
+        1,
+        vec![text("half"), text("late"), finish("end_turn")],
+    )]));
+    let store = FakeStore::default();
+    let ports = ports_with(
+        Arc::clone(&llm),
+        Arc::new(FakeTools::default()),
+        TestClock::at(1_700_000_000_000),
+        store.clone(),
+    );
+    let mut run = Box::pin(execute_run(
+        Arc::clone(&registry),
+        ports,
+        request("run-p", "user-a", "session-1", "hi", Some(sink.as_sink())),
+    ));
+    assert!(poll_once(run.as_mut()).is_pending());
+
+    registry
+        .interrupt("user-a", "run-p")
+        .expect("owner may interrupt");
+    assert!(matches!(block_on(run), RunCompletion::Interrupted { .. }));
+
+    assert!(sink.events().iter().any(|event| matches!(
+        event,
+        AgentStreamEvent::Token { text, .. } if text == "half"
+    )));
+    let checkpoints = store.checkpoints();
+    let checkpoint = checkpoints.last().expect("interrupted checkpoint");
+    assert_eq!(checkpoint.status, CheckpointStatus::Interrupted);
+    assert_eq!(
+        checkpoint.partial_assistant_text.as_deref(),
+        Some("half"),
+        "only the uncommitted current-turn text is reattached on resume"
+    );
+    assert_eq!(
+        checkpoint.messages.len(),
+        1,
+        "the partial text must not also be committed to messages"
+    );
 }
 
 #[test]

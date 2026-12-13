@@ -37,6 +37,8 @@ pub struct AgentRuntime {
     pub settings: WorkspaceSettingsRepository,
     /// Per-run user action queues keyed `user:session`.
     pub queues: Arc<Mutex<HashMap<String, Arc<ActionQueue>>>>,
+    /// `resume` HITL waits keyed by call id (Node `AgentGateway.pendingHtl`).
+    pub resume_hitl: Arc<Mutex<HashMap<String, crate::resume::PendingResumeHitl>>>,
 }
 
 impl AgentRuntime {
@@ -67,6 +69,7 @@ impl AgentRuntime {
             session_repo,
             definitions: Arc::new(Vec::new()),
             queues: Arc::new(Mutex::new(HashMap::new())),
+            resume_hitl: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 

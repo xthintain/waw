@@ -321,7 +321,7 @@ impl RunLoop<'_> {
         let mut compaction_attempted = false;
         loop {
             if self.handle.cancel().is_cancelled() {
-                return InnerEnd::interrupted(self.cancel_reason(), messages);
+                return InnerEnd::interrupted(self.cancel_reason(), messages, String::new());
             }
             if !compaction_attempted {
                 compaction_attempted = self.compact_if_needed(&mut messages).await;
@@ -341,7 +341,9 @@ impl RunLoop<'_> {
             let definitions = self.ports.tools.definitions();
             let turn = self.stream_turn(&messages, definitions).await;
             match turn {
-                TurnEnd::Cancelled => return InnerEnd::interrupted(self.cancel_reason(), messages),
+                TurnEnd::Cancelled { text } => {
+                    return InnerEnd::interrupted(self.cancel_reason(), messages, text)
+                }
                 TurnEnd::Failed(message) => return InnerEnd::failed(message, messages),
                 TurnEnd::Completed(turn) => {
                     if turn.calls.is_empty() {
@@ -384,6 +386,7 @@ impl RunLoop<'_> {
             if self.handle.cancel().is_cancelled() {
                 return Some(EndState::Interrupted {
                     reason: self.cancel_reason(),
+                    partial_text: String::new(),
                 });
             }
             self.push(AgentStreamEvent::ToolCall {
@@ -401,6 +404,7 @@ impl RunLoop<'_> {
                     None => {
                         return Some(EndState::Interrupted {
                             reason: self.cancel_reason(),
+                            partial_text: String::new(),
                         })
                     }
                     Some(response) => (
@@ -439,6 +443,7 @@ impl RunLoop<'_> {
                         if self.handle.cancel().is_cancelled() {
                             return Some(EndState::Interrupted {
                                 reason: self.cancel_reason(),
+                                partial_text: String::new(),
                             });
                         }
                         let text = serde_json::to_string(&result.content)
@@ -484,7 +489,7 @@ impl RunLoop<'_> {
             workspace: hitl.workspace.clone(),
             plan: hitl.plan.clone(),
         });
-        self.save_checkpoint(CheckpointStatus::AwaitingHitl, messages)
+        self.save_checkpoint(CheckpointStatus::AwaitingHitl, messages, "")
             .await;
         let response = receiver.await;
         self.push(AgentStreamEvent::HitlResolved {
@@ -492,7 +497,7 @@ impl RunLoop<'_> {
             session_id: self.request.session_id.clone(),
             request_id: Some(self.request.request_id.clone()),
         });
-        self.save_checkpoint(CheckpointStatus::Running, messages)
+        self.save_checkpoint(CheckpointStatus::Running, messages, "")
             .await;
         if self.handle.cancel().is_cancelled() {
             return None;
@@ -512,13 +517,23 @@ impl RunLoop<'_> {
             .await;
     }
 
-    async fn save_checkpoint(&self, status: CheckpointStatus, messages: &[LlmMessage]) {
+    async fn save_checkpoint(
+        &self,
+        status: CheckpointStatus,
+        messages: &[LlmMessage],
+        partial_text: &str,
+    ) {
+        // Node attaches the streamed-but-unsaved assistant text on the interrupt
+        // path (`persistInterruptedCheckpoint`); the live awaiting-HITL save
+        // and failure saves pass an empty string and leave it out.
+        let partial_assistant_text = (!partial_text.is_empty()).then(|| partial_text.to_owned());
         let checkpoint = RunCheckpoint {
             request_id: self.request.request_id.clone(),
             session_id: self.request.session_id.clone(),
             user_id: self.request.user_id.clone(),
             status,
             messages: messages.to_vec(),
+            partial_assistant_text,
             pending_hitl: self.handle.pipeline().pending_hitl(),
             updated_at: iso8601_ms(self.now()),
         };
@@ -554,13 +569,17 @@ impl RunLoop<'_> {
                 });
                 RunCompletion::Done { request_id }
             }
-            EndState::Interrupted { reason } => {
+            EndState::Interrupted {
+                reason,
+                partial_text,
+            } => {
                 let status = if self.handle.pipeline().pending_hitl().is_some() {
                     CheckpointStatus::AwaitingHitl
                 } else {
                     CheckpointStatus::Interrupted
                 };
-                self.save_checkpoint(status, &end.messages).await;
+                self.save_checkpoint(status, &end.messages, &partial_text)
+                    .await;
                 self.handle.pipeline().push(
                     AgentStreamEvent::Interrupted {
                         request_id: request_id.clone(),
@@ -579,7 +598,7 @@ impl RunLoop<'_> {
                 RunCompletion::Interrupted { request_id, reason }
             }
             EndState::Failed { message } => {
-                self.save_checkpoint(CheckpointStatus::Failed, &end.messages)
+                self.save_checkpoint(CheckpointStatus::Failed, &end.messages, "")
                     .await;
                 self.handle.pipeline().push(
                     AgentStreamEvent::Error {
@@ -627,14 +646,26 @@ struct CompletedTurn {
 
 enum TurnEnd {
     Completed(CompletedTurn),
-    Cancelled,
+    /// Cancelled mid-turn; `text` is the current turn's uncommitted output.
+    Cancelled {
+        text: String,
+    },
     Failed(String),
 }
 
 enum EndState {
-    Done { reason: Option<String> },
-    Interrupted { reason: InterruptedReason },
-    Failed { message: String },
+    Done {
+        reason: Option<String>,
+    },
+    Interrupted {
+        reason: InterruptedReason,
+        /// Current turn's uncommitted text at abort time (Node
+        /// `partialAssistantText`); empty when no stream was interrupted.
+        partial_text: String,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 struct InnerEnd {
@@ -650,9 +681,16 @@ impl InnerEnd {
         }
     }
 
-    fn interrupted(reason: InterruptedReason, messages: Vec<LlmMessage>) -> Self {
+    fn interrupted(
+        reason: InterruptedReason,
+        messages: Vec<LlmMessage>,
+        partial_text: String,
+    ) -> Self {
         Self {
-            state: EndState::Interrupted { reason },
+            state: EndState::Interrupted {
+                reason,
+                partial_text,
+            },
             messages,
         }
     }

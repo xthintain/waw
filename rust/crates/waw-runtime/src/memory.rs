@@ -28,7 +28,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use waw_agent::{iso8601_ms, BoxFuture};
 use waw_contracts::{
-    LlmMessage, SessionAssistantBlock, SessionGoal, SessionMessage, SessionMessageRole, SessionPlan,
+    CallToolResult, LlmMessage, SessionAssistantBlock, SessionGoal, SessionMessage,
+    SessionMessageRole, SessionPlan, SessionToolRun, SessionToolRunStatus, ThinkingStatus,
+    ToolContent,
 };
 use waw_db::{
     pick_richer_snapshot, snapshot_richness, MemoryError, MemorySnapshot, SessionMemoryService,
@@ -326,6 +328,44 @@ impl ConversationMemory {
         self.schedule_flush(session_id, user_id, false);
     }
 
+    /// Close leftover streaming drafts exactly like Node's
+    /// `finalizeStaleInProgress`: an `in-progress:` message's open thinking
+    /// blocks stop streaming (without a fabricated `finishedAt`) and running
+    /// tool blocks end with the frozen termination result. Callers must first
+    /// confirm no live run owns the session. Returns `true` when at least one
+    /// draft carried blocks (Node marks the bucket dirty in the same case).
+    pub fn finalize_stale_in_progress(&self, session_id: &str, user_id: &str) -> bool {
+        let now_ms = epoch_millis();
+        let mut changed = false;
+        self.inner.with_bucket(session_id, user_id, |bucket| {
+            for message in &mut bucket.snapshot.ui_messages {
+                if message.role != SessionMessageRole::Assistant
+                    || !message.id.starts_with("in-progress:")
+                {
+                    continue;
+                }
+                let Some(blocks) = message.blocks.as_ref() else {
+                    continue;
+                };
+                if blocks.is_empty() {
+                    continue;
+                }
+                let closed = close_stale_blocks(blocks, now_ms);
+                changed = true;
+                message.blocks = Some(closed.clone());
+                if message.text.is_empty() {
+                    message.text = text_from_blocks(&closed);
+                }
+            }
+        });
+        if changed {
+            // The durable copy must not keep the streaming draft: otherwise
+            // the next hydrate reads it back as still-running.
+            self.schedule_flush(session_id, user_id, false);
+        }
+        changed
+    }
+
     /// Persist a raw run checkpoint and flush immediately.
     pub fn save_checkpoint(&self, session_id: &str, user_id: &str, checkpoint: Value) {
         self.inner.with_bucket(session_id, user_id, |bucket| {
@@ -614,6 +654,66 @@ fn in_progress_ui_message_id(request_id: &str) -> String {
     format!("in-progress:{request_id}")
 }
 
+/// Close streaming thinking / running tool blocks of one leftover draft.
+///
+/// Node also runs `sanitizeUiBlocks` here; this crate never writes draft
+/// blocks with partial tool JSON or unsanitized markdown, so the close itself
+/// is the whole effect.
+fn close_stale_blocks(blocks: &[SessionAssistantBlock], now_ms: i64) -> Vec<SessionAssistantBlock> {
+    blocks
+        .iter()
+        .map(|block| match block {
+            SessionAssistantBlock::Thinking {
+                id,
+                text,
+                status,
+                started_at,
+                finished_at,
+            } if *status == ThinkingStatus::Streaming => SessionAssistantBlock::Thinking {
+                id: id.clone(),
+                text: text.clone(),
+                status: ThinkingStatus::Done,
+                started_at: *started_at,
+                finished_at: *finished_at,
+            },
+            SessionAssistantBlock::Tool { run } if run.status == SessionToolRunStatus::Running => {
+                SessionAssistantBlock::Tool {
+                    run: SessionToolRun {
+                        status: SessionToolRunStatus::Error,
+                        result: Some(CallToolResult {
+                            content: vec![ToolContent::Text {
+                                text: "[工具调用已随对话结束/中断而终止，未返回结果]".to_owned(),
+                            }],
+                            is_error: Some(true),
+                            hooks: None,
+                        }),
+                        finished_at: Some(now_ms),
+                        ..run.clone()
+                    },
+                }
+            }
+            other => other.clone(),
+        })
+        .collect()
+}
+
+fn text_from_blocks(blocks: &[SessionAssistantBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            SessionAssistantBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn epoch_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
 fn now_iso() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -766,6 +866,65 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].text, "ab");
         assert_eq!(messages[0].id, "in-progress:req");
+    }
+
+    #[test]
+    fn finalize_stale_in_progress_closes_open_blocks() {
+        let store = Arc::new(FakeStore::default());
+        let memory = memory_with_store(store);
+        memory.upsert_in_progress_assistant(
+            "s1",
+            "u1",
+            "req",
+            "hello",
+            Some(vec![
+                SessionAssistantBlock::Thinking {
+                    id: "t1".to_owned(),
+                    text: "thinking…".to_owned(),
+                    status: ThinkingStatus::Streaming,
+                    started_at: 1,
+                    finished_at: None,
+                },
+                SessionAssistantBlock::Tool {
+                    run: SessionToolRun {
+                        call_id: "c1".to_owned(),
+                        tool: "shell::exec".to_owned(),
+                        args: json!({ "cmd": "ls" }),
+                        status: SessionToolRunStatus::Running,
+                        result: None,
+                        started_at: 2,
+                        finished_at: None,
+                        truncated: None,
+                    },
+                },
+            ]),
+        );
+
+        assert!(memory.finalize_stale_in_progress("s1", "u1"));
+        let messages = memory.get_ui_messages("s1", "u1");
+        let blocks = messages[0].blocks.as_ref().expect("blocks");
+        match &blocks[0] {
+            SessionAssistantBlock::Thinking {
+                status,
+                finished_at,
+                ..
+            } => {
+                assert_eq!(*status, ThinkingStatus::Done);
+                assert_eq!(*finished_at, None);
+            }
+            other => panic!("unexpected block {other:?}"),
+        }
+        match &blocks[1] {
+            SessionAssistantBlock::Tool { run } => {
+                assert_eq!(run.status, SessionToolRunStatus::Error);
+                assert!(run.finished_at.is_some());
+                let result = run.result.as_ref().expect("result");
+                assert_eq!(result.is_error, Some(true));
+            }
+            other => panic!("unexpected block {other:?}"),
+        }
+        // A session without drafts reports no change.
+        assert!(!memory.finalize_stale_in_progress("s2", "u1"));
     }
 
     #[test]
