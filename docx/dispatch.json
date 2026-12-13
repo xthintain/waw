@@ -1,0 +1,107 @@
+{
+  "mode": "workflow",
+  "projectRoot": "/home/xthintain/gitRepo/waw",
+  "maxConcurrency": 3,
+  "effort": "max",
+  "taskTimeoutMs": 1800000,
+  "specFiles": ["docx/SPEC.md", "docx/PLAN.md", "docx/TASKS.md", "docx/AUDIT.md"],
+  "settingsPath": "/home/xthintain/.claude/settings.worker.json",
+  "tasks": [
+    {
+      "id": "T001",
+      "title": "Bootstrap Rust workspace and all crate stubs",
+      "dependsOn": [],
+      "ownedPaths": [
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/.gitignore",
+        "rust/crates/",
+        "rust/rust-toolchain.toml",
+        "rust/README.md",
+        "scripts/check-rust.sh"
+      ],
+      "prompt": "Create the initial Rust workspace for the WAW backend rewrite. Read docx/SPEC.md, docx/PLAN.md, docx/TASKS.md and docx/AUDIT.md first, especially RT-01/RT-14. Create rust/Cargo.toml with resolver = \"2\" and members = [\"crates/*\"]. Pre-create ALL 11 crate stubs so an empty members glob cannot break cargo: waw-contracts, waw-db, waw-auth, waw-gateway, waw-llm, waw-tools-host, waw-agent, waw-host, waw-workflow, waw-plugins, waw-conformance; each gets a minimal Cargo.toml and a NON-EMPTY rustfmt-clean src/lib.rs (a 0-byte lib.rs fails fmt). Add rust/.gitignore ignoring target/, generate rust/Cargo.lock, add rust/rust-toolchain.toml pinned to stable, rust/README.md, and an executable scripts/check-rust.sh that runs cargo fmt --check, cargo clippy --all-targets -- -D warnings and cargo test (audit wave only; callers use CARGO_BUILD_JOBS=1). Do not add business logic, do not edit existing TypeScript/Prisma files, do not touch AGENTS.md or CLAUDE.md, do not commit, and do not read or print secrets. T001 is wave 1 and runs alone, so its own gate may use workspace-wide cargo fmt --check, cargo metadata --no-deps, and cargo test --workspace --no-run. Report changed files, exact commands/results, and any caveats."
+    },
+    {
+      "id": "T002",
+      "title": "Define Rust wire contracts, full tool catalog and health fixtures",
+      "dependsOn": ["T001"],
+      "ownedPaths": [
+        "rust/crates/waw-contracts/",
+        "docx/fixtures/contracts/",
+        "scripts/contracts/"
+      ],
+      "prompt": "Fill the waw-contracts crate. Read packages/shared-types/src/{agent-events,auth,llm,llm-wire,session,tools,hitl,workspace,tui-wire}.ts, tui/test/tool-catalog.snapshot.test.ts, tui/src/host/protocol.ts and the auth/gateway health controllers before defining anything. Implement serde types for AuthResult, AgentStreamEvent (all variants and nested HITL fields), AgentControlMessage (inbound control: run/queue/interrupt/hitl_response/sync/history_load/resume/regenerate/...; unknown type must not fail the whole frame; requestId is a required String that may be empty; callId 'session' is a sentinel), TUI HostInbound/HostOutbound, tool catalog entries/results, LLM messages/tool calls/wire formats, session/plan/goal summaries. Preserve exact JSON field names and optional/null semantics. Write a read-only TS-to-JSON capture script under scripts/contracts/ that runs the existing TUI composition and emits docx/fixtures/contracts/tool-catalog.json with all 121 definitions (name/description/usage/inputSchema/source/scope/category) in canonical order; do NOT edit TS sources and do NOT regenerate tool-catalog.snapshot.json. Freeze service vs gateway health bodies separately (auth-service: {status, requestId, service:'auth-service'}; gateway: {status, requestId, service}) with an explicit normalization allow-list (only per-request requestId; nothing else). Add serde round-trip tests, fixture count=121, and health-body tests. Keep files under 800 lines. Run cargo test -p waw-contracts and cargo fmt -p waw-contracts --check. Do not edit files outside ownedPaths, do not touch AGENTS.md/CLAUDE.md, do not commit. Report changed files, commands/results and unresolved contract ambiguity. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T003",
+      "title": "Implement sqlx repositories against the frozen Prisma schema",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-db/", "docx/fixtures/schema/"],
+      "prompt": "Fill the waw-db crate. Read both Prisma schemas, services/auth-service/prisma/migrations, packages/dev-runtime/src/prisma.ts, and the existing repository/service code before writing anything. Batch 1 is repository-only: DO NOT add rust/migrations, DO NOT add or alter DDL. Generate a canonical DDL fixture under docx/fixtures/schema/ from the Prisma datamodel/current DB and document the exact generation command. Implement a sqlx PgPool wrapper, transaction helper, and repositories for auth User and the 14 waw_* tables. Resolve the effective auth schema at runtime from DATABASE_URL/current_schema()/to_regclass; never hardcode auth.User, because production may use auth or public. Preserve exact table/column names, schema names, JSON defaults and IDs. Implement Prisma-compatible CUID v1 tests (format regex, 10k uniqueness, same-millisecond monotonic counter; no fixed vector), WawSession id 's'+10 hex, TIMESTAMP(3) as NaiveDateTime with explicit UTC ISO-8601 Z serialization at millisecond precision, updatedAt explicitly supplied (NOT NULL no DB default), and structural JSON equality (jsonb canonicalizes key order). Real DB tests must use a unique isolated schema and be ignored unless an explicit TEST_DATABASE_URL/WAW_RUST_TEST_DATABASE_URL is set; never print credentials. Add a drift check using `prisma migrate diff --from-schema-datasource ... --to-schema-datamodel ... --exit-code` (skip if no DB; Batch 1 has no DDL). Use runtime sqlx query/query_as, NOT compile-time query! macros. Run cargo test -p waw-db and cargo fmt -p waw-db --check. Do not edit existing Prisma schema, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results, and any DB assumptions. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T005",
+      "title": "Build byte-transparent axum gateway skeleton",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-gateway/"],
+      "prompt": "Fill the waw-gateway crate. Read services/gateway/src, especially main.ts, api/health.controller.ts, shared/proxy-agent-ws.ts and the auth-proxy controllers, before coding. Implement an axum router skeleton with health returning exactly {status, requestId, service:'gateway'} (echo a UUID/x-request-id), static SPA fallback behind a configurable WEB_DIST, an /api reverse proxy, and an /agent WebSocket reverse proxy that is BYTE-TRANSPARENT 1:1. Do NOT implement a 50ms coalescer in the gateway; the coalescer belongs to waw-agent/EventHub. Preserve upstream URLs, CORS, bind address and body-limit defaults as configurable values that match Node (0.0.0.0 and permissive CORS in the default profile). JWT extraction/guard must accept existing access tokens. Logs must record only pathname, never the query string; add a captured-log test that fails on token= or JWT. Add tests for health body, routing, JWT rejection, byte-equal WS pass-through and no buffering. Do not bind production ports and do not replace the Node gateway. Run cargo test -p waw-gateway and cargo fmt -p waw-gateway --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and caveats. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T006",
+      "title": "Implement LLM provider adapters and streaming parser",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-llm/"],
+      "prompt": "Fill the waw-llm crate. Read services/agent-service/src/business/llm-hub and packages/shared-types/src/{llm,llm-wire}.ts before coding. Define an async provider trait and implement OpenAI Chat Completions and Anthropic Messages request/response wire shapes, including streaming token, thinking, tool_call, usage, stop reason, retry/retract and cancellation. Parse SSE incrementally without assuming one JSON object per network chunk. Preserve existing error text and wire format names where observable. Do not read API keys from disk or log them. Add fake-SSE-server unit tests for chunk boundaries, malformed data, EOF, abort, tool-call deltas and double tool-call ids; do not require real network. Keep files under 800 lines. Run cargo test -p waw-llm and cargo fmt -p waw-llm --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and unresolved provider differences. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T007",
+      "title": "Build Rust host for the waw-tools sidecar protocol",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-tools-host/"],
+      "prompt": "Fill the waw-tools-host crate. Read native/waw-tools/src, tui/src/agent/tools/desktop/native-runtime.ts, tui/src/agent/tools/desktop/register.ts, tui/src/host/native-tools/waw-tools.ts and tui/test/tool-catalog.snapshot.test.ts before coding. Implement sidecar discovery (WAW_TOOLS_BIN, repo dist, target/release, WAW_EXTRAS_DIR), spawn with --token and echo the token, 4-byte big-endian length-prefixed JSON frames, hello/ping/call/cancel, per-call id correlation with OUT-OF-ORDER replies, exact timeout sentence, abort => send cancel => keep waiting (do not reject early), MAX_FRAME/oversize rejection, child-exit failAll, and request-id timeouts. Expose a catalog snapshot; do not implement approval, deny-list or path policy. Add tests with a fake sidecar (two concurrent calls, first finishes last; malformed/oversize frames; timeout; child crash) and an ignored real-binary test; document that hello returns only 39 names and the other 82 tools remain TS. Keep files under 800 lines. Run cargo test -p waw-tools-host and cargo fmt -p waw-tools-host --check. Do not edit native/waw-tools or TypeScript sources, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and exact tool count observed. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T008",
+      "title": "Define shared agent core, run-loop CAS and stream coalescer",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-agent/"],
+      "prompt": "Fill the waw-agent crate. Read services/agent-service/src/business/agent-gateway (run-loop.ts, token-coalesce.ts, delivery.ts) and services/agent-service/src/api/agent-gateway-control.ts, services/agent-service/src/agents, tui/src/agent and tui/src/host before coding. Define ports for Llm, ToolExecutor, EventSink, SessionStore, Workspace, Clock and cancellation. Implement a deterministic run-loop state machine skeleton with: synchronous compare-and-set reservation of the per-(user,session) active run BEFORE the first await; the existing '该会话仍有后台运行中的任务...' rejection text; interrupt/HITL lookup that verifies run.userId / hitl.userId (this is an explicit security deviation from Node and must be documented); a StreamTextCoalescer with 50ms window and cross-kind flush ordering (token flushes thinking, thinking flushes token, other events flush both); atomic attach-and-snapshot semantics for sync; retry/retract/complete/error events. Add tests for double concurrent run (exactly one run_started plus one error), cross-user interrupt/HITL rejection, coalescing ordering, cancellation, duplicate callIds, empty model output and error propagation. Do not copy NestJS services or write HTTP handlers. Keep files under 800 lines. Run cargo test -p waw-agent and cargo fmt -p waw-agent --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and semantic gaps. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T009",
+      "title": "Build TUI/Desktop Rust host skeleton with JSONL stdio",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-host/"],
+      "prompt": "Fill the waw-host crate. Read tui/src/host/http-host.ts, stdio-host.ts, event-hub.ts, protocol.ts, session.ts, host-identity.ts, tui/src/local/meta-db.ts and desktop/agent-desktop/src-tauri/src/{tui_host,host_locate}.rs before coding. Implement a skeleton host with /health, /tools, an SSE event hub with sequence/replay/carry semantics, and a stdio host using NEWLINE-DELIMITED JSON HostInbound/HostOutbound (the 4-byte frame is only for native/waw-tools, not the host). Preserve service identity {service:'tui-host', protocol:1}, configurable port and graceful shutdown. Capture/replay a Node stdio transcript fixture under rust/crates/waw-host/tests/fixtures/*.jsonl (derive one from the existing protocol tests if no capture exists) and define a storage trait that can later hold JSONL sessions and the meta.sqlite tables (projects, sessions, ssh_profile, ssh_hosts, app_state, session_workspace); do not implement the full store yet. Add tests for SSE framing/reconnect IDs, JSONL partial lines, malformed frames, ping/pong and shutdown; do not bind 5191 by default in tests and do not replace the running host. Keep files under 800 lines. Run cargo test -p waw-host and cargo fmt -p waw-host --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and missing routes. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T010",
+      "title": "Build workflow graph engine skeleton",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-workflow/"],
+      "prompt": "Fill the waw-workflow crate. Read services/agent-service/src/workflow/graph, workflow/nodes, workflow/runner and packages/shared-types workflow types before coding. Implement a pure graph model and topological validation/execution skeleton with node input/output type compatibility, cycle detection, cancellation and per-node error propagation. Preserve ComfyUI-style INPUT_TYPES/RETURN_TYPES semantics and the observable validation error shape. Do not port all 14 concrete nodes yet; provide traits and a fixture graph. Add unit tests for cycles, missing edges, type mismatch, cancellation and deterministic order. Keep files under 800 lines. Run cargo test -p waw-workflow and cargo fmt -p waw-workflow --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and node semantics left for later. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T011",
+      "title": "Build plugin hub and MCP lifecycle skeleton",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-plugins/"],
+      "prompt": "Fill the waw-plugins crate. Read services/agent-service/src/business/plugin-hub, mcp and tui/src/host/plugin-routes.ts before coding. Implement registry/slot/install-record types, a manifest parser, and a process-backed MCP client lifecycle skeleton. Third-party Node packages must run as a bounded child process; do not embed or transpile their JavaScript into Rust and do not pretend they are Rust. Preserve existing install state and error strings where observable. Add tests with fake manifests and a fake stdio MCP server; cover missing node binary, timeout, crash and clean shutdown. Keep files under 800 lines. Run cargo test -p waw-plugins and cargo fmt -p waw-plugins --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and the explicit Node-boundary caveat. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T012",
+      "title": "Create independent conformance harness crate",
+      "dependsOn": ["T002"],
+      "ownedPaths": ["rust/crates/waw-conformance/", "scripts/rust-conformance/"],
+      "prompt": "Fill the waw-conformance crate (T001 has already created its stub; do NOT edit rust/Cargo.toml). Read docx/SPEC.md acceptance scenarios, services/auth-service/src/api, services/gateway/src/api/health.controller.ts, tui/src/host/event-hub.ts and existing test helpers before coding. Implement a dependency-light harness that can run HTTP fixtures against a baseline URL and a candidate URL, compare status, selected headers and normalized JSON with a FINITE, versioned normalization allow-list (only requestId/per-request UUID and generated token fields; nothing else), support SSE/WS event-sequence fixtures with event names and ids, and emit a JSON report with exact commands/base URLs/schema names. Start with self-tests using two local stub servers and health/auth mock fixtures; do not require real Node/Rust services or real credentials in Batch 1. Add scripts/rust-conformance/run.sh --self-test as the gate. Do not edit Node services or docx/fixtures/contracts (T002 owns it). Keep files under 800 lines. Run cargo test -p waw-conformance and the self-test; do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, exact commands/results and cases still unimplemented. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    },
+    {
+      "id": "T004",
+      "title": "Implement auth-service compatible login/JWT/refresh",
+      "dependsOn": ["T003"],
+      "ownedPaths": ["rust/crates/waw-auth/"],
+      "prompt": "Fill the waw-auth crate. Read services/auth-service/src/api, business/password.ts, business/jwt.ts, business/token-hash.ts, business/auth.service.ts and prisma/schema.prisma before coding. At startup assert the effective auth schema via current_schema()/to_regclass('\"User\"'); fail on ambiguity. Implement an axum service with /health, POST /auth/local/register, POST /auth/local/login, POST /auth/refresh, GET /auth/me and the OAuth stub. The service paths are /auth/*; gateway exposes /api/auth/*. Preserve password policy messages, bcrypt cost 10 with TRUNCATING semantics (plain bcrypt::hash/verify, not non_truncating_*; test a 100-byte password, its 72-byte prefix, prefix plus different tail, and a 24-char CJK password), JWT HS256 payload {sub,email,type,jti,iat,exp}, TTL strings 15m/7d, access/refresh type checks, refresh rotation and SHA-256 refresh-token hashing with constant-time comparison. Map invalid credentials/expired/wrong-type/malformed to existing status codes and error bodies. Use waw-db repositories; do not write DDL. Add tests for policy, hash compatibility, claims, rotation, N=8 parallel refresh (either exactly one usable token with CAS, or record Node-parity outcome as an explicit deviation), replay and wrong token type. Read secrets only from env; never log tokens/passwords; logs record pathname only. Keep files under 800 lines. Run cargo test -p waw-auth and cargo fmt -p waw-auth --check. Do not edit files outside ownedPaths, AGENTS.md or CLAUDE.md; do not commit. Report changed files, commands/results and any exact API differences. Run cargo commands with CARGO_BUILD_JOBS=1; do not run workspace-wide cargo fmt/clippy/test."
+    }
+  ]
+}

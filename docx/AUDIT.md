@@ -1,0 +1,93 @@
+# Adversarial Debate Audit Log
+
+## Pre-Execution Plan & Baseline Audit
+
+基线：`054efd80`。审计类型：只读 Red/Blue/Judge；任何 subagent 不得改仓库源码或提交。
+
+| ID   | Severity | Risk Surface               | Confirmed Gap / Blind Spot                                                                                                                               | Required Guardrail in Tasks                                                                                                                 |
+| ---- | -------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| A-01 | CRITICAL | 数据库 / Prisma 兼容       | Prisma 的 `cuid()`、`uuid()`、`Json` 默认值、`TIMESTAMP(3)`（非 timestamptz）、schema 归属在 Rust 侧容易“近似实现”。                                     | T003 用真实 DDL / 现有 DB 做 fixture；CUID 只做格式+唯一性+单调，不做固定 golden；`NaiveDateTime` + UTC `Z`；结构相等；Batch 1 不新增 DDL。 |
+| A-02 | CRITICAL | 单写者 / 切换              | Node 与 Rust 同时写同一 session / memory 会导致覆盖、丢消息；现有 gateway 没有按 user/session 的路由键。                                                 | 按服务边界切；禁止双写；切换前 drain L1 / 停定时器 / 关孤儿 run；按 user 切必须先加路由层。                                                 |
+| A-03 | HIGH     | WS / SSE 事件              | 事件顺序、requestId / callId、50ms 合并、`retract` / `memory_sync` 等边界在 Rust 重写中容易丢；合并器实际在 agent-service / TUI EventHub，不在 gateway。 | T002 冻结事件枚举；T005 WS 字节透明；T008 合并器 + CAS；T009 EventHub seq/replay；T012 事件序列断言。                                       |
+| A-04 | HIGH     | 工具目录冻结               | 121 项目录的 snapshot 只有 name+digest；sidecar `hello` 只返回 39 个名字，不能验证 description/schema。                                                  | T002 从 TUI composition 生成完整 121 项 fixture；T007 只断言 sidecar 39 个名字；不得用 Rust 重算 digest 覆盖 fixture。                      |
+| A-05 | HIGH     | 并发文件冲突               | 9 个 worker 同改 workspace / `Cargo.lock` / contracts / migrations 会互相覆盖；空 `crates/*` 会让 T001 自己的 gate 失败。                                | T001 预建 11 个 stub + `Cargo.lock` + `rust/.gitignore`；T002/T003/T012 独占共享路径；per-crate gate；`CARGO_BUILD_JOBS=1`。                |
+| A-06 | HIGH     | 认证安全                   | bcrypt rounds、JWT claims / type、refresh 轮换、`timingSafeEqual` 语义若变化，会造成令牌混用或会话失效；Node 对 >72 字节密码是截断语义。                 | T004 与 Node fixture 对拍；pin truncating bcrypt；冻结 `iat`/jti/TTL；测试 wrong type / expired / malformed / refresh replay。              |
+| A-07 | HIGH     | LLM 流式 / 取消            | Rust `reqwest` / SSE 的 chunk 边界、tool_call 拼接、abort 传播与 Node fetch 不同，可能产生重复工具或半截消息。                                           | T006 fake SSE + 真实 provider 双测；取消 / timeout / retry 测试；T008 run loop 用 trait 注入。                                              |
+| A-08 | MEDIUM   | TUI 本地存储               | JSONL append、原子写、plan snapshots、goal quarantine、`meta.sqlite` 索引容易在 Rust 中简化；宿主 stdio 实际是 JSON lines。                              | T009 以现有文件为 golden；JSONL 而非 4-byte；`meta.sqlite` schema 冻结；写路径原子 + 损坏数据测试。                                         |
+| A-09 | MEDIUM   | 插件 / MCP 的“全 Rust”边界 | 第三方 Node 插件、MCP server、e2b connector 不能在 Rust 内重写；若伪装会破坏安装/运行。                                                                  | T011 明确 Node 子进程边界；Rust 只做生命周期 / 策略；无 Node 时诚实错误。                                                                   |
+| A-10 | MEDIUM   | 上线与回滚                 | 一次性替换 3000/3001/3002 端口会断 WS，且旧 Node 可能已不兼容新 schema。                                                                                 | 双栈端口 / systemd 并行；health 带版本；回切脚本；DB 只加不删。                                                                             |
+| A-11 | MEDIUM   | 范围膨胀                   | “全后端”容易把 web / Ink UI / Tauri 壳 / Go 工具也拖进来，导致无穷 diff。                                                                                | SPEC Non-Goals 明确；Batch 1 只新增 `rust/`，不改现有 Node 源码。                                                                           |
+| A-12 | LOW      | 构建环境                   | Rust 1.99 / Fedora / 原生依赖（sqlx、bcrypt、openssl）与 CI 缺失，可能本机能过、干净机不能过。                                                           | T001 固定 toolchain；优先 rustls / 纯 Rust；README 记录系统依赖；后续加 `cargo audit`。                                                     |
+| A-13 | HIGH     | 密码截断                   | Node bcrypt 对 >72 字节静默截断；Rust bcrypt 的 non_truncating API 会拒绝旧用户。                                                                        | T004 使用 truncating `bcrypt::verify/hash`，加 100-byte / CJK 测试；是否修复截断另立决策，不混入 parity。                                   |
+| A-14 | HIGH     | 日志泄露                   | gateway 现有 `path = req.url` 会把 `?token=` 写入日志；tower-http 默认 TraceLayer 也会记录 URI。                                                         | T005 只记 pathname；T004 同样；捕获日志断言失败于 `token=`/JWT。                                                                            |
+| A-15 | HIGH     | 跨租户控制面               | Node 的 interrupt 只按 requestId、HITL 只按 callId 查找，未校验 userId，存在 IDOR。                                                                      | T008 校验 `run.userId` / `hitl.userId`；作为显式安全 deviation 记入 AUDIT；加负向测试。                                                     |
+
+## Pre-Execution Verdict
+
+- 状态：**RED TEAM CONFIRMED / PLAN AMENDED**
+- Red Team 回归（2026-12-12）：2 个只读审计共确认 4 个 CRITICAL、11 个 HIGH；关键证据已人工复核：
+  - 空 `crates/*` 会让 T001 的 `cargo metadata` 失败；
+  - 宿主 stdio 实际是 JSON lines，4-byte 只属于工具 sidecar；
+  - 50ms 合并器在 `agent-service` / TUI `EventHub`，不在 gateway；
+  - Prisma DDL 是 `TIMESTAMP(3)`，不是 `timestamptz`；
+  - `auth` service 内部路径是 `/auth/*`，gateway 才是 `/api/auth/*`；
+  - sidecar `hello` 只返回 39 个名字，121 项完整定义必须由 TUI composition 生成 fixture；
+  - T012 的 conformance 路径不在 workspace members 内。
+- 已修改：SPEC / PLAN / TASKS / dispatch.json：T001 预建 11 个 stub、T003 取消 Batch 1 DDL、T005 去掉合并器、T009 改 JSONL、T012 改为独立 `waw-conformance` crate、T002 增加完整目录 / 控制消息、T004 路径与 bcrypt/JWT 约束、T008 增加 CAS / 跨用户校验。
+- 待办：**Judge verdict = PASS_WITH_GUARDRAILS**（2026-12-12）；RF-01–RF-04 修复后才 dispatch：gate 改为 package-scoped、auth health 补 requestId、移除不存在的 `db push --dry-run`、并发降到 3；RF-05–RF-13 中 MEDIUM 修复已补入 T009 / PLAN / T004。
+- 通过条件：无未缓解 `CRITICAL`；所有 `HIGH` 有 task / gate 对应；`docx/dispatch.json` 的 `ownedPaths` **同一 wave 内**无重叠（T001 的 `rust/crates/` 是 wave 1 父目录，wave 2+ 才 fan-out，不按前缀判冲突）。
+
+## Red Team Confirmed Findings（Batch 1）
+
+| ID    | Severity | Finding                           | 处理                                                  |
+| ----- | -------- | --------------------------------- | ----------------------------------------------------- |
+| RT-01 | CRITICAL | T001 空 members glob 自阻断       | T001 预建 11 个 stub + `Cargo.lock`；per-crate gate   |
+| RT-02 | CRITICAL | auth schema 不能硬编码            | T003/T004 运行时 `current_schema()`；隔离 schema      |
+| RT-03 | CRITICAL | `prisma db push` 与 Rust DDL 漂移 | Batch 1 不新增 DDL；canonical fixture + dry-run 门禁  |
+| RT-04 | CRITICAL | 宿主 stdio 协议描述错误           | T009 改 JSON lines；4-byte 仅 sidecar                 |
+| RT-05 | HIGH     | gateway 合并器位置错误            | T005 字节透明；T008/T009 合并器                       |
+| RT-06 | HIGH     | 121 项目录只有 digest             | T002 生成完整 121 项 fixture；T007 只对 39 名字       |
+| RT-07 | HIGH     | auth 服务路径 / gateway 路径混淆  | T004 `/auth/*`；T012 分 base URL                      |
+| RT-08 | HIGH     | JWT `iat` / TTL / alg 未冻结      | T004 claims / TTL / alg 测试                          |
+| RT-09 | HIGH     | bcrypt >72 字节截断               | T004 truncating API + CJK/长密码测试                  |
+| RT-10 | HIGH     | `?token=` 进入日志                | T005/T004 pathname-only + 捕获日志断言                |
+| RT-11 | HIGH     | 跨用户 interrupt / HITL           | T008 校验 userId；安全 deviation                      |
+| RT-12 | HIGH     | 双发 run 竞态                     | T008 同步 CAS；双发测试                               |
+| RT-13 | HIGH     | T012 不在 workspace               | 改为 `rust/crates/waw-conformance/`                   |
+| RT-14 | HIGH     | 并发编译 / Cargo.lock / target    | T001 预建 + `.gitignore` + `CARGO_BUILD_JOBS=1`       |
+| RT-15 | MEDIUM   | meta.sqlite / JSONL 未纳入        | T009 storage trait + schema fixture；Phase 4 独立任务 |
+
+## Post-Execution Verification Audit
+
+- 状态：**BATCH 1 COMPLETE / AUDITED**
+- 工作区门禁（用户环境，`CARGO_BUILD_JOBS=1`）：`bash scripts/check-rust.sh` → **exit 0**（`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全绿）；独立运行 `cargo fmt --all --check` / `cargo clippy --workspace --all-targets -- -D warnings` 也均 exit 0。
+- 文件边界：`git status` 仅新增 `rust/`、`docx/`、`scripts/check-rust.sh`、`scripts/contracts/`、`scripts/rust-conformance/`；**没有修改任何现有 Node / TS / Prisma / web 源文件**，未提交。
+- 仓库门禁：`pnpm lint` → exit 0（扫描 1645 个文件，边界基线 0 条，新增 0 条 error）。
+- 真实 sidecar：`cargo test -p waw-tools-host --test sidecar -- --ignored` → **1 passed**（真实 `native/waw-tools` hello 39 个工具）。
+- 11 个 crate 全部存在且 >stub；单文件均 <800 行；`rust/Cargo.lock` 已生成。
+- 关键产物：`docx/fixtures/contracts/tool-catalog.json` **121 条完整定义**；`health.json` 冻结 auth `{status,requestId,service:'auth-service'}` 与 gateway `{status,requestId,service:'gateway'}`；`docx/fixtures/schema/{auth,waw}.sql` + `check-drift.sh`；`rust/crates/waw-host/tests/fixtures/*.jsonl` Node stdio 回放。
+
+| Task | Dispatcher 结果          | 独立复核                                                                                                         | 备注                                                                                                      |
+| ---- | ------------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| T001 | completed                | `cargo metadata --no-deps`；11 stubs + `Cargo.lock` + `.gitignore`                                               | workspace 可编译                                                                                          |
+| T002 | completed                | `cargo test -p waw-contracts` **22 passed**；fixture count=121；health allow-list 仅 requestId                   | 契约完整                                                                                                  |
+| T003 | **failed (timeout 30m)** | 手工恢复后 `cargo test -p waw-db` **61 + 8 passed, 2 ignored**；`fmt`/`clippy` 全绿；修复 2 个 clippy + 1 个 fmt | 30 分钟 task timeout 前已写完代码，未返回报告；**代码已审计通过**                                         |
+| T004 | **failed (timeout 30m)** | 手工恢复后 `cargo test -p waw-auth` **66 passed**；`fmt`/`clippy` 全绿                                           | 修复测试自身错误：UTF-16 长度样例、`a@b.co` 是合法邮箱、parallel barrier 第二次调用死锁；不是产品代码偏差 |
+| T005 | completed                | `cargo test -p waw-gateway` **48 passed**                                                                        | byte-transparent WS / pathname-only logs                                                                  |
+| T006 | completed                | `cargo test -p waw-llm` **85 passed**；workspace clippy 修复 3 处                                                | SSE/provider parity                                                                                       |
+| T007 | completed                | `cargo test -p waw-tools-host` **32 passed**；真实 sidecar ignored 测试 39 names                                 | 39/82 边界                                                                                                |
+| T008 | completed                | `cargo test -p waw-agent` **44 passed**                                                                          | CAS / userId / 50ms coalescer                                                                             |
+| T009 | completed                | `cargo test -p waw-host` **61 passed**；JSONL fixture 回放                                                       | stdio/SSE host                                                                                            |
+| T010 | completed                | `cargo test -p waw-workflow` **42 passed**                                                                       | graph/validate/execute                                                                                    |
+| T011 | completed                | `cargo test -p waw-plugins` **63 passed**                                                                        | MCP lifecycle                                                                                             |
+| T012 | completed                | `cargo test -p waw-conformance` **44+2+4+1 passed**；`run.sh --self-test` **5/5**                                | 独立 crate                                                                                                |
+
+**Residual / deviations（不是 Batch 1 blocker）**
+
+- T003/T004 的 dispatcher 状态保留 `failed`（30 分钟 timeout），但产物已在审计 wave 手工复核并修复；若要求 dispatcher 绿色，可单独重跑，代价是重复编译。
+- T002/T011 明确记录：`rust/Cargo.lock` 作为依赖解析副产物被更新（T001 拥有），未手工改锁文件。
+- T006 `openai_chat.rs` 799 行，接近 800 上限；后续拆分任务处理。
+- T011 第三方 MCP 仍是 Node 子进程边界；Rust 不内嵌 JS。
+- 所有真实 DB 测试默认 `#[ignore]`，只有 `WAW_RUST_TEST_DATABASE_URL`/`TEST_DATABASE_URL` 才运行；Batch 1 未连生产 DB。
+- 未做浏览器验证：Batch 1 没有前端/交互改动；现有 Node 服务未切换，`8787` 不受影响。
+- **未提交**：按仓库纪律等用户确认后再 commit / 推送。

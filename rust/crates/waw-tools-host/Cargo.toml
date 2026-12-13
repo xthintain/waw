@@ -1,0 +1,32 @@
+[package]
+name = "waw-tools-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+tokio = { version = "1", features = [
+    "io-util",
+    "macros",
+    "process",
+    "rt",
+    "sync",
+    "time",
+] }
+uuid = { version = "1", features = ["v4"] }
+waw-contracts = { path = "../waw-contracts" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
+# Test double for `native/waw-tools`, spawned by `tests/sidecar.rs` through
+# `CARGO_BIN_EXE_fake-waw-tools`. It is never installed or wrapped by the host;
+# it exists so the frame protocol has a peer the tests can script.
+[[bin]]
+name = "fake-waw-tools"
+path = "src/bin/fake-waw-tools.rs"
+test = false

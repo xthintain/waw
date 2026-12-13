@@ -1,0 +1,16 @@
+[package]
+name = "waw-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Wire types only: the agent core holds no transport, database, or provider
+# dependency (PLAN.md §1.1).
+waw-contracts = { path = "../waw-contracts" }
+serde_json = "1"
+# The `Llm` port streams items as a `Stream`; no runtime is pulled in here.
+futures-core = "0.3"
+# Timestamps must serialize exactly like Prisma's `TIMESTAMP(3)` as UTC `Z`
+# (PLAN.md §2.2). `Utc::now` is not used; the `Clock` port supplies epoch ms.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

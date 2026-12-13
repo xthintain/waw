@@ -1,0 +1,11 @@
+{"type":"ready"}
+{"type":"pong"}
+{"type":"ok","op":"run"}
+{"type":"ok","op":"queue"}
+{"type":"ok","op":"respond"}
+{"type":"ok","op":"cancel"}
+{"type":"ok","op":"new_session"}
+{"type":"ok","op":"compact","result":null}
+{"type":"ok","op":"set_reasoning"}
+{"type":"ok","op":"set_module","result":{"ok":true}}
+{"type":"error","message":"unknown type","op":"mystery"}

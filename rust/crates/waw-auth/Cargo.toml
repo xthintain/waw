@@ -1,0 +1,38 @@
+[package]
+name = "waw-auth"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = "0.8"
+base64 = "0.22"
+# Plain (truncating) bcrypt, cost 10, so >72-byte passwords keep the Node
+# semantics. Do NOT switch to the `non_truncating_*` helpers: they reject
+# passwords that Node silently truncates (AUDIT A-13).
+bcrypt = "0.17"
+hmac = "0.12"
+serde = { version = "1", features = ["derive"] }
+# `preserve_order` keeps JWT claim and response field order identical to Node.
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = [
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tower-http = { version = "0.6", features = ["cors", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4"] }
+waw-contracts = { path = "../waw-contracts" }
+waw-db = { path = "../waw-db" }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

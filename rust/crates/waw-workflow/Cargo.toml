@@ -1,0 +1,21 @@
+[package]
+name = "waw-workflow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Progress timestamps are ISO-8601 UTC with milliseconds, matching JS
+# `Date.prototype.toISOString()`. The `clock` feature is the same one
+# `waw-db` uses for `NaiveDateTime` handling.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# `IndexMap` keeps ComfyUI node / input declaration order, which feeds the
+# deterministic topological order and the validation error order.
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# `preserve_order` matches `waw-contracts` and keeps nested object traversal
+# in wire order (JS objects with integer-like keys still need `js_ordered_keys`).
+serde_json = { version = "1", features = ["preserve_order"] }
+# Wire enums (`WorkflowRunStatus`) come from the single Rust-side contract
+# crate; `waw-workflow` must not mint its own copy.
+waw-contracts = { path = "../waw-contracts" }

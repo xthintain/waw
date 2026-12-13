@@ -1,0 +1,11 @@
+[package]
+name = "waw-contracts"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# `preserve_order` keeps arbitrary JSON (`tool_call.args`, tool schemas) in wire
+# order when it is parsed and re-serialized; it matches `native/waw-tools`.
+serde_json = { version = "1", features = ["preserve_order"] }

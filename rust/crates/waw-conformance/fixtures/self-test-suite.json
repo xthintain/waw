@@ -1,0 +1,222 @@
+{
+  "schema": "waw-conformance-suite/1",
+  "name": "waw-self-test",
+  "description": "Batch 1 self-test: two loopback stubs answer the frozen health bodies, a minimal auth flow, one SSE stream, and one WebSocket run. Generated request ids and tokens differ between sides on purpose; only the finite allow-list below may normalize them.",
+  "timeoutMs": 4000,
+  "normalization": {
+    "schema": "waw-conformance-normalization/1",
+    "jsonRules": [
+      { "pointer": "/requestId", "kind": "request-id" },
+      { "pointer": "/accessToken", "kind": "token" },
+      { "pointer": "/refreshToken", "kind": "token" }
+    ],
+    "headerRules": [{ "name": "x-request-id", "kind": "request-id" }]
+  },
+  "cases": [
+    {
+      "kind": "http",
+      "name": "health.auth-service",
+      "method": "GET",
+      "path": "/health",
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-request-id": null
+        },
+        "jsonBody": {
+          "status": "ok",
+          "requestId": "per-request",
+          "service": "auth-service"
+        }
+      }
+    },
+    {
+      "kind": "http",
+      "name": "health.gateway",
+      "method": "GET",
+      "path": "/health",
+      "headers": { "host": "gateway.conformance.test" },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-request-id": null
+        },
+        "jsonBody": {
+          "status": "ok",
+          "requestId": "per-request",
+          "service": "gateway"
+        }
+      }
+    },
+    {
+      "kind": "http-sequence",
+      "name": "auth.flow",
+      "steps": [
+        {
+          "name": "register",
+          "method": "POST",
+          "path": "/auth/local/register",
+          "jsonBody": {
+            "email": "conformance@example.com",
+            "password": "conformance-password-1"
+          },
+          "capture": {
+            "accessToken": "/accessToken",
+            "refreshToken": "/refreshToken"
+          },
+          "expected": {
+            "status": 201,
+            "headers": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "jsonBody": {
+              "userId": "u-conformance-0001",
+              "email": "conformance@example.com"
+            }
+          }
+        },
+        {
+          "name": "login",
+          "method": "POST",
+          "path": "/auth/local/login",
+          "jsonBody": {
+            "email": "conformance@example.com",
+            "password": "conformance-password-1"
+          },
+          "capture": {
+            "accessToken": "/accessToken",
+            "refreshToken": "/refreshToken"
+          },
+          "expected": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "jsonBody": {
+              "userId": "u-conformance-0001",
+              "email": "conformance@example.com"
+            }
+          }
+        },
+        {
+          "name": "refresh",
+          "method": "POST",
+          "path": "/auth/refresh",
+          "jsonBody": { "refreshToken": "{{refreshToken}}" },
+          "capture": {
+            "accessToken": "/accessToken",
+            "refreshToken": "/refreshToken"
+          },
+          "expected": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "jsonBody": {
+              "userId": "u-conformance-0001",
+              "email": "conformance@example.com"
+            }
+          }
+        },
+        {
+          "name": "me",
+          "method": "GET",
+          "path": "/auth/me",
+          "headers": { "authorization": "Bearer {{accessToken}}" },
+          "expected": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "jsonBody": {
+              "userId": "u-conformance-0001",
+              "email": "conformance@example.com"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "kind": "sse",
+      "name": "sse.agent-events",
+      "path": "/events",
+      "expected": {
+        "events": [
+          {
+            "event": "tool_call",
+            "id": "1",
+            "match": "subset",
+            "data": {
+              "type": "tool_call",
+              "tool": "session",
+              "callId": "session"
+            }
+          },
+          {
+            "event": "token",
+            "id": "2",
+            "match": "subset",
+            "data": {
+              "type": "token",
+              "text": "hello"
+            }
+          },
+          {
+            "event": "done",
+            "id": "3",
+            "match": "subset",
+            "data": {
+              "type": "done"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "ws",
+      "name": "ws.agent-events",
+      "path": "/agent",
+      "idField": "/callId",
+      "send": [{ "type": "run", "prompt": "conformance" }],
+      "expected": {
+        "events": [
+          {
+            "event": "tool_call",
+            "id": "session",
+            "match": "subset",
+            "data": {
+              "type": "tool_call",
+              "tool": "session"
+            }
+          },
+          {
+            "event": "token",
+            "match": "subset",
+            "data": {
+              "type": "token",
+              "text": "hello"
+            }
+          },
+          {
+            "event": "tool_result",
+            "id": "call-1",
+            "match": "subset",
+            "data": {
+              "type": "tool_result",
+              "callId": "call-1"
+            }
+          },
+          {
+            "event": "done",
+            "match": "subset",
+            "data": {
+              "type": "done"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

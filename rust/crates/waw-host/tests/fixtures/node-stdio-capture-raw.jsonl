@@ -1,0 +1,11 @@
+{"type":"event","event":{"type":"metrics","metrics":{"model":"gpt-4o-mini","reasoning":"off","ctxCap":128000,"compactAt":85}}}
+{"type":"event","event":{"type":"pluginStatus","uiId":"plugin:remote-agent","lifecycle":"active","server":{"id":"plugin:remote-agent","name":"remote-agent","transport":"local","state":"active","toolCount":0,"pids":[],"enabled":true,"origin":"local"}}}
+{"type":"event","event":{"type":"pluginStatus","uiId":"plugin:remote-agent","lifecycle":"active","server":{"id":"plugin:remote-agent","name":"remote-agent","transport":"local","state":"active","toolCount":1,"pids":[],"enabled":true,"origin":"local"}}}
+{"type":"event","event":{"type":"pluginStatus","uiId":"plugin:remote-agent","lifecycle":"active","server":{"id":"plugin:remote-agent","name":"remote-agent","transport":"local","state":"active","toolCount":2,"pids":[],"enabled":true,"origin":"local"}}}
+{"type":"ready"}
+{"type":"pong"}
+{"type":"error","message":"unknown type","op":"mystery"}
+{"type":"event","event":{"type":"block","block":{"kind":"meta","text":"reasoning → high"}}}
+{"type":"event","event":{"type":"metrics","metrics":{"reasoning":"high"}}}
+{"type":"ok","op":"set_reasoning"}
+{"type":"ok","op":"compact","result":null}

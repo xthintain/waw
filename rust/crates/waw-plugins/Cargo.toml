@@ -1,0 +1,40 @@
+[package]
+name = "waw-plugins"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# ISO-8601 UTC stamps for install records and slot `updatedAt`, matching JS
+# `Date.prototype.toISOString()`.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# `IndexMap` preserves the usage-counter insertion order of the Node store.
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# `preserve_order` keeps config/discovered-tool key order when raw JSON is
+# parsed and written back, so Node and Rust can share state files.
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+tokio = { version = "1", features = [
+    "io-util",
+    "macros",
+    "process",
+    "rt",
+    "sync",
+    "time",
+] }
+# The single Rust-side wire type surface. `ToolDefinition` / `CallToolResult`
+# come from here; `waw-plugins` must not mint its own copies.
+waw-contracts = { path = "../waw-contracts" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+# A scriptable stdio MCP peer for `tests/mcp_connection.rs`, reached through
+# `CARGO_BIN_EXE_fake-mcp-server`. It is never installed or shipped; it exists
+# so the client lifecycle can be tested without a real Node package.
+[[bin]]
+name = "fake-mcp-server"
+path = "src/bin/fake-mcp-server.rs"
+test = false

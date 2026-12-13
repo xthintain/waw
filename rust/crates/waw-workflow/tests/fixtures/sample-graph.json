@@ -1,0 +1,21 @@
+{
+  "1": {
+    "class_type": "InputText",
+    "inputs": { "text": "hello" }
+  },
+  "2": {
+    "class_type": "TextCombine",
+    "inputs": {
+      "text_a": ["1", 0],
+      "text_b": "world",
+      "separator": "-"
+    }
+  },
+  "3": {
+    "class_type": "Output",
+    "inputs": {
+      "value": ["2", 0],
+      "key": "greeting"
+    }
+  }
+}

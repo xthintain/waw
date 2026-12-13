@@ -1,0 +1,10 @@
+{"type":"ping"}
+{"type":"run","prompt":"hello"}
+{"type":"queue","text":"next"}
+{"type":"respond","id":"hitl-1","answer":"yes"}
+{"type":"cancel"}
+{"type":"new_session"}
+{"type":"compact"}
+{"type":"set_reasoning","effort":"high"}
+{"type":"set_module","id":"workflow","enabled":true}
+{"type":"mystery","payload":1}
