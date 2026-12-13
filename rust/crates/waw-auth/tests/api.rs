@@ -61,6 +61,34 @@ async fn call(
     (status, headers, value)
 }
 
+async fn call_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    content_type: Option<&str>,
+    payload: &[u8],
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(value) = content_type {
+        builder = builder.header(header::CONTENT_TYPE, value);
+    }
+    let request = builder.body(Body::from(payload.to_vec())).expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("JSON response")
+    };
+    (status, value)
+}
+
 #[track_caller]
 fn assert_nested_error(
     status: StatusCode,
@@ -360,6 +388,37 @@ async fn oauth_stub_returns_200_with_the_honest_message() {
         body["message"],
         "OAuth github 策略待接入（passport-oauth2 流程）"
     );
+}
+
+#[tokio::test]
+async fn fastify_json_parser_errors_use_a_plain_message() {
+    let app = app(MemoryStore::new());
+    for path in ["/auth/local/register", "/auth/local/login", "/auth/refresh"] {
+        let (status, body) =
+            call_raw(&app, Method::POST, path, Some("application/json"), b"").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert_eq!(
+            body["message"],
+            "Body cannot be empty when content-type is set to 'application/json'"
+        );
+        assert!(body["message"].is_string(), "{path}: {body}");
+        assert!(body["requestId"].as_str().is_some(), "{path}: {body}");
+
+        let (status, body) = call_raw(
+            &app,
+            Method::POST,
+            path,
+            Some("application/json; charset=utf-8"),
+            b"{",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert_eq!(
+            body["message"],
+            "Body is not valid JSON but content-type is set to 'application/json'"
+        );
+        assert!(body["message"].is_string(), "{path}: {body}");
+    }
 }
 
 #[derive(Clone)]

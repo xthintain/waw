@@ -98,6 +98,7 @@
 - Auth 黑盒：`docx/fixtures/conformance/auth-parity.json` 对 Node/Rust 各跑一遍，`health + login + refresh + me + old-refresh replay + wrong password + missing bearer` → **4/4 cases passed**（`rust/target/conformance/auth-parity-report.json`）。
 - Gateway 黑盒：`docx/fixtures/conformance/gateway-auth-parity.json` 对 Node/Rust gateway 各跑一遍，`health + /api/auth/login + /api/auth/me + wrong password + missing bearer` → **4/4 cases passed**（`rust/target/conformance/gateway-auth-parity-report.json`）。
 - SPA：Node/Rust gateway `GET /` 的 `sha256` 完全一致（`f89cf87b…`）。
+- Fastify 请求体解析错误也已对拍：`application/json` 空体 / 非法 JSON 在 register/login/refresh 上均返回 Node 的 **字符串** `message`（不是嵌套异常对象），由 `waw-auth/src/api.rs` 的 `fastify_json_body_error` + `plain_error_response` 实现；`cargo test -p waw-auth` 全绿，`cargo test --workspace` 全绿。
 - 复现命令：
   ```bash
   bash scripts/rust-conformance/run.sh --run \

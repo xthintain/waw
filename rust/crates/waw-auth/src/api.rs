@@ -69,8 +69,12 @@ async fn health(Extension(RequestId(request_id)): Extension<RequestId>) -> Respo
 async fn register(
     State(service): State<Arc<AuthService>>,
     Extension(RequestId(request_id)): Extension<RequestId>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if let Some(message) = fastify_json_body_error(&headers, &body) {
+        return plain_error_response(400, message, &request_id);
+    }
     let Some((email, password)) = credentials(&body) else {
         return credentials_required(&request_id);
     };
@@ -83,8 +87,12 @@ async fn register(
 async fn login(
     State(service): State<Arc<AuthService>>,
     Extension(RequestId(request_id)): Extension<RequestId>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if let Some(message) = fastify_json_body_error(&headers, &body) {
+        return plain_error_response(400, message, &request_id);
+    }
     let Some((email, password)) = credentials(&body) else {
         return credentials_required(&request_id);
     };
@@ -97,8 +105,12 @@ async fn login(
 async fn refresh(
     State(service): State<Arc<AuthService>>,
     Extension(RequestId(request_id)): Extension<RequestId>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if let Some(message) = fastify_json_body_error(&headers, &body) {
+        return plain_error_response(400, message, &request_id);
+    }
     // Missing / non-string / unparseable bodies behave like an empty token:
     // `jsonwebtoken.verify` would throw "jwt must be a string", which the
     // service maps to BAD_TOKEN "invalid token" (401).
@@ -196,6 +208,51 @@ fn credentials_required(request_id: &str) -> Response {
         &AuthError::invalid_credentials("email and password are required"),
         request_id,
     )
+}
+
+/// Fastify parse errors are surfaced by `AllExceptionsFilter` as a **string**
+/// `message`, not the nested Nest exception object. Match that shape exactly.
+fn plain_error_response(status: u16, message: &str, request_id: &str) -> Response {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PlainErrorBody<'a> {
+        status_code: u16,
+        message: &'a str,
+        request_id: &'a str,
+    }
+
+    json_response(
+        status,
+        &PlainErrorBody {
+            status_code: status,
+            message,
+            request_id,
+        },
+    )
+}
+
+/// The two Fastify JSON-parser failures that Node's error filter exposes.
+fn fastify_json_body_error(headers: &HeaderMap, body: &[u8]) -> Option<&'static str> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if !content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("application/json")
+    {
+        return None;
+    }
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Some("Body cannot be empty when content-type is set to 'application/json'");
+    }
+    if serde_json::from_slice::<Value>(body).is_err() {
+        return Some("Body is not valid JSON but content-type is set to 'application/json'");
+    }
+    None
 }
 
 fn credentials(body: &[u8]) -> Option<(String, String)> {
