@@ -118,4 +118,5 @@
 - `waw-db/src/memory.rs`：冻结 Node `waw_session_memory` 的 checkpoint 封装（`_wawGoalStore` / `_wawPlanStore`）、`decodeCheckpointFromPg` / `encodeCheckpointForPg`、snapshot richness 选择规则，以及 `SessionMemoryService` 的 PG 读写（写时按 session owner 对齐 `userId`，strict 模式缺 session 报错）。
 - 单元测试：`cargo test -p waw-db --lib memory` → **7 passed**。
 - 真实 DB：在嵌入式 PostgreSQL 上跑隔离 schema 的 `db_roundtrip` → **3/3 passed**（含 `session_memory_snapshot_roundtrip`，验证 checkpoint/goal/plan 写入与读回、purge、cascade）。
-- 边界：本切片只做 PG 持久化腿；L1 进程缓存、300 ms 防抖、Redis L2、30 分钟 idle sweep、以及与 `waw_agent::SessionStore` 的适配器仍在后续任务，未声称完成 Phase 2 出口。
+- 边界：本切片只做 PG 持久化腿；L1 进程缓存、300 ms 防抖、Redis L2、30 分钟 idle sweep 仍在后续任务，未声称完成 Phase 2 出口。
+- `waw-runtime`（新组合根 crate）：`DbSessionStore` 实现 `waw_agent::SessionStore`；`save_messages` / `save_checkpoint` 先读整份 snapshot，再替换目标列，保留 UI / goal / plan；checkpoint JSON 字段与 Node `RunCheckpoint` 对齐（`requestId`、`sessionId`、`userId`、`status`、`messages`、`updatedAt`，`pendingHitl` 仅存在时写入）。`cargo test -p waw-runtime` → **2 passed**；`waw-agent` 的 run loop 现在可以通过该适配器落 PG。

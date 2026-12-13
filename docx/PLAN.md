@@ -22,6 +22,7 @@ rust/
     waw-workflow/            # graph / nodes / runner / worker
     waw-plugins/             # plugin hub、MCP client、Node runner 生命周期
     waw-conformance/         # 黑盒 harness（独立 crate；rust/tests/** 不是成员）
+    waw-runtime/             # 组合根适配器（agent core ↔ DB / LLM / tools）
   tests/                     # 仅 shared fixtures，不是 cargo package
 ```
 

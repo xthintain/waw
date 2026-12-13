@@ -20,6 +20,7 @@ protocol, or schema changes, and no runtime traffic is routed here yet.
 | `waw-workflow`    | workflow graph, nodes, runner, worker                      | T010         |
 | `waw-plugins`     | plugin hub, MCP client, Node runner lifecycle              | T011         |
 | `waw-conformance` | black-box conformance harness                              | T012         |
+| `waw-runtime`     | composition adapters (agent core ↔ DB/LLM/tools)           | Phase 2      |
 
 Every crate now has a Batch 1 implementation (contracts, repositories, auth,
 gateway, LLM adapters, tools host, agent core, host, workflow, plugins, and the

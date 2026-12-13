@@ -2617,6 +2617,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "waw-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "waw-agent",
+ "waw-contracts",
+ "waw-db",
+]
+
+[[package]]
 name = "waw-tools-host"
 version = "0.1.0"
 dependencies = [
