@@ -70,6 +70,54 @@ impl EventSink for ChannelSink {
     }
 }
 
+/// Holds events captured while `sync` is still building its snapshot, then
+/// replays them after the `memory_sync` frame so reconnecting clients never see
+/// run events before the snapshot they belong to.
+struct BufferedSink {
+    inner: Arc<dyn EventSink>,
+    state: std::sync::Mutex<BufferedState>,
+}
+
+enum BufferedState {
+    Buffering(Vec<AgentStreamEvent>),
+    Open,
+}
+
+impl BufferedSink {
+    fn new(inner: Arc<dyn EventSink>) -> Self {
+        Self {
+            inner,
+            state: std::sync::Mutex::new(BufferedState::Buffering(Vec::new())),
+        }
+    }
+
+    fn flush(&self) {
+        let events = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            match std::mem::replace(&mut *state, BufferedState::Open) {
+                BufferedState::Buffering(events) => events,
+                BufferedState::Open => Vec::new(),
+            }
+        };
+        for event in events {
+            self.inner.emit(event);
+        }
+    }
+}
+
+impl EventSink for BufferedSink {
+    fn emit(&self, event: AgentStreamEvent) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        match &mut *state {
+            BufferedState::Buffering(events) => events.push(event),
+            BufferedState::Open => {
+                drop(state);
+                self.inner.emit(event);
+            }
+        }
+    }
+}
+
 /// Encode one event for the browser. `memory_sync` gets the explicit nulls the
 /// web client expects (`goal` / `plan` / `activeRun`) even though the shared
 /// TUI wire contract canonicalizes those optional fields to absent.
@@ -474,10 +522,15 @@ async fn sync_session(
         .checkpoint
         .clone()
         .and_then(|value| serde_json::from_value::<CheckpointSummary>(value).ok());
-    let active_run = runtime
+    let attached = runtime
         .registry
         .active_run_for(&user.sub, &session_id)
-        .map(|handle| handle.attach_and_snapshot(Arc::clone(sink)).active_run());
+        .map(|handle| {
+            let buffer = Arc::new(BufferedSink::new(Arc::clone(sink)));
+            let snapshot = handle.attach_and_snapshot(buffer.clone());
+            (buffer, snapshot.active_run())
+        });
+    let active_run = attached.as_ref().map(|(_, snapshot)| snapshot.clone());
     let session = runtime
         .session_repo
         .get(&user.sub, &session_id)
@@ -501,6 +554,9 @@ async fn sync_session(
         active_run,
     });
     let _ = active_run;
+    if let Some((buffer, _)) = attached {
+        buffer.flush();
+    }
 }
 
 async fn build_session_meta(
