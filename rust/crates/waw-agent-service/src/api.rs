@@ -100,6 +100,10 @@ pub fn router(state: AgentServiceState) -> Router {
         .route("/sessions/{id}/archive", post(archive_session))
         .route("/sessions/{id}/unarchive", post(unarchive_session))
         .route("/sessions/{id}/context", get(session_context))
+        .route(
+            "/settings",
+            get(get_workspace_settings).put(update_workspace_settings),
+        )
         .route("/workspaces", get(list_workspaces).post(create_workspace))
         .route("/workspaces/browse", get(browse_workspace_directories))
         .route(
@@ -596,6 +600,181 @@ async fn cancel_schedule(
         Ok(None) => error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
         Err(error) => db_error_response(error, &request_id),
     }
+}
+
+async fn get_workspace_settings(
+    State(state): State<AgentServiceState>,
+    Extension(id): Extension<RequestId>,
+) -> Response {
+    let request_id = id.0;
+    let Some(settings) = state.workspace_settings.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "settings store unavailable",
+            &request_id,
+        );
+    };
+    match settings.get_global().await {
+        Ok(Some(row)) => Json(settings_json(&row)).into_response(),
+        Ok(None) => {
+            let root = std::env::current_dir()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| "/".to_owned());
+            let policy = default_shell_policy();
+            match settings.upsert_global(&root, &policy, None).await {
+                Ok(row) => Json(settings_json(&row)).into_response(),
+                Err(error) => db_error_response(error, &request_id),
+            }
+        }
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn update_workspace_settings(
+    State(state): State<AgentServiceState>,
+    Extension(id): Extension<RequestId>,
+    Json(body): Json<Value>,
+) -> Response {
+    let request_id = id.0;
+    let Some(settings) = state.workspace_settings.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "settings store unavailable",
+            &request_id,
+        );
+    };
+    let current = match settings.get_global().await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            let root = std::env::current_dir()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| "/".to_owned());
+            match settings
+                .upsert_global(&root, &default_shell_policy(), None)
+                .await
+            {
+                Ok(row) => row,
+                Err(error) => return db_error_response(error, &request_id),
+            }
+        }
+        Err(error) => return db_error_response(error, &request_id),
+    };
+    let mut policy = current.shell_policy.clone();
+    if let Some(shell) = body.get("shell").and_then(Value::as_object) {
+        let mut object = policy.as_object().cloned().unwrap_or_default();
+        for field in ["whitelist", "blacklist"] {
+            if let Some(value) = shell.get(field) {
+                let Some(items) = value.as_array() else {
+                    let message = format!("shell.{field} must be a string array");
+                    return error_response(StatusCode::BAD_REQUEST, &message, &request_id);
+                };
+                let normalized: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                object.insert(
+                    field.to_owned(),
+                    Value::Array(normalized.into_iter().map(Value::String).collect()),
+                );
+            }
+        }
+        if let Some(allow) = shell.get("allowCustomCwd").and_then(Value::as_bool) {
+            object.insert("allowCustomCwd".to_owned(), Value::Bool(allow));
+        }
+        policy = Value::Object(object);
+    }
+    let root = match body.get("workspaceRoot").and_then(Value::as_str) {
+        Some(root) if !root.trim().is_empty() => match normalize_root(root) {
+            Some(root) => root,
+            None => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "workspaceRoot must be an absolute path",
+                    &request_id,
+                )
+            }
+        },
+        Some(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "workspaceRoot is required",
+                &request_id,
+            )
+        }
+        None => current.workspace_root.clone(),
+    };
+    let proxy = if let Some(value) = body.get("shellProxy") {
+        if value.is_null() {
+            None
+        } else {
+            let mut object = current
+                .shell_proxy
+                .as_ref()
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(url) = value.get("url").and_then(Value::as_str) {
+                object.insert("url".to_owned(), Value::String(url.trim().to_owned()));
+            }
+            if let Some(no_proxy) = value.get("noProxy").and_then(Value::as_str) {
+                object.insert(
+                    "noProxy".to_owned(),
+                    Value::String(no_proxy.trim().to_owned()),
+                );
+            }
+            Some(Value::Object(object))
+        }
+    } else {
+        current.shell_proxy.clone()
+    };
+    match settings.upsert_global(&root, &policy, proxy.as_ref()).await {
+        Ok(row) => Json(settings_json(&row)).into_response(),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+fn default_shell_policy() -> Value {
+    serde_json::json!({
+        "whitelist": [],
+        "blacklist": [
+            "sudo *", "sudo", "doas *", "doas", "rm -rf *", "rm -fr *", "rm -r *",
+            "rm -R *", "mkfs*", "dd if=*", "dd of=*", "shutdown*", "reboot*",
+            "poweroff*", "halt*", "init 0", "init 6", "history -c", ":(){ :|:& };:*"
+        ],
+        "allowCustomCwd": false,
+    })
+}
+
+fn normalize_root(raw: &str) -> Option<String> {
+    let path = std::path::Path::new(raw.trim());
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut normalized = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Some(normalized.display().to_string())
+}
+
+fn settings_json(row: &waw_db::repos::workspace::WorkspaceSettingsRow) -> Value {
+    serde_json::json!({
+        "workspaceRoot": row.workspace_root.clone(),
+        "shell": row.shell_policy.clone(),
+        "shellProxy": row.shell_proxy.clone().unwrap_or_else(|| serde_json::json!({})),
+        "updatedAt": format_prisma_datetime(&row.updated_at),
+    })
 }
 
 async fn list_workspaces(
