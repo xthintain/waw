@@ -32,6 +32,8 @@ pub struct AgentRuntime {
     pub session_repo: SessionRepository,
     pub llm_hub: waw_db::repos::llm_hub::LlmHubRepository,
     pub projects: WorkspaceProjectRepository,
+    pub definitions: Arc<Vec<waw_contracts::tools::ToolDefinition>>,
+    pub settings: WorkspaceSettingsRepository,
 }
 
 impl AgentRuntime {
@@ -55,11 +57,22 @@ impl AgentRuntime {
             projects: projects.clone(),
             workspace: Arc::new(DbWorkspace::new(
                 session_repo.clone(),
-                workspace_settings,
+                workspace_settings.clone(),
                 projects.clone(),
             )),
+            settings: workspace_settings,
             session_repo,
+            definitions: Arc::new(Vec::new()),
         }
+    }
+
+    /// Attach the frozen tool surface used to render the system prompt.
+    pub fn with_definitions(
+        mut self,
+        definitions: Vec<waw_contracts::tools::ToolDefinition>,
+    ) -> Self {
+        self.definitions = Arc::new(definitions);
+        self
     }
 
     pub fn ports(&self) -> RunPorts {

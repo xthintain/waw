@@ -14,6 +14,7 @@ pub mod api;
 pub mod catalog;
 pub mod config;
 pub mod llm;
+pub mod prompts;
 pub mod ws;
 
 pub use agent::AgentRuntime;

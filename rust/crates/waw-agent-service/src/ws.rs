@@ -8,7 +8,7 @@
 //! channel whose receiver is gone, and a reconnecting `sync` attaches a fresh
 //! sink through `ActiveRunHandle::attach_and_snapshot`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -100,6 +100,7 @@ struct ContextSink {
     used: AtomicU64,
     limit: u64,
     threshold: u64,
+    assistant_stats: AtomicBool,
 }
 
 impl ContextSink {
@@ -118,6 +119,7 @@ impl ContextSink {
             used: AtomicU64::new(used),
             limit,
             threshold,
+            assistant_stats: AtomicBool::new(false),
         }
     }
 
@@ -167,12 +169,18 @@ impl EventSink for ContextSink {
                 self.emit_stats(false);
             }
             Event::Token { text, .. } => {
-                self.used
-                    .fetch_add(estimate_text_tokens(text), Ordering::Relaxed);
+                let delta = estimate_text_tokens(text);
+                self.used.fetch_add(delta, Ordering::Relaxed);
+                let first = !self.assistant_stats.swap(true, Ordering::Relaxed);
+                if first {
+                    self.emit_stats(false);
+                }
                 self.inner.emit(event);
             }
             Event::Done { .. } | Event::Error { .. } => {
-                self.emit_stats(false);
+                if !self.assistant_stats.load(Ordering::Relaxed) {
+                    self.emit_stats(false);
+                }
                 self.inner.emit(event);
             }
             _ => self.inner.emit(event),
@@ -386,6 +394,37 @@ async fn start_run(
         // hydrate failure degrades to the L1 snapshot, like the Node adapter.
     }
     let history = runtime.memory.get_llm_messages(&session_id, &user.sub);
+    let roots = runtime
+        .workspace
+        .resolve(user.sub.clone(), session_id.clone())
+        .await
+        .unwrap_or(waw_agent::ExecutionRoots {
+            primary_root: None,
+            writable_roots: Vec::new(),
+            remote_target_id: None,
+            remote_workspace_root: None,
+        });
+    let allow_custom_cwd = runtime
+        .settings
+        .get_global()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|settings| {
+            settings
+                .shell_policy
+                .get("allowCustomCwd")
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false);
+    let system_prompt = crate::prompts::build_system_prompt(
+        &runtime.definitions,
+        Some(session.title.as_str()),
+        roots.primary_root.as_deref(),
+        &roots.writable_roots,
+        allow_custom_cwd,
+        false,
+    );
     let model = data
         .get("modelId")
         .and_then(Value::as_str)
@@ -409,7 +448,7 @@ async fn start_run(
         history,
         model,
         reasoning_effort: reasoning(data),
-        system_prompt: None,
+        system_prompt: Some(system_prompt),
         limit_tokens: Some(limit_tokens),
         threshold_tokens: Some(threshold_tokens),
         retry: waw_agent::RetryPolicy::default(),
