@@ -16,7 +16,8 @@ use waw_agent::{
     DUPLICATE_CALL_ID_NOTICE, EMPTY_MESSAGES_MESSAGE, EMPTY_STREAM_MESSAGE, HITL_TOOL,
 };
 use waw_contracts::{
-    AgentStreamEvent, InterruptedReason, RunOutcome as WireRunOutcome, ToolContent,
+    AgentStreamEvent, ContextStatsReason, InterruptedReason, LlmMessage, LlmUserContent,
+    RunOutcome as WireRunOutcome, ToolContent,
 };
 
 fn is_run_started(event: &AgentStreamEvent) -> bool {
@@ -589,6 +590,67 @@ fn tool_errors_fail_the_run() {
     assert!(sink.events().iter().any(|event| matches!(
         event,
         AgentStreamEvent::Error { message, .. } if message == "boom"
+    )));
+    assert_eq!(registry.active_run_count(), 0);
+}
+
+#[test]
+fn hard_limit_compacts_once_before_the_next_model_turn() {
+    let registry = Arc::new(RunRegistry::new());
+    let sink = CaptureSink::new();
+    let llm = Arc::new(ScriptedLlm::new(vec![Script::Items(vec![
+        text("compacted"),
+        finish("end_turn"),
+    ])]));
+    let ports = default_ports(Arc::clone(&llm));
+    let mut run = request(
+        "run-compact",
+        "user-a",
+        "session-1",
+        "new input",
+        Some(sink.as_sink()),
+    );
+    run.history = (0..40)
+        .map(|index| LlmMessage::User {
+            content: LlmUserContent::Text(format!("history {index} {}", "x".repeat(200))),
+        })
+        .collect();
+    run.limit_tokens = Some(1_000);
+    run.threshold_tokens = Some(500);
+    run.compaction = Some(waw_agent::compaction::CompactionOptions::default());
+
+    let completion = block_on(execute_run(Arc::clone(&registry), ports, run));
+    assert!(matches!(completion, RunCompletion::Done { .. }));
+
+    let events = sink.events();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentStreamEvent::ContextStats {
+            compressing: Some(true),
+            blocking: Some(true),
+            reason: Some(ContextStatsReason::HardLimit),
+            ..
+        }
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentStreamEvent::ContextStats {
+            compressed: true,
+            compressing: Some(false),
+            ..
+        }
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentStreamEvent::Notice { message, .. } if message.contains("已压缩")
+    )));
+
+    let sent = llm.requests();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].messages.len() < 41);
+    assert!(sent[0].messages.iter().any(|message| matches!(
+        message,
+        LlmMessage::User { content } if matches!(content, LlmUserContent::Text(text) if text.starts_with(waw_agent::compaction::EXTRACTIVE_MARKER))
     )));
     assert_eq!(registry.active_run_count(), 0);
 }

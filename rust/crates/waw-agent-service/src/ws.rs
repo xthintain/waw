@@ -559,6 +559,10 @@ async fn start_run(
         system_prompt: Some(system_prompt),
         limit_tokens: Some(limit_tokens),
         threshold_tokens: Some(threshold_tokens),
+        compaction: Some(crate::prompts::build_compaction_options(
+            &runtime.definitions,
+            roots.primary_root.as_deref(),
+        )),
         retry: waw_agent::RetryPolicy::default(),
         delivery: Some(context_sink),
     };

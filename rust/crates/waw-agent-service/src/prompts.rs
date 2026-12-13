@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use waw_agent::compaction::CompactionOptions;
 use waw_contracts::tools::ToolDefinition;
 
 pub const AGENT_SYSTEM_PROMPT: &str = r####"你是 WebUI Agent 工作区的 AI 助手，可以使用工具完成用户任务。
@@ -111,6 +112,23 @@ const EMPTY_EXTENSION_CATALOG: &str = "## 扩展工具目录（名称摘要）
 - 本目录最多列出约 40 个常用名称；更多请 `tool::search`。
 - （当前无已发现的扩展工具；安装后需 tool::load 才会拉起进程）";
 
+/// Tool-calling hard rules re-injected after a compaction boundary.
+pub(crate) const TOOL_CALLING_HARD_RULES: &str = r###"## Tool calling（必须遵守）
+- **唯一合法方式**：通过本轮 API 的 function-call / `tools[]` 发出结构化 `tool_calls`。只有这样工具才会被执行。
+- **禁止**在助手正文或 thinking 里用 XML/伪代码假装调用，例如 `<invoke …>`、`</invoke>`、`<tool_call>`、`<parameter>`、`run tool` 文本块。这些**不会执行**，等同未调用。
+- 「Available Skills」/ 工具目录只是清单，**不是**另一套 skill 调用协议；不要把目录名当 XML 标签写。
+- 需要读文件/跑命令时：立即 function-call `fs::read_file` / `shell::exec` 等，勿只写「让我去看…」而不发 `tool_calls`。
+- **缺必要入参时禁止空调用/死循环**：当工具要求一个你手上没有的值（如某张「prompt」图、「templateId」）时，先调读工具取得它（workflow::get_template / workflow::list_templates / workflow::list_nodes 等），取不到就**停下并向用户说明缺什么、需要用户提供什么**；不要传空串/空对象反复调用同一工具，也不要重复发起多次相同失败调用。
+- **禁止输出“占位”式假调用文本**：不要输出「占位 workflow::xxx 完成…」、「<invoke>」之类的伪调用描述来假装工具已执行。要执行就真正 function-call；不执行就在正文用自然语言说明进展。
+- **入参严格按工具 JSON Schema 的 required 提供**：每个必填参数都必须给出真实值，不能传空串（"" / "  "）、空对象 {}、空数组 [] 或缺字段，否则工具会失败。若某项必填值你手上没有，就先用读取类工具取得它，或停下向用户索取；不要用占位空值硬填。
+- **工具调用绝不写入正文**：真正要执行工具，就通过本轮 tools[] 发出结构化 tool_call（含其参数）；不要在正文打印「调用 workflow::xxx(…)」「参数：{…}」「结果：…」「占位 … 完成 …」这类文字来假装调用或假装有结果。"###;
+
+/// MCP/extension rules re-stated after compaction.
+pub(crate) const MCP_TOOL_USAGE_RULES: &str = r###"## MCP / 扩展工具规则
+- 调用扩展（非内置）工具前：必须先 `tool::search`，再 `tool::load` 加载 schema，然后才能 function-call。
+- **禁止**猜测扩展工具参数名；**禁止**对内置工具使用 search/load。
+- 内置工具已在本轮 tools[] 中，直接 function-call。"###;
+
 pub fn build_system_prompt(
     definitions: &[ToolDefinition],
     session_title: Option<&str>,
@@ -147,6 +165,39 @@ pub fn build_system_prompt(
     }
     parts.retain(|part| !part.trim().is_empty());
     parts.join("\n")
+}
+
+/// Reminders Node re-injects at a compaction boundary: AGENTS.md before the
+/// recent window and a tool-calling reminder after the summary.
+pub(crate) fn build_compaction_options(
+    definitions: &[ToolDefinition],
+    primary_root: Option<&str>,
+) -> CompactionOptions {
+    let agents_md = primary_root.and_then(build_agents_reminder);
+    let catalog = format_tools_catalog(definitions).trim().replacen(
+        "## 内置工具名目录",
+        "### Built-in tools",
+        1,
+    );
+    let extension = EMPTY_EXTENSION_CATALOG.trim().replacen(
+        "## 扩展工具目录（名称摘要）",
+        "### Extension / MCP tools",
+        1,
+    );
+    let skills = format!(
+        "## Available Skills\n- 下列为当前可用能力**目录**（压缩后重注入）。这不是 XML/skill 协议；真正调用只能走 function-call。\n- 完整 schema：内置已在 tools[]；扩展须 tool::search → tool::load，勿臆造参数。\n{catalog}\n{extension}"
+    );
+    let mcp = MCP_TOOL_USAGE_RULES
+        .split_once('\n')
+        .map(|(_, rest)| rest)
+        .unwrap_or(MCP_TOOL_USAGE_RULES);
+    let body = format!(
+        "{skills}\n\n## Connected MCP / Extension Tools\n{mcp}\n\n{TOOL_CALLING_HARD_RULES}"
+    );
+    CompactionOptions {
+        agents_md,
+        system_reminder: Some(format!("<system-reminder>\n{body}\n</system-reminder>")),
+    }
 }
 
 fn build_agents_reminder(workspace_root: &str) -> Option<String> {

@@ -19,15 +19,17 @@
 mod turn;
 
 use serde_json::{json, Value};
+use std::sync::Arc;
 use waw_contracts::{
-    AgentStreamEvent, CallToolResult, HitlKind, HitlOption, InterruptedReason, LlmFunctionCall,
-    LlmMessage, LlmToolCall, LlmToolCallType, LlmUserContent, PendingHitl,
+    AgentStreamEvent, CallToolResult, ContextStatsReason, HitlKind, HitlOption, InterruptedReason,
+    LlmFunctionCall, LlmMessage, LlmToolCall, LlmToolCallType, LlmUserContent, PendingHitl,
     RunOutcome as WireRunOutcome, ToolContent, SESSION_BINDING_CALL_ID, SESSION_BINDING_TOOL,
 };
 
-use std::sync::Arc;
-
 use crate::active_run::{ActiveRunHandle, ReserveOutcome, ReserveRequest, RunGuard, RunRegistry};
+use crate::compaction::{
+    compress_context_if_needed, estimate_message_tokens, CompactionOptions, HARD_LIMIT_RATIO,
+};
 use crate::phase::RunPhase;
 use crate::ports::{
     iso8601_ms, CheckpointStatus, ExecutionRoots, RunCheckpoint, RunPorts, ToolCall,
@@ -95,6 +97,8 @@ pub struct RunRequest {
     pub system_prompt: Option<String>,
     pub limit_tokens: Option<u64>,
     pub threshold_tokens: Option<u64>,
+    /// Reminders supplied by the service when this run hits the hard limit.
+    pub compaction: Option<CompactionOptions>,
     pub retry: RetryPolicy,
     /// Initial delivery; a background run may have none and attach on `sync`.
     pub delivery: Option<Arc<dyn crate::ports::EventSink>>,
@@ -235,6 +239,63 @@ impl RunLoop<'_> {
         ]);
     }
 
+    /// Compact once per run when the conversation crosses 90% of the window.
+    /// Emits the blocking `context_stats` pair and the user notice exactly like
+    /// Node's `compactContextInRun`; returns true when compaction was attempted.
+    async fn compact_if_needed(&self, messages: &mut Vec<LlmMessage>) -> bool {
+        let (Some(limit), Some(options)) = (self.request.limit_tokens, &self.request.compaction)
+        else {
+            return false;
+        };
+        if limit == 0 {
+            return false;
+        }
+        let used = estimate_message_tokens(messages);
+        if used as f64 <= limit as f64 * HARD_LIMIT_RATIO {
+            return false;
+        }
+        let threshold = self.request.threshold_tokens.unwrap_or(0);
+        self.push(AgentStreamEvent::ContextStats {
+            request_id: self.request.request_id.clone(),
+            session_id: self.request.session_id.clone(),
+            used_tokens: used,
+            limit_tokens: limit,
+            threshold_tokens: threshold,
+            compressed: false,
+            compressing: Some(true),
+            blocking: Some(true),
+            reason: Some(ContextStatsReason::HardLimit),
+        });
+        let keep_recent = ((limit / 100) as usize).clamp(8, 64);
+        let result = compress_context_if_needed(messages, threshold, limit, keep_recent, options);
+        let after = result.estimated_tokens_after;
+        if result.compressed {
+            *messages = result.messages;
+            self.save_messages(messages).await;
+        }
+        self.push(AgentStreamEvent::ContextStats {
+            request_id: self.request.request_id.clone(),
+            session_id: self.request.session_id.clone(),
+            used_tokens: after,
+            limit_tokens: limit,
+            threshold_tokens: threshold,
+            compressed: result.compressed,
+            compressing: Some(false),
+            blocking: Some(false),
+            reason: Some(ContextStatsReason::HardLimit),
+        });
+        self.push(AgentStreamEvent::Notice {
+            session_id: self.request.session_id.clone(),
+            request_id: Some(self.request.request_id.clone()),
+            message: if result.compressed {
+                format!("上下文已达窗口 90%，已压缩（{used} → {after} tokens），本轮继续。")
+            } else {
+                "上下文已达窗口 90%，但没有可再压缩的内容；本轮继续。".to_owned()
+            },
+        });
+        true
+    }
+
     async fn run_inner(&self) -> InnerEnd {
         let mut messages = self.request.initial_messages();
         if messages.is_empty() {
@@ -254,9 +315,13 @@ impl RunLoop<'_> {
         };
         self.save_messages(&messages).await;
 
+        let mut compaction_attempted = false;
         loop {
             if self.handle.cancel().is_cancelled() {
                 return InnerEnd::interrupted(self.cancel_reason(), messages);
+            }
+            if !compaction_attempted {
+                compaction_attempted = self.compact_if_needed(&mut messages).await;
             }
             self.enter(RunPhase::Streaming);
             let definitions = self.ports.tools.definitions();

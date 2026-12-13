@@ -83,6 +83,7 @@
 pub mod active_run;
 pub mod cancellation;
 pub mod coalescer;
+pub mod compaction;
 pub mod phase;
 pub mod ports;
 pub mod run_loop;
