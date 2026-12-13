@@ -6,19 +6,21 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use waw_auth::{JwtCodec, JwtVerifyError, TokenType};
 use waw_contracts::session::Session;
 use waw_contracts::tools::{ToolCatalogEntry, ToolDefinition};
-use waw_contracts::LlmReasoningEffort;
+use waw_contracts::{LlmMessage, LlmReasoningEffort, LlmUserContent, LlmUserContentPart};
 use waw_db::repos::llm_hub::LlmHubRepository;
-use waw_db::repos::sessions::{CreateSessionInput, SessionRepository, SessionRow};
+use waw_db::repos::sessions::{
+    CreateSessionInput, SessionMetaPatch, SessionRepository, SessionRow,
+};
 use waw_db::repos::workspace::{
     CreateWorkspaceProject, WorkspaceProjectRepository, WorkspaceSettingsRepository,
 };
@@ -87,7 +89,13 @@ pub fn router(state: AgentServiceState) -> Router {
                 .delete(clear_sessions),
         )
         .route("/sessions/running", get(running_sessions))
-        .route("/sessions/{id}", delete(delete_session))
+        .route(
+            "/sessions/{id}",
+            delete(delete_session).patch(update_session),
+        )
+        .route("/sessions/{id}/archive", post(archive_session))
+        .route("/sessions/{id}/unarchive", post(unarchive_session))
+        .route("/sessions/{id}/context", get(session_context))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     Router::new()
@@ -357,8 +365,262 @@ async fn list_sessions(
     }
 }
 
-async fn running_sessions(Extension(_user): Extension<AuthenticatedUser>) -> Json<Value> {
-    Json(json!({"sessionIds": [], "outcomes": {}}))
+async fn running_sessions(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Json<Value> {
+    let mut outcomes = Map::new();
+    if let Some(sessions) = state.sessions.as_ref() {
+        let since = Utc::now().naive_utc() - Duration::minutes(30);
+        if let Ok(rows) = sessions.runs().recent_outcomes(&user.sub, since).await {
+            for row in rows {
+                if row.outcome == "done" || row.outcome == "interrupted" {
+                    outcomes
+                        .entry(row.session_id)
+                        .or_insert_with(|| Value::String(row.outcome));
+                }
+            }
+        }
+    }
+    Json(json!({"sessionIds": [], "outcomes": outcomes}))
+}
+
+fn nullable_patch(value: Option<Value>) -> Option<Option<String>> {
+    match value {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(text)) => Some(Some(text)),
+        Some(_) => None,
+    }
+}
+
+async fn update_session(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(session_id): Path<String>,
+    body: Option<Json<Map<String, Value>>>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    let Some(Json(body)) = body else {
+        return error_response(StatusCode::BAD_REQUEST, "invalid body", &request_id);
+    };
+    let patch = SessionMetaPatch {
+        active_model_id: nullable_patch(body.get("activeModelId").cloned()),
+        reasoning_effort: nullable_patch(body.get("reasoningEffort").cloned()),
+        git_branch: nullable_patch(body.get("gitBranch").cloned()),
+        git_remote: nullable_patch(body.get("gitRemote").cloned()),
+        bound_workflow_template_id: nullable_patch(body.get("boundWorkflowTemplateId").cloned()),
+        remote_target_id: nullable_patch(body.get("remoteTargetId").cloned()),
+        workspace_id: nullable_patch(body.get("workspaceId").cloned()),
+    };
+    match sessions.update_meta(&user.sub, &session_id, patch).await {
+        Ok(Some(row)) => Json(to_session(&row)).into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn archive_session(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(session_id): Path<String>,
+) -> Response {
+    set_session_archived(&state, &user.sub, &session_id, true, &id.0).await
+}
+
+async fn unarchive_session(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(session_id): Path<String>,
+) -> Response {
+    set_session_archived(&state, &user.sub, &session_id, false, &id.0).await
+}
+
+async fn set_session_archived(
+    state: &AgentServiceState,
+    user_id: &str,
+    session_id: &str,
+    archived: bool,
+    request_id: &str,
+) -> Response {
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            request_id,
+        );
+    };
+    match sessions.set_archived(user_id, session_id, archived).await {
+        Ok(Some(row)) => (StatusCode::CREATED, Json(to_session(&row))).into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "session not found", request_id),
+        Err(error) => db_error_response(error, request_id),
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct ContextBody {
+    #[serde(rename = "usedTokens")]
+    used_tokens: u64,
+    #[serde(rename = "limitTokens")]
+    limit_tokens: u64,
+    #[serde(rename = "thresholdTokens")]
+    threshold_tokens: u64,
+    compressed: bool,
+    #[serde(rename = "wouldCompress")]
+    would_compress: bool,
+    running: bool,
+    #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
+    started_at: Option<String>,
+}
+
+async fn session_context(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(session_id): Path<String>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    let row = match sessions.get(&user.sub, &session_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
+        Err(error) => return db_error_response(error, &request_id),
+    };
+    let Some(memory) = state.memory.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "memory store unavailable",
+            &request_id,
+        );
+    };
+    let _ = memory.hydrate(&session_id, &user.sub).await;
+    let messages = memory.get_llm_messages(&session_id, &user.sub);
+    let (limit_tokens, threshold_tokens) = context_limits(&state, &row).await;
+    let used_tokens = estimate_message_tokens(&messages);
+    Json(ContextBody {
+        used_tokens,
+        limit_tokens,
+        threshold_tokens,
+        compressed: false,
+        would_compress: used_tokens > threshold_tokens,
+        running: false,
+        started_at: None,
+    })
+    .into_response()
+}
+
+async fn context_limits(state: &AgentServiceState, row: &SessionRow) -> (u64, u64) {
+    let mut limit_tokens = 128_000_u64;
+    let mut threshold_tokens = None;
+    if let Some(hub) = state.llm_hub.as_ref() {
+        let active_model_id = match row.active_model_id.clone() {
+            Some(id) => Some(id),
+            None => hub
+                .settings()
+                .await
+                .ok()
+                .and_then(|settings| settings.active_model_id),
+        };
+        if let Some(model_id) = active_model_id {
+            if let Ok(Some(model)) = hub.find_model(&model_id).await {
+                if model.context_tokens > 0 {
+                    limit_tokens = model.context_tokens as u64;
+                }
+                if model.compress_threshold_tokens > 0 {
+                    threshold_tokens = Some(model.compress_threshold_tokens as u64);
+                }
+            }
+        }
+    }
+    let threshold_tokens =
+        threshold_tokens.unwrap_or_else(|| (limit_tokens as f64 * 0.8).floor() as u64);
+    (limit_tokens, threshold_tokens)
+}
+
+fn estimate_message_tokens(messages: &[LlmMessage]) -> u64 {
+    let mut tokens = 0_u64;
+    for message in messages {
+        match message {
+            LlmMessage::User { content } => {
+                tokens += estimate_tokens(&llm_user_text(content));
+                if let LlmUserContent::Parts(parts) = content {
+                    for part in parts {
+                        if let LlmUserContentPart::ImageUrl { image_url } = part {
+                            let length = image_url.url.encode_utf16().count() as u64;
+                            tokens += length.min(24_000).div_ceil(4);
+                        }
+                    }
+                }
+            }
+            LlmMessage::Tool { content, .. } => tokens += estimate_tokens(content),
+            LlmMessage::Assistant {
+                content,
+                tool_calls,
+            } => {
+                tokens += estimate_tokens(content.as_deref().unwrap_or(""));
+                if let Some(tool_calls) = tool_calls {
+                    if !tool_calls.is_empty() {
+                        if let Ok(encoded) = serde_json::to_string(tool_calls) {
+                            tokens += estimate_tokens(&encoded);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    tokens.max(1)
+}
+
+fn llm_user_text(content: &LlmUserContent) -> String {
+    match content {
+        LlmUserContent::Text(text) => text.clone(),
+        LlmUserContent::Parts(parts) => parts
+            .iter()
+            .filter_map(|part| match part {
+                LlmUserContentPart::Text { text } => Some(text.as_str()),
+                LlmUserContentPart::ImageUrl { .. } => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+fn estimate_tokens(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let cjk = text.chars().filter(|ch| is_cjk(*ch)).count() as u64;
+    let length = text.encode_utf16().count() as u64;
+    cjk + length.saturating_sub(cjk).div_ceil(4)
+}
+
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3000..=0x303f
+            | 0x3040..=0x30ff
+            | 0x3400..=0x4dbf
+            | 0x4e00..=0x9fff
+            | 0xf900..=0xfaff
+            | 0xac00..=0xd7af
+            | 0xff00..=0xffef
+    )
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -553,6 +815,31 @@ mod tests {
             .expect("body")
             .to_bytes();
         serde_json::from_slice(&bytes).expect("json")
+    }
+
+    #[test]
+    fn context_estimator_matches_node() {
+        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(estimate_tokens("hello"), 2);
+        assert_eq!(estimate_tokens("你好"), 2);
+        assert_eq!(estimate_tokens("a你b"), 2);
+        assert_eq!(estimate_message_tokens(&[]), 1);
+        assert_eq!(
+            estimate_message_tokens(&[LlmMessage::User {
+                content: LlmUserContent::Text("你好".to_owned()),
+            }]),
+            2
+        );
+    }
+
+    #[test]
+    fn nullable_patch_distinguishes_absent_and_null() {
+        assert_eq!(nullable_patch(None), None);
+        assert_eq!(nullable_patch(Some(Value::Null)), Some(None));
+        assert_eq!(
+            nullable_patch(Some(Value::String("x".to_owned()))),
+            Some(Some("x".to_owned()))
+        );
     }
 
     #[tokio::test]
