@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use waw_agent::{BoxFuture, Cancellation, ToolCall, ToolError, ToolExecutor};
 use waw_contracts::tools::{CallToolResult, ToolContent, ToolDefinition};
+use waw_db::repos::llm_hub::LlmHubRepository;
 use waw_db::repos::sessions::SessionRepository;
 use waw_db::repos::workspace::WorkspaceSettingsRepository;
 
@@ -23,6 +24,7 @@ pub struct HostTools {
     inner: std::sync::Arc<dyn ToolExecutor>,
     sessions: SessionRepository,
     settings: WorkspaceSettingsRepository,
+    llm_hub: LlmHubRepository,
     definitions: std::sync::Arc<Vec<ToolDefinition>>,
 }
 
@@ -31,12 +33,14 @@ impl HostTools {
         inner: std::sync::Arc<dyn ToolExecutor>,
         sessions: SessionRepository,
         settings: WorkspaceSettingsRepository,
+        llm_hub: LlmHubRepository,
         definitions: Vec<ToolDefinition>,
     ) -> Self {
         Self {
             inner,
             sessions,
             settings,
+            llm_hub,
             definitions: std::sync::Arc::new(definitions),
         }
     }
@@ -64,6 +68,44 @@ impl HostTools {
             content: vec![ToolContent::Text {
                 text: serde_json::json!({ "ok": true, "title": normalized }).to_string(),
             }],
+            is_error: None,
+            hooks: None,
+        })
+    }
+
+    async fn list_models(&self) -> Result<CallToolResult, ToolError> {
+        let snapshot = match self.llm_hub.load().await {
+            Ok(snapshot) => snapshot,
+            Err(_) => return Ok(error_text("llm hub unavailable")),
+        };
+        let active = snapshot.settings.active_model_id.clone();
+        let providers: std::collections::HashMap<&str, &str> = snapshot
+            .providers
+            .iter()
+            .map(|provider| (provider.id.as_str(), provider.name.as_str()))
+            .collect();
+        let models: Vec<serde_json::Value> = snapshot
+            .models
+            .iter()
+            .map(|model| {
+                serde_json::json!({
+                    "id": model.id,
+                    "modelId": model.model_id,
+                    "label": model.label,
+                    "providerId": model.provider_id,
+                    "providerName": providers.get(model.provider_id.as_str()).copied(),
+                    "active": active.as_deref() == Some(model.id.as_str()),
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "activeModelId": active,
+            "count": models.len(),
+            "models": models,
+        });
+        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+        Ok(CallToolResult {
+            content: vec![ToolContent::Text { text }],
             is_error: None,
             hooks: None,
         })
@@ -295,6 +337,10 @@ impl ToolExecutor for HostTools {
         if call.tool == "shell::exec" {
             let tools = self.clone();
             return Box::pin(async move { tools.shell_exec(&call, cancel).await });
+        }
+        if call.tool == "llm::list_models" {
+            let tools = self.clone();
+            return Box::pin(async move { tools.list_models().await });
         }
         self.inner.call(call, cancel)
     }

@@ -74,6 +74,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )),
         sessions.clone(),
         workspace_settings.clone(),
+        llm_hub.clone(),
         definitions.clone(),
     ));
     let agent = AgentRuntime::new(
