@@ -15,6 +15,7 @@
 //! [`SessionMemoryService::read`] / [`SessionMemoryService::write`] as the
 //! durable store behind those layers.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use waw_contracts::{LlmMessage, SessionGoal, SessionMessage, SessionPlan};
@@ -29,13 +30,17 @@ pub const GOAL_STORE_KEY: &str = "_wawGoalStore";
 pub const PLAN_STORE_KEY: &str = "_wawPlanStore";
 
 /// One durable conversation snapshot.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MemorySnapshot {
     pub llm_messages: Vec<LlmMessage>,
     pub ui_messages: Vec<SessionMessage>,
     /// Raw run checkpoint JSON; its shape is owned by the agent core.
+    /// Serialized as `null` when absent, matching Node's `snapshot()`.
     pub checkpoint: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<SessionGoal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<SessionPlan>,
 }
 

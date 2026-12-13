@@ -5,12 +5,14 @@ edition = "2021"
 publish = false
 
 [dependencies]
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time", "rt"] }
 waw-agent = { path = "../waw-agent" }
 waw-contracts = { path = "../waw-contracts" }
 waw-db = { path = "../waw-db" }
+waw-tools-host = { path = "../waw-tools-host" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -1,44 +1,34 @@
-//! `SessionStore` adapter backed by `waw_db::memory`.
+//! `SessionStore` adapter backed by `waw_db::memory` through the cached memory
+//! facade.
 
 use serde_json::{Map, Value};
 use waw_agent::{iso8601_ms, BoxFuture, CheckpointStatus, RunCheckpoint, SessionStore, StoreError};
-use waw_db::{MemorySnapshot, SessionMemoryService};
+use waw_db::SessionMemoryService;
+
+use crate::memory::ConversationMemory;
 
 /// Durable session store for the agent core.
 ///
-/// `save_messages` and `save_checkpoint` each read the existing snapshot first
-/// so the three independent columns never clobber one another: replacing the
-/// LLM messages preserves UI messages, checkpoint, goal, and plan; replacing
-/// the checkpoint preserves everything else.
+/// `save_messages` updates L1 and relies on the 300 ms debounce; a following
+/// `save_checkpoint` flushes immediately and therefore also persists the
+/// messages already in L1. Replacing one column never clobbers the others
+/// because [`ConversationMemory`] always rewrites the full snapshot.
 #[derive(Clone)]
 pub struct DbSessionStore {
-    memory: SessionMemoryService,
+    memory: ConversationMemory,
 }
 
 impl DbSessionStore {
-    /// Build around a `waw` schema [`waw_db::Db`](waw_db::Db).
-    pub fn new(memory: SessionMemoryService) -> Self {
+    /// Build around the PG repository with Node's default L1/debounce settings.
+    pub fn new(service: SessionMemoryService) -> Self {
+        Self {
+            memory: ConversationMemory::from_service(service),
+        }
+    }
+
+    /// Build with an already-composed memory facade (e.g. Redis L2 enabled).
+    pub fn with_memory(memory: ConversationMemory) -> Self {
         Self { memory }
-    }
-
-    async fn read_or_empty(
-        &self,
-        user_id: &str,
-        session_id: &str,
-    ) -> Result<MemorySnapshot, StoreError> {
-        self.memory
-            .read(session_id, user_id)
-            .await
-            .map(|snapshot| snapshot.unwrap_or_default())
-            .map_err(store_error)
-    }
-
-    async fn persist(&self, session_id: &str, snapshot: &MemorySnapshot) -> Result<(), StoreError> {
-        self.memory
-            .write(session_id, snapshot, false)
-            .await
-            .map(|_| ())
-            .map_err(store_error)
     }
 }
 
@@ -51,9 +41,10 @@ impl SessionStore for DbSessionStore {
     ) -> BoxFuture<'static, Result<(), StoreError>> {
         let store = self.clone();
         Box::pin(async move {
-            let mut snapshot = store.read_or_empty(&user_id, &session_id).await?;
-            snapshot.llm_messages = messages;
-            store.persist(&session_id, &snapshot).await
+            store
+                .memory
+                .set_llm_messages(&session_id, &user_id, messages);
+            Ok(())
         })
     }
 
@@ -68,15 +59,15 @@ impl SessionStore for DbSessionStore {
             let encoded = checkpoint_to_json(&checkpoint).map_err(|error| {
                 StoreError::new(format!("serialize run checkpoint failed: {error}"))
             })?;
-            let mut snapshot = store.read_or_empty(&user_id, &session_id).await?;
-            snapshot.checkpoint = Some(encoded);
-            store.persist(&session_id, &snapshot).await
+            store.memory.save_checkpoint(&session_id, &user_id, encoded);
+            store
+                .memory
+                .flush_now(&session_id, &user_id, false)
+                .await
+                .map(|_| ())
+                .map_err(|error| StoreError::new(error.to_string()))
         })
     }
-}
-
-fn store_error(error: waw_db::MemoryError) -> StoreError {
-    StoreError::new(error.to_string())
 }
 
 /// Encode a core checkpoint as the JSON object Node writes into the
