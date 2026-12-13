@@ -73,6 +73,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             workspace_root,
         )),
         sessions.clone(),
+        sessions.memory(),
         workspace_settings.clone(),
         llm_hub.clone(),
         definitions.clone(),

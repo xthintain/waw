@@ -16,6 +16,7 @@ pub mod config;
 pub mod host_tools;
 pub mod llm;
 pub mod prompts;
+pub mod search_context;
 pub mod shell_policy;
 pub mod ws;
 

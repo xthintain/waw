@@ -12,7 +12,7 @@ use tokio::io::AsyncReadExt;
 use waw_agent::{BoxFuture, Cancellation, ToolCall, ToolError, ToolExecutor};
 use waw_contracts::tools::{CallToolResult, ToolContent, ToolDefinition};
 use waw_db::repos::llm_hub::LlmHubRepository;
-use waw_db::repos::sessions::SessionRepository;
+use waw_db::repos::sessions::{SessionMemoryRepository, SessionRepository};
 use waw_db::repos::workspace::WorkspaceSettingsRepository;
 
 /// Session-title tool limits, frozen from `set-session-title.tool.ts`.
@@ -23,6 +23,7 @@ const SESSION_TITLE_MAX_LEN: usize = 40;
 pub struct HostTools {
     inner: std::sync::Arc<dyn ToolExecutor>,
     sessions: SessionRepository,
+    memory: SessionMemoryRepository,
     settings: WorkspaceSettingsRepository,
     llm_hub: LlmHubRepository,
     definitions: std::sync::Arc<Vec<ToolDefinition>>,
@@ -32,6 +33,7 @@ impl HostTools {
     pub fn new(
         inner: std::sync::Arc<dyn ToolExecutor>,
         sessions: SessionRepository,
+        memory: SessionMemoryRepository,
         settings: WorkspaceSettingsRepository,
         llm_hub: LlmHubRepository,
         definitions: Vec<ToolDefinition>,
@@ -39,6 +41,7 @@ impl HostTools {
         Self {
             inner,
             sessions,
+            memory,
             settings,
             llm_hub,
             definitions: std::sync::Arc::new(definitions),
@@ -177,6 +180,29 @@ impl HostTools {
             content: vec![ToolContent::Text { text }],
             is_error: Some(true),
             hooks: None,
+        }
+    }
+
+    async fn search_context(&self, call: &ToolCall) -> CallToolResult {
+        let options =
+            crate::search_context::options_from_args(&call.args, &call.context.session_id);
+        match crate::search_context::search(
+            &self.sessions,
+            &self.memory,
+            &call.context.user_id,
+            &options,
+        )
+        .await
+        {
+            Ok(body) => {
+                let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+                CallToolResult {
+                    content: vec![ToolContent::Text { text }],
+                    is_error: None,
+                    hooks: None,
+                }
+            }
+            Err(error) => error_text(&error),
         }
     }
 
@@ -418,6 +444,10 @@ impl ToolExecutor for HostTools {
         if call.tool == "tool::load" {
             let tools = self.clone();
             return Box::pin(async move { Ok(tools.load_tools(&call)) });
+        }
+        if call.tool == "session::search_context" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.search_context(&call).await) });
         }
         self.inner.call(call, cancel)
     }
