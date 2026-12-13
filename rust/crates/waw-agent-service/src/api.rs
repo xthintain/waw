@@ -22,7 +22,8 @@ use waw_db::repos::sessions::{
     CreateSessionInput, SessionMetaPatch, SessionRepository, SessionRow,
 };
 use waw_db::repos::workspace::{
-    CreateWorkspaceProject, WorkspaceProjectRepository, WorkspaceSettingsRepository,
+    CreateWorkspaceProject, WorkspaceProjectPatch, WorkspaceProjectRepository, WorkspaceProjectRow,
+    WorkspaceSettingsRepository,
 };
 use waw_db::{format_prisma_datetime, DbError};
 use waw_runtime::ConversationMemory;
@@ -99,7 +100,19 @@ pub fn router(state: AgentServiceState) -> Router {
         .route("/sessions/{id}/archive", post(archive_session))
         .route("/sessions/{id}/unarchive", post(unarchive_session))
         .route("/sessions/{id}/context", get(session_context))
-        .route("/workspaces", get(list_workspaces))
+        .route("/workspaces", get(list_workspaces).post(create_workspace))
+        .route("/workspaces/browse", get(browse_workspace_directories))
+        .route(
+            "/workspaces/directories",
+            axum::routing::post(create_workspace_directory),
+        )
+        .route(
+            "/workspaces/{id}",
+            get(get_workspace)
+                .patch(update_workspace)
+                .delete(delete_workspace),
+        )
+        .route("/workspaces/{id}/sessions", post(create_workspace_session))
         .route("/llm-hub", get(llm_hub_snapshot))
         .route("/remote-targets", get(list_remote_targets))
         .route("/plugin-hub", get(list_plugins))
@@ -600,27 +613,362 @@ async fn list_workspaces(
     };
     ensure_default_workspace(&state, &user.sub).await;
     match projects.list(&user.sub, false).await {
-        Ok(rows) => Json(
-            rows.iter()
-                .map(|row| {
-                    serde_json::json!({
-                        "id": row.id,
-                        "userId": row.user_id,
-                        "name": row.name,
-                        "primaryRoot": row.primary_root,
-                        "extraRoots": row.extra_roots,
-                        "remoteTargetId": row.remote_target_id,
-                        "archived": row.archived,
-                        "createdAt": format_prisma_datetime(&row.created_at),
-                        "updatedAt": format_prisma_datetime(&row.updated_at),
-                        "sessionCount": row.session_count,
-                    })
-                })
-                .collect::<Vec<_>>(),
-        )
-        .into_response(),
+        Ok(rows) => Json(rows.iter().map(workspace_json).collect::<Vec<_>>()).into_response(),
         Err(error) => db_error_response(error, &request_id),
     }
+}
+
+fn workspace_json(row: &WorkspaceProjectRow) -> Value {
+    serde_json::json!({
+        "id": row.id,
+        "userId": row.user_id,
+        "name": row.name,
+        "primaryRoot": row.primary_root,
+        "extraRoots": row.extra_roots,
+        "remoteTargetId": row.remote_target_id,
+        "archived": row.archived,
+        "createdAt": format_prisma_datetime(&row.created_at),
+        "updatedAt": format_prisma_datetime(&row.updated_at),
+        "sessionCount": row.session_count,
+    })
+}
+
+async fn get_workspace(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(workspace_id): Path<String>,
+) -> Response {
+    let request_id = id.0;
+    let Some(projects) = state.projects.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "workspace store unavailable",
+            &request_id,
+        );
+    };
+    match projects.get(&user.sub, &workspace_id).await {
+        Ok(Some(row)) => Json(workspace_json(&row)).into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "workspace not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn create_workspace(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Json(body): Json<Value>,
+) -> Response {
+    let request_id = id.0;
+    let Some(projects) = state.projects.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "workspace store unavailable",
+            &request_id,
+        );
+    };
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let primary_root = body
+        .get("primaryRoot")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if name.is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "name is required", &request_id);
+    }
+    if primary_root.is_empty() || !std::path::Path::new(&primary_root).is_absolute() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "primaryRoot must be an absolute path",
+            &request_id,
+        );
+    }
+    let extra_roots = string_array(body.get("extraRoots"));
+    let remote_target_id = body
+        .get("remoteTargetId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    match projects
+        .create(CreateWorkspaceProject {
+            user_id: user.sub,
+            name,
+            primary_root,
+            extra_roots,
+            remote_target_id,
+        })
+        .await
+    {
+        Ok(row) => (StatusCode::CREATED, Json(workspace_json(&row))).into_response(),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn update_workspace(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(workspace_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let request_id = id.0;
+    let Some(projects) = state.projects.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "workspace store unavailable",
+            &request_id,
+        );
+    };
+    let mut patch = WorkspaceProjectPatch::default();
+    if let Some(name) = body.get("name").and_then(Value::as_str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "name must not be empty",
+                &request_id,
+            );
+        }
+        patch.name = Some(name.to_owned());
+    }
+    if let Some(root) = body.get("primaryRoot").and_then(Value::as_str) {
+        if !std::path::Path::new(root).is_absolute() {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "primaryRoot must be an absolute path",
+                &request_id,
+            );
+        }
+        patch.primary_root = Some(root.to_owned());
+    }
+    if body.get("extraRoots").is_some() {
+        patch.extra_roots = Some(string_array(body.get("extraRoots")));
+    }
+    if let Some(value) = body.get("remoteTargetId") {
+        patch.remote_target_id = Some(value.as_str().map(str::to_owned));
+    }
+    if let Some(archived) = body.get("archived").and_then(Value::as_bool) {
+        patch.archived = Some(archived);
+    }
+    match projects.update(&user.sub, &workspace_id, patch).await {
+        Ok(Some(row)) => Json(workspace_json(&row)).into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "workspace not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn delete_workspace(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(workspace_id): Path<String>,
+) -> Response {
+    let request_id = id.0;
+    let Some(projects) = state.projects.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "workspace store unavailable",
+            &request_id,
+        );
+    };
+    match projects.delete(&user.sub, &workspace_id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "workspace not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn create_workspace_session(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(workspace_id): Path<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    let Some(projects) = state.projects.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "workspace store unavailable",
+            &request_id,
+        );
+    };
+    match projects.get(&user.sub, &workspace_id).await {
+        Ok(Some(project)) if !project.archived => {}
+        Ok(_) => return error_response(StatusCode::NOT_FOUND, "workspace not found", &request_id),
+        Err(error) => return db_error_response(error, &request_id),
+    }
+    let title = body
+        .as_ref()
+        .and_then(|Json(body)| body.get("title"))
+        .and_then(Value::as_str)
+        .map(|title| title.trim().chars().take(80).collect::<String>())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "新会话".to_owned());
+    match sessions
+        .create(CreateSessionInput {
+            user_id: user.sub,
+            title: Some(title),
+            git_branch: None,
+            git_remote: None,
+            workspace_id: Some(workspace_id),
+        })
+        .await
+    {
+        Ok(row) => (StatusCode::CREATED, Json(to_session(&row))).into_response(),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+fn string_array(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Deserialize)]
+struct BrowseQuery {
+    path: Option<String>,
+}
+
+async fn browse_workspace_directories(Query(query): Query<BrowseQuery>) -> Json<Value> {
+    let requested = query
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty());
+    let path = requested.unwrap_or("/");
+    let path = if std::path::Path::new(path).is_absolute() {
+        std::path::PathBuf::from(path)
+    } else {
+        std::path::Path::new("/").join(path)
+    };
+    let mut result = serde_json::json!({
+        "path": path.to_string_lossy(),
+        "parent": path.parent().map(|parent| parent.to_string_lossy().into_owned()),
+        "directories": [],
+        "ok": false,
+    });
+    let Ok(mut entries) = tokio::fs::read_dir(&path).await else {
+        result["error"] = serde_json::json!("cannot read directory");
+        return Json(result);
+    };
+    let mut directories = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(file_type) = entry.file_type().await else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "." || name == ".." {
+            continue;
+        }
+        directories.push(serde_json::json!({
+            "path": entry.path().to_string_lossy(),
+            "name": name,
+        }));
+    }
+    directories.sort_by(|left, right| {
+        left["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(right["name"].as_str().unwrap_or(""))
+    });
+    result["directories"] = Value::Array(directories);
+    result["ok"] = serde_json::json!(true);
+    Json(result)
+}
+
+async fn create_workspace_directory(
+    Extension(id): Extension<RequestId>,
+    Json(body): Json<Value>,
+) -> Response {
+    let request_id = id.0;
+    let parent_path = body
+        .get("parentPath")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if parent_path.is_empty() || !std::path::Path::new(parent_path).is_absolute() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "parentPath must be an absolute directory",
+            &request_id,
+        );
+    }
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "name must be a single directory name",
+            &request_id,
+        );
+    }
+    if !tokio::fs::metadata(parent_path)
+        .await
+        .map(|metadata| metadata.is_dir())
+        .unwrap_or(false)
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "parentPath is not a directory",
+            &request_id,
+        );
+    }
+    let path = std::path::Path::new(parent_path).join(name);
+    if tokio::fs::create_dir(&path).await.is_err() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "cannot create directory",
+            &request_id,
+        );
+    }
+    let git = tokio::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&path)
+        .output()
+        .await;
+    if !git.map(|output| output.status.success()).unwrap_or(false) {
+        let _ = tokio::fs::remove_dir_all(&path).await;
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "failed to initialize Git repository",
+            &request_id,
+        );
+    }
+    (
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "path": path.to_string_lossy() })),
+    )
+        .into_response()
 }
 
 async fn llm_hub_snapshot(
