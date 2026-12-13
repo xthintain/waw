@@ -111,6 +111,75 @@ impl HostTools {
         })
     }
 
+    fn search_tools(&self, call: &ToolCall) -> CallToolResult {
+        let q = call
+            .args
+            .get("q")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .trim();
+        if q.is_empty() {
+            return error_text("q is required");
+        }
+        let body = serde_json::json!({ "query": q, "count": 0, "hits": [] });
+        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+        CallToolResult {
+            content: vec![ToolContent::Text { text }],
+            is_error: None,
+            hooks: None,
+        }
+    }
+
+    fn load_tools(&self, call: &ToolCall) -> CallToolResult {
+        let mut names: Vec<String> = Vec::new();
+        if let Some(name) = call.args.get("name").and_then(|value| value.as_str()) {
+            let name = name.trim();
+            if !name.is_empty() {
+                names.push(name.to_owned());
+            }
+        }
+        if let Some(items) = call.args.get("names").and_then(|value| value.as_array()) {
+            for item in items {
+                if let Some(name) = item.as_str() {
+                    let name = name.trim();
+                    if !name.is_empty() && !names.iter().any(|existing| existing == name) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+        }
+        if names.is_empty() {
+            return error_text("name or names is required");
+        }
+        let skipped: Vec<serde_json::Value> = names
+            .iter()
+            .map(|name| {
+                let reason = if self
+                    .definitions
+                    .iter()
+                    .any(|definition| definition.name == *name)
+                {
+                    "builtin tools are always available; not loadable via load_tools"
+                } else {
+                    "tool not found in registry（插件可能未连接）"
+                };
+                serde_json::json!({ "name": name, "reason": reason })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "loaded": [],
+            "skipped": skipped,
+            "advertisedNow": [],
+            "hint": "已加载工具将出现在后续轮次的 tools 列表中，可直接 function-call。",
+        });
+        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+        CallToolResult {
+            content: vec![ToolContent::Text { text }],
+            is_error: Some(true),
+            hooks: None,
+        }
+    }
+
     async fn shell_exec(
         &self,
         call: &ToolCall,
@@ -341,6 +410,14 @@ impl ToolExecutor for HostTools {
         if call.tool == "llm::list_models" {
             let tools = self.clone();
             return Box::pin(async move { tools.list_models().await });
+        }
+        if call.tool == "tool::search" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.search_tools(&call)) });
+        }
+        if call.tool == "tool::load" {
+            let tools = self.clone();
+            return Box::pin(async move { Ok(tools.load_tools(&call)) });
         }
         self.inner.call(call, cancel)
     }
