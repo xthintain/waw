@@ -99,6 +99,11 @@ pub fn router(state: AgentServiceState) -> Router {
         .route("/sessions/{id}/archive", post(archive_session))
         .route("/sessions/{id}/unarchive", post(unarchive_session))
         .route("/sessions/{id}/context", get(session_context))
+        .route("/sessions/{id}/schedules", get(session_schedules))
+        .route(
+            "/sessions/{id}/schedules/{job_id}",
+            axum::routing::delete(cancel_schedule),
+        )
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     Router::new()
@@ -527,6 +532,48 @@ async fn session_context(
         started_at: None,
     })
     .into_response()
+}
+
+async fn session_schedules(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path(session_id): Path<String>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    match sessions.get(&user.sub, &session_id).await {
+        Ok(Some(_)) => Json(json!({ "schedules": [] })).into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
+}
+
+async fn cancel_schedule(
+    State(state): State<AgentServiceState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(id): Extension<RequestId>,
+    Path((session_id, _job_id)): Path<(String, String)>,
+) -> Response {
+    let request_id = id.0;
+    let Some(sessions) = state.sessions.as_ref() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "session store unavailable",
+            &request_id,
+        );
+    };
+    match sessions.get(&user.sub, &session_id).await {
+        Ok(Some(_)) => error_response(StatusCode::NOT_FOUND, "schedule not found", &request_id),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "session not found", &request_id),
+        Err(error) => db_error_response(error, &request_id),
+    }
 }
 
 async fn context_limits(state: &AgentServiceState, row: &SessionRow) -> (u64, u64) {

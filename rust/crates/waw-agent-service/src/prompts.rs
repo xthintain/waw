@@ -134,16 +134,16 @@ pub fn build_system_prompt(
             allow_custom_cwd,
         ));
     }
+    if let Some(root) = primary_root {
+        if let Some(reminder) = build_agents_reminder(root) {
+            parts.push(format!("## 项目约定（AGENTS.md / CLAUDE.md）\n{reminder}"));
+        }
+    }
     if context_compressed {
         parts.push("## 上下文已压缩\n- 较早对话已折叠为摘要；内置工具规范仍以上文为准，读代码/执行命令请直接调用 shell::exec。".to_owned());
     }
     if let Some(nudge) = title_nudge(session_title) {
         parts.push(nudge);
-    }
-    if let Some(root) = primary_root {
-        if let Some(reminder) = build_agents_reminder(root) {
-            parts.push(format!("## 项目约定（AGENTS.md / CLAUDE.md）\n{reminder}"));
-        }
     }
     parts.retain(|part| !part.trim().is_empty());
     parts.join("\n")
@@ -505,8 +505,8 @@ fn format_workspace_section(
 }
 
 fn title_nudge(session_title: Option<&str>) -> Option<String> {
-    let title = session_title.unwrap_or("新会话");
-    if title != "新会话" {
+    let title = session_title.unwrap_or("").trim();
+    if !title.is_empty() && title != "新会话" {
         return None;
     }
     Some(
