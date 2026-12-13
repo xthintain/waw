@@ -90,7 +90,7 @@
 - T011 第三方 MCP 仍是 Node 子进程边界；Rust 不内嵌 JS。
 - 所有真实 DB 测试默认 `#[ignore]`，只有 `WAW_RUST_TEST_DATABASE_URL`/`TEST_DATABASE_URL` 才运行；Batch 1 未连生产 DB。
 - 未做浏览器验证：Batch 1 没有前端/交互改动；现有 Node 服务未切换，`8787` 不受影响。
-- **未提交**：按仓库纪律等用户确认后再 commit / 推送。
+- **已提交并推送**：Batch 1 的 `rust/` 骨架与 Phase 1 的 conformance fixtures 均已在 `main` 上（Gitea + GitHub 同步，Baidu 备份 `push_sync_done`）。
 
 ## Phase 1 Live Parity Audit
 
