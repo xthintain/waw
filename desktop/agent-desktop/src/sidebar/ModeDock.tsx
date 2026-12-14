@@ -66,73 +66,75 @@ export function ModeDock() {
             label="专注模式"
           />
         </div>
-        {treeProject ? (
-          <Tip label={nodesShown ? '收起节点树' : '节点树'}>
-            <button
-              type="button"
-              className="dock-tasks dock-nodes"
-              aria-label={nodesShown ? '收起节点树' : '节点树'}
-              aria-pressed={nodesShown}
-              onClick={() => {
-                if (nodesShown) closeNodeTree()
-                else openNodeTreeWithBranches(treeProject.id)
-              }}
-            >
-              <Icon name="tree" />
-            </button>
-          </Tip>
-        ) : null}
-        <Tip label={tasksLabel}>
-          <button
-            type="button"
-            className="dock-tasks"
-            aria-label={tasksLabel}
-            data-unread={badge > 0 ? '1' : undefined}
-            aria-pressed={state.mode === 'standard' ? targetOpen : undefined}
-            onClick={() => {
-              // Standard mode docks the panel beside the conversation; focus
-              // mode has no chat card, so it opens as a stage tab instead.
-              if (state.mode === 'focus') {
-                dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
-                return
-              }
-              // Awaiting confirmation is the reason to look: open the pane on
-              // the design tab and land on the first such node.
-              if (awaitingNode) {
-                dispatch({ type: 'side-pane', open: true })
-                requestDesignPaneFocus(session.id, awaitingNode.id)
-                return
-              }
-              dispatch({ type: 'side-pane', open: !state.sidePaneOpen })
-            }}
-          >
-            <Icon name="tasks" />
-            {badge > 0 ? (
-              <span
-                className="dock-badge"
-                aria-label={awaiting > 0 ? `${awaiting} 个设计节点待确认` : `${unread} 条新内容`}
+        <div className="dock-actions">
+          {treeProject ? (
+            <Tip label={nodesShown ? '收起节点树' : '节点树'}>
+              <button
+                type="button"
+                className="dock-tasks dock-nodes"
+                aria-label={nodesShown ? '收起节点树' : '节点树'}
+                aria-pressed={nodesShown}
+                onClick={() => {
+                  if (nodesShown) closeNodeTree()
+                  else openNodeTreeWithBranches(treeProject.id)
+                }}
               >
-                {badge > 99 ? '99+' : badge}
-              </span>
-            ) : null}
-          </button>
-        </Tip>
-        {dockPanes.map((pane) => (
-          <Tip key={pane.id} label={pane.label}>
+                <Icon name="tree" />
+              </button>
+            </Tip>
+          ) : null}
+          <Tip label={tasksLabel}>
             <button
               type="button"
               className="dock-tasks"
-              aria-label={pane.label}
+              aria-label={tasksLabel}
+              data-unread={badge > 0 ? '1' : undefined}
+              aria-pressed={state.mode === 'standard' ? targetOpen : undefined}
               onClick={() => {
-                window.dispatchEvent(
-                  new CustomEvent('waw-open-pane', { detail: { paneId: pane.id } }),
-                )
+                // Standard mode docks the panel beside the conversation; focus
+                // mode has no chat card, so it opens as a stage tab instead.
+                if (state.mode === 'focus') {
+                  dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
+                  return
+                }
+                // Awaiting confirmation is the reason to look: open the pane on
+                // the design tab and land on the first such node.
+                if (awaitingNode) {
+                  dispatch({ type: 'side-pane', open: true })
+                  requestDesignPaneFocus(session.id, awaitingNode.id)
+                  return
+                }
+                dispatch({ type: 'side-pane', open: !state.sidePaneOpen })
               }}
             >
-              <Icon name={(pane.icon ?? 'globe') as IconName} />
+              <Icon name="tasks" />
+              {badge > 0 ? (
+                <span
+                  className="dock-badge"
+                  aria-label={awaiting > 0 ? `${awaiting} 个设计节点待确认` : `${unread} 条新内容`}
+                >
+                  {badge > 99 ? '99+' : badge}
+                </span>
+              ) : null}
             </button>
           </Tip>
-        ))}
+          {dockPanes.map((pane) => (
+            <Tip key={pane.id} label={pane.label}>
+              <button
+                type="button"
+                className="dock-tasks"
+                aria-label={pane.label}
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('waw-open-pane', { detail: { paneId: pane.id } }),
+                  )
+                }}
+              >
+                <Icon name={(pane.icon ?? 'globe') as IconName} />
+              </button>
+            </Tip>
+          ))}
+        </div>
       </div>
       {/* Settings keeps its words: it is a global entry, and when it was an
           icon-only gear next to the mode toggle it read as a brightness

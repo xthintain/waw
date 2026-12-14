@@ -557,9 +557,11 @@
 
 .focus-chat .dock-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
+  min-width: 0;
 }
 
 .focus-chat .modes {

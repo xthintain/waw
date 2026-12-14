@@ -9,17 +9,30 @@
 
 .dock-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+/* 模式切换右侧的功能/插件图标组：宽侧栏同排紧随，窄侧栏整组折行而不溢出被对话卡遮挡。 */
+.dock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 .dock-tasks {
   position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   border: 0;
-  padding: 6px 10px;
+  padding: 6px;
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
@@ -35,7 +48,7 @@
   color: var(--accent);
 }
 
-/* 工程树项目多的一个「节点」按钮：收窄内边距，260px 侧栏里整行仍放得下。 */
+/* 保留选择器给外部/主题覆写；内边距现与所有模式坞图标按钮统一为 6px。 */
 .dock-nodes {
   padding-inline: 6px;
 }

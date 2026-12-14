@@ -94,6 +94,7 @@
 
 .acts {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 0 4px 12px;
 }
@@ -706,6 +707,7 @@
 
 .modes {
   display: flex;
+  flex: none;
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
