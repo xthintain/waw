@@ -132,6 +132,16 @@ export class ToolExecutor {
     this.remoteLineCounter = counter
   }
 
+  /** Return the resolved built-in tool definition, if any. */
+  definitionOf(name: string): ToolDefinition | undefined {
+    const resolved = resolveToolName(
+      name,
+      this.registry.list().map((t) => t.name),
+      (n) => this.registry.get(n),
+    )
+    return resolved ? this.registry.get(resolved.name)?.definition : undefined
+  }
+
   /**
    * Start this executor's pipeline with ANOTHER executor's stages.
    *

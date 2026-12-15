@@ -1,7 +1,7 @@
 {
   "schema": "waw-tool-catalog/1",
   "count": 121,
-  "digest": "329536f2b9fd3910dde18fe8effeab5fe78f7795794fb64914ed1227ccd7dc12",
+  "digest": "99d89d336a2363e481eec8004f8475b0e57e295decd60630d95396c96bcca72b",
   "tools": [
     {
       "name": "bdy::cp",
@@ -145,7 +145,7 @@
     },
     {
       "name": "fs::list_dir",
-      "digest": "43fefaed82a963402d5d763fbc8e816afb53177ab5c686c6cb12aab164dde57f"
+      "digest": "ca58f1aa1d7f8692daf98d50e5ea4731baa522527480bd040e74a2ba21fcfc47"
     },
     {
       "name": "fs::mkdir",
@@ -157,7 +157,7 @@
     },
     {
       "name": "fs::read_file",
-      "digest": "df67457437b04112ee2480988c3fca11a2165edfe6796e8bfd91254af5508d58"
+      "digest": "1d2236069c807cef3e3c639948d2d613129938df73cda22503a0e8d47c4f754a"
     },
     {
       "name": "fs::remove",
@@ -305,7 +305,7 @@
     },
     {
       "name": "shell::exec",
-      "digest": "dcb92f83168cbd36a0dcb9a2deaee3f5130c400d8b861ba109bd4d8c77ea5650"
+      "digest": "2507ee88383358c5f630a24e43a222443e204b07e2692e2ae3eda292a44c421f"
     },
     {
       "name": "shell::list",

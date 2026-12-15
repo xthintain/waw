@@ -106,6 +106,25 @@ describe.skipIf(!binary)('Rust tool runtime parity', () => {
     await expectParity('fs::list_dir', { path: 3 })
   })
 
+  it('matches ranged read_file and includeHidden list_dir', async () => {
+    await expectParity('fs::write_file', {
+      path: 'ranged/lines.txt',
+      content: '第一行\n第二行\n第三行\n第四行\n',
+    })
+    await expectParity('fs::write_file', { path: 'ranged/.dot', content: 'hidden\n' })
+    await expectParity('fs::read_file', { path: 'ranged/lines.txt', startLine: 2, endLine: 3 })
+    await expectParity('fs::read_file', {
+      path: 'ranged/lines.txt',
+      startLine: 2,
+      endLine: 4,
+      lineNumbers: false,
+    })
+    await expectParity('fs::read_file', { path: 'ranged/lines.txt', lineNumbers: true })
+    await expectParity('fs::read_file', { path: 'ranged/lines.txt', startLine: 20 })
+    await expectParity('fs::list_dir', { path: 'ranged' })
+    await expectParity('fs::list_dir', { path: 'ranged', includeHidden: true })
+  })
+
   it('matches mkdir, then move with the source restored for the second run', async () => {
     await expectParity('fs::mkdir', { path: 'made/deep' })
     await expectParity('fs::write_file', { path: 'from.txt', content: 'x' })

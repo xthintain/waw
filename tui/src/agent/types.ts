@@ -58,6 +58,11 @@ export interface ToolDefinition {
    * leaves the call alone while availability still follows the transport.
    */
   remoteHandler?: true
+  /**
+   * This tool has no workspace/session side effects and may execute in parallel
+   * with adjacent read-only calls from the same model turn.
+   */
+  readOnly?: boolean
 }
 
 /** One file this run wrote: display path plus counted line delta（见 `TuiFileEdit`）。 */

@@ -17,6 +17,7 @@ import {
   sanitizeApplyPatchArgs,
 } from '../tools/apply-patch-text.js'
 import { jsonResult, textResult } from '../tools/_result.js'
+import { sliceReadFileContent } from '../tools/read-file-slice.js'
 import { parsePatchFileEdits } from '../tools/patch-edits.js'
 import {
   gitApplyCommand,
@@ -73,7 +74,8 @@ const readFile: Adapter = async (provider, ws, args) => {
   if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
   try {
     const content = await provider.readFile(resolved.path)
-    return jsonResult({ path: resolved.path, content })
+    const sliced = sliceReadFileContent(content, args)
+    return jsonResult({ path: resolved.path, ...sliced })
   } catch (err) {
     return jsonResult({ error: errText(err), path: resolved.path }, true)
   }

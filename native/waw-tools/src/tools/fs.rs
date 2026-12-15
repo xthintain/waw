@@ -137,6 +137,112 @@ fn mode_string(metadata: &fs::Metadata) -> String {
     }
 }
 
+const DEFAULT_READ_RANGE_LINES: usize = 200;
+const MAX_READ_FILE_BYTES: usize = 120_000;
+
+fn parse_positive_int(args: &Value, key: &str) -> Option<usize> {
+    let n = args.get(key)?.as_f64()?;
+    if !n.is_finite() || n < 1.0 {
+        return None;
+    }
+    Some(n.floor() as usize)
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+fn slice_read_file_payload(path: &Path, content: &str, args: &Value, max_bytes: usize) -> Value {
+    let path_str = path.to_string_lossy();
+    let start_line = parse_positive_int(args, "startLine");
+    let end_line = parse_positive_int(args, "endLine");
+    let has_range = start_line.is_some() || end_line.is_some();
+    let want_line_numbers = match args.get("lineNumbers").and_then(Value::as_bool) {
+        Some(flag) => flag,
+        None => has_range,
+    };
+
+    if !has_range && !want_line_numbers && content.len() <= max_bytes {
+        return json!({ "path": path_str, "content": content });
+    }
+
+    let lines: Vec<&str> = content.lines().collect();
+    let total_lines = lines.len();
+    if total_lines == 0 {
+        return json!({
+            "path": path_str,
+            "content": "",
+            "totalLines": 0,
+            "startLine": 0,
+            "endLine": 0,
+        });
+    }
+
+    let req_start = start_line.unwrap_or(1);
+    let req_end = match end_line {
+        Some(end) => end.max(req_start),
+        None => match start_line {
+            Some(_) => req_start.saturating_add(DEFAULT_READ_RANGE_LINES - 1),
+            None => total_lines,
+        },
+    };
+
+    if req_start > total_lines {
+        return json!({
+            "path": path_str,
+            "content": "",
+            "totalLines": total_lines,
+            "startLine": req_start,
+            "endLine": total_lines,
+        });
+    }
+
+    let clamped_end = total_lines.min(req_end);
+    let mut out: Vec<String> = Vec::new();
+    let mut used_bytes: usize = 0;
+    let mut actual_end = req_start - 1;
+    let mut truncated = false;
+
+    for line_no in req_start..=clamped_end {
+        let raw_line = lines[line_no - 1];
+        let formatted = if want_line_numbers {
+            format!("{line_no}: {raw_line}")
+        } else {
+            raw_line.to_string()
+        };
+        let sep_bytes = usize::from(!out.is_empty());
+        if used_bytes + sep_bytes + formatted.len() > max_bytes {
+            if out.is_empty() {
+                out.push(truncate_utf8(&formatted, max_bytes).to_string());
+                actual_end = line_no;
+            }
+            truncated = true;
+            break;
+        }
+        used_bytes += sep_bytes + formatted.len();
+        out.push(formatted);
+        actual_end = line_no;
+    }
+
+    let mut payload = serde_json::Map::new();
+    payload.insert("path".to_string(), json!(path_str));
+    payload.insert("content".to_string(), json!(out.join("\n")));
+    payload.insert("totalLines".to_string(), json!(total_lines));
+    payload.insert("startLine".to_string(), json!(req_start));
+    payload.insert("endLine".to_string(), json!(actual_end));
+    if truncated {
+        payload.insert("truncated".to_string(), json!(true));
+    }
+    Value::Object(payload)
+}
+
 pub fn read_file(args: &Value, workspace_root: &Path) -> ToolResult {
     let target = arg_string(args, "path");
     if target.is_empty() {
@@ -148,8 +254,9 @@ pub fn read_file(args: &Value, workspace_root: &Path) -> ToolResult {
     };
     match fs::read(&resolved) {
         Ok(bytes) => {
-            let content = String::from_utf8_lossy(&bytes).into_owned();
-            ToolResult::json(&json!({ "path": resolved.to_string_lossy(), "content": content }))
+            let content = String::from_utf8_lossy(&bytes);
+            let payload = slice_read_file_payload(&resolved, &content, args, MAX_READ_FILE_BYTES);
+            ToolResult::json(&payload)
         }
         Err(err) => ToolResult::json_error(
             &json!({ "error": io_error("open", &resolved, &err), "path": resolved.to_string_lossy() }),
@@ -235,13 +342,13 @@ pub fn list_dir(args: &Value, workspace_root: &Path) -> ToolResult {
             )
         }
     };
+    let include_hidden = args.get("includeHidden") == Some(&Value::Bool(true));
     let mut rows = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Node's readdir INCLUDES dotfiles, but the TS tool filters every name
-        // starting with `.`; preserve that (a model that wants .env has no
-        // business seeing it through a directory listing).
-        if name.starts_with('.') {
+        // Node's readdir INCLUDES dotfiles; filter them unless the caller
+        // explicitly asks for hidden entries with `includeHidden: true`.
+        if name == "." || name == ".." || (!include_hidden && name.starts_with('.')) {
             continue;
         }
         match entry.metadata() {
@@ -467,6 +574,81 @@ mod tests {
         );
         assert!(result.is_error == Some(true));
         assert!(root.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn read_file_supports_line_ranges_line_numbers_and_truncation() {
+        let root = temp_root("slice");
+        fs::write(root.join("sample.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+
+        let ranged = read_file(
+            &serde_json::json!({ "path": "sample.txt", "startLine": 2, "endLine": 4 }),
+            &root,
+        );
+        let body = serde_json::to_value(&ranged).unwrap();
+        let parsed: Value = serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["content"], "2: two\n3: three\n4: four");
+        assert_eq!(parsed["totalLines"], 5);
+        assert_eq!(parsed["startLine"], 2);
+        assert_eq!(parsed["endLine"], 4);
+
+        let plain = read_file(
+            &serde_json::json!({ "path": "sample.txt", "startLine": 2, "endLine": 3, "lineNumbers": false }),
+            &root,
+        );
+        let body = serde_json::to_value(&plain).unwrap();
+        let parsed: Value = serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["content"], "two\nthree");
+
+        let capped = slice_read_file_payload(
+            &root.join("sample.txt"),
+            "alpha\nbeta\ngamma\n",
+            &serde_json::json!({}),
+            10,
+        );
+        assert_eq!(capped["truncated"], true);
+        assert_eq!(capped["endLine"], 2);
+        assert_eq!(capped["content"], "alpha\nbeta");
+
+        let capped_one = slice_read_file_payload(
+            &root.join("sample.txt"),
+            "alpha\nbeta\ngamma\n",
+            &serde_json::json!({}),
+            9,
+        );
+        assert_eq!(capped_one["truncated"], true);
+        assert_eq!(capped_one["endLine"], 1);
+        assert_eq!(capped_one["content"], "alpha");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn list_dir_respects_include_hidden() {
+        let root = temp_root("hidden");
+        fs::write(root.join(".secret"), "x").unwrap();
+        fs::write(root.join("visible.txt"), "y").unwrap();
+
+        let hidden_off = list_dir(&serde_json::json!({ "path": "." }), &root);
+        let text_off = serde_json::to_value(&hidden_off).unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(text_off.contains("visible.txt"));
+        assert!(!text_off.contains(".secret"));
+
+        let hidden_on = list_dir(
+            &serde_json::json!({ "path": ".", "includeHidden": true }),
+            &root,
+        );
+        let text_on = serde_json::to_value(&hidden_on).unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(text_on.contains("visible.txt"));
+        assert!(text_on.contains(".secret"));
+
         fs::remove_dir_all(&root).unwrap();
     }
 }

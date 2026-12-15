@@ -117,6 +117,9 @@ describe('buildSystemPrompt', () => {
   it('mentions the workspace root and tool rules', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     expect(p).toContain('D:/ws')
+    expect(p).toContain('优先推荐用 fs::read_file')
+    expect(p).toContain('不禁止使用 shell::exec')
+    expect(p).toContain('自动并发执行')
     // The tool list is the request's own `tools[]`; the prompt points at it
     // rather than printing a second copy that goes stale per composition.
     expect(p).toContain('tools[]')

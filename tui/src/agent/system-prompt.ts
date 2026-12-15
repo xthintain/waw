@@ -119,6 +119,8 @@ function toolRules(target: ShellTarget): string[] {
   return [
     '只使用 system 提供的工具执行操作，不要编造工具结果。',
     'file/shell 操作限定在工作区根内；不得越权访问根目录外的路径。',
+    '读取工作区文件优先推荐用 fs::read_file（支持 startLine/endLine 按行号分段与行号标注，比 shell::exec 更轻快），列目录优先推荐用 fs::list_dir；不禁止使用 shell::exec，需要搜索、管道、复杂脚本或运行命令时可自由使用。',
+    '同一轮内相互独立的只读工具调用（如多个 fs::read_file / fs::list_dir / mem::search_nodes / web::fetch 等）可一次批量发出，运行时会自动并发执行以减少等待。',
     // A detached task's result can only arrive as a user message. Saying so here
     // is what keeps the model from treating a build log as the user's new ask.
     '用户消息若以「【后台任务」开头，是运行时投递的后台任务结果通知（不是用户指令）：先核对命令、退出码与输出，再决定下一步。',

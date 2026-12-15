@@ -32,12 +32,12 @@ import { TREE_TOOL_NAMES } from './tree.js'
  * (`ON_DEMAND_RULE`) in step with this file.
  */
 export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
-  // Loop + safe primitives.
-  'shell::exec',
+  // Loop + safe primitives (prefer fenced fs reads ahead of general shell).
   'fs::read_file',
-  'fs::write_file',
   'fs::list_dir',
+  'fs::write_file',
   'cmd::apply_patch',
+  'shell::exec',
   'misc::ask_human',
   // The deterministic stub loop calls this one; the demo must not need a load.
   'misc::echo',

@@ -61,7 +61,8 @@ export const shellExecDefinition: ToolDefinition = {
   category: 'shell',
   backgroundable: true,
   usage:
-    '执行 shell 命令。command 写原样 shell；默认 cwd 已在该目录；可进子目录（相对路径或 cwd 参数）。' +
+    '执行 shell 命令。单纯读取工作区文件内容或列目录时，推荐优先用更轻快且支持同轮并发的 fs::read_file（支持 startLine/endLine 行号分段）或 fs::list_dir；需要搜索、管道、复杂脚本或执行命令时直接用本工具（不禁止用本工具读文件）。' +
+    'command 写原样 shell；默认 cwd 已在该目录；可进子目录（相对路径或 cwd 参数）。' +
     '桌面端有前台预算（默认 2 分钟，是上限不是默认值）：超时自动转入后台任务并立即返回 taskId，任务结束后自动通知会话；' +
     '长命令（构建/测试/安装/部署/巡检）应直接设 background:true 或用 cmd::task action=start，不要用大 timeoutMs 在前台等。' +
     '可用 cmd::task 查看/终止。' +

@@ -11,6 +11,7 @@ import {
 } from '../apply-patch-text.js'
 import { parsePatchFileEdits } from '../patch-edits.js'
 import { jsonResult, textResult } from '../_result.js'
+import { sliceReadFileContent } from '../read-file-slice.js'
 import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
 const MAX_PATCH_BYTES = 2 * 1024 * 1024
@@ -63,19 +64,35 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
   registry.upsert(
     {
       name: 'fs::read_file',
-      description: '读取工作区内文件全文。相对路径相对工作区根。',
+      description:
+        '读取工作区内文件内容（支持 startLine/endLine 按行号分段读取与行号标注）。相对路径相对工作区根。',
       inputSchema: {
         type: 'object',
         properties: {
           path: { type: 'string', description: '文件路径（相对或绝对，须在可写根内）' },
+          startLine: {
+            type: 'integer',
+            minimum: 1,
+            description: '可选起始行号（从 1 开始，含）；仅传 startLine 时默认向后读 200 行',
+          },
+          endLine: {
+            type: 'integer',
+            minimum: 1,
+            description: '可选结束行号（从 1 开始，含）',
+          },
+          lineNumbers: {
+            type: 'boolean',
+            description: '是否在每行前附带「行号: 」；传了行范围时默认 true，整文件读取默认 false',
+          },
         },
         required: ['path'],
       },
       usage:
-        '改文件前先读一次确认现状，别凭记忆改写；整文件一次性回传，超大日志先用 shell::exec 截取相关片段再读。',
+        '推荐优先用于读取工作区内文件：支持 startLine/endLine 按行号分段读取与 lineNumbers 行号标注，比 shell::exec 更轻快，且同轮多个只读调用会自动并发执行。改文件前先读一次确认现状，别凭记忆改写；超大文件建议用 startLine/endLine 分段读取。',
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',
+      readOnly: true,
     },
     async (args, ctx) => {
       const target = String(args.path ?? '')
@@ -84,7 +101,8 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const content = await readFile(resolved.path, 'utf8')
-        return jsonResult({ path: resolved.path, content })
+        const sliced = sliceReadFileContent(content, args)
+        return jsonResult({ path: resolved.path, ...sliced })
       } catch (err) {
         return jsonResult({ error: errText(err), path: resolved.path }, true)
       }
@@ -139,6 +157,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',
+      readOnly: true,
     },
     async (args, ctx) => {
       const target = String(args.path ?? '')
@@ -166,22 +185,31 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       description: '列出工作区内目录条目（name/isDir/size/modTime）。',
       inputSchema: {
         type: 'object',
-        properties: { path: { type: 'string', description: '目录路径，默认 .' } },
+        properties: {
+          path: { type: 'string', description: '目录路径，默认 .' },
+          includeHidden: {
+            type: 'boolean',
+            description: '是否包含以 . 开头的隐藏文件与目录，默认 false',
+          },
+        },
       },
-      usage: '先摸清目录结构再决定读或写哪个文件；只确认单个路径的存在与类型用 fs::stat_path。',
+      usage:
+        '推荐优先用于摸清目录结构，再决定读或写哪个文件；需要查看 .github/.waw 等隐藏项时传 includeHidden=true；只确认单个路径的存在与类型用 fs::stat_path。',
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',
+      readOnly: true,
     },
     async (args, ctx) => {
       const target = typeof args.path === 'string' && args.path ? args.path : '.'
+      const includeHidden = args.includeHidden === true
       const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const names = await readdir(resolved.path)
         const entries = []
         for (const name of names) {
-          if (name === '.' || name === '..' || name.startsWith('.')) continue
+          if (name === '.' || name === '..' || (!includeHidden && name.startsWith('.'))) continue
           const full = join(resolved.path, name)
           try {
             const s = await stat(full)
