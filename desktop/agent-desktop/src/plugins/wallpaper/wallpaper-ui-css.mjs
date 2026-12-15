@@ -231,6 +231,25 @@ export const WALLPAPER_CSS = `
   background: var(--surface, #fff);
   box-shadow: 0 10px 28px rgba(0,0,0,.16);
 }
+:where(.wp-sel-menu)::-webkit-scrollbar { width: var(--scrollbar-size, 8px); height: var(--scrollbar-size, 8px); }
+:where(.wp-sel-menu)::-webkit-scrollbar-track { background: var(--scrollbar-track, transparent); }
+:where(.wp-sel-menu)::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+:where(.wp-sel-menu)::-webkit-scrollbar-corner { background: transparent; }
+:where(.wp-sel-menu)::-webkit-scrollbar-thumb {
+  min-width: 28px; min-height: 28px;
+  border: 2px solid transparent; border-radius: var(--scrollbar-radius, 999px);
+  background-clip: content-box;
+  background-color: var(--scrollbar-thumb, color-mix(in srgb, var(--scrollbar-ink, var(--ink, #1c212b)) 16%, transparent));
+}
+:where(.wp-sel-menu):hover::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-reveal, color-mix(in srgb, var(--scrollbar-ink, var(--ink, #1c212b)) 28%, transparent));
+}
+:where(.wp-sel-menu)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover, color-mix(in srgb, var(--scrollbar-ink, var(--ink, #1c212b)) 42%, transparent));
+}
+:where(.wp-sel-menu)::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active, color-mix(in srgb, var(--scrollbar-ink, var(--ink, #1c212b)) 58%, transparent));
+}
 .wp-sel-menu button {
   display: block; width: 100%; padding: 6px 8px;
   border: 0; border-radius: 6px; background: transparent;

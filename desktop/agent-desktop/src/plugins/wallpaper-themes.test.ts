@@ -100,10 +100,16 @@ describe('theme CSS generation', () => {
       expect(sheets.chrome).toContain(theme.ui.accent)
       expect(sheets.chrome).toContain(`--scrollbar-radius: ${theme.ui.radiusPill}`)
       expect(sheets.chrome).toContain(`--scrollbar-ink: ${theme.ui.codeInk}`)
+      expect(sheets.chrome).toContain(':where(.desk) *::-webkit-scrollbar')
+      expect(sheets.chrome).toContain('scrollbar-width: auto')
       expect(sheets.bubbles).toContain('background: transparent')
       expect(sheets.font).toContain(theme.fonts.sans)
       expect(sheets.settings).toContain(theme.settings.card)
       expect(sheets.settings).toContain(`--scrollbar-radius: ${theme.ui.radiusPill}`)
+      expect(sheets.settings).toContain(':where(.desk .settings-card) *::-webkit-scrollbar')
+      expect(sheets.settings).toContain(
+        ':where(body:has(.settings-card) .theme-select-menu)::-webkit-scrollbar',
+      )
       // The image data URL is never embedded per theme.
       expect(sheets.chrome).not.toContain('data:image')
     }

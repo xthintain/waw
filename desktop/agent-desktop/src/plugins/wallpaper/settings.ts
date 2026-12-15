@@ -1,5 +1,6 @@
 // 壁纸主题：设置浮层 段的样式表（按界面区域拆出，入口见 ../wallpaper-theme-css.ts）。
 import type { WallpaperTheme } from '../wallpaper-theme-shared'
+import { scrollbarCss } from './scrollbar'
 
 export function settingsCss(theme: WallpaperTheme): string {
   const { settings: s } = theme
@@ -140,6 +141,8 @@ body:has(.settings-card) .theme-select-menu button.on {
   background: ${s.navActiveBg};
   color: ${s.navActiveInk};
 }
+${scrollbarCss(':where(.desk .settings-card) *', s.ink)}
+${scrollbarCss(':where(body:has(.settings-card) .theme-select-menu)', s.ink)}
 `
 }
 

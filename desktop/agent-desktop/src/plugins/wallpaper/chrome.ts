@@ -1,6 +1,7 @@
 // 壁纸主题：主壳（titlebar / 侧栏 / 聊天 / 专注模式） 段的样式表（按界面区域拆出，入口见 ../wallpaper-theme-css.ts）。
 import { extractFrameLayers } from '../wallpaper-opacity'
 import type { WallpaperTheme } from '../wallpaper-theme-shared'
+import { scrollbarCss } from './scrollbar'
 
 export function chromeCss(theme: WallpaperTheme): string {
   const { wallpaper: w, ui } = theme
@@ -554,7 +555,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.muted};
 }
 
-.desk .chat-page .markdown-body pre,
+.desk .markdown-body pre,
 .desk .chat-page .b-out,
 .desk .chat-page .tool-pre,
 .desk .hitl-modal .hitl-code {
@@ -1014,6 +1015,21 @@ export function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.hover};
   color: ${ui.inkStrong};
 }
+
+/* ── scrollbars ──────────────────────────────────────────────────────────
+   Reset legacy 'scrollbar-width: thin' on Chromium/WebKit so ::-webkit-scrollbar
+   applies even against older shell binaries, while keeping higher-specificity
+   'scrollbar-width: none' rules (e.g. .focus-body .console-scroll) intact. */
+@supports selector(::-webkit-scrollbar) {
+  :where(.desk) .side-pane-list,
+  :where(.desk) .design-tree-scroll,
+  :where(.desk) .design-detail-scroll,
+  :where(.desk) .console-scroll {
+    scrollbar-width: auto;
+  }
+}
+${scrollbarCss(':where(.desk) *', ui.ink)}
+${scrollbarCss(':where(body:has(.desk) > .row-menu)', ui.ink)}
 ${theme.extraCss ?? ''}
 `
 }
