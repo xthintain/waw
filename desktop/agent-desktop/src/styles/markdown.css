@@ -51,6 +51,7 @@
   border-radius: 10px;
   background: #1c212b;
   color: #f7efe6;
+  --scrollbar-ink: #f7efe6;
   font-size: 13px;
   line-height: 1.5;
 }
@@ -136,4 +137,3 @@
     opacity: 0.35;
   }
 }
-

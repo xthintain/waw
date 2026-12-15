@@ -145,7 +145,6 @@ button.design-issue:hover {
   padding: 2px 0 12px;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .design-tree {
@@ -350,7 +349,6 @@ button.design-issue:hover {
   min-height: 0;
   padding: 12px 13px 16px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .design-detail-title {

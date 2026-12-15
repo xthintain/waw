@@ -36,6 +36,7 @@ export function chromeCss(theme: WallpaperTheme): string {
   --think-fg: ${ui.thinkFg};
   --think-fg-soft: ${ui.thinkFgSoft};
   --think-fg-faint: ${ui.thinkFgFaint};
+  --scrollbar-radius: ${ui.radiusPill};
 }
 
 /* Two-layer backdrop inside the isolated .desk stacking context:
@@ -551,6 +552,13 @@ export function chromeCss(theme: WallpaperTheme): string {
 .desk .chat-page .markdown-body blockquote {
   border-left-color: ${ui.border};
   color: ${ui.muted};
+}
+
+.desk .chat-page .markdown-body pre,
+.desk .chat-page .b-out,
+.desk .chat-page .tool-pre,
+.desk .hitl-modal .hitl-code {
+  --scrollbar-ink: ${ui.codeInk};
 }
 
 .desk .chat-page .markdown-body pre {

@@ -34,6 +34,7 @@ export function settingsCss(theme: WallpaperTheme): string {
   --think-fg: ${s.ink};
   --think-fg-soft: ${s.muted};
   --think-fg-faint: ${s.faint};
+  --scrollbar-radius: ${theme.ui.radiusPill};
 }
 
 .desk .settings-card code,
@@ -126,6 +127,8 @@ body:has(.settings-card) .theme-select-menu {
   border-color: ${s.border};
   color: ${s.ink};
   color-scheme: ${s.mode};
+  --ink: ${s.ink};
+  --scrollbar-radius: ${theme.ui.radiusPill};
 }
 
 body:has(.settings-card) .theme-select-menu button:hover {

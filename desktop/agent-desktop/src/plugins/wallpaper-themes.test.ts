@@ -98,9 +98,12 @@ describe('theme CSS generation', () => {
       expect(sheets.chrome).toContain('--waw-wp-img-opacity')
       expect(sheets.chrome).toContain('--waw-wp-wash-scale')
       expect(sheets.chrome).toContain(theme.ui.accent)
+      expect(sheets.chrome).toContain(`--scrollbar-radius: ${theme.ui.radiusPill}`)
+      expect(sheets.chrome).toContain(`--scrollbar-ink: ${theme.ui.codeInk}`)
       expect(sheets.bubbles).toContain('background: transparent')
       expect(sheets.font).toContain(theme.fonts.sans)
       expect(sheets.settings).toContain(theme.settings.card)
+      expect(sheets.settings).toContain(`--scrollbar-radius: ${theme.ui.radiusPill}`)
       // The image data URL is never embedded per theme.
       expect(sheets.chrome).not.toContain('data:image')
     }
