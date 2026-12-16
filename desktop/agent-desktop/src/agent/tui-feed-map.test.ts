@@ -886,3 +886,37 @@ describe('dispatchTuiAgentEvent — Git-driven tree changes', () => {
     })
   })
 })
+
+describe('dispatchTuiAgentEvent — legacy retry notices', () => {
+  beforeEach(() => {
+    resetTuiFeedMapSeq()
+    resetTuiRequestBindings()
+    resetStreamBuffers()
+  })
+
+  function retryMeta(text: string) {
+    return { type: 'block' as const, block: { kind: 'meta' as const, text } }
+  }
+
+  it('merges consecutive legacy retry meta onto one key and resets on other meta', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    const send = (event: Parameters<typeof dispatchTuiAgentEvent>[0]) =>
+      dispatchTuiAgentEvent(event, (action) => actions.push(action), ctx)
+
+    send(retryMeta('模型请求中断（Error: reset），3s 后进行第 1/5 次重试'))
+    send(retryMeta('模型请求中断（Error: socket），3s 后进行第 2/5 次重试'))
+    send(retryMeta('模块集未替换：bad module'))
+    send(retryMeta('模型请求中断（Error: timeout），3s 后进行第 3/5 次重试'))
+
+    const notices = actions.flatMap((action) =>
+      action.type === 'notice-upsert' ? [action.notice] : [],
+    )
+    const retries = notices.filter((notice) => notice.kind === 'llm-retry')
+    expect(retries).toHaveLength(3)
+    expect(retries[0]?.key).toBeTruthy()
+    expect(retries[1]?.key).toBe(retries[0]?.key)
+    expect(retries[2]?.key).not.toBe(retries[0]?.key)
+    expect(retries[1]?.data?.attempt).toBe(2)
+  })
+})

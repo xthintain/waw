@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import {
   featureDigestOf,
   featureLandingPaths,
   isSafeRelativePath,
+  pathExistsInRoot,
   treeCodeDigestOf,
 } from './code-digest.js'
 
@@ -79,6 +80,7 @@ describe('code digest pure rules', () => {
   it('validates safe relative paths', () => {
     expect(isSafeRelativePath('src/a.ts')).toBe(true)
     expect(isSafeRelativePath('src\\a.ts')).toBe(true)
+    expect(isSafeRelativePath('src/./a.ts')).toBe(false)
     expect(isSafeRelativePath('../secret.ts')).toBe(false)
     expect(isSafeRelativePath('src/../../secret.ts')).toBe(false)
     expect(isSafeRelativePath('/etc/passwd')).toBe(false)
@@ -91,7 +93,21 @@ describe('code digest pure rules', () => {
       archTag(['src/b.ts', './src/A.ts', '../escape.ts', 'src/../../outside.ts']),
       archTag(['src/b.ts']),
     ])
-    expect(featureLandingPaths(tree, 'f1')).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(featureLandingPaths(tree, 'f1')).toEqual(['src/A.ts', 'src/b.ts'])
+  })
+
+  it('keeps declared path casing and strips line-range suffixes', () => {
+    const tree = treeWith([
+      archTag([
+        'src/components/DesignTreePane.tsx:10-25',
+        'src/DesignTreePane.tsx',
+        'src/DesignTreePane.tsx:5',
+      ]),
+    ])
+    expect(featureLandingPaths(tree, 'f1')).toEqual([
+      'src/DesignTreePane.tsx',
+      'src/components/DesignTreePane.tsx',
+    ])
   })
 
   it('hashes feature entries deterministically and returns undefined when empty', () => {
@@ -150,6 +166,35 @@ describe('code digest collection', () => {
     expect(collected.perFeature).toEqual({})
     expect(collected.treeDigest).toBeUndefined()
   })
+
+  it('checks path existence inside the real root and rejects escapes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'waw-code-digest-'))
+    roots.push(root)
+    await mkdir(join(root, 'src'), { recursive: true })
+    await writeFile(join(root, 'src', 'a.ts'), 'one')
+    expect(pathExistsInRoot(root, 'src/a.ts')).toBe(true)
+    expect(pathExistsInRoot(root, 'src/missing.ts')).toBe(false)
+    expect(pathExistsInRoot(root, 'src/./a.ts')).toBe(false)
+    expect(pathExistsInRoot(root, '../outside.ts')).toBe(false)
+    expect(pathExistsInRoot(root, '/etc/passwd')).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'treats symlinks escaping the root as missing',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'waw-code-digest-'))
+      const outside = await mkdtemp(join(tmpdir(), 'waw-code-digest-outside-'))
+      roots.push(root, outside)
+      await mkdir(join(root, 'src'), { recursive: true })
+      await writeFile(join(outside, 'secret.ts'), 'outside')
+      await symlink(join(outside, 'secret.ts'), join(root, 'src', 'link.ts'))
+      expect(pathExistsInRoot(root, 'src/link.ts')).toBe(false)
+      const tree = treeWith([archTag(['src/link.ts'])])
+      expect(await collectFeatureCodeDigest(root, tree, 'f1')).toBe(
+        featureDigestOf([{ path: 'src/link.ts', fingerprint: 'missing' }]),
+      )
+    },
+  )
 
   it('returns per-feature digests and a matching tree digest', async () => {
     const root = await mkdtemp(join(tmpdir(), 'waw-code-digest-'))

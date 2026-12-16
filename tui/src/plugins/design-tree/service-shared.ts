@@ -20,6 +20,8 @@ export interface LiveDesignRun {
 
 export interface DesignServiceContext {
   workspaceRoot: string
+  /** Session-bound workspace root for code checks (falls back to workspaceRoot). */
+  resolveRoot: (sessionId?: string) => string
   onChange?: DesignChange
   verifier?: DesignVerifier
   runProvider?: DesignRunProvider

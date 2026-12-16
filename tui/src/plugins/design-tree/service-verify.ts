@@ -17,7 +17,15 @@ import { now, type DesignServiceContext } from './service-shared.js'
 import type { DesignService, DesignServiceResult, DesignVerifierOutcome } from './service.js'
 
 export function createVerify(ctx: DesignServiceContext): DesignService['verify'] {
-  const { workspaceRoot, onChange, verifier, activeVerifications, serialized, lockedRead } = ctx
+  const {
+    workspaceRoot,
+    resolveRoot,
+    onChange,
+    verifier,
+    activeVerifications,
+    serialized,
+    lockedRead,
+  } = ctx
 
   return function verify(sessionId, options) {
     type Prepared =
@@ -76,11 +84,13 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
       // per feature. Refuse before starting the workflow.
       const issues = structuralIssues(tree)
       if (issues.length > 0) {
+        const at = now()
         const failed: DesignTree = {
           ...tree,
           verification: {
             status: 'failed',
-            at: now(),
+            at,
+            endedAt: at,
             revision: tree.revision,
             checked: 0,
             issues,
@@ -105,15 +115,20 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
       // Incremental: re-check only features whose subtree changed, whose
       // declared landing-point code changed, or that failed last time. `full`
       // is the escape hatch for code changes that never touched the tree.
-      const { perFeature: codeDigests, treeDigest } = await collectCodeDigests(workspaceRoot, tree)
+      const { perFeature: codeDigests, treeDigest } = await collectCodeDigests(
+        resolveRoot(sessionId),
+        tree,
+      )
       const dirty = dirtyFeatures(tree, features, carried, { ...options, codeDigests })
 
       if (dirty.length === 0) {
+        const at = now()
         const passed: DesignTree = {
           ...tree,
           verification: {
             status: 'passed',
-            at: now(),
+            at,
+            endedAt: at,
             revision: tree.revision,
             ...(treeDigest !== undefined ? { codeDigest: treeDigest } : {}),
             checked: features.length,
@@ -215,11 +230,13 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
             issues.length === 0 &&
             current.length > 0 &&
             current.every((feature) => merged[feature.id]?.ok === true)
+          const finishedAt = now()
           const finished: DesignTree = {
             ...tree,
             verification: {
               status: passed ? 'passed' : 'failed',
-              at: now(),
+              at: finishedAt,
+              endedAt: finishedAt,
               revision: prepared.revision,
               ...(tree.verification?.runId ? { runId: tree.verification.runId } : {}),
               ...(prepared.treeDigest !== undefined ? { codeDigest: prepared.treeDigest } : {}),

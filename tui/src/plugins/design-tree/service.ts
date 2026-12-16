@@ -153,12 +153,24 @@ export interface DesignService {
   clear(sessionId?: string): Promise<DesignServiceResult>
 }
 
+export interface DesignServiceOptions {
+  /**
+   * Resolve the workspace root for a session. Tree files stay under
+   * `workspaceRoot`; code digests and evidence existence checks use this root,
+   * so a conversation bound to another project checks that project's files.
+   */
+  resolveRoot?: (sessionId?: string) => string
+}
+
 export function createDesignService(
   workspaceRoot: string,
   onChange?: DesignChange,
   verifier?: DesignVerifier,
   runProvider?: DesignRunProvider,
+  options: DesignServiceOptions = {},
 ): DesignService {
+  const resolveRoot = (sessionId?: string): string =>
+    options.resolveRoot?.(sessionId) ?? workspaceRoot
   /**
    * Verification runs live in the workflow module's memory, never on disk. A
    * tree read back with `running` that this process is not waiting on is
@@ -268,6 +280,7 @@ export function createDesignService(
 
   const ctx: DesignServiceContext = {
     workspaceRoot,
+    resolveRoot,
     ...(onChange ? { onChange } : {}),
     ...(verifier ? { verifier } : {}),
     ...(runProvider ? { runProvider } : {}),
@@ -414,7 +427,7 @@ export function createDesignService(
           return { ok: false, error: '完整性验证运行中；等它结束后再 close' }
         }
         if (status === 'done') {
-          const { treeDigest } = await collectCodeDigests(workspaceRoot, tree)
+          const { treeDigest } = await collectCodeDigests(resolveRoot(sessionId), tree)
           const blocked = closeGate(tree, { currentCodeDigest: treeDigest })
           if (blocked) return { ok: false, error: blocked }
         }

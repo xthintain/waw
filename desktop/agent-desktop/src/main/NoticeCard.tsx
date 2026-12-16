@@ -83,21 +83,30 @@ export function NoticeCard({ notice }: { notice: TuiNotice }) {
       role={isAlert ? 'alert' : undefined}
       aria-label={title}
     >
-      <button
-        type="button"
-        className="notice-card-head"
-        aria-expanded={open}
-        aria-controls={detailId}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span className="notice-card-icon" aria-hidden>
-          {iconOf(notice)}
-        </span>
-        <span className="notice-card-title">{title}</span>
-        <span className="notice-card-chevron" data-open={open ? '1' : '0'} aria-hidden>
-          ▾
-        </span>
-      </button>
+      {hasDetails ? (
+        <button
+          type="button"
+          className="notice-card-head"
+          aria-expanded={open}
+          aria-controls={detailId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span className="notice-card-icon" aria-hidden>
+            {iconOf(notice)}
+          </span>
+          <span className="notice-card-title">{title}</span>
+          <span className="notice-card-chevron" data-open={open ? '1' : '0'} aria-hidden>
+            ▾
+          </span>
+        </button>
+      ) : (
+        <div className="notice-card-head" data-static="1">
+          <span className="notice-card-icon" aria-hidden>
+            {iconOf(notice)}
+          </span>
+          <span className="notice-card-title">{title}</span>
+        </div>
+      )}
       <div className="notice-card-body">
         {summary ? <p className="notice-card-summary">{summary}</p> : null}
         <NoticeActions notice={notice} />

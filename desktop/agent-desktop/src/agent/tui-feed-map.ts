@@ -42,9 +42,12 @@ let toolSeq = 0
  * carries requestId still lands in the right conversation.
  */
 const requestToSession = new Map<string, string>()
+/** Legacy text retries merge consecutively per session, same as history replay. */
+const legacyRetryKeys = new Map<string, string>()
 
 export function resetTuiRequestBindings(): void {
   requestToSession.clear()
+  legacyRetryKeys.clear()
 }
 
 /** The patch fields of a tool block: only the apply-patch family carries any. */
@@ -597,7 +600,15 @@ function applyBlock(
       if (!block.err && isSwitchNote(block.text)) return
       const legacy = noticeFromLegacyMeta(block.text, block.err)
       if (legacy) {
-        dispatch({ type: 'notice-upsert', sessionId: sid, notice: legacy })
+        let notice = legacy
+        if (legacy.kind === 'llm-retry') {
+          const previous = legacyRetryKeys.get(sid)
+          if (previous) notice = { ...legacy, key: previous }
+          else legacyRetryKeys.set(sid, legacy.key)
+        } else if (legacy.kind !== 'llm-retry-recovered' && legacy.kind !== 'llm-retry-failed') {
+          legacyRetryKeys.delete(sid)
+        }
+        dispatch({ type: 'notice-upsert', sessionId: sid, notice })
       }
       return
     }

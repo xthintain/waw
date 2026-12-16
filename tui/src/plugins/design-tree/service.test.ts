@@ -156,6 +156,7 @@ describe('design service', () => {
     expect(start).toHaveBeenCalledTimes(1)
     const reread = await service.read('s1')
     expect(reread?.verification?.status).toBe('failed')
+    expect(reread?.verification?.endedAt).toBeTruthy()
     expect(reread?.verification?.checked).toBe(0)
     expect(reread?.verification?.revision).toBe(reread?.revision)
     expect(reread?.revision).toBe(beforeRevision)
@@ -206,6 +207,7 @@ describe('design service', () => {
     expect(result.ok).toBe(true)
     const tree = await service.read('s1')
     expect(tree?.verification?.status).toBe('passed')
+    expect(tree?.verification?.endedAt).toBeTruthy()
     expect(tree?.verification?.revision).toBe(tree?.revision)
     expect((await service.close('done', 's1')).ok).toBe(true)
   })
@@ -718,6 +720,34 @@ describe('design service execution', () => {
     expect(scopes).toHaveLength(1)
     expect(again.tree?.verification?.scope).toEqual([])
     expect(again.tree?.verification?.checked).toBe(1)
+    expect(again.tree?.verification?.endedAt).toBeTruthy()
+  })
+
+  it('records endedAt on a failed verification verdict', async () => {
+    const verifier: DesignVerifier = {
+      start: async (_tree, _sessionId, scope) => ({
+        ok: true,
+        runId: 'run-fail',
+        result: Promise.resolve({
+          ok: false,
+          checked: 1,
+          issues: [
+            {
+              nodeId: scope?.features[0]?.id ?? '',
+              code: 'not_implemented',
+              message: '未实现',
+            },
+          ],
+        }),
+      }),
+    }
+    const service = createDesignService(root, undefined, verifier)
+    await seeded(service)
+    await confirmAll(service)
+    const failed = await service.verify('s1')
+    expect(failed.ok).toBe(false)
+    expect(failed.tree?.verification?.status).toBe('failed')
+    expect(failed.tree?.verification?.endedAt).toBeTruthy()
   })
 
   it('locks the tree while verification runs', async () => {

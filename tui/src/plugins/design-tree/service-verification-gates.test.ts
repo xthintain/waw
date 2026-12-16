@@ -3,9 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesignTree } from '@waw/shared-types'
+import {
+  clearSessionWorkspaces,
+  localRootFor,
+  localWorkspace,
+  setSessionWorkspace,
+} from '../../agent/session-workspace.js'
 import { featureFingerprint } from './tree.js'
 import { readDesignTree, writeDesignTree } from './store.js'
 import { createDesignService, type DesignVerifier, type DesignVerifierOutcome } from './service.js'
+import { createWorkflowDesignVerifier, type DesignWorkflowPort } from './verification.js'
 
 const AT = '2026-01-01T00:00:00.000Z'
 let root = ''
@@ -272,5 +279,101 @@ describe('verification cancellation', () => {
     const again = await service.cancelVerification('s1')
     expect(again.ok).toBe(false)
     expect(again.error).toBe('当前没有运行中的完整性验证')
+  })
+})
+
+describe('verification session root binding', () => {
+  it('reads code digests and close gate from the session-bound root', async () => {
+    const boundRoot = await mkdtemp(join(tmpdir(), 'waw-design-bound-'))
+    try {
+      await mkdir(join(boundRoot, 'src'), { recursive: true })
+      await writeFile(join(boundRoot, 'src', 'login.ts'), 'bound-v1')
+      setSessionWorkspace('s1', localWorkspace(boundRoot))
+      const scopes: string[][] = []
+      const service = createDesignService(root, undefined, scopeVerifier(scopes), undefined, {
+        resolveRoot: (sessionId) => localRootFor(sessionId, root),
+      })
+      await seeded(service, 'src/login.ts')
+      await confirmAll(service)
+
+      const first = await service.verify('s1')
+      expect(first.ok).toBe(true)
+      expect(first.tree?.verification?.codeDigest).toBeTruthy()
+      expect(scopes).toHaveLength(1)
+
+      // Unchanged bound file: no new model call.
+      expect((await service.verify('s1')).ok).toBe(true)
+      expect(scopes).toHaveLength(1)
+
+      // Changing the bound file re-verifies, even though the host root never had it.
+      await writeFile(join(boundRoot, 'src', 'login.ts'), 'bound-v2')
+      expect((await service.verify('s1')).ok).toBe(true)
+      expect(scopes).toHaveLength(2)
+
+      // close('done') compares against the bound root's current digest too.
+      await writeFile(join(boundRoot, 'src', 'login.ts'), 'bound-v3')
+      const closed = await service.close('done', 's1')
+      expect(closed.ok).toBe(false)
+      expect(closed.error).toContain('验证后工作区落点代码已变更')
+    } finally {
+      clearSessionWorkspaces()
+      await rm(boundRoot, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('verification retry cancellation', () => {
+  it('cancels the retry batch run and keeps the cancelled state', async () => {
+    const started: string[] = []
+    const cancelled: string[] = []
+    const pendingWaits: Array<() => void> = []
+    const port: DesignWorkflowPort = {
+      start() {
+        const id = `run-${started.length + 1}`
+        started.push(id)
+        return { id }
+      },
+      wait(id) {
+        if (id === 'run-1') {
+          return Promise.resolve({ status: 'completed', outputs: {} })
+        }
+        return new Promise((resolve) => {
+          pendingWaits.push(() => resolve({ status: 'cancelled', outputs: {} }))
+        })
+      },
+      cancel(id) {
+        cancelled.push(id)
+        return true
+      },
+    }
+    const service = createDesignService(
+      root,
+      undefined,
+      createWorkflowDesignVerifier(() => port),
+    )
+    await seeded(service)
+    await confirmAll(service)
+
+    const pending = service.verify('s1')
+    await vi.waitFor(async () => {
+      expect((await service.read('s1'))?.verification?.status).toBe('running')
+      expect(started).toHaveLength(2)
+    })
+
+    const result = await service.cancelVerification('s1')
+    expect(result.ok).toBe(true)
+    expect(cancelled).toEqual(['run-1', 'run-2'])
+    // The retry wait was never resolved; cancellation still settles the verify.
+    expect(pendingWaits).toHaveLength(1)
+    const tree = await service.read('s1')
+    expect(tree?.verification?.status).toBe('failed')
+    expect(tree?.verification?.issues[0]).toMatchObject({ nodeId: '', code: 'interrupted' })
+    expect(tree?.verification?.endedAt).toBeTruthy()
+
+    const late = await pending
+    expect(late.ok).toBe(false)
+    expect(late.error).toContain('已被取消')
+    const finalTree = await service.read('s1')
+    expect(finalTree?.verification?.issues[0]?.message).toContain('完整性验证已被取消')
   })
 })

@@ -23,7 +23,7 @@ describe('notice upsert state machine', () => {
     expect(second.notices[0]?.data).toMatchObject({ attempt: 2, maxAttempts: 5 })
   })
 
-  it('turns the same key into recovered/failed final states while keeping retry data', () => {
+  it('turns the same key into recovered/failed final states while keeping retry context', () => {
     const first = upsertNotices(undefined, retry(2)).notices
     const recovered = upsertNotices(first, {
       key: 'retry:1',
@@ -40,9 +40,25 @@ describe('notice upsert state machine', () => {
       kind: 'llm-retry-recovered',
       severity: 'success',
       final: true,
-      data: { attempt: 2, maxAttempts: 5, retries: 2 },
+      data: { attempt: 2, maxAttempts: 5, retries: 2, error: 'reset' },
     })
-    expect(recovered.notices[0]?.data?.delayMs).toBe(3000)
+    // The pending delay is stale once the retry reached a terminal state.
+    expect(recovered.notices[0]?.data?.delayMs).toBeUndefined()
+
+    const failed = upsertNotices(first, {
+      key: 'retry:1',
+      kind: 'llm-retry-failed',
+      severity: 'error',
+      title: '模型请求失败',
+      data: { retries: 5 },
+      at: 11,
+      final: true,
+    })
+    expect(failed.notices[0]).toMatchObject({
+      kind: 'llm-retry-failed',
+      data: { attempt: 2, maxAttempts: 5, retries: 5, error: 'reset' },
+    })
+    expect(failed.notices[0]?.data?.delayMs).toBeUndefined()
   })
 
   it('dedupes an error event matching a retry-failed notice by error text', () => {

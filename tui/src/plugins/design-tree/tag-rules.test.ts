@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignNode } from '@waw/shared-types'
 import {
+  archLandingPointsRaw,
   clauseCount,
   pathTokens,
   sectionEntries,
@@ -155,6 +156,27 @@ describe('tag heading and list edge cases', () => {
     expect([...pathTokens(body)]).toEqual(['src/a.ts'])
     expect([...pathTokens('改 lib/b.ts 与 main.rs')].sort()).toEqual(['lib/b.ts', 'main.rs'])
     expect([...pathTokens('模块 `someModule`')]).toEqual([])
+  })
+
+  it('keeps path casing and strips line ranges when asked', () => {
+    const tag = [
+      '## 概述',
+      '交付一件。',
+      '',
+      '## 机制',
+      '- 决定：说明',
+      '',
+      '## 架构',
+      '- `src/components/DesignTreePane.tsx:10-25`',
+      '- src/DesignTreePane.tsx',
+      '',
+      '## 验收',
+      '单测通过',
+    ].join('\n')
+    expect(archLandingPointsRaw(tag)).toEqual([
+      'src/DesignTreePane.tsx',
+      'src/components/DesignTreePane.tsx',
+    ])
   })
 
   it('ignores `#` inside fenced code blocks when parsing headings and sections', () => {

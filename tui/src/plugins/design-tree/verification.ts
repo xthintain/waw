@@ -14,7 +14,7 @@
  */
 import type { DesignIssue, DesignNode, DesignTree, DesignVerifiedFeature } from '@waw/shared-types'
 import type { DesignVerifier, DesignVerifierOutcome, DesignVerifierScope } from './service.js'
-import { isSafeRelativePath } from './code-digest.js'
+import { isSafeRelativePath, pathExistsInRoot } from './code-digest.js'
 import { featureFingerprint, subtreeOf } from './tree.js'
 
 /**
@@ -160,7 +160,7 @@ export function extractEvidencePaths(items: readonly string[]): string[] {
   for (const rawItem of items) {
     const item = rawItem.replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g, ' ')
     for (const match of item.matchAll(
-      /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
+      /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
     )) {
       let token = (match[0] ?? '').replace(/[.,;:!?，。；：、)）\]}"'`]+$/u, '')
       token = token.replace(/#.*$/, '').replace(/:\d+(?::\d+)?(?:-\d+)?$/, '')
@@ -357,15 +357,44 @@ export function verdictOf(
   }
 }
 
+export interface WorkflowDesignVerifierOptions {
+  /** Optional existence check against the workspace (pure tests omit it). */
+  pathExists?: (relPath: string) => boolean
+  /** Resolve the session's workspace root for evidence existence checks. */
+  resolveRoot?: (sessionId: string) => string
+}
+
 export function createWorkflowDesignVerifier(
   port: () => DesignWorkflowPort | undefined,
-  options: { pathExists?: (relPath: string) => boolean } = {},
+  options: WorkflowDesignVerifierOptions = {},
 ): DesignVerifier {
-  const pathOption = options.pathExists ? { pathExists: options.pathExists } : {}
+  interface ActiveVerify {
+    runs: DesignWorkflowPort
+    runIds: Set<string>
+    cancelled: boolean
+    signalCancel: () => void
+  }
+  const active = new Map<string, ActiveVerify>()
+
   return {
-    cancel(runId) {
-      const runs = port()
-      return runs?.cancel?.(runId) ?? false
+    async cancel(runId) {
+      const state = active.get(runId)
+      if (!state) return (await port()?.cancel?.(runId)) ?? false
+      state.cancelled = true
+      state.signalCancel()
+      let cancelled = false
+      const cancelFn = state.runs.cancel
+      if (cancelFn) {
+        for (const id of [...state.runIds]) {
+          try {
+            const result = await cancelFn.call(state.runs, id)
+            if (result !== false) cancelled = true
+          } catch {
+            // One failed cancel must not stop the remaining batches.
+          }
+        }
+      }
+      return cancelled
     },
     async start(tree, sessionId, scope?: DesignVerifierScope) {
       const runs = port()
@@ -378,7 +407,25 @@ export function createWorkflowDesignVerifier(
       }
       const carried = scope?.carried ?? {}
       const at = new Date().toISOString()
-      const startBatch = (batch: DesignNode[]) => {
+      const sessionPathExists = options.resolveRoot
+        ? (relPath: string) => pathExistsInRoot(options.resolveRoot!(sessionId), relPath)
+        : options.pathExists
+      const pathOption = sessionPathExists ? { pathExists: sessionPathExists } : {}
+
+      let signalCancel = (): void => {}
+      const cancelSignal = new Promise<void>((resolve) => {
+        signalCancel = resolve
+      })
+      const state: ActiveVerify = {
+        runs,
+        runIds: new Set(),
+        cancelled: false,
+        signalCancel,
+      }
+      const startBatch = (
+        batch: DesignNode[],
+      ): { runId: string; summary: ReturnType<DesignWorkflowPort['wait']> } | null => {
+        if (state.cancelled) return null
         const { prompt } = buildVerificationPrompt(tree, batch)
         const run = runs.start({
           sessionId,
@@ -386,34 +433,61 @@ export function createWorkflowDesignVerifier(
           label: `设计完整性验证 · ${tree.title}`,
           resources: RESOURCES,
         })
+        state.runIds.add(run.id)
+        active.set(run.id, state)
         return { runId: run.id, summary: runs.wait(run.id) }
       }
+      type Summary = Awaited<ReturnType<DesignWorkflowPort['wait']>>
+      const awaitSummary = async (summary: Promise<Summary>): Promise<Summary | null> => {
+        const winner = await Promise.race([
+          summary.then((value) => ({ kind: 'summary' as const, value })),
+          cancelSignal.then(() => ({ kind: 'cancelled' as const })),
+        ])
+        return winner.kind === 'cancelled' ? null : winner.value
+      }
+      const cancelledOutcome = (): DesignVerifierOutcome => ({
+        ok: false,
+        checked: 0,
+        issues: [],
+        error: '完整性验证已被取消，没有结论',
+      })
+
       const first = startBatch(features)
+      if (!first) return { ok: false, error: '完整性验证未能启动' }
       const result = (async (): Promise<DesignVerifierOutcome> => {
-        const summary = await first.summary
-        let outcome = verdictOf(tree, summary, { features, carried, at, ...pathOption })
-        // One retry for replies we could not parse — but only when the run
-        // itself finished. A timed-out batch would just time out again.
-        if (summary.status === 'completed') {
-          const retry = features.filter((feature) =>
-            (outcome.features?.[feature.id]?.issues ?? []).some(
-              (issue) => issue.code === 'no_verdict',
-            ),
-          )
-          if (retry.length > 0) {
-            const second = startBatch(retry)
-            // Deliberately not reported as `verification.runId`: the panel keeps
-            // streaming the first run's progress and this retry ends right after.
-            const again = await second.summary
-            outcome = verdictOf(tree, again, {
-              features: retry,
-              carried: outcome.features ?? carried,
-              at,
-              ...pathOption,
-            })
+        try {
+          const summary = await awaitSummary(first.summary)
+          if (!summary || state.cancelled) return cancelledOutcome()
+          let outcome = verdictOf(tree, summary, { features, carried, at, ...pathOption })
+          // One retry for replies we could not parse — but only when the run
+          // itself finished. A timed-out batch would just time out again.
+          if (summary.status === 'completed') {
+            const retry = features.filter((feature) =>
+              (outcome.features?.[feature.id]?.issues ?? []).some(
+                (issue) => issue.code === 'no_verdict',
+              ),
+            )
+            if (retry.length > 0) {
+              if (state.cancelled) return cancelledOutcome()
+              const second = startBatch(retry)
+              if (!second) return cancelledOutcome()
+              // Deliberately not reported as `verification.runId`: the panel
+              // keeps streaming the first run's progress and this retry ends
+              // right after.
+              const again = await awaitSummary(second.summary)
+              if (!again || state.cancelled) return cancelledOutcome()
+              outcome = verdictOf(tree, again, {
+                features: retry,
+                carried: outcome.features ?? carried,
+                at,
+                ...pathOption,
+              })
+            }
           }
+          return outcome
+        } finally {
+          for (const id of state.runIds) active.delete(id)
         }
-        return outcome
       })()
       return { ok: true, runId: first.runId, result }
     },

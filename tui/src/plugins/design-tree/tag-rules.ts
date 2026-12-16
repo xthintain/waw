@@ -169,6 +169,11 @@ function isDomainLike(token: string): boolean {
   return DOMAIN_TLDS.has(tld) && labels.every((label) => /^[a-z0-9-]+$/.test(label))
 }
 
+export interface PathTokenOptions {
+  /** Keep the declared casing (needed for case-sensitive filesystem lookups). */
+  preserveCase?: boolean
+}
+
 /**
  * De-duplicated path/file landing points mentioned in a section body.
  *
@@ -177,28 +182,30 @@ function isDomainLike(token: string): boolean {
  * commands with spaces and plain Chinese prose do not. A trailing `:line` /
  * `#anchor`, leading `./` and Windows separators are normalised away.
  */
-export function pathTokens(body: string): Set<string> {
+export function pathTokens(body: string, options: PathTokenOptions = {}): Set<string> {
   const out = new Set<string>()
+  const preserveCase = options.preserveCase === true
   const add = (raw: string): void => {
     let token = raw.trim().replace(/[.,;:!?，。；：、)）\]}"'」』]+$/u, '')
     if (!token || /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(token)) return
     token = token
       .replace(/#.*$/, '')
-      .replace(/:\d+(?::\d+)?$/, '')
+      .replace(/:\d+(?:[-:]\d+)*$/, '')
       .replace(/^\.\//, '')
-    token = token.replace(/\\/g, '/').toLowerCase()
+    token = token.replace(/\\/g, '/')
     if (!token) return
-    if (token.startsWith('@')) return
-    if (ABBREVIATIONS.has(token)) return
-    if (isDomainLike(token)) return
-    const multiSegment = /^\/?(?:[a-z0-9_.-]+\/)+[a-z0-9_.-]+$/.test(token) && token.includes('/')
-    const fileLike = /^[a-z0-9_-][a-z0-9_.-]*\.[a-z][a-z0-9]{0,9}$/.test(token)
-    if (multiSegment || fileLike) out.add(token)
+    const lower = token.toLowerCase()
+    if (lower.startsWith('@')) return
+    if (ABBREVIATIONS.has(lower)) return
+    if (isDomainLike(lower)) return
+    const multiSegment = /^\/?(?:[a-z0-9_.-]+\/)+[a-z0-9_.-]+$/.test(lower) && lower.includes('/')
+    const fileLike = /^[a-z0-9_-][a-z0-9_.-]*\.[a-z][a-z0-9]{0,9}$/.test(lower)
+    if (multiSegment || fileLike) out.add(preserveCase ? token : lower)
   }
   for (const match of body.matchAll(/`([^`]+)`/g)) add(match[1] ?? '')
   const prose = body.replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g, ' ')
   for (const match of prose.matchAll(
-    /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
+    /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
   )) {
     const index = match.index ?? 0
     if (index > 0 && prose[index - 1] === '@') continue
@@ -212,6 +219,16 @@ export function archLandingPoints(tag: string): string[] {
   const arch = tagSections(tag).find((section) => section.name === '架构')
   if (!arch) return []
   return [...pathTokens(arch.body)].sort()
+}
+
+/**
+ * Same landing points, keeping the declared path casing. Filesystem lookups
+ * (code digests) must use this on case-sensitive systems.
+ */
+export function archLandingPointsRaw(tag: string): string[] {
+  const arch = tagSections(tag).find((section) => section.name === '架构')
+  if (!arch) return []
+  return [...pathTokens(arch.body, { preserveCase: true })].sort()
 }
 
 /**

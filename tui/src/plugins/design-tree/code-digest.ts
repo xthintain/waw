@@ -9,10 +9,11 @@
  * 不误伤没有 `## 架构` 段的小节点。
  */
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import type { DesignNode, DesignTree } from '@waw/shared-types'
-import { archLandingPoints } from './tag-rules.js'
+import { archLandingPointsRaw } from './tag-rules.js'
 import { subtreeOf } from './tree-graph.js'
 
 export const CODE_DIGEST_MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -27,14 +28,16 @@ export function isSafeRelativePath(path: string): boolean {
   if (!path || path.includes('\0')) return false
   const normalized = path.replace(/\\/g, '/')
   if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return false
-  return normalized.split('/').every((segment) => segment !== '' && segment !== '..')
+  return normalized
+    .split('/')
+    .every((segment) => segment !== '' && segment !== '.' && segment !== '..')
 }
 
 /** Declared landing paths of one feature subtree, de-duplicated and sorted. */
 export function featureLandingPaths(tree: DesignTree, featureId: string): string[] {
   const paths = new Set<string>()
   for (const node of subtreeOf(tree, featureId)) {
-    for (const raw of archLandingPoints(node.tag)) {
+    for (const raw of archLandingPointsRaw(node.tag)) {
       const path = raw.replace(/\\/g, '/').replace(/^\.\//, '')
       if (isSafeRelativePath(path)) paths.add(path)
     }
@@ -65,14 +68,35 @@ export function treeCodeDigestOf(
   return lines.length > 0 ? hashHex(lines.join('\n')) : undefined
 }
 
-async function fingerprintFile(workspaceRoot: string, relPath: string): Promise<string> {
-  const root = resolve(workspaceRoot)
-  const full = resolve(root, relPath)
-  if (full !== root && !full.startsWith(root + sep)) return 'missing'
+/**
+ * Resolve `relPath` under `rootDir` and confirm the real path (symlinks
+ * followed) stays inside the real root. `null` for missing or escaping targets.
+ */
+function realPathWithinRoot(rootDir: string, relPath: string): string | null {
+  if (!isSafeRelativePath(relPath)) return null
   try {
-    const info = await stat(full)
+    const root = realpathSync(resolve(rootDir))
+    const target = realpathSync(resolve(rootDir, relPath))
+    const prefix = root.endsWith(sep) ? root : `${root}${sep}`
+    if (target !== root && !target.startsWith(prefix)) return null
+    return target
+  } catch {
+    return null
+  }
+}
+
+/** Safe existence check: relative path inside the real workspace root. */
+export function pathExistsInRoot(rootDir: string, relPath: string): boolean {
+  return realPathWithinRoot(rootDir, relPath) !== null
+}
+
+async function fingerprintFile(workspaceRoot: string, relPath: string): Promise<string> {
+  const target = realPathWithinRoot(workspaceRoot, relPath)
+  if (!target) return 'missing'
+  try {
+    const info = await stat(target)
     if (info.isFile() && info.size <= CODE_DIGEST_MAX_FILE_BYTES) {
-      return hashHex(await readFile(full))
+      return hashHex(await readFile(target))
     }
     return `stat:${info.size}:${Math.trunc(info.mtimeMs)}`
   } catch {

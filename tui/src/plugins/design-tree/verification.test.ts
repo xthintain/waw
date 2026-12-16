@@ -1,11 +1,22 @@
-import { describe, expect, it } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import type { DesignTree } from '@waw/shared-types'
+import {
+  clearSessionWorkspaces,
+  localRootFor,
+  localWorkspace,
+  setSessionWorkspace,
+} from '../../agent/session-workspace.js'
 import type { WorkflowPrompt } from '../workflow/types.js'
 import {
   buildVerificationPrompt,
   createWorkflowDesignVerifier,
+  extractEvidencePaths,
   parseVerdict,
   verdictOf,
+  type DesignWorkflowPort,
 } from './verification.js'
 
 const AT = '2026-01-01T00:00:00.000Z'
@@ -108,6 +119,14 @@ describe('design verification', () => {
     })
     expect(parseVerdict('看起来差不多')).toBeNull()
     expect(parseVerdict('{"missing":[]}')).toBeNull()
+  })
+
+  it('keeps bare multi-dot filenames in evidence paths', () => {
+    expect(extractEvidencePaths(['index.test.ts:10', 'vite.config.ts', 'src/a.ts:10-25'])).toEqual([
+      'index.test.ts',
+      'vite.config.ts',
+      'src/a.ts',
+    ])
   })
 
   it('refuses a claimed pass with no evidence or with only nonexistent evidence paths', () => {
@@ -251,5 +270,94 @@ describe('design verification', () => {
     expect(outcome.ok).toBe(true)
     expect(outcome.checked).toBe(2)
     expect(outcome.features?.f1?.ok).toBe(true)
+  })
+
+  it('checks evidence existence against the session-bound workspace root', async () => {
+    const hostRoot = await mkdtemp(join(tmpdir(), 'waw-design-host-'))
+    const boundRoot = await mkdtemp(join(tmpdir(), 'waw-design-bound-'))
+    try {
+      await mkdir(join(boundRoot, 'src'), { recursive: true })
+      await writeFile(join(boundRoot, 'src', 'login.ts'), 'export const ok = true')
+      setSessionWorkspace('s1', localWorkspace(boundRoot))
+      const pass = (path: string) => `{"ok":true,"missing":[],"evidence":["${path}:1"]}`
+      let batch = 0
+      const port: DesignWorkflowPort = {
+        start() {
+          batch += 1
+          return { id: `run-${batch}` }
+        },
+        async wait() {
+          return {
+            status: 'completed',
+            outputs: {
+              f1: pass('src/login.ts'),
+              f2: pass('src/login.ts'),
+            },
+          }
+        },
+      }
+      const verifier = createWorkflowDesignVerifier(() => port, {
+        resolveRoot: (sessionId) => localRootFor(sessionId, hostRoot),
+      })
+      const bound = await verifier.start(tree(), 's1')
+      if (!bound.ok) throw new Error(bound.error)
+      expect((await bound.result).ok).toBe(true)
+
+      // Unbound session still checks the host root, where the file is absent.
+      const unbound = await verifier.start(tree(), 's2')
+      if (!unbound.ok) throw new Error(unbound.error)
+      const outcome = await unbound.result
+      expect(outcome.ok).toBe(false)
+      expect(outcome.issues.every((issue) => issue.code === 'insufficient_evidence')).toBe(true)
+    } finally {
+      clearSessionWorkspaces()
+      await rm(hostRoot, { recursive: true, force: true })
+      await rm(boundRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('cancels the retry batch too and settles promptly', async () => {
+    const cancelled: string[] = []
+    const started: string[] = []
+    const waiters = new Map<
+      string,
+      (value: { status: string; outputs?: Record<string, unknown> }) => void
+    >()
+    const port: DesignWorkflowPort = {
+      start() {
+        const id = `run-${started.length + 1}`
+        started.push(id)
+        return { id }
+      },
+      wait(id) {
+        if (id === 'run-1') {
+          return Promise.resolve({
+            status: 'completed',
+            outputs: {
+              f1: '这不是 JSON',
+              f2: '{"ok":true,"missing":[],"evidence":["src/logout.ts:3-8"]}',
+            },
+          })
+        }
+        return new Promise((resolve) => {
+          waiters.set(id, resolve)
+        })
+      },
+      cancel(id) {
+        cancelled.push(id)
+        return true
+      },
+    }
+    const verifier = createWorkflowDesignVerifier(() => port)
+    const startedVerify = await verifier.start(tree(), 's1')
+    if (!startedVerify.ok) throw new Error(startedVerify.error)
+    await vi.waitFor(() => expect(started).toHaveLength(2))
+    await verifier.cancel?.(startedVerify.runId)
+    expect(cancelled).toEqual(['run-1', 'run-2'])
+    const outcome = await startedVerify.result
+    expect(outcome.ok).toBe(false)
+    expect(outcome.error).toContain('已被取消')
+    // The retry wait was never resolved; the result still settled above.
+    expect(waiters.size).toBe(1)
   })
 })

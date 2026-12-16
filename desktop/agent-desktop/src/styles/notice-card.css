@@ -59,7 +59,15 @@
 }
 
 .notice-card-head:hover {
-  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  background: color-mix(in srgb, var(--notice-tone, var(--accent)) 4%, transparent);
+}
+
+.notice-card-head[data-static='1'] {
+  cursor: default;
+}
+
+.notice-card-head[data-static='1']:hover {
+  background: transparent;
 }
 
 .notice-card-icon {

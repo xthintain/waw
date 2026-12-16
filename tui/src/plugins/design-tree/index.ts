@@ -14,12 +14,11 @@
  * 验证通过 `api.modules.get('workflow').runs` 拿 run 注册表（本地声明形状，
  * 不 import workflow 源码）；workflow 关掉时 verify 明确报错，而不是假装通过。
  */
-import { existsSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
+import { localRootFor } from '../../agent/session-workspace.js'
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { readSkillFile } from '../../plugin-hub/skill-book/read.js'
 import { registerTools } from '../register-tools.js'
-import { isSafeRelativePath } from './code-digest.js'
 import { DESIGN_TOOL_NAMES, designTools } from './tools.js'
 import type { DesignRunPort } from './run/ports.js'
 import { createDesignService } from './service.js'
@@ -39,13 +38,10 @@ export const designTreePlugin: BundledPlugin = {
   summary: '执行树（cmd::design::*）：模块→功能→能力节点、逐分支确认、阻塞式完整性验证',
   factory(api, host) {
     const snapshots = createDesignSnapshotStore(host.paths.configDir)
-    const workspaceRoot = resolve(host.paths.workspaceRoot)
-    const pathExists = (relPath: string): boolean => {
-      if (!isSafeRelativePath(relPath)) return false
-      const full = resolve(workspaceRoot, relPath)
-      if (full !== workspaceRoot && !full.startsWith(workspaceRoot + sep)) return false
-      return existsSync(full)
-    }
+    // Verification checks the conversation's bound project root, not the host
+    // start directory (a conversation can be bound to another project).
+    const resolveRoot = (sessionId?: string): string =>
+      resolve(localRootFor(sessionId, host.paths.workspaceRoot))
     const service = createDesignService(
       host.paths.workspaceRoot,
       (tree, sessionId) => {
@@ -53,9 +49,10 @@ export const designTreePlugin: BundledPlugin = {
         void snapshots.save(tree, sessionId).catch(() => {})
       },
       createWorkflowDesignVerifier(() => api.modules.get<WorkflowModuleApi>('workflow')?.runs, {
-        pathExists,
+        resolveRoot: (sessionId) => resolveRoot(sessionId),
       }),
       () => api.modules.get<WorkflowModuleApi>('workflow')?.runs,
+      { resolveRoot },
     )
 
     api.modules.declare({

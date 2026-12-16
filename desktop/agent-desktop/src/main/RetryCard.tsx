@@ -48,7 +48,10 @@ function RetryAction({ notice }: { notice: TuiNotice }) {
  */
 export function RetryCard({ notice }: { notice: TuiNotice }) {
   if (notice.kind === 'llm-retry-recovered') return <NoticeChip notice={notice} />
+  return <RetryCardActive notice={notice} />
+}
 
+function RetryCardActive({ notice }: { notice: TuiNotice }) {
   const [open, setOpen] = useState(false)
   const detailId = useId()
   const failed = notice.kind === 'llm-retry-failed'

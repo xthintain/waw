@@ -44,6 +44,11 @@ export function sameNotice(a: TuiNotice, b: TuiNotice): boolean {
 /** Merge an update into the existing notice, keeping its key/position. */
 export function mergeNotice(previous: TuiNotice, next: TuiNotice): TuiNotice {
   const data = { ...definedData(previous.data), ...definedData(next.data) }
+  // Terminal retry states keep the context for the detail view, but a pending
+  // retry's delay is no longer meaningful and would leak a stale countdown.
+  if (next.kind === 'llm-retry-recovered' || next.kind === 'llm-retry-failed') {
+    delete data.delayMs
+  }
   return {
     ...previous,
     ...next,
