@@ -1,6 +1,6 @@
 // Cross-language parity for sandbox::envd. A fake docker CLI keeps the test
 // offline and records only what the handler does with its output.
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
@@ -8,6 +8,7 @@ import type { CallToolResult, ToolContext } from '../src/agent/types.js'
 import { ToolRegistry } from '../src/agent/tool-registry.js'
 import { registerDesktopSandboxTools } from '../src/agent/tools/desktop/sandbox.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
+import { writeFakeBin } from './fake-bin.js'
 
 const binary = resolveWawToolsBinary()
 const base = mkdtempSync(join(tmpdir(), 'waw-sandbox-parity-'))
@@ -16,9 +17,8 @@ const tsRoot = join(base, 'ts')
 const rustRoot = join(base, 'rust')
 const originalPath = process.env.PATH
 mkdirSync(binDir, { recursive: true })
-writeFileSync(
-  join(binDir, 'docker'),
-  `#!/bin/sh
+writeFakeBin(binDir, 'docker', {
+  sh: `#!/bin/sh
 if [ -f "$PWD/fail-docker" ]; then echo "docker daemon down" >&2; exit 1; fi
 case "$1" in
   ps) if [ -f "$PWD/no-container" ]; then exit 0; fi; echo 'id123|running|Up 1 minute|envd-debug' ;;
@@ -30,8 +30,42 @@ case "$1" in
   *) echo "unknown docker $*" >&2; exit 1 ;;
 esac
 `,
-)
-chmodSync(join(binDir, 'docker'), 0o755)
+  node: String.raw`import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+const cwd = process.cwd()
+const args = process.argv.slice(2)
+if (existsSync(join(cwd, 'fail-docker'))) {
+  process.stderr.write('docker daemon down\n')
+  process.exit(1)
+}
+switch (args[0]) {
+  case 'ps':
+    if (existsSync(join(cwd, 'no-container'))) process.exit(0)
+    process.stdout.write('id123|running|Up 1 minute|envd-debug\n')
+    break
+  case 'start':
+    process.stdout.write('started\n')
+    break
+  case 'run':
+    process.stdout.write('created\n')
+    break
+  case 'logs':
+    process.stdout.write('line1\n')
+    process.stderr.write('err1\n')
+    break
+  case 'stop':
+    process.stdout.write('stopped\n')
+    break
+  case 'restart':
+    process.stdout.write('restarted\n')
+    break
+  default:
+    process.stderr.write('unknown docker ' + args.join(' ') + '\n')
+    process.exit(1)
+}
+`,
+})
 process.env.PATH = originalPath ? `${binDir}${delimiter}${originalPath}` : binDir
 const client = binary ? new WawTools(binary) : null
 
@@ -39,7 +73,7 @@ afterAll(() => {
   client?.close()
   if (originalPath == null) delete process.env.PATH
   else process.env.PATH = originalPath
-  rmSync(base, { recursive: true, force: true })
+  rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function reset(): void {
@@ -76,7 +110,10 @@ function comparable(result: CallToolResult, root: string): unknown {
   return { content, isError: result.isError === true }
 }
 
-async function expectParity(args: Record<string, unknown>, files: string[] = []): Promise<void> {
+async function expectParity(
+  args: Record<string, unknown>,
+  files: string[] = [],
+): Promise<CallToolResult> {
   reset()
   fixture(files)
   const handler = registry().get('sandbox::envd')?.handler
@@ -85,13 +122,16 @@ async function expectParity(args: Record<string, unknown>, files: string[] = [])
   const ts = await handler(args, context())
   const rust = await client.call('sandbox::envd', args, { workspaceRoot: rustRoot })
   expect(comparable(rust, rustRoot)).toEqual(comparable(ts, tsRoot))
+  return ts
 }
 
 describe.skipIf(!binary)('sandbox::envd parity', () => {
   beforeEach(reset)
 
   it('reports a running container', async () => {
-    await expectParity({ action: 'status' })
+    const result = await expectParity({ action: 'status' })
+    expect(result.isError).not.toBe(true)
+    expect(JSON.stringify(result.content)).toContain('id123')
   })
 
   it('reports a missing container', async () => {
