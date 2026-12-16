@@ -1,23 +1,9 @@
 import type { AgentEvent } from '../feed/events.js'
 
-import type { RunParams, TurnSnapshot, CallToolResult, StreamBlock } from './types.js'
-import { buildToolContext } from './tool-context.js'
-
-import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
+import type { RunParams, TurnSnapshot, StreamBlock } from './types.js'
 
 import { compactNote, toCompactionSummary, type CompactReport } from './context.js'
 
-import { ASK_HUMAN_TOOL, normalizeAskHumanOptions } from './tools/ask-human.js'
-
-import { MISSING_CALL_DESCRIPTION, toolIntent, toolNote } from './tool-note.js'
-
-import { patchDiffOf } from './patch-diff.js'
-
-import { readableModelText } from './text-unescape.js'
-
-import { LlmUnconfiguredError } from './llm-unconfigured.js'
-
-import { coalesceBlocks } from './snapshot.js'
 import {
   createNotice,
   noticeContextData,
@@ -27,69 +13,34 @@ import {
 } from './notice.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
+import { LlmUnconfiguredError } from './llm-unconfigured.js'
+import { coalesceBlocks } from './snapshot.js'
 import { classifyLlmFinish } from '@waw/llm-compat'
 
-import type {
-  ContinuationDecision,
-  ContinuationSource,
-  ToolApprovalDecision,
-  TurnEndReason,
-} from './pipelines.js'
+import type { ContinuationDecision, ContinuationSource } from './pipelines.js'
 
 import {
   QUEUED_PRIORITY_REMINDER,
   buildQueuedPrompt,
   closeStats,
   llmTurn,
-  parseToolPayload,
-  raceWithSignal,
   type RunnerDeps,
 } from './runner-support.js'
 
 import { SUBAGENT_CLOSING_PROMPT, SUBAGENT_ROUNDS_NUDGE } from './subagent-limits.js'
 
+import { createRunCheckpoint, failureDetail, finalizeEditTally } from './runner-checkpoint.js'
 import {
-  MAX_CONCURRENT_READ_TOOLS,
-  isConcurrentReadOnlyTool,
-  partitionToolCalls,
-  runWithConcurrency,
-} from './tool-batch-scheduler.js'
+  MAX_STREAM_RESUMES,
+  resumeInjection,
+  roundEndReason,
+  wireEndReason,
+} from './runner-stream.js'
+import { executeToolRound, type ThinkingBeat, type ToolRunStats } from './runner-tools.js'
 
 export { defaultItemChain, itemBlock } from './runner-support.js'
 export type { RunnerDeps } from './runner-support.js'
-
-/**
- * How many times one run may resume a stream the provider did not finish.
- *
- * These are cases the wire itself marks as unfinished (output budget, socket
- * cut, `pause_turn`), not a model choosing to stop; a small ceiling keeps a
- * persistently failing gateway from looping forever.
- */
-export const MAX_STREAM_RESUMES = 3
-
-/**
- * What each resumable wire ending asks the model next.
- *
- * Plain user text, not a protocol marker: the provider already told us the
- * turn did not finish, so the model only needs to know where it stopped.
- */
-const STREAM_RESUME_PROMPTS = {
-  truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
-  paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
-  broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
-  /**
-   * The model cut a tool call's arguments. Naming the tool and the shape of the
-   * failure matters: the generic version of this prompt was sent four times in
-   * a row to a model that kept truncating the SAME call, because nothing told
-   * it which call or what was wrong (`description` is not even in that tool's
-   * schema). See the /resume incident report: 13/13 dropped calls were
-   * `cmd::plan::update_todo` with a long invented `description`.
-   */
-  incomplete: (tool?: string): string =>
-    `上一轮的工具调用${tool ? `（${tool}）` : ''}参数 JSON 在字符串中间被截断，` +
-    '本轮全部工具调用已丢弃、未执行。请重新发起：参数必须是完整的 JSON 对象，' +
-    '只用该工具 schema 里声明的字段（不要添加 schema 之外的字段），字符串值保持简短。',
-} as const
+export { MAX_STREAM_RESUMES } from './runner-stream.js'
 
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
   for await (const event of runAgentInner(params, deps)) {
@@ -110,8 +61,7 @@ async function* runAgentInner(
   // close block carries the sum as `durationMs` — wall time between turns is
   // never counted, the timer only runs while the agent is actually working.
   let llmMs = 0
-  let toolMs = 0
-  let toolCount = 0
+  const stats: ToolRunStats = { toolMs: 0, toolCount: 0 }
   const runStartedAt = Date.now()
   /** The terminal round's reason, for the run-level ledger line. */
   let endReason: string | undefined
@@ -134,35 +84,9 @@ async function* runAgentInner(
   // per-call ledger as the only record, which is the previous behaviour.
   if (runDeps.workspaceChanges) await runDeps.workspaceChanges.begin()
 
-  // Persist progress while the run is still streaming. Without this the session
-  // file was written only once, in the `finally` below: a killed host lost the
-  // whole turn, and a conversation whose first turn never finished had no file
-  // at all (it vanished from the sidebar after a restart).
-  const CHECKPOINT_MS = 3000
-  // The answer being written is not in `blocks` yet (the round holds it until its
-  // tool-call set is known), so it travels as the snapshot's draft. That draft is
-  // the only thing a kill can still lose, and losing up to 3s of it — or all of a
-  // short answer — is what made the old crash report look like "nothing was
-  // generated". While there is text to protect the checkpoint runs on a shorter
-  // clock; an idle stream keeps the cheaper cadence.
-  const DRAFT_CHECKPOINT_MS = 1000
   /** Text `llmTurn` has streamed and not committed; read at checkpoint time. */
   const pending = { text: '' }
-  let lastCheckpoint = 0
-  const checkpoint = (force = false): void => {
-    if (!params.onProgress) return
-    const now = Date.now()
-    const interval = pending.text.trim() ? DRAFT_CHECKPOINT_MS : CHECKPOINT_MS
-    if (!force && now - lastCheckpoint < interval) return
-    lastCheckpoint = now
-    const draft = pending.text.trim()
-    params.onProgress({
-      messages: [...messages],
-      blocks: coalesceBlocks(blocks),
-      title: params.prompt.slice(0, 40),
-      ...(draft ? { pendingText: draft } : {}),
-    })
-  }
+  const checkpoint = createRunCheckpoint(params, messages, blocks, pending)
 
   const flushCompactNote = function* (): Generator<AgentEvent, void> {
     const report = compactAcc.current
@@ -183,38 +107,6 @@ async function* runAgentInner(
     }
     blocks.push(meta)
     yield { type: 'block', block: meta }
-  }
-
-  /**
-   * The run's one file-edit tally. Only a round that actually ends the run
-   * calls it: a stream resume or a continuation round has not finished the
-   * work, and `finish()` is a one-shot measurement.
-   */
-  const finalizeEditTally = async (): Promise<StreamBlock | null> => {
-    const ledger = runDeps.fileEdits
-    if (!ledger) return null
-    // The workspace itself is the last word on what changed: it sees a shell
-    // command's output file, a script's writes, a formatter. Rows replace the
-    // per-call guesses for the same paths; nothing else is touched.
-    const measured = runDeps.workspaceChanges ? await runDeps.workspaceChanges.finish() : []
-    if (measured.length > 0) ledger.applySnapshot(measured)
-    const editNote = ledger.formatMeta()
-    if (!editNote) return null
-    const meta: StreamBlock = {
-      kind: 'meta',
-      metaKind: 'file-edits',
-      text: editNote,
-      // The same rows in a form a structured client can draw: `text` is the
-      // CLI's list, and parsing it back would re-break on paths with spaces.
-      files: ledger.entries().map(({ path, added, removed, unknown }) => ({
-        path,
-        added,
-        removed,
-        ...(unknown ? { unknown: true } : {}),
-      })),
-    }
-    ledger.clear()
-    return meta
   }
 
   try {
@@ -362,7 +254,7 @@ async function* runAgentInner(
       const calls = turn.calls
       // The reasoning behind this turn's calls rides on each tool block — the
       // only carrier on this transport, same as `hooks`.
-      const beat = turn.thinking
+      const beat: ThinkingBeat = turn.thinking
         ? {
             thinking: turn.thinking,
             ...(turn.thinkingMs !== undefined ? { thinkingMs: turn.thinkingMs } : {}),
@@ -431,14 +323,7 @@ async function* runAgentInner(
       let continuation: ContinuationDecision = streamResume
         ? {
             continue: true,
-            inject:
-              finishClass === 'truncated'
-                ? STREAM_RESUME_PROMPTS.truncated
-                : finishClass === 'paused'
-                  ? STREAM_RESUME_PROMPTS.paused
-                  : finishClass === 'incomplete'
-                    ? STREAM_RESUME_PROMPTS.incomplete(turn.finish?.incompleteTool)
-                    : STREAM_RESUME_PROMPTS.broken,
+            inject: resumeInjection(finishClass, turn.finish?.incompleteTool),
           }
         : runDeps.continuation
           ? await runDeps.continuation.run({
@@ -457,37 +342,14 @@ async function* runAgentInner(
       if (incompleteExhausted) continuation = { continue: false }
       const continuationSource: ContinuationSource =
         continuation.source ?? (continuation.continue ? 'continue' : 'stop')
-      // Why this round ended. A wire-level interruption keeps its own name so a
-      // later "the agent went quiet" is diagnosable from the ledger; a normal
-      // provider end (`end_turn` / `stop` / `completed`) is `end_turn`, and
-      // `no_tool_calls` remains the fallback for a gateway that sent no finish
-      // item at all.
-      const wireReason: TurnEndReason | undefined =
-        finishClass === 'truncated'
-          ? 'truncated'
-          : finishClass === 'paused'
-            ? 'paused'
-            : finishClass === 'broken'
-              ? 'stream_broken'
-              : finishClass === 'blocked'
-                ? 'blocked'
-                : finishClass === 'incomplete'
-                  ? 'incomplete_tool_call'
-                  : undefined
-      const roundReason: TurnEndReason =
-        calls.length > 0
-          ? 'tool_calls'
-          : wireReason
-            ? wireReason
-            : continuation.inject
-              ? 'continuation'
-              : queued
-                ? 'queued'
-                : continuation.continue
-                  ? 'continue'
-                  : turn.finish
-                    ? 'end_turn'
-                    : 'no_tool_calls'
+      const wireReason = wireEndReason(finishClass)
+      const roundReason = roundEndReason({
+        calls: calls.length,
+        wireReason,
+        continuation,
+        queued,
+        hasFinish: Boolean(turn.finish),
+      })
 
       // The round's own text waits for its place: before the tools it called,
       // or (on the round that ends the run) after the file-edit tally.
@@ -499,307 +361,7 @@ async function* runAgentInner(
         }
       }
 
-      // Resolve approval policy once per call so read-only calls that can run
-      // without human prompts are batched concurrently, while writes, shell,
-      // ask_human, and gated calls act as ordered serial barriers.
-      const preparedCalls = calls.map((tc) => {
-        const intent = toolIntent(tc.args)
-        const note = toolNote(tc.tool, tc.args)
-        const diffInfo = patchDiffOf(tc.tool, tc.args)
-        const definition = runDeps.executor.definitionOf?.(tc.tool)
-        const policy: ToolApprovalDecision =
-          tc.tool === ASK_HUMAN_TOOL || !intent
-            ? 'detect'
-            : params.autoApproveTools
-              ? 'allow'
-              : runDeps.toolApproval
-                ? runDeps.toolApproval.run({ tool: tc.tool, args: tc.args, callId: tc.callId })
-                : 'detect'
-        const parallelSafe =
-          tc.tool !== ASK_HUMAN_TOOL &&
-          Boolean(intent) &&
-          policy !== 'ask' &&
-          policy !== 'deny' &&
-          isConcurrentReadOnlyTool(tc.tool, definition)
-        return { tc, intent, note, diffInfo, policy, parallelSafe }
-      })
-
-      const batches = partitionToolCalls(preparedCalls, (entry) => entry.parallelSafe)
-
-      const resolveApproval = async function* (
-        tc: (typeof calls)[number],
-        raw: CallToolResult,
-        policy: ToolApprovalDecision,
-        ctx: ReturnType<typeof buildToolContext>,
-      ): AsyncGenerator<AgentEvent, { result: CallToolResult; hitlMs: number }> {
-        let hitlMs = 0
-        const approval = detectToolApproval(tc.callId, parseToolPayload(raw))
-        const mustConfirm = approval?.confirmOnly === true
-        const noConfirmChannel =
-          mustConfirm && (policy === 'allow' || runDeps.hitl?.required() === false)
-        const skipPrompt =
-          approval !== null &&
-          !mustConfirm &&
-          (policy === 'allow' || (policy === 'detect' && runDeps.hitl?.required() === false))
-        const needsPrompt =
-          policy === 'ask' || (approval !== null && !skipPrompt && policy !== 'allow')
-        if (policy === 'deny') {
-          return {
-            result: deniedApprovalResult(approval?.denyText ?? `已按策略拒绝执行工具 ${tc.tool}`),
-            hitlMs,
-          }
-        }
-        if (noConfirmChannel) {
-          return {
-            result: deniedApprovalResult(
-              `工具 ${tc.tool} 需要用户确认，但当前没有可用的确认通道（HITL 已关闭或无人值守运行），已取消。`,
-            ),
-            hitlMs,
-          }
-        }
-        if (skipPrompt) {
-          // With the HITL module OFF there is no gate — re-issue with retryCtx.
-          const retried = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
-            ...ctx,
-            ...(approval?.retryCtx ?? {}),
-          })
-          return { result: retried, hitlMs }
-        }
-        if (needsPrompt) {
-          const id = approval?.hitl.id ?? `hitl-${tc.callId}`
-          const prompt = approval?.hitl.prompt ?? `允许执行工具 ${tc.tool}？`
-          const answerPromise = params.onHtl(id, prompt)
-          checkpoint(true)
-          yield {
-            type: 'hitl',
-            id,
-            callId: tc.callId,
-            kind: approval?.hitl.kind ?? 'tool_approval',
-            prompt,
-            ...(approval?.hitl.shell ? { shell: approval.hitl.shell } : {}),
-          }
-          const hitlStart = Date.now()
-          const answer = await raceWithSignal(answerPromise, params.signal)
-          hitlMs += Date.now() - hitlStart
-          yield { type: 'hitlDone', id }
-          if (parseHtlAnswer(answer)) {
-            const retried = await runDeps.executor.call(
-              tc.tool,
-              tc.args as Record<string, unknown>,
-              {
-                ...ctx,
-                ...(approval?.retryCtx ?? {}),
-              },
-            )
-            return { result: retried, hitlMs }
-          }
-          return {
-            result: deniedApprovalResult(approval?.denyText ?? `已拒绝执行工具 ${tc.tool}`),
-            hitlMs,
-          }
-        }
-        return { result: raw, hitlMs }
-      }
-
-      const emitDoneBlock = function* (
-        entry: (typeof preparedCalls)[number],
-        result: CallToolResult,
-        durationMs: number,
-      ): Generator<AgentEvent, void> {
-        const out = result.content
-          .map((c) => ('text' in c ? c.text : JSON.stringify(c.json)))
-          .join('\n')
-        const isErr = result.isError === true
-        const toolBlock: StreamBlock = {
-          kind: 'tool',
-          name: entry.tc.tool,
-          status: isErr ? 'err' : 'done',
-          callId: entry.tc.callId,
-          durationMs,
-          ...(entry.note ? { note: entry.note } : {}),
-          ...(entry.intent ? { intent: entry.intent } : {}),
-          output: out,
-          ...beat,
-          ...entry.diffInfo,
-          ...(result.hooks?.length ? { hooks: result.hooks } : {}),
-          ...(result.task?.id ? { taskId: result.task.id } : {}),
-        }
-        blocks.push(toolBlock)
-        yield { type: 'block', block: toolBlock }
-        messages.push({ role: 'tool', tool_call_id: entry.tc.callId, content: out })
-      }
-
-      for (const batch of batches) {
-        if (batch.mode === 'parallel') {
-          const items = batch.calls.map((entry) => {
-            toolCount++
-            const runBlock: StreamBlock = {
-              kind: 'tool',
-              name: entry.tc.tool,
-              status: 'run',
-              callId: entry.tc.callId,
-              ...(entry.note ? { note: entry.note } : {}),
-              ...(entry.intent ? { intent: entry.intent } : {}),
-              ...beat,
-              ...entry.diffInfo,
-            }
-            const ctx = buildToolContext({
-              ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-              ...(params.origin ? { origin: params.origin } : {}),
-              signal: params.signal,
-              runWorkspaceRoot: runDeps.workspaceRoot,
-              ...(runDeps.surface ? { surface: runDeps.surface } : {}),
-              ...(runDeps.onSessionTitle ? { onSessionTitle: runDeps.onSessionTitle } : {}),
-            })
-            return { entry, runBlock, ctx }
-          })
-          for (const item of items) {
-            blocks.push(item.runBlock)
-            yield { type: 'block', block: item.runBlock }
-          }
-
-          const batchStart = Date.now()
-          const settled = await runWithConcurrency(
-            items,
-            MAX_CONCURRENT_READ_TOOLS,
-            params.signal,
-            async (item) => {
-              const started = Date.now()
-              const raw = await runDeps.executor.call(
-                item.entry.tc.tool,
-                item.entry.tc.args as Record<string, unknown>,
-                item.ctx,
-              )
-              return { raw, elapsedMs: Math.max(0, Date.now() - started) }
-            },
-          )
-          toolMs += Math.max(0, Date.now() - batchStart)
-          if (params.signal.aborted) throw new Error('aborted')
-
-          for (let i = 0; i < items.length; i += 1) {
-            const item = items[i]!
-            const outcome = settled[i]
-            if (!outcome) throw new Error('aborted')
-            const approvalStart = Date.now()
-            const { result, hitlMs } = yield* resolveApproval(
-              item.entry.tc,
-              outcome.raw,
-              item.entry.policy,
-              item.ctx,
-            )
-            const extraMs = Math.max(0, Date.now() - approvalStart - hitlMs)
-            if (extraMs > 0) toolMs += extraMs
-            yield* emitDoneBlock(item.entry, result, outcome.elapsedMs + extraMs)
-            if (params.signal.aborted) throw new Error('aborted')
-          }
-          checkpoint()
-          continue
-        }
-
-        const entry = batch.call
-        const { tc, intent, note, diffInfo, policy } = entry
-        toolCount++
-        if (!intent) {
-          const toolBlock: StreamBlock = {
-            kind: 'tool',
-            name: tc.tool,
-            status: 'err',
-            callId: tc.callId,
-            durationMs: 0,
-            ...(note ? { note } : {}),
-            ...beat,
-            output: MISSING_CALL_DESCRIPTION,
-          }
-          blocks.push(toolBlock)
-          yield { type: 'block', block: toolBlock }
-          messages.push({
-            role: 'tool',
-            tool_call_id: tc.callId,
-            content: MISSING_CALL_DESCRIPTION,
-          })
-          checkpoint()
-          continue
-        }
-        // Announce start so desktop/TUI can show every in-flight tool.
-        const runBlock: StreamBlock = {
-          kind: 'tool',
-          name: tc.tool,
-          status: 'run',
-          callId: tc.callId,
-          ...(note ? { note } : {}),
-          intent,
-          ...beat,
-          ...diffInfo,
-        }
-        blocks.push(runBlock)
-        yield { type: 'block', block: runBlock }
-
-        const ctx = buildToolContext({
-          ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-          ...(params.origin ? { origin: params.origin } : {}),
-          signal: params.signal,
-          runWorkspaceRoot: runDeps.workspaceRoot,
-          ...(runDeps.surface ? { surface: runDeps.surface } : {}),
-          ...(runDeps.onSessionTitle ? { onSessionTitle: runDeps.onSessionTitle } : {}),
-        })
-        let result: CallToolResult
-        const toolStart = Date.now()
-        let hitlMs = 0
-
-        if (tc.tool === ASK_HUMAN_TOOL) {
-          const askArgs = tc.args as Record<string, unknown>
-          const q = readableModelText(String(askArgs.prompt ?? askArgs.question ?? ''))
-          if (params.autoApproveTools) {
-            result = {
-              content: [
-                {
-                  type: 'text',
-                  text: 'this run has no human available: decide yourself and continue without asking',
-                },
-              ],
-            }
-          } else if (deps.hitl?.required() === false) {
-            result = {
-              content: [
-                { type: 'text', text: 'hitl module is off: no human is available to answer' },
-              ],
-            }
-          } else {
-            const id = `hitl-${tc.callId}`
-            const options = normalizeAskHumanOptions(askArgs.options)
-            const answerPromise = params.onHtl(id, q, options.length ? options : undefined)
-            checkpoint(true)
-            yield {
-              type: 'hitl',
-              id,
-              callId: tc.callId,
-              kind: 'ask_human',
-              prompt: q,
-              ...(options.length ? { options } : {}),
-            }
-            const hitlStart = Date.now()
-            const answer = await raceWithSignal(answerPromise, params.signal)
-            hitlMs += Date.now() - hitlStart
-            yield { type: 'hitlDone', id }
-            result = { content: [{ type: 'text', text: answer }] }
-          }
-        } else {
-          const raw = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
-          const resolved = yield* resolveApproval(tc, raw, policy, ctx)
-          result = resolved.result
-          hitlMs += resolved.hitlMs
-        }
-        const elapsed = Math.max(0, Date.now() - toolStart - hitlMs)
-        toolMs += elapsed
-
-        yield* emitDoneBlock(entry, result, elapsed)
-        // Throttle intermediate checkpoints during a multi-tool burst; force
-        // after HITL waits and once after the whole turn's tool batch settles.
-        checkpoint(hitlMs > 0)
-        // The tool process has already been killed. Stop this run before the
-        // next tool or the next model turn.
-        if (params.signal.aborted) throw new Error('aborted')
-      }
+      yield* executeToolRound({ params, runDeps, messages, blocks, checkpoint, beat, stats }, calls)
       if (calls.length > 0) checkpoint(true)
 
       // The tools above are now part of the work the next continuation sees.
@@ -844,7 +406,7 @@ async function* runAgentInner(
       if (terminalRound) {
         // The tally goes before the answer: measure once, here, where the run
         // really ends. (A resume/continuation round keeps it for its successor.)
-        const editMeta = await finalizeEditTally()
+        const editMeta = await finalizeEditTally(runDeps)
         if (editMeta) {
           blocks.push(editMeta)
           checkpoint(true)
@@ -909,7 +471,7 @@ async function* runAgentInner(
             checkpoint,
             pending,
           )
-          const editMeta = await finalizeEditTally()
+          const editMeta = await finalizeEditTally(runDeps)
           if (editMeta) {
             blocks.push(editMeta)
             checkpoint(true)
@@ -927,7 +489,7 @@ async function* runAgentInner(
     runDeps.runEnd?.run({
       ...(params.sessionId ? { sessionId: params.sessionId } : {}),
       rounds,
-      toolCalls: toolCount,
+      toolCalls: stats.toolCount,
       durationMs: Date.now() - runStartedAt,
       outcome: 'done',
       ...(endReason ? { reason: endReason } : {}),
@@ -938,7 +500,7 @@ async function* runAgentInner(
     yield* flushCompactNote()
     yield {
       type: 'block',
-      block: { kind: 'close', stats: closeStats(llmMs, toolMs, toolCount) },
+      block: { kind: 'close', stats: closeStats(llmMs, stats.toolMs, stats.toolCount) },
     }
     yield { type: 'state', state: 'done', ...(endReason ? { reason: endReason } : {}) }
   } catch (err) {
@@ -952,16 +514,12 @@ async function* runAgentInner(
     runDeps.runEnd?.run({
       ...(params.sessionId ? { sessionId: params.sessionId } : {}),
       rounds,
-      toolCalls: toolCount,
+      toolCalls: stats.toolCount,
       durationMs: Date.now() - runStartedAt,
       outcome: params.signal.aborted ? 'aborted' : 'error',
       error: reason,
     })
-    const ERROR_TEXT_LIMIT = 8_000
-    const detail =
-      reason.length > ERROR_TEXT_LIMIT
-        ? `${reason.slice(0, ERROR_TEXT_LIMIT)}\n…（错误信息过长，已截断；完整内容见日志）`
-        : reason
+    const detail = failureDetail(reason)
     const aborted = params.signal.aborted
     const retryAlreadyFinal = !aborted && wasNoticeEmitted(err)
     if (!retryAlreadyFinal) {
@@ -981,7 +539,11 @@ async function* runAgentInner(
     // and the ledger gets the active time spent before the failure.
     yield {
       type: 'block',
-      block: { kind: 'close', label: 'failed', stats: closeStats(llmMs, toolMs, toolCount) },
+      block: {
+        kind: 'close',
+        label: 'failed',
+        stats: closeStats(llmMs, stats.toolMs, stats.toolCount),
+      },
     }
     yield { type: 'state', state: 'err' }
     void err

@@ -13,15 +13,28 @@
  * 只处理「代码里到底实现了没有」。
  */
 import type { DesignIssue, DesignNode, DesignTree, DesignVerifiedFeature } from '@waw/shared-types'
-import type { WorkflowPrompt } from '../workflow/types.js'
 import type { DesignVerifier, DesignVerifierOutcome, DesignVerifierScope } from './service.js'
 import { featureFingerprint, subtreeOf } from './tree.js'
+
+/**
+ * The workflow module's graph shape, declared structurally here instead of
+ * importing the workflow plugin (same local-port arrangement as
+ * `DesignWorkflowPort` below).
+ */
+export interface DesignWorkflowNode {
+  class_type: string
+  inputs?: Record<string, unknown>
+  _meta?: { title?: string }
+}
+
+/** ComfyUI API format: nodeId → node. */
+export type DesignWorkflowPrompt = Record<string, DesignWorkflowNode>
 
 /** The slice of the workflow module's run registry this module needs. */
 export interface DesignWorkflowPort {
   start(input: {
     sessionId: string
-    prompt: WorkflowPrompt
+    prompt: DesignWorkflowPrompt
     label?: string
     resources?: {
       timeoutSec?: number
@@ -94,10 +107,10 @@ export function buildVerificationPrompt(
   tree: DesignTree,
   features: DesignNode[] = verifiableFeatures(tree),
 ): {
-  prompt: WorkflowPrompt
+  prompt: DesignWorkflowPrompt
   featureIds: string[]
 } {
-  const prompt: WorkflowPrompt = {}
+  const prompt: DesignWorkflowPrompt = {}
   const featureIds: string[] = []
   features.forEach((feature, index) => {
     const agentId = `agent_${index + 1}`
