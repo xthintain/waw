@@ -510,7 +510,8 @@ specs/<NNN>-<slug>/
 一句话、`## 验收` 一条、`## 架构` 至多 3 个落点；多件事拆成兄弟叶子并用 `depends_on`
 串联（`module` / `feature` / 父 capability 只是分组，不受限）。结构检查对带标题且形状
 合规的叶子报 `tag_not_atomic`，只在 `verify` 预检硬拦截（工具返回的 `structuralIssues`
-软提示），`close` 不重跑结构检查；旧自由文本 tag 不受影响。
+软提示），`close` 不重跑结构检查；旧自由文本 tag 不受影响。「落点」按文件路径计
+（`## 架构` 中的文件 / 路径 token，反引号里的模块名不算落点）。
 
 - **机制**：与 plan 同构的 bundled plugin（`tui/src/plugins/design-tree/`）。
   纯规则在 `tree.ts`，磁盘 `.waw/design/<sessionId>.json`，configDir 快照

@@ -13,7 +13,74 @@ export const TAG_ATOMIC_ARCH_PATHS_MAX = 3
 export const TAG_ATOMIC_OVERVIEW_MAX = 1
 
 const HEADING_LINE_RE = /^#{1,3}[ \t]+(.+?)[ \t]*$/
-const LIST_ITEM_RE = /^ {0,3}(?:[-*•]\s+|\d+[.)、]\s+)/
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/
+const LIST_ITEM_RE = /^([ \t]*)(?:[-*•]\s+|\d+[.)]\s+|\d+、\s*)/
+const ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc'])
+const DOMAIN_TLDS = new Set([
+  'com',
+  'org',
+  'net',
+  'edu',
+  'gov',
+  'io',
+  'dev',
+  'app',
+  'cn',
+  'co',
+  'info',
+  'biz',
+  'me',
+  'tv',
+  'xyz',
+  'ai',
+  'tech',
+  'site',
+  'online',
+  'cc',
+  'uk',
+  'jp',
+  'de',
+  'fr',
+])
+
+interface TagLine {
+  line: string
+  /** True for a fence delimiter and every line inside the fenced block. */
+  inFence: boolean
+}
+
+/** Tag lines annotated with fenced-code state, so `#` inside a fence is inert. */
+function tagLines(tag: string): TagLine[] {
+  const out: TagLine[] = []
+  let fence: { char: string; length: number } | null = null
+  for (const line of tag.split(/\r?\n/)) {
+    if (fence) {
+      out.push({ line, inFence: true })
+      const closeRe = new RegExp(`^ {0,3}${fence.char}{${fence.length},}[ \\t]*$`)
+      if (closeRe.test(line)) fence = null
+      continue
+    }
+    const open = FENCE_OPEN_RE.exec(line)
+    if (open) {
+      const marker = open[1]!
+      fence = { char: marker[0]!, length: marker.length }
+      out.push({ line, inFence: true })
+      continue
+    }
+    out.push({ line, inFence: false })
+  }
+  return out
+}
+
+/** Drop fenced blocks, inline code spans and URLs before counting clauses. */
+function stripCodeAndUrls(body: string): string {
+  return tagLines(body)
+    .filter((entry) => !entry.inFence)
+    .map((entry) => entry.line)
+    .join('\n')
+    .replace(/`+[^`\n]*?`+/g, ' ')
+    .replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g, ' ')
+}
 
 /**
  * Headed tags must carry the skill's minimum sections; free text stays legal.
@@ -22,9 +89,10 @@ const LIST_ITEM_RE = /^ {0,3}(?:[-*•]\s+|\d+[.)、]\s+)/
  * rendering, so the check only applies once a tag opts into headings.
  */
 export function tagShapeIssue(node: DesignNode): DesignIssue | null {
-  const headings = [...node.tag.matchAll(/^#{1,3}[ \t]+(.+?)[ \t]*$/gm)].map((match) =>
-    match[1]!.trim(),
-  )
+  const headings = tagLines(node.tag)
+    .filter((entry) => !entry.inFence)
+    .map((entry) => HEADING_LINE_RE.exec(entry.line)?.[1]?.trim())
+    .filter((name): name is string => name != null && name.length > 0)
   if (headings.length === 0) return null
   const missing = TAG_REQUIRED_SECTIONS.filter((name) => !headings.includes(name))
   if (missing.length === 0) return null
@@ -44,13 +112,13 @@ export interface TagSection {
 export function tagSections(tag: string): TagSection[] {
   const sections: TagSection[] = []
   let current: { name: string; lines: string[] } | null = null
-  for (const line of tag.split(/\r?\n/)) {
-    const heading = HEADING_LINE_RE.exec(line)
+  for (const entry of tagLines(tag)) {
+    const heading = entry.inFence ? null : HEADING_LINE_RE.exec(entry.line)
     if (heading) {
       if (current) sections.push({ name: current.name, body: current.lines.join('\n') })
       current = { name: heading[1]!.trim(), lines: [] }
     } else if (current) {
-      current.lines.push(line)
+      current.lines.push(entry.line)
     }
   }
   if (current) sections.push({ name: current.name, body: current.lines.join('\n') })
@@ -60,17 +128,24 @@ export function tagSections(tag: string): TagSection[] {
 /**
  * Count the deliverables a section body lists.
  *
- * Explicit top-level bullets/numbers are each one entry (continuation lines
- * belong to the previous item); without a list, blank-line-separated
- * paragraphs are the entries, so a wrapped sentence stays a single one.
+ * Explicit top-level bullets/numbers are each one entry (nested items and
+ * continuation lines belong to the previous item); without a list,
+ * blank-line-separated paragraphs are the entries, so a wrapped sentence stays
+ * a single one.
  */
 export function sectionEntries(body: string): string[] {
   const lines = body.split(/\r?\n/)
-  const listEntries: string[] = []
+  const items: { indent: number; text: string }[] = []
   for (const line of lines) {
-    if (LIST_ITEM_RE.test(line)) listEntries.push(line.trim())
+    const match = LIST_ITEM_RE.exec(line)
+    if (!match) continue
+    const indent = (match[1] ?? '').replace(/\t/g, '    ').length
+    items.push({ indent, text: line.trim() })
   }
-  if (listEntries.length > 0) return listEntries
+  if (items.length > 0) {
+    const top = Math.min(...items.map((item) => item.indent))
+    return items.filter((item) => item.indent === top).map((item) => item.text)
+  }
   return body
     .split(/\r?\n[ \t]*\r?\n/)
     .map((paragraph) => paragraph.trim())
@@ -79,18 +154,28 @@ export function sectionEntries(body: string): string[] {
 
 /** Non-empty clauses separated by ASCII or full-width semicolons. */
 export function clauseCount(body: string): number {
-  return body
+  return stripCodeAndUrls(body)
     .split(/[;；]/)
     .map((clause) => clause.trim())
     .filter((clause) => clause.length > 0).length
 }
 
+function isDomainLike(token: string): boolean {
+  const host = token.split('/')[0] ?? ''
+  if (!host.includes('.')) return false
+  const labels = host.split('.')
+  if (labels.length < 2) return false
+  const tld = labels[labels.length - 1]!
+  return DOMAIN_TLDS.has(tld) && labels.every((label) => /^[a-z0-9-]+$/.test(label))
+}
+
 /**
  * De-duplicated path/file landing points mentioned in a section body.
  *
- * Backtick spans and bare ASCII path-like tokens count; URLs, commands with
- * spaces and plain Chinese prose do not. A trailing `:line` / `#anchor`,
- * leading `./` and Windows separators are normalised away.
+ * Backtick spans and bare ASCII path-like tokens count; URLs, domains,
+ * abbreviations (`e.g.` / `i.e.` / `etc.`), npm scope packages (`@scope/pkg`),
+ * commands with spaces and plain Chinese prose do not. A trailing `:line` /
+ * `#anchor`, leading `./` and Windows separators are normalised away.
  */
 export function pathTokens(body: string): Set<string> {
   const out = new Set<string>()
@@ -103,15 +188,20 @@ export function pathTokens(body: string): Set<string> {
       .replace(/^\.\//, '')
     token = token.replace(/\\/g, '/').toLowerCase()
     if (!token) return
+    if (token.startsWith('@')) return
+    if (ABBREVIATIONS.has(token)) return
+    if (isDomainLike(token)) return
     const multiSegment = /^\/?(?:[a-z0-9_.-]+\/)+[a-z0-9_.-]+$/.test(token) && token.includes('/')
     const fileLike = /^[a-z0-9_-][a-z0-9_.-]*\.[a-z][a-z0-9]{0,9}$/.test(token)
     if (multiSegment || fileLike) out.add(token)
   }
   for (const match of body.matchAll(/`([^`]+)`/g)) add(match[1] ?? '')
-  const prose = body.replace(/\bhttps?:\/\/\S+/gi, ' ')
+  const prose = body.replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g, ' ')
   for (const match of prose.matchAll(
     /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
   )) {
+    const index = match.index ?? 0
+    if (index > 0 && prose[index - 1] === '@') continue
     add(match[0])
   }
   return out

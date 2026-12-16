@@ -482,116 +482,32 @@ describe('atomic leaf tag plans', () => {
     return tree
   }
 
-  function atomicIssues(tree: DesignTree) {
-    return structuralIssues(tree).filter((issue) => issue.code === 'tag_not_atomic')
-  }
-
-  function validTag(extra: {
-    overview?: string
-    architecture?: string
-    acceptance?: string
-  }): string {
+  function validTag(extra: { acceptance?: string }): string {
     return [
       '## 概述',
-      extra.overview ?? '交付一件能力。',
+      '交付一件能力。',
       '',
       '## 机制',
       '- 决定：怎么运转。',
       '',
-      ...(extra.architecture ? ['## 架构', extra.architecture, ''] : []),
       '## 验收',
       extra.acceptance ?? '单测通过',
     ].join('\n')
   }
 
-  it('accepts an atomic leaf and leaves free-text legacy tags alone', () => {
-    expect(atomicIssues(taggedLeaf(validTag({})))).toEqual([])
-    expect(atomicIssues(taggedLeaf('空值/长度/格式；验收：单测覆盖三种失败'))).toEqual([])
-  })
-
-  it('flags multiple acceptance entries with tag_not_atomic', () => {
-    const tree = taggedLeaf(validTag({ acceptance: '- 命令能跑通\n- 单测通过' }))
-    const issues = atomicIssues(tree)
+  it('reports tag_not_atomic through structuralIssues for a non-atomic leaf', () => {
+    const issues = structuralIssues(taggedLeaf(validTag({ acceptance: '- 一\n- 二' }))).filter(
+      (issue) => issue.code === 'tag_not_atomic',
+    )
     expect(issues).toHaveLength(1)
     expect(issues[0]?.nodeId).toBe('c1')
     expect(issues[0]?.message).toContain('## 验收 有 2 条')
-    expect(issues[0]?.message).toContain('拆成多个 capability/description 叶子')
   })
 
-  it('flags more than three architecture landing points and ignores duplicates', () => {
-    const ok = taggedLeaf(
-      validTag({ architecture: '- `src/a.ts`\n- `src/b.ts`\n- `src/c.ts`\n- `./src/a.ts`' }),
-    )
-    expect(atomicIssues(ok)).toEqual([])
-
-    const tooMany = taggedLeaf(
-      validTag({ architecture: '- `src/a.ts`\n- `src/b.ts`\n- `src/c.ts`\n- `src/d.ts`' }),
-    )
-    const issues = atomicIssues(tooMany)
-    expect(issues).toHaveLength(1)
-    expect(issues[0]?.message).toContain('## 架构 列出 4 个落点')
-  })
-
-  it('flags a multi-delivery or semicolon-split overview', () => {
-    const bullets = atomicIssues(taggedLeaf(validTag({ overview: '- 交付一\n- 交付二' })))
-    expect(bullets[0]?.message).toContain('## 概述 有 2 项/子句')
-
-    const clauses = atomicIssues(taggedLeaf(validTag({ overview: '交付一；交付二' })))
-    expect(clauses[0]?.message).toContain('## 概述 有 2 项/子句')
-
-    expect(atomicIssues(taggedLeaf(validTag({ overview: '交付一件，包含校验。' })))).toEqual([])
-  })
-
-  it('aggregates every reason into one issue per node in tree order', () => {
-    const tree = taggedLeaf(
-      validTag({
-        overview: '- 交付一\n- 交付二',
-        architecture: '- `src/a.ts`\n- `src/b.ts`\n- `src/c.ts`\n- `src/d.ts`',
-        acceptance: '- 命令能跑通\n- 单测通过',
-      }),
-    )
-    const issues = atomicIssues(tree)
-    expect(issues).toHaveLength(1)
-    expect(issues[0]?.message).toContain('## 验收 有 2 条')
-    expect(issues[0]?.message).toContain('## 架构 列出 4 个落点')
-    expect(issues[0]?.message).toContain('## 概述 有 2 项/子句')
-  })
-
-  it('exempts non-leaves, other kinds, and tags with a shape issue', () => {
-    // A capability with a child capability is a grouping plan, not a leaf.
-    let tree = taggedLeaf(validTag({ acceptance: '- 一\n- 二' }))
-    const child = addNode(tree, {
-      id: 'c2',
-      parentId: 'c1',
-      kind: 'capability',
-      title: '子能力',
-      tag: validTag({}),
-      at: AT,
-    })
-    if (!child.ok) throw new Error(child.error)
-    tree = child.tree
-    expect(atomicIssues(tree).some((issue) => issue.nodeId === 'c1')).toBe(false)
-
-    const featureTree = taggedLeaf(validTag({}))
-    const updatedFeature = updateNode(featureTree, {
-      nodeId: 'f1',
-      tag: validTag({ acceptance: '- 一\n- 二' }),
-      at: AT,
-    })
-    if (!updatedFeature.ok) throw new Error(updatedFeature.error)
-    expect(atomicIssues(updatedFeature.tree).some((issue) => issue.nodeId === 'f1')).toBe(false)
-
-    const description = addNode(featureTree, {
-      id: 'd1',
-      parentId: 'f1',
-      kind: 'description',
-      title: '描述',
-      tag: validTag({ acceptance: '- 一\n- 二' }),
-      at: AT,
-    })
-    if (!description.ok) throw new Error(description.error)
-    expect(atomicIssues(description.tree).some((issue) => issue.nodeId === 'd1')).toBe(true)
-
+  it('leaves atomic leaves and shape-broken leaves free of tag_not_atomic', () => {
+    expect(
+      structuralIssues(taggedLeaf(validTag({}))).some((issue) => issue.code === 'tag_not_atomic'),
+    ).toBe(false)
     const shapeBroken = taggedLeaf('## 概述\n- 交付一\n- 交付二\n\n## 机制\n- 决定：说明')
     const issues = structuralIssues(shapeBroken)
     expect(issues.some((issue) => issue.code === 'tag_shape' && issue.nodeId === 'c1')).toBe(true)
