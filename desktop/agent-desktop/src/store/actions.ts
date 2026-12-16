@@ -61,7 +61,7 @@ export type Action =
    * Not a per-session `running: false` — a crash leaves no `run_ended` naming
    * the session, so the client has to retire all of them at once.
    */
-  | { type: 'host-restart' }
+  | { type: 'host-restart'; sessionIds?: string[] }
   /**
    * The host is confirmed unreachable (not merely disconnected): every call it
    * was holding is dead. Cards must not keep saying `Running` while no process
@@ -138,7 +138,7 @@ export type Action =
   | { type: 'hydrate'; projects: Project[]; sessions: Session[]; activeSessionId: string }
   | { type: 'rebase-session-id'; fromId: string; toId: string }
   | { type: 'slot'; sessionId: string; slot: Slot | null }
-  | { type: 'settle-slot'; sessionId: string }
+  | { type: 'settle-slot'; sessionId: string; reason?: string }
   | { type: 'stream'; sessionId: string; text: string; fading: boolean }
   | { type: 'tool'; sessionId: string; tool: ToolCard }
   | { type: 'tool-done'; sessionId: string; id: string }

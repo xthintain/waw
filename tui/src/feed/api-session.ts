@@ -451,6 +451,7 @@ export function sessionApi(
           kind: 'tool',
           name: dangling.name ?? 'host::restart',
           status: 'done',
+          callId: dangling.id,
           durationMs: input.elapsedMs,
           output: input.result,
         }

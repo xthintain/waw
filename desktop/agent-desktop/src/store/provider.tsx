@@ -62,6 +62,7 @@ import { activateModel, getLlmHub, hydrateLlmHubFromHost } from '../llm/store'
 import { buildCommands, isBareKey, matchesEvent } from '../command/registry'
 import { isPaletteShortcut } from '../settings/keybindings'
 import { emptySession } from '../fixtures'
+import { hasRunningTool } from './session-mutations'
 
 import { bootPlugins, setExtrasHost } from '../plugin/backend/boot'
 import {
@@ -384,13 +385,22 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
        * it. The host's current answer is the only authority on whether that
        * turn is live, dead, or parked on a question.
        */
+      // Remember sessions that were mid-run when the stream dropped: `onStatus(false)`
+      // clears `runsBySession` immediately so the UI does not stay stuck spinning,
+      // which previously caused a subsequent `host_restarted` to see zero owners
+      // and skip settling tools / reloading bodies.
+      const disconnectedRunOwners = new Set<string>()
       const syncHostRun = (id: string) => {
         if (!id) return
         void tuiFetchRunState(id).then((run) => {
           // `undefined` = the host could not be asked; never settle on silence.
           if (run === undefined) return
-          // Nothing unfinished in the host and nothing claimed here: no work.
-          if (run === null && !stateRef.current.runsBySession[id]) return
+          const session = stateRef.current.sessions.find((item) => item.id === id)
+          const hasStaleLocalRun =
+            Boolean(stateRef.current.runsBySession[id]) ||
+            Boolean(session && (hasRunningTool(session) || session.slot?.running))
+          // Nothing unfinished in the host and nothing claimed/running here: no work.
+          if (run === null && !hasStaleLocalRun) return
           const buckets = pendingBySessionRef.current
           if (!buckets.has(id)) buckets.set(id, [])
           applyHostRunState(
@@ -414,6 +424,11 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             sessionId: active,
             pendingTools: buckets.get(active)!,
             pendingBySession: buckets,
+            takeDisconnectedRunSessions: () => {
+              const ids = [...disconnectedRunOwners]
+              disconnectedRunOwners.clear()
+              return ids
+            },
           })
           // Both waits key off a settled run: the tree bootstrap that answered
           // "busy" retries once, and a finished repair run retries the mount.
@@ -422,6 +437,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             event.sessionId &&
             (event.type === 'run_ended' || event.type === 'interrupted' || event.type === 'error')
           ) {
+            disconnectedRunOwners.delete(event.sessionId)
             noteBootstrapRunEnded(event.sessionId)
             noteTreeRunEnded(event.sessionId)
           }
@@ -438,8 +454,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           }
           setHostStatus({ phase: 'unavailable', message: '与 TUI 宿主的连接已断开，正在重连' })
           startRecovery()
-          // The host went away: no conversation's run survives it.
+          // The host went away: no conversation's run survives it. Record who
+          // owned a run so a fast `host_restarted` still reloads their bodies.
           for (const id of Object.keys(stateRef.current.runsBySession)) {
+            disconnectedRunOwners.add(id)
             dispatch({ type: 'running', running: false, sessionId: id })
             dispatch({ type: 'run-phase', phase: null, sessionId: id })
           }

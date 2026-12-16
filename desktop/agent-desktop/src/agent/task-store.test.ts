@@ -3,6 +3,7 @@ import {
   applyTaskUpdate,
   getTasksVersion,
   hasFreshSettlements,
+  markTasksLostOnRestart,
   markTasksSeen,
   parseTaskSummary,
   resetTaskStore,
@@ -61,7 +62,12 @@ describe('task-store', () => {
 
   it('never resurrects a settled task from a late running frame', () => {
     applyTaskUpdate(
-      row({ status: 'done', exitCode: 0, endedAt: '2026-11-05T10:02:00.000Z', durationMs: 120_000 }),
+      row({
+        status: 'done',
+        exitCode: 0,
+        endedAt: '2026-11-05T10:02:00.000Z',
+        durationMs: 120_000,
+      }),
     )
     applyTaskUpdate(row({ status: 'running' }))
     expect(taskById('task-1')?.status).toBe('done')
@@ -115,5 +121,14 @@ describe('task-store', () => {
     expect(parseTaskSummary({ id: 'x', command: 'x', status: 'weird' })).toBeNull()
     applyTaskUpdate({ id: 'x', command: 'x', status: 'weird' })
     expect(taskById('x')).toBeUndefined()
+  })
+
+  it('marks cached running tasks lost on host restart without touching settled rows', () => {
+    applyTaskUpdate(row({ id: 'live', status: 'running', endedAt: undefined }))
+    applyTaskUpdate(row({ id: 'finished', status: 'done', endedAt: '2026-04-12T12:01:00.000Z' }))
+    markTasksLostOnRestart()
+    expect(taskById('live')?.status).toBe('lost')
+    expect(taskById('live')?.endedAt).toBeTruthy()
+    expect(taskById('finished')?.status).toBe('done')
   })
 })

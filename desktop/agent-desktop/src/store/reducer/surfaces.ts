@@ -5,6 +5,7 @@ import {
   ensureAssistant,
   finishThinking,
   patchAssistant,
+  settleRunningTools,
   updateSession,
 } from '../session-mutations'
 import { appendTool, ensureToolSegment } from '../../lib/message-segments'
@@ -36,7 +37,7 @@ export function reduceSurfaces(state: AppState, action: SurfacesAction): AppStat
       }))
     case 'settle-slot':
       return updateSession(state, action.sessionId, (session) =>
-        session.slot ? { ...session, slot: { ...session.slot, running: false } } : session,
+        settleRunningTools(session, action.reason ?? '运行已结束，这次调用未记录返回结果。'),
       )
     case 'stream':
       return updateSession(state, action.sessionId, (session) => ({

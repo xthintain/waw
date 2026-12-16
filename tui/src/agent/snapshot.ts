@@ -44,12 +44,24 @@ export function coalesceBlocks(blocks: StreamBlock[]): StreamBlock[] {
     }
     if (b.kind === 'tool' && (b.status === 'done' || b.status === 'err')) {
       let replaced = false
-      for (let i = out.length - 1; i >= 0; i -= 1) {
-        const prev = out[i]
-        if (prev?.kind === 'tool' && prev.name === b.name && prev.status === 'run') {
-          out[i] = b
-          replaced = true
-          break
+      if (b.callId) {
+        for (let i = out.length - 1; i >= 0; i -= 1) {
+          const prev = out[i]
+          if (prev?.kind === 'tool' && prev.status === 'run' && prev.callId === b.callId) {
+            out[i] = b
+            replaced = true
+            break
+          }
+        }
+      }
+      if (!replaced) {
+        for (let i = out.length - 1; i >= 0; i -= 1) {
+          const prev = out[i]
+          if (prev?.kind === 'tool' && prev.name === b.name && prev.status === 'run') {
+            out[i] = b
+            replaced = true
+            break
+          }
         }
       }
       if (replaced) continue

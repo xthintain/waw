@@ -19,7 +19,7 @@ import { stepFromPhase, stepFromTool } from '../lib/run-steps'
 import { notifyPluginsUpdated, notifyTreeChanged } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { clearWorkflowRunCards, requestWorkflowRunsRefresh } from './workflow-run-cards'
-import { applyTaskUpdate } from './task-store'
+import { applyTaskUpdate, markTasksLostOnRestart } from './task-store'
 import { applyReportUpdate } from './report-store'
 import { applySuggestion, clearAllSuggestions } from './suggest-store'
 import {
@@ -210,7 +210,20 @@ export function dispatchTuiAgentEvent(
     clearAllSuggestions()
     // Runs live in the old process's memory; the new host has none of them.
     clearWorkflowRunCards()
-    dispatch({ type: 'host-restart' })
+    // Background tasks from the old process cannot still be running.
+    markTasksLostOnRestart()
+    // Drop stale in-flight tool pairings and request→session bindings from the
+    // dead process so they cannot collide with the replacement host's calls.
+    ctx.pendingTools.length = 0
+    ctx.pendingBySession?.clear()
+    requestToSession.clear()
+    legacyRetryKeys.clear()
+    const disconnected = ctx.takeDisconnectedRunSessions?.() ?? []
+    dispatch(
+      disconnected.length > 0
+        ? { type: 'host-restart', sessionIds: disconnected }
+        : { type: 'host-restart' },
+    )
     return
   }
   if (event.type === 'stream_gap') {

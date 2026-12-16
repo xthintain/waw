@@ -61,6 +61,7 @@ export type StreamBlock =
       kind: 'tool'
       name: string
       status: ToolStatus
+      callId?: string
       durationMs?: number
       note?: string
       /** Model-authored one-liner (`args.description`), separate from `note`. */

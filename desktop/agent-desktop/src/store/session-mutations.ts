@@ -113,3 +113,42 @@ export function finishThinking(session: Session): Session {
     return { ...message, thinking: next }
   })
 }
+
+export function hasRunningTool(session: Session): boolean {
+  return session.messages.some((message) => message.tools.some((tool) => tool.status === 'running'))
+}
+
+/**
+ * Settle every still-running tool card, open thinking span and slot flag on a
+ * conversation whose turn is confirmed over (run finished, host lost/restarted,
+ * or backend sync reported idle). Keeps the card as evidence instead of leaving
+ * a permanent `Running` badge.
+ */
+export function settleRunningTools(session: Session, reason: string): Session {
+  const settledThinking = finishThinking(session)
+  const hasRunning = hasRunningTool(settledThinking)
+  const slotRunning = Boolean(settledThinking.slot?.running)
+  if (!hasRunning && !slotRunning) return settledThinking
+  return {
+    ...settledThinking,
+    slot: settledThinking.slot ? { ...settledThinking.slot, running: false } : settledThinking.slot,
+    messages: hasRunning
+      ? settledThinking.messages.map((message) =>
+          message.tools.some((tool) => tool.status === 'running')
+            ? {
+                ...message,
+                tools: message.tools.map((tool) =>
+                  tool.status === 'running'
+                    ? {
+                        ...tool,
+                        status: 'error' as const,
+                        result: tool.result || reason,
+                      }
+                    : tool,
+                ),
+              }
+            : message,
+        )
+      : settledThinking.messages,
+  }
+}

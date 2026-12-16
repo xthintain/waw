@@ -155,6 +155,28 @@ export function markTasksSeen(sessionId: string): void {
 }
 
 /**
+ * When the TUI host process restarts, no shell job from the old process can
+ * still be running inside it. Mark any locally cached `running` rows `lost`
+ * immediately so the strip does not show dead spinners while waiting for the
+ * new host's snapshot or `hydrateTasks`.
+ */
+export function markTasksLostOnRestart(): void {
+  let changed = false
+  const endedAt = new Date().toISOString()
+  for (const [id, task] of tasks) {
+    if (task.status !== 'running') continue
+    tasks.set(id, {
+      ...task,
+      status: 'lost',
+      error: task.error ?? 'TUI 宿主已重启，后台任务状态已失效',
+      endedAt: task.endedAt ?? endedAt,
+    })
+    changed = true
+  }
+  if (changed) emit()
+}
+
+/**
  * Fetch this conversation's rows from the host and merge them in.
  *
  * The event stream already replays them on connect; this exists for the case
@@ -165,7 +187,27 @@ export function markTasksSeen(sessionId: string): void {
 export async function hydrateTasks(sessionId: string): Promise<number | null> {
   const rows = await tuiFetchTasks(sessionId)
   if (!rows) return null
-  for (const row of rows) applyTaskUpdate(row)
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const parsed = parseTaskSummary(row)
+    if (parsed) seen.add(parsed.id)
+    applyTaskUpdate(row)
+  }
+  // Reconcile any locally cached `running` row for this session that the host
+  // no longer knows about (e.g. lost or pruned across a restart).
+  let reconciled = false
+  const endedAt = new Date().toISOString()
+  for (const [id, task] of tasks) {
+    if (task.sessionId !== sessionId || task.status !== 'running' || seen.has(id)) continue
+    tasks.set(id, {
+      ...task,
+      status: 'lost',
+      error: task.error ?? '后端已无此运行中任务',
+      endedAt: task.endedAt ?? endedAt,
+    })
+    reconciled = true
+  }
+  if (reconciled) emit()
   return rows.length
 }
 

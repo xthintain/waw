@@ -262,4 +262,128 @@ describe('reducer — host-restart', () => {
     })
     expect(next.sessions.find((session) => session.id === id)?.messages[0]?.text).toBe('live')
   })
+
+  it('settles orphaned running tools on host-restart even after runsBySession was cleared by disconnect', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    // Exact reproduction of the host::restart race: SSE disconnect cleared
+    // `runsBySession` first, leaving the `host::restart` card `running`.
+    const afterDisconnect = {
+      ...base,
+      activeSessionId: id,
+      runsBySession: {},
+      sessions: base.sessions.map((session) =>
+        session.id === id
+          ? {
+              ...session,
+              bodyLoaded: true,
+              slot: {
+                key: 't-restart',
+                kind: 'tool' as const,
+                title: 'host::restart',
+                description: '重启宿主',
+                running: true,
+              },
+              messages: [
+                {
+                  id: 'a1',
+                  role: 'assistant' as const,
+                  text: '',
+                  thinking: [],
+                  tools: [
+                    {
+                      id: 't-restart',
+                      name: 'host::restart',
+                      description: '重启宿主',
+                      status: 'running' as const,
+                      args: '',
+                      result: '',
+                    },
+                  ],
+                },
+              ],
+            }
+          : session,
+      ),
+    }
+
+    const restarted = reducer(afterDisconnect, { type: 'host-restart' })
+    const session = restarted.sessions.find((item) => item.id === id)
+    expect(session?.bodyLoaded).toBe(false)
+    expect(session?.slot?.running).toBe(false)
+    expect(session?.messages[0]?.tools[0]).toMatchObject({ status: 'error' })
+    expect(session?.messages[0]?.tools[0]?.result).toContain('宿主已重启')
+  })
+
+  it('reloads sessions remembered from disconnect when host-restart passes sessionIds', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    const loaded = {
+      ...base,
+      activeSessionId: id,
+      runsBySession: {},
+      sessions: base.sessions.map((session) =>
+        session.id === id ? { ...session, bodyLoaded: true } : session,
+      ),
+    }
+    const next = reducer(loaded, { type: 'host-restart', sessionIds: [id] })
+    expect(next.sessions.find((item) => item.id === id)?.bodyLoaded).toBe(false)
+    expect(next.lastRun).toEqual({ sessionId: id, outcome: 'interrupted', elapsedMs: null })
+  })
+
+  it('settles orphaned running tool cards when settle-slot fires at run end', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    const state = {
+      ...base,
+      activeSessionId: id,
+      sessions: base.sessions.map((session) =>
+        session.id === id
+          ? {
+              ...session,
+              bodyLoaded: true,
+              slot: {
+                key: 't1',
+                kind: 'tool' as const,
+                title: 'ui::suggest',
+                description: '',
+                running: true,
+              },
+              messages: [
+                {
+                  id: 'a1',
+                  role: 'assistant' as const,
+                  text: 'done',
+                  thinking: [],
+                  tools: [
+                    {
+                      id: 't0',
+                      name: 'host::restart',
+                      description: '',
+                      status: 'running' as const,
+                      args: '',
+                      result: '',
+                    },
+                    {
+                      id: 't1',
+                      name: 'ui::suggest',
+                      description: '',
+                      status: 'done' as const,
+                      args: '',
+                      result: 'ok',
+                    },
+                  ],
+                },
+              ],
+            }
+          : session,
+      ),
+    }
+
+    const next = reducer(state, { type: 'settle-slot', sessionId: id })
+    const session = next.sessions.find((item) => item.id === id)
+    expect(session?.slot?.running).toBe(false)
+    expect(session?.messages[0]?.tools[0]).toMatchObject({ status: 'error' })
+    expect(session?.messages[0]?.tools[1]).toMatchObject({ status: 'done', result: 'ok' })
+  })
 })

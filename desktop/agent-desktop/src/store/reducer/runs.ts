@@ -1,7 +1,7 @@
 // reducer 分族 —— 运行态：宿主重启、流缺口、运行中/阶段、轨迹与收尾结果。
 import type { AppState, RunOutcome } from '../../types'
 import type { Action } from '../actions'
-import { finishThinking, updateSession } from '../session-mutations'
+import { hasRunningTool, settleRunningTools, updateSession } from '../session-mutations'
 import { averageTokPerSec, resetRunUsage } from '../usage'
 import { sessionUsage } from '../state'
 
@@ -24,12 +24,23 @@ type RunsAction = Extract<
 export function reduceRuns(state: AppState, action: RunsAction): AppState {
   switch (action.type) {
     case 'host-restart': {
-      const owners = Object.keys(state.runsBySession)
-      if (owners.length === 0) return state
+      // A brief socket drop (`onStatus(false)`) may have already cleared
+      // `runsBySession` BEFORE `host_restarted` arrives. Check in-flight tools,
+      // running slots, and any session IDs remembered from the disconnect too —
+      // otherwise `host-restart` turns into a no-op and a dead tool card (such
+      // as `host::restart` itself) stays `Running` forever.
+      const affected = new Set<string>(Object.keys(state.runsBySession))
+      for (const id of action.sessionIds ?? []) {
+        if (id) affected.add(id)
+      }
+      for (const session of state.sessions) {
+        if (hasRunningTool(session) || session.slot?.running) affected.add(session.id)
+      }
+      if (affected.size === 0) return state
       // The new process knows nothing about those turns, so their slots are
-      // void. Reloading the body is what reconciles the transcript: the dead
-      // host persisted up to its last checkpoint, and the tail the client saw
-      // while streaming is no longer authoritative.
+      // void. Settle orphaned `running` tools immediately (a fast wake run can
+      // block the subsequent history-page overwrite) AND mark `bodyLoaded: false`
+      // so idle/finished transcripts reload the host's authoritative disk copy.
       let next: AppState = {
         ...state,
         runsBySession: {},
@@ -38,14 +49,13 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
         runStartedAt: null,
         runPhase: null,
       }
-      for (const id of owners) {
+      for (const id of affected) {
         next = updateSession(next, id, (session) => ({
-          ...session,
+          ...settleRunningTools(session, 'TUI 宿主已重启，这次调用未收到返回结果。'),
           bodyLoaded: false,
-          slot: session.slot ? { ...session.slot, running: false } : session.slot,
         }))
       }
-      return owners.includes(state.activeSessionId)
+      return affected.has(state.activeSessionId)
         ? {
             ...next,
             lastRun: {
@@ -66,34 +76,14 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
       const owners = Object.keys(state.runsBySession)
       let next = state
       for (const session of state.sessions) {
-        const running = session.messages.some((message) =>
-          message.tools.some((tool) => tool.status === 'running'),
-        )
-        const busy = running || session.slot?.running || Boolean(state.runsBySession[session.id])
+        const busy =
+          hasRunningTool(session) ||
+          Boolean(session.slot?.running) ||
+          Boolean(state.runsBySession[session.id])
         if (!busy) continue
-        next = updateSession(next, session.id, (current) => {
-          const settled = finishThinking(current)
-          return {
-            ...settled,
-            slot: settled.slot ? { ...settled.slot, running: false } : settled.slot,
-            messages: settled.messages.map((message) =>
-              message.tools.some((tool) => tool.status === 'running')
-                ? {
-                    ...message,
-                    tools: message.tools.map((tool) =>
-                      tool.status === 'running'
-                        ? {
-                            ...tool,
-                            status: 'error' as const,
-                            result: 'TUI 宿主已断开，这次调用没有返回结果。',
-                          }
-                        : tool,
-                    ),
-                  }
-                : message,
-            ),
-          }
-        })
+        next = updateSession(next, session.id, (current) =>
+          settleRunningTools(current, 'TUI 宿主已断开，这次调用没有返回结果。'),
+        )
       }
       if (owners.length === 0) return next
       return {

@@ -185,3 +185,37 @@ describe('messagesFromTuiBlocks — change tally', () => {
     expect(assistant?.text ?? '').not.toContain('改动文件')
   })
 })
+
+describe('messagesFromTuiBlocks — parallel tool pairing', () => {
+  it('pairs parallel run→done tool blocks by callId without leaving earlier calls running', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'user', text: '同时读两个文件' },
+      { kind: 'tool', name: 'fs::read_file', status: 'run', callId: 'c1', note: 'a.ts' },
+      { kind: 'tool', name: 'fs::read_file', status: 'run', callId: 'c2', note: 'b.ts' },
+      {
+        kind: 'tool',
+        name: 'fs::read_file',
+        status: 'done',
+        callId: 'c1',
+        note: 'a.ts',
+        output: 'A',
+        durationMs: 10,
+      },
+      {
+        kind: 'tool',
+        name: 'fs::read_file',
+        status: 'done',
+        callId: 'c2',
+        note: 'b.ts',
+        output: 'B',
+        durationMs: 20,
+      },
+    ])
+    const assistant = messages.find((m) => m.role === 'assistant')
+    expect(assistant?.tools).toHaveLength(2)
+    expect(assistant?.tools.map((t) => ({ status: t.status, result: t.result }))).toEqual([
+      { status: 'done', result: 'A' },
+      { status: 'done', result: 'B' },
+    ])
+  })
+})

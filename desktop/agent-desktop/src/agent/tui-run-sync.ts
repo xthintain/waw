@@ -41,11 +41,18 @@ export function applyHostRunState(
     dispatch({ type: 'run-phase', phase, sessionId })
   } else {
     // No run is executing in the host. A transcript that still says Running is
-    // describing a turn that ended with an earlier process; the host's own
-    // startup repair has already settled the stored tool blocks, so clearing
-    // the run slot is what makes the two agree.
+    // describing a turn that ended with an earlier process; settle any
+    // lingering `running` tool cards and clear the run slot so UI and host
+    // agree immediately even if a body reload has not run yet.
     dispatch({ type: 'running', running: false, sessionId })
+    dispatch({
+      type: 'settle-slot',
+      sessionId,
+      reason: 'TUI 宿主当前没有运行中的任务，这次调用未记录返回结果。',
+    })
     dispatch({ type: 'run-phase', phase: null, sessionId })
+    ctx.pendingTools.length = 0
+    ctx.pendingBySession?.delete(sessionId)
   }
 
   // A QUESTION OUTRANKS THE STATUS WORD — the same rule as the host's resume().

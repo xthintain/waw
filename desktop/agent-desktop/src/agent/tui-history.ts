@@ -18,6 +18,10 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
   const out: ChatMessage[] = []
   let assistant: ChatMessage | null = null
   let lastLegacyRetryKey: string | null = null
+  // Track in-flight tool cards by `callId` within the current assistant bubble
+  // so parallel tool batches (`[A(run), B(run), A(done), B(done)]`) pair back
+  // to the right card instead of leaving earlier cards stuck on `running`.
+  const pendingByCallId = new Map<string, ToolCard>()
 
   const ensureAssistant = (): ChatMessage => {
     if (!assistant) {
@@ -58,6 +62,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
       case 'user': {
         assistant = null
         lastLegacyRetryKey = null
+        pendingByCallId.clear()
         out.push({
           id: crypto.randomUUID(),
           role: 'user',
@@ -153,18 +158,37 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
               ...(block.thinkingMs !== undefined ? { thinkingMs: block.thinkingMs } : {}),
             }
           : undefined
-        // run→done 成对时合并，避免历史回放出现「空结果」重复卡
+        // run→done 成对时合并，避免历史回放出现「空结果」重复卡。
+        // 并行只读工具会先写多个 run 再按顺序写 done，因此优先按 callId 精确
+        // 配对，再按工具名倒序找同类 running 卡，而不是只看末尾一张卡。
         if (block.status !== 'run') {
-          const last = msg.tools[msg.tools.length - 1]
-          if (last && last.name === block.name && last.status === 'running') {
-            last.status = status
-            last.description = description || last.description
-            last.args = block.note || last.args
-            last.result = block.output?.slice(0, 4000) || last.result
-            if (block.hooks?.length) last.hooks = block.hooks
-            if (block.diff) last.diff = block.diff
-            if (block.diffTruncated) last.diffTruncated = true
-            if (beat && last.thinking === undefined) Object.assign(last, beat)
+          let target: ToolCard | undefined
+          if (block.callId) {
+            const matched = pendingByCallId.get(block.callId)
+            if (matched && matched.status === 'running') {
+              target = matched
+              pendingByCallId.delete(block.callId)
+            }
+          }
+          if (!target) {
+            for (let i = msg.tools.length - 1; i >= 0; i -= 1) {
+              const candidate = msg.tools[i]
+              if (candidate && candidate.name === block.name && candidate.status === 'running') {
+                target = candidate
+                break
+              }
+            }
+          }
+          if (target) {
+            target.status = status
+            target.description = description || target.description
+            target.args = block.note || target.args
+            target.result = block.output?.slice(0, 4000) || target.result
+            if (block.hooks?.length) target.hooks = block.hooks
+            if (block.diff) target.diff = block.diff
+            if (block.diffTruncated) target.diffTruncated = true
+            if (block.durationMs !== undefined) target.durationMs = block.durationMs
+            if (beat && target.thinking === undefined) Object.assign(target, beat)
             break
           }
         }
@@ -181,6 +205,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
           ...(beat ?? {}),
         }
+        if (status === 'running' && block.callId) pendingByCallId.set(block.callId, tool)
         msg.tools = [...msg.tools, tool]
         updateAssistant(appendTool(msg, tool.id))
         break

@@ -16,4 +16,10 @@ export type TuiFeedCtx = {
    * never against whatever session happens to be active.
    */
   pendingBySession?: Map<string, PendingTool[]>
+  /**
+   * Sessions that were mid-run when the event stream disconnected before a
+   * `host_restarted` arrived (so `host-restart` can still reload their bodies
+   * even after `onStatus(false)` cleared `runsBySession`).
+   */
+  takeDisconnectedRunSessions?: () => string[]
 }

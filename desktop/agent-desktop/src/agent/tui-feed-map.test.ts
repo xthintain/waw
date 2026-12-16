@@ -782,6 +782,25 @@ describe('dispatchTuiAgentEvent — host restart', () => {
     expect(actions).toEqual([{ type: 'host-restart' }])
     resetParallelStore()
   })
+
+  it('clears pending tool pairings and forwards disconnected session IDs on host_restarted', () => {
+    const actions: Action[] = []
+    const bySession = new Map([['s2', [{ id: 't2', name: 'shell::exec', callId: 'c2' }]]])
+    const ctx: TuiFeedCtx = {
+      sessionId: 's1',
+      pendingTools: [{ id: 't1', name: 'host::restart', callId: 'c1' }],
+      pendingBySession: bySession,
+      takeDisconnectedRunSessions: () => ['s1'],
+    }
+    dispatchTuiAgentEvent(
+      { type: 'host_restarted', previous: 'old-1' },
+      (a) => actions.push(a),
+      ctx,
+    )
+    expect(ctx.pendingTools).toEqual([])
+    expect(bySession.size).toBe(0)
+    expect(actions).toEqual([{ type: 'host-restart', sessionIds: ['s1'] }])
+  })
 })
 
 describe('dispatchTuiAgentEvent — progress blocks', () => {

@@ -77,9 +77,17 @@ describe('applyHostRunState', () => {
     expect(getPendingHitl()).toBeNull()
   })
 
-  it('clears Running when the host holds nothing at all', () => {
+  it('clears Running and settles orphaned tools when the host holds nothing at all', () => {
     const { actions, dispatch } = recorder()
-    applyHostRunState(null, 's1', dispatch, ctx('s1'), { reask: true })
+    const feedCtx = {
+      sessionId: 's1',
+      pendingTools: [{ id: 't1', name: 'host::restart', callId: 'c1' }],
+    }
+    applyHostRunState(null, 's1', dispatch, feedCtx, { reask: true })
     expect(actions).toContainEqual({ type: 'running', running: false, sessionId: 's1' })
+    expect(actions).toContainEqual(
+      expect.objectContaining({ type: 'settle-slot', sessionId: 's1' }),
+    )
+    expect(feedCtx.pendingTools).toEqual([])
   })
 })
