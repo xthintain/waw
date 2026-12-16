@@ -31,6 +31,16 @@ import {
 import type { ContextSummaryPort } from './context-summary.js'
 import { runTurnCompaction } from './turn-compaction.js'
 
+import {
+  createNotice,
+  markNoticeEmitted,
+  noticeActionForError,
+  noticeContextData,
+  noticeKey,
+  noticeMetaBlock,
+  type NoticeContext,
+} from './notice.js'
+
 import type { ToolExecutor } from './tool-executor.js'
 
 import type { QueuedUserInput } from './action-queue.js'
@@ -247,6 +257,8 @@ export interface RunnerDeps {
    * rather than in the wire parser.
    */
   llmRetry?: LlmRetryPolicy
+  /** Endpoint facts stamped on structured notices when the caller knows them. */
+  noticeContext?: NoticeContext
 }
 
 interface PendingToolCall {
@@ -392,6 +404,8 @@ export async function* llmTurn(
   // for "no plugins".
   const itemToBlock = deps.itemToBlock ?? defaultItemChain()
   const retry = resolveLlmRetry(deps.llmRetry)
+  const retryKey = noticeKey('retry')
+  let retryCount = 0
   for (let attempt = 0; ; attempt += 1) {
     try {
       for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
@@ -447,7 +461,43 @@ export async function* llmTurn(
       break
     } catch (err) {
       const retryNo = attempt + 1
-      if (params.signal.aborted || retryNo > retry.attempts || !isRetryableLlmError(err)) {
+      const reasonFull = err instanceof Error ? err.message : String(err)
+      const reasonText = reasonFull.slice(0, 300)
+      const errorData = reasonFull.slice(0, 4000)
+      const endpoint = noticeContextData(deps.noticeContext, reasonFull)
+      const retryFailedBlock = (severity: 'warn' | 'error', aborted: boolean): StreamBlock => {
+        const note = createNotice({
+          key: retryKey,
+          kind: 'llm-retry-failed',
+          severity,
+          title: aborted ? '重试已中断' : '模型请求失败',
+          final: true,
+          data: {
+            ...endpoint,
+            error: errorData,
+            retries: retryCount,
+            attempt: retryCount,
+            maxAttempts: retry.attempts,
+            retryable: !aborted,
+            ...(aborted ? { reason: 'aborted' } : {}),
+            ...(aborted ? {} : { action: noticeActionForError(reasonFull) }),
+          },
+        })
+        const text = aborted
+          ? `模型请求重试已中断（已重试 ${retryCount} 次）：${reasonText}`
+          : `模型请求失败（已重试 ${retryCount} 次）：${reasonText}`
+        return noticeMetaBlock(note, text)
+      }
+      const canRetry =
+        !params.signal.aborted && retryNo <= retry.attempts && isRetryableLlmError(err)
+      if (!canRetry) {
+        if (retryCount > 0) {
+          const aborted = params.signal.aborted
+          const block = retryFailedBlock(aborted ? 'warn' : 'error', aborted)
+          blocks.push(block)
+          if (!aborted) markNoticeEmitted(err)
+          yield { type: 'block', block }
+        }
         throw err
       }
       // This attempt did not commit: text blocks are still held, and no tool
@@ -464,16 +514,60 @@ export async function* llmTurn(
       finishInfo = null
       measuredUsage = null
       const delay = retry.delayMs(retryNo)
-      const reasonText = (err instanceof Error ? err.message : String(err)).slice(0, 300)
-      const notice: StreamBlock = {
-        kind: 'meta',
-        text: `模型请求中断（${reasonText}），${Math.round(delay / 1000)}s 后进行第 ${retryNo}/${retry.attempts} 次重试`,
-      }
+      retryCount = retryNo
+      const retryNotice = createNotice({
+        key: retryKey,
+        kind: 'llm-retry',
+        severity: 'warn',
+        title: '模型请求重试',
+        data: {
+          ...endpoint,
+          attempt: retryNo,
+          maxAttempts: retry.attempts,
+          delayMs: delay,
+          retryable: true,
+          error: errorData,
+        },
+      })
+      const notice = noticeMetaBlock(
+        retryNotice,
+        `模型请求中断（${reasonText}），${Math.round(delay / 1000)}s 后进行第 ${retryNo}/${retry.attempts} 次重试`,
+      )
       blocks.push(notice)
       yield { type: 'block', block: notice }
-      await retry.wait(delay, params.signal)
-      if (params.signal.aborted) throw err
+      let abortedDuringWait = false
+      try {
+        await retry.wait(delay, params.signal)
+      } catch (waitErr) {
+        abortedDuringWait = true
+        void waitErr
+      }
+      if (params.signal.aborted || abortedDuringWait) {
+        const block = retryFailedBlock('warn', true)
+        blocks.push(block)
+        yield { type: 'block', block }
+        throw err
+      }
     }
+  }
+
+  if (retryCount > 0) {
+    const recovered = createNotice({
+      key: retryKey,
+      kind: 'llm-retry-recovered',
+      severity: 'success',
+      title: '模型请求已恢复',
+      final: true,
+      data: {
+        ...noticeContextData(deps.noticeContext),
+        retries: retryCount,
+        attempt: retryCount,
+        maxAttempts: retry.attempts,
+      },
+    })
+    const block = noticeMetaBlock(recovered, `模型请求已恢复（重试 ${retryCount} 次）`)
+    blocks.push(block)
+    yield { type: 'block', block }
   }
 
   // The endpoint's own count for the request just made. `promptTokens` covers
@@ -513,23 +607,43 @@ export async function* llmTurn(
     // Nothing came back: no text, no tool call, no reasoning. Closing as done
     // without a word is how an endpoint answering 200 with an empty body looked
     // exactly like a model with nothing to say.
+    const notice = createNotice({
+      kind: 'empty-response',
+      severity: 'error',
+      title: '模型没有返回内容',
+      final: true,
+      data: {
+        ...noticeContextData(deps.noticeContext),
+        action: 'open-model',
+      },
+    })
     yield {
       type: 'block',
-      block: {
-        kind: 'meta',
-        err: true,
-        text: '模型没有返回任何内容（无文本、无工具调用、无思考）——检查模型 id、端点地址与 wireFormat',
-      },
+      block: noticeMetaBlock(
+        notice,
+        '模型没有返回任何内容（无文本、无工具调用、无思考）——检查模型 id、端点地址与 wireFormat',
+      ),
     }
   }
 
   if (textFrames === 1 && textAcc.trim().length >= NON_STREAM_MIN_CHARS) {
+    const durationMs = Date.now() - startedAt
+    const notice = createNotice({
+      kind: 'non-stream',
+      severity: 'info',
+      title: '上游未流式',
+      data: {
+        ...noticeContextData(deps.noticeContext),
+        chars: textAcc.trim().length,
+        durationMs,
+      },
+    })
     yield {
       type: 'block',
-      block: {
-        kind: 'meta',
-        text: `上游未流式 · 整段 ${textAcc.trim().length} 字在 ${fmtMs(Date.now() - startedAt)} 后一次到达`,
-      },
+      block: noticeMetaBlock(
+        notice,
+        `上游未流式 · 整段 ${textAcc.trim().length} 字在 ${fmtMs(durationMs)} 后一次到达`,
+      ),
     }
   }
 

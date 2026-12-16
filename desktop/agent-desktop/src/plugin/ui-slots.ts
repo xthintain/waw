@@ -80,6 +80,7 @@ export const UI_SLOT_IDS = [
   'response.thinking',
   'response.compaction',
   'response.changes',
+  'response.notice',
   'response.body',
   'response.markdown',
   'tool.batch',

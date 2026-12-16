@@ -9,6 +9,7 @@ import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
 import type { ParallelTask } from '../feed/parallel/types.js'
 import { patchDiffOf } from '../agent/patch-diff.js'
+import { createNotice, noticeMetaBlock } from '../agent/notice.js'
 import { renameWithRetry } from './atomic-rename.js'
 import { llmUserText, type LlmMessage } from '@waw/llm-compat'
 
@@ -455,7 +456,15 @@ function parseToolArgs(raw: string | undefined): Record<string, unknown> {
 export function recoverDraft(file: SessionFile): SessionFile {
   const text = file.draft?.trim()
   if (!text) return file.draft === undefined ? file : { ...file, draft: undefined }
-  const note: SessionBlock = { kind: 'meta', text: '(宿主中断：以上为已生成的部分回答)' }
+  const note: SessionBlock = noticeMetaBlock(
+    createNotice({
+      kind: 'host-restart',
+      severity: 'info',
+      title: '宿主中断',
+      data: { error: '(宿主中断：以上为已生成的部分回答)', source: 'desktop' },
+    }),
+    '(宿主中断：以上为已生成的部分回答)',
+  )
   return {
     ...file,
     messages: [...file.messages, { role: 'assistant', content: text }],

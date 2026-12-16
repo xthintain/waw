@@ -1,3 +1,4 @@
+import type { TuiNotice } from '@waw/shared-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   averageTokPerSec,
@@ -352,54 +353,105 @@ describe('run status trail', () => {
   })
 })
 
-describe('assistant lifecycle notes', () => {
+describe('assistant lifecycle notices', () => {
   function textOf(state: AppState, id: string): string {
     return session(state, id).messages.at(-1)?.text ?? ''
   }
 
-  it('appends the web-format error line once', () => {
+  function noticesOf(state: AppState, id: string): TuiNotice[] {
+    return session(state, id).messages.at(-1)?.notices ?? []
+  }
+
+  it('upserts a structured error notice without touching body text', () => {
     let state = reducer(baseState(), {
       type: 'assistant-text-append',
       sessionId: 'a',
       text: 'halo',
     })
-    state = reducer(state, { type: 'assistant-error-note', sessionId: 'a', text: 'boom' })
-    state = reducer(state, { type: 'assistant-error-note', sessionId: 'a', text: 'boom' })
+    const notice: TuiNotice = {
+      key: 'err-1',
+      kind: 'llm-error',
+      severity: 'error',
+      title: '运行失败',
+      data: { error: 'boom' },
+      at: 1,
+      final: true,
+    }
+    state = reducer(state, { type: 'notice-upsert', sessionId: 'a', notice })
+    state = reducer(state, { type: 'notice-upsert', sessionId: 'a', notice })
 
-    expect(textOf(state, 'a')).toBe('halo\n\n**[错误]** boom')
+    expect(textOf(state, 'a')).toBe('halo')
+    expect(textOf(state, 'a')).not.toContain('（错误）')
+    expect(textOf(state, 'a')).not.toContain('[错误]')
+    expect(noticesOf(state, 'a')).toHaveLength(1)
+    expect(noticesOf(state, 'a')[0]).toMatchObject({ key: 'err-1', kind: 'llm-error' })
   })
 
-  it('does not print a failure the kernel already streamed', () => {
-    let state = reducer(baseState(), {
-      type: 'assistant-text-append',
-      sessionId: 'a',
-      text: 'run failed · boom',
-    })
-    state = reducer(state, { type: 'assistant-error-note', sessionId: 'a', text: 'boom' })
-
-    expect(textOf(state, 'a')).toBe('run failed · boom')
-  })
-
-  it('appends the interruption marker once and ignores blank reasons', () => {
+  it('merges the interruption notice from an event with the kernel meta notice', () => {
     let state = reducer(baseState(), {
       type: 'assistant-text-append',
       sessionId: 'a',
       text: 'halo',
     })
     state = reducer(state, {
-      type: 'assistant-interrupt-note',
+      type: 'notice-upsert',
       sessionId: 'a',
-      text: 'user_interrupt',
+      notice: {
+        key: 'run-interrupted:meta',
+        kind: 'run-interrupted',
+        severity: 'info',
+        title: '已中断',
+        data: { error: 'aborted' },
+        at: 1,
+        final: true,
+      },
     })
     state = reducer(state, {
-      type: 'assistant-interrupt-note',
+      type: 'notice-upsert',
       sessionId: 'a',
-      text: 'user_interrupt',
+      notice: {
+        key: 'interrupt:event',
+        kind: 'run-interrupted',
+        severity: 'info',
+        title: '已中断',
+        data: { reason: 'user_interrupt' },
+        at: 2,
+        final: true,
+      },
     })
-    const once = textOf(state, 'a')
-    state = reducer(state, { type: 'assistant-interrupt-note', sessionId: 'a', text: '   ' })
 
-    expect(once).toBe('halo\n\n*[已中断 · user_interrupt]*')
-    expect(textOf(state, 'a')).toBe(once)
+    const notices = noticesOf(state, 'a')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      key: 'run-interrupted:meta',
+      kind: 'run-interrupted',
+      data: { reason: 'user_interrupt' },
+    })
+    expect(textOf(state, 'a')).toBe('halo')
+    expect(textOf(state, 'a')).not.toContain('已中断')
+  })
+
+  it('opens a fresh assistant bubble when a notice lands after a user turn', () => {
+    let state = reducer(baseState(), {
+      type: 'user',
+      sessionId: 'a',
+      id: 'u1',
+      text: 'hi',
+    })
+    state = reducer(state, {
+      type: 'notice-upsert',
+      sessionId: 'a',
+      notice: {
+        key: 'local-1',
+        kind: 'local',
+        severity: 'warn',
+        title: '消息未发送',
+        at: 1,
+      },
+    })
+    const messages = session(state, 'a').messages
+    expect(messages.at(-1)?.role).toBe('assistant')
+    expect(messages.at(-1)?.notices?.[0]?.key).toBe('local-1')
+    expect(messages.at(-1)?.text).toBe('')
   })
 })

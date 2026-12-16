@@ -18,6 +18,13 @@ import { readableModelText } from './text-unescape.js'
 import { LlmUnconfiguredError } from './llm-unconfigured.js'
 
 import { coalesceBlocks } from './snapshot.js'
+import {
+  createNotice,
+  noticeContextData,
+  noticeMetaBlock,
+  runFailureNoticeBlock,
+  wasNoticeEmitted,
+} from './notice.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
 import { classifyLlmFinish } from '@waw/llm-compat'
@@ -397,14 +404,25 @@ async function* runAgentInner(
       // finished, so there is nothing to pursue yet. The ordinary stop rule
       // still applies once the resume budget is spent.
       if (incompleteExhausted) {
-        const note: StreamBlock = {
-          kind: 'meta',
-          err: true,
-          text:
-            `上游连续 ${MAX_STREAM_RESUMES + 1} 次返回了不完整的工具调用` +
-            (turn.finish?.incompleteTool ? `（${turn.finish.incompleteTool}）` : '') +
-            '，已停止本轮。这不是计划状态的问题：请检查模型/provider，或换一个模型再试。',
-        }
+        const text =
+          `上游连续 ${MAX_STREAM_RESUMES + 1} 次返回了不完整的工具调用` +
+          (turn.finish?.incompleteTool ? `（${turn.finish.incompleteTool}）` : '') +
+          '，已停止本轮。这不是计划状态的问题：请检查模型/provider，或换一个模型再试。'
+        const note: StreamBlock = noticeMetaBlock(
+          createNotice({
+            kind: 'tool-loop',
+            severity: 'error',
+            title: '工具调用不完整',
+            final: true,
+            data: {
+              stage: 'tools',
+              error: text,
+              action: 'regenerate',
+              ...(turn.finish?.incompleteTool ? { reason: turn.finish.incompleteTool } : {}),
+            },
+          }),
+          text,
+        )
         blocks.push(note)
         yield { type: 'block', block: note }
         checkpoint(true)
@@ -840,7 +858,18 @@ async function* runAgentInner(
         // Say so before closing: "plan still active, run ended" with no word
         // reads as a crash. Persisted like any other block, so a reload keeps it.
         if (continuation.notice) {
-          const notice: StreamBlock = { kind: 'meta', text: continuation.notice }
+          const notice: StreamBlock = noticeMetaBlock(
+            createNotice({
+              kind: 'continuation',
+              severity: 'info',
+              title: '任务继续提示',
+              data: {
+                ...(continuation.source ? { source: continuation.source } : {}),
+                ...noticeContextData(runDeps.noticeContext),
+              },
+            }),
+            continuation.notice,
+          )
           blocks.push(notice)
           checkpoint(true)
           yield { type: 'block', block: notice }
@@ -851,10 +880,15 @@ async function* runAgentInner(
 
       if (maxRounds !== undefined && rounds >= maxRounds) {
         endReason = 'max_rounds'
-        const notice: StreamBlock = {
-          kind: 'meta',
-          text: `已达到本次运行的最大模型轮数（${maxRounds}）：工具已关闭，正在用已有信息收尾`,
-        }
+        const notice: StreamBlock = noticeMetaBlock(
+          createNotice({
+            kind: 'tool-loop',
+            severity: 'warn',
+            title: '达到最大模型轮数',
+            data: { stage: 'rounds', ...noticeContextData(runDeps.noticeContext) },
+          }),
+          `已达到本次运行的最大模型轮数（${maxRounds}）：工具已关闭，正在用已有信息收尾`,
+        )
         blocks.push(notice)
         checkpoint(true)
         yield { type: 'block', block: notice }
@@ -928,18 +962,19 @@ async function* runAgentInner(
       reason.length > ERROR_TEXT_LIMIT
         ? `${reason.slice(0, ERROR_TEXT_LIMIT)}\n…（错误信息过长，已截断；完整内容见日志）`
         : reason
-    yield {
-      type: 'block',
-      // A keyless session never sent a request, so there is nothing to diagnose:
-      // the message names the fix, and it is toned as a configuration note rather
-      // than prefixed with `run failed · `, which reads like an endpoint fault.
-      block:
-        err instanceof LlmUnconfiguredError
-          ? { kind: 'meta', err: true, text: reason }
-          : {
-              kind: 'text',
-              text: params.signal.aborted ? 'run interrupted' : `run failed · ${detail}`,
-            },
+    const aborted = params.signal.aborted
+    const retryAlreadyFinal = !aborted && wasNoticeEmitted(err)
+    if (!retryAlreadyFinal) {
+      yield {
+        type: 'block',
+        block: runFailureNoticeBlock({
+          aborted,
+          unconfigured: err instanceof LlmUnconfiguredError,
+          reason,
+          detail,
+          context: runDeps.noticeContext,
+        }),
+      }
     }
     yield* flushCompactNote()
     // The frame still closes on error/abort so the divider rail ends cleanly

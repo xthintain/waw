@@ -7,12 +7,14 @@ import type {
   TuiAttachmentMeta,
   TuiCompactionSummary,
   TuiFileEdit,
+  TuiNotice,
   TuiTaskOrigin,
 } from '@waw/shared-types'
 import type { LlmMessage, LlmOpenAiTool, LlmStreamItem, LlmUserContent } from '@waw/llm-compat'
 import type { ActionQueue, TurnAttachment } from './action-queue.js'
 export type { TurnAttachment }
 import type { ContextSummaryPort } from './context-summary.js'
+import type { NoticeContext } from './notice.js'
 import type { LlmProvider } from './llm.js'
 
 /** Tool definition (MCP-shaped, used by the registry and OpenAI tool schema). */
@@ -290,7 +292,9 @@ export type StreamBlock =
       kind: 'meta'
       text: string
       err?: boolean
-      metaKind?: 'compaction' | 'file-edits'
+      metaKind?: 'compaction' | 'file-edits' | 'notice'
+      /** Structured notice when `metaKind === 'notice'`; `text` stays for CLI. */
+      notice?: TuiNotice
       /**
        * The run's written files, when this note is the edit tally.
        *
@@ -390,6 +394,8 @@ export interface RunRuntimeOverrides {
    * card can show the authoritative file list.
    */
   fileEdits?: import('./file-edit-ledger.js').FileEditLedger
+  /** Endpoint facts stamped on structured notices for this run. */
+  noticeContext?: NoticeContext
 }
 
 /** The per-run facts a parallel child's system prompt needs. */

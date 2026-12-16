@@ -9,6 +9,12 @@ import { appendStreamText, appendStreamThinking, takeStream } from './stream-sto
 import { estimateTokens } from '../lib/token-estimate'
 import { parseEditNote } from '../lib/file-edits'
 import { isCompactionMetaBlock } from '../lib/compaction-card'
+import { normalizeNotice } from '../lib/notice-state'
+import {
+  noticeFromErrorEvent,
+  noticeFromInterruptEvent,
+  noticeFromLegacyMeta,
+} from '../lib/notice-parse'
 import { stepFromPhase, stepFromTool } from '../lib/run-steps'
 import { notifyPluginsUpdated, notifyTreeChanged } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
@@ -271,14 +277,22 @@ export function dispatchTuiAgentEvent(
     }
     case 'interrupted': {
       commitStream(sid, dispatch)
-      dispatch({ type: 'assistant-interrupt-note', sessionId: sid, text: event.reason })
+      dispatch({
+        type: 'notice-upsert',
+        sessionId: sid,
+        notice: noticeFromInterruptEvent(event.reason),
+      })
       dispatch({ type: 'run-outcome', sessionId: sid, outcome: 'interrupted' })
       finishRun(sid, event.requestId, dispatch, ctx)
       return
     }
     case 'error': {
       commitStream(sid, dispatch)
-      dispatch({ type: 'assistant-error-note', sessionId: sid, text: event.message })
+      dispatch({
+        type: 'notice-upsert',
+        sessionId: sid,
+        notice: noticeFromErrorEvent(event.message),
+      })
       dispatch({ type: 'run-outcome', sessionId: sid, outcome: 'error' })
       finishRun(sid, event.requestId, dispatch, ctx)
       return
@@ -545,9 +559,9 @@ function applyBlock(
     case 'meta': {
       commitStream(sid, dispatch)
       dispatch({ type: 'thinking-finish', sessionId: sid })
-      // The edit tally is a card, not a `（提示）` line. Structured `files` is
-      // the host's own row list; the text fallback covers a transcript replayed
-      // from before the host sent the rows.
+      // The edit tally is a card, not a plain prose line. Structured `files`
+      // is the host's own row list; the text fallback covers a transcript
+      // replayed from before the host sent the rows.
       const changes = block.err
         ? null
         : ((block.files?.length ? block.files : parseEditNote(block.text)) ?? null)
@@ -555,8 +569,18 @@ function applyBlock(
         dispatch({ type: 'file-edits', sessionId: sid, files: changes })
         return
       }
+      // Structured notices win before compaction: the 90% hard-limit warning
+      // still carries a legacy compaction-ish text.
+      if (block.metaKind === 'notice' && block.notice) {
+        dispatch({
+          type: 'notice-upsert',
+          sessionId: sid,
+          notice: normalizeNotice(block.notice),
+        })
+        return
+      }
       // Compaction events are rendered as a dedicated CompactionCard UI, never
-      // as a plain `（提示）...` prose line.
+      // as a plain prose line.
       if (isCompactionMetaBlock(block)) {
         dispatch({
           type: 'assistant-compact-note',
@@ -567,15 +591,14 @@ function applyBlock(
         return
       }
       // Model/reasoning switches are routine bookkeeping: the pickers already
-      // show the new target, and appending `（提示）llm → …` / `（提示）reasoning
-      // → …` to the assistant bubble repeated on every switch. Real meta
-      // (errors, degraded modules, plugin failures) still surfaces.
+      // show the new target, and spelling them out in the assistant bubble
+      // repeated on every switch. Real meta (errors, degraded modules, plugin
+      // failures) still surfaces as a structured notice.
       if (!block.err && isSwitchNote(block.text)) return
-      dispatch({
-        type: 'assistant-text-append',
-        sessionId: sid,
-        text: `\n（${block.err ? '错误' : '提示'}）${block.text}\n`,
-      })
+      const legacy = noticeFromLegacyMeta(block.text, block.err)
+      if (legacy) {
+        dispatch({ type: 'notice-upsert', sessionId: sid, notice: legacy })
+      }
       return
     }
     case 'tool': {

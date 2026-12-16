@@ -518,11 +518,16 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
     const { actions } = collect([
       { type: 'interrupted', sessionId: 's1', requestId: 'r1', reason: 'user_interrupt' },
     ])
-    expect(actions).toContainEqual({
-      type: 'assistant-interrupt-note',
-      sessionId: 's1',
-      text: 'user_interrupt',
-    })
+    expect(actions).toContainEqual(
+      expect.objectContaining({
+        type: 'notice-upsert',
+        sessionId: 's1',
+        notice: expect.objectContaining({
+          kind: 'run-interrupted',
+          data: expect.objectContaining({ reason: 'user_interrupt' }),
+        }),
+      }),
+    )
     expect(actions).toContainEqual({
       type: 'run-outcome',
       sessionId: 's1',
@@ -535,7 +540,17 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
     const { actions } = collect([
       { type: 'error', sessionId: 's1', requestId: 'r1', message: 'boom' },
     ])
-    expect(actions).toContainEqual({ type: 'assistant-error-note', sessionId: 's1', text: 'boom' })
+    expect(actions).toContainEqual(
+      expect.objectContaining({
+        type: 'notice-upsert',
+        sessionId: 's1',
+        notice: expect.objectContaining({
+          kind: 'llm-error',
+          severity: 'error',
+          data: expect.objectContaining({ error: 'boom' }),
+        }),
+      }),
+    )
     expect(actions).toContainEqual({ type: 'run-outcome', sessionId: 's1', outcome: 'error' })
     expect(actions).toContainEqual({ type: 'running', running: false, sessionId: 's1' })
   })

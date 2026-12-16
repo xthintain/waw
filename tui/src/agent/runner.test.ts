@@ -895,6 +895,19 @@ describe('a dropped LLM request is retried', () => {
     expect(notes).toHaveLength(2)
     expect(notes[0]).toContain('第 1/5 次重试')
     expect(notes[1]).toContain('第 2/5 次重试')
+    const notices = events.flatMap((e) =>
+      e.type === 'block' && e.block.kind === 'meta' && e.block.metaKind === 'notice'
+        ? [e.block.notice!]
+        : [],
+    )
+    const retries = notices.filter((n) => n.kind === 'llm-retry')
+    expect(retries).toHaveLength(2)
+    expect(retries[0]?.key).toBe(retries[1]?.key)
+    expect(retries[1]?.data).toMatchObject({ attempt: 2, maxAttempts: 5, delayMs: 6000 })
+    const recovered = notices.find((n) => n.kind === 'llm-retry-recovered')
+    expect(recovered?.key).toBe(retries[0]?.key)
+    expect(recovered?.data?.retries).toBe(2)
+    expect(recovered?.final).toBe(true)
     expect(textBlocks(events)).toEqual(['final answer'])
   })
 
@@ -914,8 +927,19 @@ describe('a dropped LLM request is retried', () => {
     }
     const events = await collect(params(), deps)
     expect(attempts).toBe(6)
-    expect(textBlocks(events).some((t) => t.startsWith('run failed'))).toBe(true)
+    const meta = events.flatMap((e) =>
+      e.type === 'block' && e.block.kind === 'meta' ? [e.block] : [],
+    )
+    const failed = meta.find(
+      (b) => b.metaKind === 'notice' && b.notice?.kind === 'llm-retry-failed',
+    )
+    expect(failed).toBeDefined()
+    expect(failed?.text).toContain('模型请求失败')
+    expect(failed?.notice?.final).toBe(true)
+    expect(failed?.notice?.severity).toBe('error')
+    expect(failed?.notice?.data).toMatchObject({ retries: 5, maxAttempts: 5 })
     expect(textBlocks(events)).not.toContain('never shown')
+    expect(textBlocks(events).some((t) => t.startsWith('run failed'))).toBe(false)
   })
 
   it('does not retry an auth failure', async () => {

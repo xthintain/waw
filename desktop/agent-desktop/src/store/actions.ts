@@ -1,5 +1,5 @@
 // 会话界面能派发的全部动作（纯类型，reducer 与测试共用）。
-import type { ToolHookReport, TuiCompactionSummary } from '@waw/shared-types'
+import type { ToolHookReport, TuiCompactionSummary, TuiNotice } from '@waw/shared-types'
 import type { BackgroundSelection } from '../plugin/types'
 import type {
   ContextStats,
@@ -179,8 +179,7 @@ export type Action =
   | { type: 'run-timing'; sessionId: string; elapsedMs: number }
   /** How the run ended; `error` must not be overwritten by the later `done`. */
   | { type: 'run-outcome'; sessionId: string; outcome: RunOutcome }
-  /** Web's `**[错误]** message` line, skipped when the block already said it. */
-  | { type: 'assistant-error-note'; sessionId: string; text: string }
-  | { type: 'assistant-interrupt-note'; sessionId: string; text: string }
+  /** Upsert a structured notice into the conversation's newest assistant turn. */
+  | { type: 'notice-upsert'; sessionId: string; notice: TuiNotice }
   | { type: 'usage-metrics'; sessionId: string; ctxUsed?: number; ctxCap?: number }
   | { type: 'context-stats'; sessionId: string; stats: Omit<ContextStats, 'updatedAt'> }

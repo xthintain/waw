@@ -29,6 +29,7 @@ import { createSessionState, stateFor, type SessionState } from './session-state
 import { findDanglingToolCall } from './restart-wake.js'
 
 import type { StreamBlock } from '../ui-state/model.js'
+import { createNotice, noticeMetaBlock } from '../agent/notice.js'
 
 import { compactNote, toCompactionSummary } from '../agent/context.js'
 
@@ -475,7 +476,15 @@ export function sessionApi(
         // The host went down before the assistant turn was committed. There is
         // no call to answer, so the report becomes a transcript note and the
         // run starts with a system prompt instead.
-        const block: StreamBlock = { kind: 'meta', text: input.result }
+        const block: StreamBlock = noticeMetaBlock(
+          createNotice({
+            kind: 'host-restart',
+            severity: 'info',
+            title: '宿主重启',
+            data: { error: input.result },
+          }),
+          input.result,
+        )
         state.blocks.push(block)
         ctx.emit({ type: 'block', block }, state.id, requestId)
       }

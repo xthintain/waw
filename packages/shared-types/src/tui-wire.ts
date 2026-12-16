@@ -66,6 +66,54 @@ export type TuiCompactionSummary = {
   at?: number
 }
 
+/** 结构化提示/错误（meta 块 `metaKind: 'notice'` 承载，供桌面端渲染卡片/标签）。 */
+export type TuiNoticeSeverity = 'info' | 'warn' | 'error' | 'success'
+
+export type TuiNoticeKind =
+  | 'llm-retry'
+  | 'llm-retry-recovered'
+  | 'llm-retry-failed'
+  | 'llm-error'
+  | 'run-interrupted'
+  | 'empty-response'
+  | 'non-stream'
+  | 'context-warning'
+  | 'tool-loop'
+  | 'continuation'
+  | 'plugin'
+  | 'host-restart'
+  | 'local'
+  | 'generic'
+
+export type TuiNoticeData = {
+  attempt?: number
+  maxAttempts?: number
+  retries?: number
+  delayMs?: number
+  retryable?: boolean
+  error?: string
+  provider?: string
+  model?: string
+  url?: string
+  durationMs?: number
+  chars?: number
+  reason?: string
+  stage?: string
+  source?: string
+  action?: 'open-settings' | 'open-model' | 'regenerate'
+}
+
+/** 一条结构化提示/错误；`key` 相同的连续更新（重试→恢复/失败）合并为同一张卡。 */
+export type TuiNotice = {
+  key: string
+  kind: TuiNoticeKind
+  severity: TuiNoticeSeverity
+  title?: string
+  data?: TuiNoticeData
+  at: number
+  final?: boolean
+}
+
 // ── 汇报面板（ui::report） ─────────────────────────────────────────────
 
 export type TuiReportStatus = 'running' | 'done' | 'failed' | 'partial' | 'cancelled'

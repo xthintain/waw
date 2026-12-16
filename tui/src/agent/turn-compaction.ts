@@ -12,6 +12,7 @@ import type { CompactionDecision, CompactionInput } from './pipelines.js'
 import type { LlmProvider } from './llm.js'
 import type { CompactionArchiveSaver, StreamBlock } from './types.js'
 import { formatArchivePromptNotice } from './compaction-archive.js'
+import { createNotice, noticeMetaBlock } from './notice.js'
 import {
   compactNote,
   compactToTarget,
@@ -346,11 +347,18 @@ export async function* runTurnCompaction(
       }
       if (runHardLimit && !hardLimit.warned) {
         hardLimit.warned = true
-        const warning: StreamBlock = {
-          kind: 'meta',
-          metaKind: 'compaction',
-          text: '上下文已达 90% 硬上限，但没有可压缩的内容；本轮继续。',
-          compaction: {
+        const at = Date.now()
+        const warning: StreamBlock = noticeMetaBlock(
+          createNotice({
+            kind: 'context-warning',
+            severity: 'warn',
+            title: '上下文接近硬上限',
+            at,
+          }),
+          '上下文已达 90% 硬上限，但没有可压缩的内容；本轮继续。',
+        )
+        if (warning.kind === 'meta') {
+          warning.compaction = {
             beforeTokens: before,
             afterTokens: used,
             limitTokens: limit,
@@ -358,8 +366,8 @@ export async function* runTurnCompaction(
             droppedCount: 0,
             mode: 'warning',
             hardLimit: true,
-            at: Date.now(),
-          },
+            at,
+          }
         }
         blocks.push(warning)
         yield { type: 'block', block: warning }

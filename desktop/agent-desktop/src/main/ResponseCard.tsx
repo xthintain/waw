@@ -5,6 +5,9 @@ import { UiSlot } from '../plugin/UiSlot'
 import { MarkdownBody } from './MarkdownBody'
 import { CompactionCard } from './CompactionCard'
 import { FileChangesCard } from './FileChangesCard'
+import { NoticeCard } from './NoticeCard'
+import { NoticeChip } from './NoticeChip'
+import { RetryCard } from './RetryCard'
 import { ThinkBatchList } from './ThinkBatch'
 import { ToolBatchList } from './ToolBatch'
 
@@ -76,6 +79,24 @@ export const ResponseCard = memo(function ResponseCard({
             return (
               <UiSlot key={group.key} id="response.changes">
                 <FileChangesCard changes={message.changes ?? []} />
+              </UiSlot>
+            )
+          }
+          if (group.kind === 'notice') {
+            const notice = group.notice
+            const retryFamily =
+              notice.kind === 'llm-retry' ||
+              notice.kind === 'llm-retry-recovered' ||
+              notice.kind === 'llm-retry-failed'
+            return (
+              <UiSlot key={group.key} id="response.notice">
+                {retryFamily ? (
+                  <RetryCard notice={notice} />
+                ) : notice.severity === 'info' ? (
+                  <NoticeChip notice={notice} />
+                ) : (
+                  <NoticeCard notice={notice} />
+                )}
               </UiSlot>
             )
           }

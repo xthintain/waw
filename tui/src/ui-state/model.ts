@@ -1,5 +1,10 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
-import type { TuiAttachmentMeta, TuiCompactionSummary, TuiToolStatus } from '@waw/shared-types'
+import type {
+  TuiAttachmentMeta,
+  TuiCompactionSummary,
+  TuiNotice,
+  TuiToolStatus,
+} from '@waw/shared-types'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import type { FileEditSummary, HitlOption, ToolHookReport } from '../agent/types.js'
 import type { ParallelResultBlock } from '../feed/parallel/types.js'
@@ -82,7 +87,9 @@ export type StreamBlock =
       kind: 'meta'
       text: string
       err?: boolean
-      metaKind?: 'compaction' | 'file-edits'
+      metaKind?: 'compaction' | 'file-edits' | 'notice'
+      /** Structured notice when `metaKind === 'notice'`; see `StreamBlock` in agent/types. */
+      notice?: TuiNotice
       /** Structured twin of the edit tally; see `StreamBlock` in agent/types. */
       files?: FileEditSummary[]
       /** Structured compaction summary; see `StreamBlock` in agent/types. */

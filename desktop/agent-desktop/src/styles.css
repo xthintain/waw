@@ -40,6 +40,7 @@
 @import './styles/file-changes.css';
 /* 上下文压缩卡：替代旧纯文本压缩提示，只新增 .compact-card/.compact-/.cf-/.cb- 类名 */
 @import './styles/compaction-card.css';
+@import './styles/notice-card.css';
 @import './styles/think-cards.css';
 @import './styles/run-status.css';
 /* 后台任务条与工具卡上的任务标记：排在 run-status 之后，只新增 .bgt-* 类名 */
@@ -76,6 +77,8 @@
 @import './styles/browser.css';
 /* GitHub 生态发现内置插件（.ghd-*）：与内置浏览器一样可能以专注 Stage 呈现 */
 @import './styles/github-discover.css';
+/* 内嵌侧栏文档编辑器（.document-* / .doc-*）：工具栏 + 4D 棋盘画布，只新增类名 */
+@import './styles/document.css';
 @import './styles/dialogs.css';
 /* 图标控件基础件（浮层标签 / 读屏文本）：全壳共用，排在最后以便压住任何容器裁剪 */
 @import './styles/ui-primitives.css';

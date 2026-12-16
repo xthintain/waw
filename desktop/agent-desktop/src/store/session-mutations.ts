@@ -1,6 +1,5 @@
 // reducer 的纯会话变更：定位/更新、补全示例数据、错误与中断注记。
 import { emptySession, makeProject } from '../fixtures'
-import { appendText } from '../lib/message-segments'
 import type { AppState, Session } from '../types'
 
 export function updateSession(
@@ -101,41 +100,6 @@ export function ensureAssistant(
       }),
     ],
   }
-}
-
-/**
- * Web's `**[错误]** message` line.
- *
- * The TUI kernel already streams `run failed · …` as a text block, and the host
- * follows it with the `error` event carrying the same message. Appending again
- * would print the failure twice; the substring check keeps the web formatting
- * for hosts that send only the event, and stays silent when the block won.
- */
-export function appendErrorNote(state: AppState, sessionId: string, message: string): AppState {
-  const text = message.trim()
-  if (!text) return state
-  return updateSession(state, sessionId, (session) =>
-    patchAssistant(session, (assistant) =>
-      assistant.text.includes(text) ? assistant : appendText(assistant, `\n\n**[错误]** ${text}`),
-    ),
-  )
-}
-
-/**
- * Web's `*[已中断 · reason]*` marker.
- *
- * An abort has already streamed `run interrupted` from the kernel; the reason
- * is the only new fact, so the note is skipped when the transcript says it was
- * interrupted at all.
- */
-export function appendInterruptNote(state: AppState, sessionId: string, reason: string): AppState {
-  return updateSession(state, sessionId, (session) =>
-    patchAssistant(session, (assistant) =>
-      /已中断|run interrupted/.test(assistant.text)
-        ? assistant
-        : appendText(assistant, `\n\n*[已中断 · ${reason}]*`),
-    ),
-  )
 }
 
 export function finishThinking(session: Session): Session {

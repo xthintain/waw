@@ -1,5 +1,6 @@
 // agent/composition.ts — wire registry + tools + llm + surface + executor into a runnable kernel.
 import { join } from 'node:path'
+import type { NoticeContext } from './notice.js'
 import { DEFAULT_TASKS, type AppConfig } from '../config/index.js'
 import { TaskRegistry } from './task-registry.js'
 import { resolveLlm } from './llm.js'
@@ -280,6 +281,8 @@ export interface RuntimeConfig {
    * writes are not the parent's), so the owner passes it per run.
    */
   fileEdits?: FileEditLedger
+  /** Endpoint facts stamped on structured notices for a run. */
+  noticeContext?: NoticeContext
 }
 
 export type CompositionMode = 'cli' | 'desktop'
@@ -723,6 +726,10 @@ export function createComposition(
             compactionMode: 'extractive',
             surface: nested,
             itemToBlock,
+            noticeContext: {
+              ...(config.llm.baseUrl ? { url: config.llm.baseUrl } : {}),
+              model: config.llm.model,
+            },
           },
         )) {
           if (ev.type !== 'block') continue
@@ -1127,6 +1134,11 @@ export function createComposition(
               : {}),
           ...(rt?.saveCompactionArchive ? { saveCompactionArchive: rt.saveCompactionArchive } : {}),
           surface,
+          noticeContext: {
+            ...(config.llm.baseUrl ? { url: config.llm.baseUrl } : {}),
+            model: config.llm.model,
+            ...(rt?.noticeContext ?? {}),
+          },
           ...(rt?.onSessionTitle ? { onSessionTitle: rt.onSessionTitle } : {}),
           compressedAtStart: rt?.contextCompressed ?? false,
           // The CAPABILITY, so a module switched off mid-session is honoured on

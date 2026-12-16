@@ -2,8 +2,6 @@
 import type { AppState, HistoryCursor } from '../../types'
 import type { Action } from '../actions'
 import {
-  appendErrorNote,
-  appendInterruptNote,
   ensureAssistant,
   finishThinking,
   patchAssistant,
@@ -15,6 +13,7 @@ import { mergeChanges } from '../../lib/file-edits'
 import { compactionFromBlock } from '../../lib/compaction-card'
 import {
   appendCompaction,
+  appendNotice,
   appendText,
   setChangesMarker,
   setText,
@@ -28,8 +27,7 @@ type TranscriptAction = Extract<
   Action,
   {
     type:
-      | 'assistant-error-note'
-      | 'assistant-interrupt-note'
+      | 'notice-upsert'
       | 'clear-transcript'
       | 'reload-session'
       | 'user'
@@ -53,10 +51,10 @@ type TranscriptAction = Extract<
 
 export function reduceTranscript(state: AppState, action: TranscriptAction): AppState {
   switch (action.type) {
-    case 'assistant-error-note':
-      return appendErrorNote(state, action.sessionId, action.text)
-    case 'assistant-interrupt-note':
-      return appendInterruptNote(state, action.sessionId, action.text)
+    case 'notice-upsert':
+      return updateSession(state, action.sessionId, (session) =>
+        ensureAssistant(finishThinking(session), (message) => appendNotice(message, action.notice)),
+      )
     case 'clear-transcript': {
       const historyBySession = { ...state.historyBySession }
       delete historyBySession[action.sessionId]

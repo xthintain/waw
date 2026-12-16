@@ -43,6 +43,8 @@ import { playSteps } from '../play'
 import { dispatchSlash } from '../slash/dispatch'
 import { formatGoalStatusMessage, readGoal } from '../slash/goal-store'
 import { attachErrorMessage } from '../lib/attach-error'
+import { localNotice } from '../lib/notice-state'
+import { errorNotice, warnNotice, type LocalNoticeInput } from './local-notice'
 import { workspaceBindingPlan } from '../lib/workspace-binding'
 import { hostSlashResources } from '../slash/live-resources'
 import { parseInvocation } from '../slash/parse'
@@ -256,10 +258,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       if (!boundWorkspace.ok) {
         dispatch({ type: 'running', running: false, sessionId: liveId })
         dispatch({ type: 'run-phase', phase: null, sessionId: liveId })
-        dispatch({
-          type: 'assistant-text-append',
-          sessionId: liveId,
-          text: `\n\n（${boundWorkspace.message}。本轮未发送）`,
+        appendLocalNotice(liveId, {
+          severity: 'warn',
+          title: `${boundWorkspace.message}。本轮未发送`,
+          data: { error: boundWorkspace.message, reason: boundWorkspace.message },
         })
         return
       }
@@ -298,12 +300,15 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       if (!ran.ok) {
         dispatch({ type: 'running', running: false, sessionId: liveId })
         dispatch({ type: 'run-phase', phase: null, sessionId: liveId })
-        dispatch({
-          type: 'assistant-text-append',
-          sessionId: liveId,
-          text: ran.busy
-            ? '\n\n（该会话还有上一轮在运行，消息未发送）'
-            : '\n\n（TUI host 未响应，请确认 `pnpm --filter @waw/tui host` 已启动）',
+        appendLocalNotice(liveId, {
+          severity: ran.busy ? 'warn' : 'error',
+          title: ran.busy ? '该会话还有上一轮在运行，消息未发送' : 'TUI host 未响应',
+          data: ran.busy
+            ? { error: '该会话还有上一轮在运行，消息未发送', reason: '上一轮仍在运行' }
+            : {
+                error: '请确认 `pnpm --filter @waw/tui host` 已启动',
+                reason: 'TUI host 未响应',
+              },
         })
       }
     })().catch((err) => {
@@ -312,10 +317,11 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       // good, because nothing settled it.
       dispatch({ type: 'running', running: false, sessionId })
       dispatch({ type: 'run-phase', phase: null, sessionId })
-      dispatch({
-        type: 'assistant-text-append',
-        sessionId,
-        text: `\n\n（发送失败：${err instanceof Error ? err.message : String(err)}）`,
+      const message = err instanceof Error ? err.message : String(err)
+      appendLocalNotice(sessionId, {
+        severity: 'error',
+        title: `发送失败：${message}`,
+        data: { error: message, reason: '发送失败' },
       })
     })
   }
@@ -325,6 +331,16 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text: userText })
     dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
     dispatch({ type: 'assistant-text', sessionId, text: message })
+  }
+
+  const appendLocalNotice = (sessionId: string, input: LocalNoticeInput) => {
+    dispatch({ type: 'notice-upsert', sessionId, notice: localNotice(input) })
+  }
+
+  const replyNotice = (sessionId: string, userText: string, input: LocalNoticeInput) => {
+    dispatch({ type: 'draft', sessionId, draft: '' })
+    dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text: userText })
+    appendLocalNotice(sessionId, { ...input, kind: input.kind ?? 'local' })
   }
 
   /**
@@ -371,10 +387,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       const sessionId = session.id
       if (!session.messages.some((message) => message.role === 'user')) return
       if (!tuiLiveRef.current) {
-        dispatch({
-          type: 'assistant-text-append',
-          sessionId,
-          text: '\n\n（演示模式不支持重新生成，请连接 TUI host）',
+        appendLocalNotice(sessionId, {
+          severity: 'info',
+          title: '演示模式不支持重新生成',
+          data: { error: '请连接 TUI host', reason: '演示模式', source: 'desktop' },
         })
         return
       }
@@ -400,10 +416,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         if (!boundWorkspace.ok) {
           dispatch({ type: 'running', running: false, sessionId })
           dispatch({ type: 'run-phase', phase: null, sessionId })
-          dispatch({
-            type: 'assistant-text-append',
-            sessionId,
-            text: `\n\n（${boundWorkspace.message}。本轮未发送）`,
+          appendLocalNotice(sessionId, {
+            severity: 'warn',
+            title: `${boundWorkspace.message}。本轮未发送`,
+            data: { error: boundWorkspace.message, reason: boundWorkspace.message },
           })
           return
         }
@@ -414,10 +430,12 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           // project's live turn.
           dispatch({ type: 'running', running: false, sessionId })
           dispatch({ type: 'run-phase', phase: null, sessionId })
-          dispatch({
-            type: 'assistant-text-append',
-            sessionId,
-            text: `\n\n（重新生成失败：${res.message ?? 'TUI host 未响应'}）`,
+          const message = res.message ?? 'TUI host 未响应'
+          appendLocalNotice(sessionId, {
+            severity: 'error',
+            title: `重新生成失败：${message}`,
+            final: true,
+            data: { error: message, reason: '重新生成失败', action: 'regenerate' },
           })
         }
       })()
@@ -509,7 +527,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             })
             .catch((err: unknown) => {
               const message = err instanceof Error ? err.message : String(err)
-              replyLocal(session.id, text, `/${pluginSlash.name} 失败：${message}`)
+              const title = `/${pluginSlash.name} 失败：${message}`
+              replyNotice(session.id, text, errorNotice(title, message))
             })
           return
         }
@@ -522,7 +541,11 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             dispatch({ type: 'dialog', dialog: 'help' })
             return
           }
-          if (tui.kind === 'error' || tui.kind === 'handled') {
+          if (tui.kind === 'error') {
+            replyNotice(session.id, text, errorNotice(tui.message))
+            return
+          }
+          if (tui.kind === 'handled') {
             replyLocal(session.id, text, tui.message)
             return
           }
@@ -562,11 +585,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             void tuiGoalControl(action, session.id)
               .then((res) => {
                 if (!res.ok) {
-                  replyLocal(
-                    session.id,
-                    text,
-                    `/goal ${action} 失败：${res.message ?? 'host 拒绝'}`,
-                  )
+                  const title = `/goal ${action} 失败：${res.message ?? 'host 拒绝'}`
+                  replyNotice(session.id, text, errorNotice(title, title, `/${action} 未生效`))
                   return
                 }
                 const goal =
@@ -590,7 +610,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               })
               .catch((err: unknown) => {
                 const message = err instanceof Error ? err.message : String(err)
-                replyLocal(session.id, text, `/goal 失败：${message}`)
+                const title = `/goal 失败：${message}`
+                replyNotice(session.id, text, errorNotice(title, message))
               })
             return
           }
@@ -603,11 +624,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             void tuiPlanStatus(action, session.id)
               .then((res) => {
                 if (!res.ok) {
-                  replyLocal(
-                    session.id,
-                    text,
-                    `/plan ${action} 失败：${res.message ?? 'host 拒绝'}`,
-                  )
+                  const title = `/plan ${action} 失败：${res.message ?? 'host 拒绝'}`
+                  replyNotice(session.id, text, errorNotice(title, title, `/${action} 未生效`))
                   return
                 }
                 const plan =
@@ -626,7 +644,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               })
               .catch((err: unknown) => {
                 const message = err instanceof Error ? err.message : String(err)
-                replyLocal(session.id, text, `/plan 失败：${message}`)
+                const title = `/plan 失败：${message}`
+                replyNotice(session.id, text, errorNotice(title, message))
               })
             return
           }
@@ -634,7 +653,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             void tuiPlanCreate(tui.objective, tui.kindHint, session.id)
               .then((res) => {
                 if (!res.ok) {
-                  replyLocal(session.id, text, `/plan 创建失败：${res.message ?? 'host 拒绝'}`)
+                  const title = `/plan 创建失败：${res.message ?? 'host 拒绝'}`
+                  replyNotice(session.id, text, errorNotice(title, title, 'Plan 未创建'))
                   return
                 }
                 const plan =
@@ -645,7 +665,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               })
               .catch((err: unknown) => {
                 const message = err instanceof Error ? err.message : String(err)
-                replyLocal(session.id, text, `/plan 创建失败：${message}`)
+                const title = `/plan 创建失败：${message}`
+                replyNotice(session.id, text, errorNotice(title, message, 'Plan 未创建'))
               })
             return
           }
@@ -686,16 +707,20 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
                 })
                 return
               }
-              const note =
-                res.note ??
-                (res.reason === 'disabled'
+              const note = res.ok
+                ? (res.note ?? '已压缩')
+                : res.reason === 'disabled'
                   ? '压缩模块已禁用，/compact 未执行'
                   : res.reason === 'busy'
                     ? '当前有对话在进行，请稍后再试'
                     : res.reason === 'nothing'
                       ? '无需压缩：上下文未超过阈值，或已无可压缩的工具结果'
-                      : '已压缩')
-              replyLocal(session.id, text, note)
+                      : (res.note ?? '压缩失败')
+              replyNotice(session.id, text, {
+                severity: res.ok ? 'info' : res.reason === 'nothing' ? 'info' : 'warn',
+                title: note,
+                data: { reason: note, ...(res.ok ? {} : { error: note }) },
+              })
             })
             return
           }
@@ -737,7 +762,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               .then((message) => replyLocal(session.id, text, message))
               .catch((err: unknown) => {
                 const message = err instanceof Error ? err.message : String(err)
-                replyLocal(session.id, text, `/workflow 失败：${message}`)
+                const title = `/workflow 失败：${message}`
+                replyNotice(session.id, text, errorNotice(title, message))
               })
             return
           }
@@ -773,7 +799,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               const resumedStats = contextStatsAction(resumeId, loaded.contextStats)
               if (resumedStats) dispatch(resumedStats)
               if (!loaded.ok || !loaded.blocks) {
-                replyLocal(session.id, text, loaded.message || `未找到会话 ${resumeId}`)
+                const title = loaded.message || `未找到会话 ${resumeId}`
+                replyNotice(session.id, text, errorNotice(title, title, '恢复会话失败'))
                 return
               }
               const messages = messagesFromTuiBlocks(loaded.blocks)
@@ -825,7 +852,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
 
         const result = dispatchSlash(inv, { sessionId: session.id })
         if (result.kind === 'error') {
-          replyLocal(session.id, text, result.message)
+          replyNotice(session.id, text, errorNotice(result.message))
           return
         }
         if (result.kind === 'expand' || result.kind === 'btw') {
@@ -839,7 +866,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             .then((message) => replyLocal(session.id, text, message))
             .catch((err: unknown) => {
               const message = err instanceof Error ? err.message : String(err)
-              replyLocal(session.id, text, `/workflow 失败：${message}`)
+              const title = `/workflow 失败：${message}`
+              replyNotice(session.id, text, errorNotice(title, message))
             })
           return
         } else if (result.kind === 'open_panel') {
@@ -853,11 +881,9 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           })
           return
         } else if (result.kind === 'goal_control' || result.kind === 'plan_control') {
-          replyLocal(
-            session.id,
-            text,
-            '该 web 斜杠命令依赖 gateway；桌面运行时走 TUI host，请用 /help 查看可用命令。',
-          )
+          const message =
+            '该 web 斜杠命令依赖 gateway；桌面运行时走 TUI host，请用 /help 查看可用命令。'
+          replyNotice(session.id, text, warnNotice(message, message, '依赖 gateway'))
           return
         }
       }
@@ -891,15 +917,16 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               })
               return
             }
-            replyLocal(
-              session.id,
-              text,
-              result.kind === 'error' ? result.message : '该 $ 资源暂未接线',
-            )
+            if (result.kind === 'error') {
+              replyNotice(session.id, text, errorNotice(result.message))
+              return
+            }
+            replyLocal(session.id, text, '该 $ 资源暂未接线')
           })
           .catch((err: unknown) => {
             const message = err instanceof Error ? err.message : String(err)
-            replyLocal(session.id, text, `$ 命令失败：${message}`)
+            const title = `$ 命令失败：${message}`
+            replyNotice(session.id, text, errorNotice(title, message))
           })
         return
       }

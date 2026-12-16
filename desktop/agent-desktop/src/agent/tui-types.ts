@@ -6,6 +6,7 @@ import type {
   TuiAttachmentMeta,
   TuiCompactionSummary,
   TuiFileEdit,
+  TuiNotice,
   TuiPresentRequest,
   TuiReport,
   TuiTaskSummary,
@@ -19,6 +20,10 @@ export type {
   TuiAttachmentMeta,
   TuiCompactionSummary,
   TuiFileEdit,
+  TuiNotice,
+  TuiNoticeData,
+  TuiNoticeKind,
+  TuiNoticeSeverity,
   TuiPresentItem,
   TuiPresentRequest,
   TuiReport,
@@ -80,7 +85,7 @@ export type TuiStreamBlock =
       kind: 'meta'
       text: string
       err?: boolean
-      metaKind?: 'compaction' | 'file-edits'
+      metaKind?: 'compaction' | 'file-edits' | 'notice'
       /**
        * The run's written files when this note is the edit tally. Structured
        * clients draw a change card from this; `text` is the CLI's list.
@@ -88,6 +93,8 @@ export type TuiStreamBlock =
       files?: TuiFileEdit[]
       /** Structured compaction summary for desktop's CompactionCard UI. */
       compaction?: TuiCompactionSummary
+      /** Structured notice when `metaKind === 'notice'`; `text` stays for CLI. */
+      notice?: TuiNotice
     }
   /** A merged parallel child's result; persisted in the parent, UI-only. */
   | ParallelResultBlock

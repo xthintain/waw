@@ -304,6 +304,15 @@ export function runApi(
           // belong to THIS conversation, not to whatever the UI is showing.
           runtime: {
             ...(scoped ? { llm: scoped.provider } : {}),
+            ...(scoped
+              ? {
+                  noticeContext: {
+                    model: scoped.model,
+                    ...(runOpts.provider ? { provider: runOpts.provider } : {}),
+                    ...(runOpts.baseUrl ? { url: runOpts.baseUrl } : {}),
+                  },
+                }
+              : {}),
             contextSummary: ctx.summaryPortFor(state),
             contextCalibration: state.calibration,
             getContextCalibration: () => state.calibration,

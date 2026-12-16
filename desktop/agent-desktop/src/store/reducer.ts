@@ -49,8 +49,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'run-timing':
     case 'run-outcome':
       return reduceRuns(state, action)
-    case 'assistant-error-note':
-    case 'assistant-interrupt-note':
+    case 'notice-upsert':
     case 'clear-transcript':
     case 'reload-session':
     case 'user':

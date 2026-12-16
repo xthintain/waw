@@ -4,6 +4,7 @@
  * 规则：连续工具合成一栏，正文相邻合并，正文出现即断开工具栏；文件改动卡在
  * tally 的落点出现一次。没有时间线的旧消息退回「工具 → 改动 → 正文」。
  */
+import type { TuiNotice } from '@waw/shared-types'
 import type { ChatMessage, CompactionCardData, ToolCard } from '../types'
 import { segmentsOf } from './message-segments'
 
@@ -12,6 +13,7 @@ export type ResponseGroup =
   | { kind: 'tools'; key: string; tools: ToolCard[] }
   | { kind: 'compaction'; key: string; compaction: CompactionCardData }
   | { kind: 'changes'; key: string }
+  | { kind: 'notice'; key: string; notice: TuiNotice }
 
 function toolsGroup(tools: ToolCard[]): ResponseGroup {
   return { kind: 'tools', key: `tools-${tools[0]?.id ?? 'none'}`, tools }
@@ -21,8 +23,10 @@ export function responseGroups(message: ChatMessage): ResponseGroup[] {
   const groups: ResponseGroup[] = []
   const toolsById = new Map(message.tools.map((tool) => [tool.id, tool]))
   const compactionsById = new Map((message.compactions ?? []).map((item) => [item.id, item]))
+  const noticesById = new Map((message.notices ?? []).map((item) => [item.key, item]))
   const seen = new Set<string>()
   const seenCompactions = new Set<string>()
+  const seenNotices = new Set<string>()
   let sawChanges = false
 
   for (const segment of segmentsOf(message)) {
@@ -38,6 +42,13 @@ export function responseGroups(message: ChatMessage): ResponseGroup[] {
       if (!card || seenCompactions.has(card.id)) continue
       seenCompactions.add(card.id)
       groups.push({ kind: 'compaction', key: `compaction-${card.id}`, compaction: card })
+      continue
+    }
+    if (segment.kind === 'notice') {
+      const notice = noticesById.get(segment.id)
+      if (!notice || seenNotices.has(notice.key)) continue
+      seenNotices.add(notice.key)
+      groups.push({ kind: 'notice', key: `notice-${notice.key}`, notice })
       continue
     }
     if (segment.kind === 'changes') {
@@ -79,6 +90,15 @@ export function responseGroups(message: ChatMessage): ResponseGroup[] {
       key: `compaction-${card.id}`,
       compaction: card,
     }
+    if (tail?.kind === 'text') groups.splice(groups.length - 1, 0, group)
+    else groups.push(group)
+  }
+
+  // Defensive rule for a notice whose segment marker was not written.
+  const looseNotices = (message.notices ?? []).filter((item) => !seenNotices.has(item.key))
+  for (const notice of looseNotices) {
+    const tail = groups[groups.length - 1]
+    const group: ResponseGroup = { kind: 'notice', key: `notice-${notice.key}`, notice }
     if (tail?.kind === 'text') groups.splice(groups.length - 1, 0, group)
     else groups.push(group)
   }

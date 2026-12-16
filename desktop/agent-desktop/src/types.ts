@@ -1,4 +1,4 @@
-import type { ToolHookReport, TuiCompactionSummary } from '@waw/shared-types'
+import type { ToolHookReport, TuiCompactionSummary, TuiNotice } from '@waw/shared-types'
 import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
@@ -146,6 +146,7 @@ export type MessageSegment =
   | { kind: 'tool'; id: string }
   | { kind: 'compaction'; id: string }
   | { kind: 'changes' }
+  | { kind: 'notice'; id: string }
 
 export type ChatMessage = {
   id: string
@@ -162,6 +163,8 @@ export type ChatMessage = {
   segments?: MessageSegment[]
   /** Structured context-compaction cards recorded in this turn. */
   compactions?: CompactionCardData[]
+  /** Structured notices (retry/error/hint) upserted by key; never part of `text`. */
+  notices?: TuiNotice[]
   /** Files this turn wrote. Drawn as a change card, never as prose. */
   changes?: FileChange[]
   /** Sent files, as the web agent's user bubble shows them. */

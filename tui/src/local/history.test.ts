@@ -181,7 +181,16 @@ describe('history', () => {
     })
     expect(recovered.blocks.slice(1)).toEqual([
       { kind: 'text', text: '第一段。\n第二段写到一半' },
-      { kind: 'meta', text: '(宿主中断：以上为已生成的部分回答)' },
+      expect.objectContaining({
+        kind: 'meta',
+        text: '(宿主中断：以上为已生成的部分回答)',
+        metaKind: 'notice',
+        notice: expect.objectContaining({
+          kind: 'host-restart',
+          severity: 'info',
+          title: '宿主中断',
+        }),
+      }),
     ])
     // No draft, nothing to promote: the same object comes back untouched.
     const untouched = {

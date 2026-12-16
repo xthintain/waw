@@ -26,6 +26,7 @@ import { compressContextExtractively } from '../agent/context-summary.js'
 
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 
+import { createNotice, noticeMetaBlock } from '../agent/notice.js'
 import type { Feed } from './types.js'
 
 import type { FeedCtx } from './api-context.js'
@@ -195,13 +196,18 @@ export function pluginsApi(
       } catch (err) {
         // Already has a set: a second bootstrap (a React double-invoke in dev)
         // must not be able to rearrange a running program's modules.
+        const message = err instanceof Error ? err.message : String(err)
         ctx.emit({
           type: 'block',
-          block: {
-            kind: 'meta',
-            err: false,
-            text: `模块集未替换：${err instanceof Error ? err.message : String(err)}`,
-          },
+          block: noticeMetaBlock(
+            createNotice({
+              kind: 'plugin',
+              severity: 'warn',
+              title: '模块集未替换',
+              data: { error: message, source: 'plugin' },
+            }),
+            `模块集未替换：${message}`,
+          ),
         })
       }
     },

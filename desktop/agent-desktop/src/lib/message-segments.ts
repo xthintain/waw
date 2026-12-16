@@ -6,13 +6,16 @@
  * 所有正文写入（流式提交、提示、错误、压缩提示、历史回放、demo 打字）都必须
  * 经过本文件的 helper，并保持 `message.text === 所有 text 段拼接`。
  */
+import type { TuiNotice } from '@waw/shared-types'
 import type { ChatMessage, CompactionCardData, MessageSegment } from '../types'
+import { upsertNotices } from './notice-state'
 
 /** 消息当前的时间线；旧消息没有 segments 时退回固定顺序「工具 → 压缩 → 改动 → 正文」。 */
 export function segmentsOf(message: ChatMessage): MessageSegment[] {
   if (message.segments && message.segments.length > 0) return message.segments
   const out: MessageSegment[] = message.tools.map((tool) => ({ kind: 'tool', id: tool.id }))
   for (const c of message.compactions ?? []) out.push({ kind: 'compaction', id: c.id })
+  for (const n of message.notices ?? []) out.push({ kind: 'notice', id: n.key })
   if (message.changes?.length) out.push({ kind: 'changes' })
   if (message.text) out.push({ kind: 'text', text: message.text })
   return out
@@ -132,6 +135,20 @@ export function appendCompaction(
   const compactions = [...existing, compaction]
   segments.push({ kind: 'compaction', id: compaction.id })
   return withSegments({ ...message, compactions }, segments)
+}
+
+/** Structured notice 落点：同一 key upsert 合并，只有首次出现才追加时间线段。 */
+export function appendNotice(message: ChatMessage, notice: TuiNotice): ChatMessage {
+  const { notices, isNew, changed } = upsertNotices(message.notices, notice)
+  if (!changed) return message
+  const segments = materialize(message)
+  if (isNew) {
+    const key = notices[notices.length - 1]!.key
+    if (!segments.some((segment) => segment.kind === 'notice' && segment.id === key)) {
+      segments.push({ kind: 'notice', id: key })
+    }
+  }
+  return withSegments({ ...message, notices }, segments)
 }
 
 const COMPACT_NOTE = /(?:\n)?（提示）(?:已压缩|已达 90%)[^\n]*\n?/g

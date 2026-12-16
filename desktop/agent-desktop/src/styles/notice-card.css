@@ -1,0 +1,404 @@
+/* —— 结构化提示/错误：替代旧纯文本「（提示）/（错误）」段 ——
+   重试卡（.retry-*）、可折叠提示卡（.notice-card*）、紧凑信息条（.notice-chip*）
+   共用 .notice-detail-grid / .notice-actions。颜色取 styles/base.css 公开变量。 */
+.notice-card,
+.retry-card,
+.notice-chip-wrap {
+  --notice-tone: var(--accent);
+}
+
+.notice-card[data-severity='warn'],
+.retry-card[data-severity='warn'],
+.notice-chip-wrap[data-severity='warn'] {
+  --notice-tone: var(--warn);
+}
+
+.notice-card[data-severity='error'],
+.retry-card[data-severity='error'],
+.notice-chip-wrap[data-severity='error'] {
+  --notice-tone: var(--danger);
+}
+
+.notice-card[data-severity='success'],
+.retry-card[data-severity='success'],
+.notice-chip-wrap[data-severity='success'] {
+  --notice-tone: var(--ok);
+}
+
+.notice-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--notice-tone) 28%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--notice-tone) 8%, var(--surface));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  min-width: 0;
+}
+
+.notice-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: color-mix(in srgb, var(--notice-tone) 74%, transparent);
+}
+
+.notice-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px 6px 14px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notice-card-head:hover {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.notice-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--notice-tone) 14%, transparent);
+  color: var(--notice-tone);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.notice-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.notice-card-chevron,
+.retry-card-chevron,
+.notice-chip-chevron {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  transition: transform 0.15s ease;
+}
+
+.notice-card-chevron[data-open='0'],
+.retry-card-chevron[data-open='0'],
+.notice-chip-chevron[data-open='0'] {
+  transform: rotate(-90deg);
+}
+
+.notice-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 9px 14px;
+}
+
+.notice-card-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.notice-card-detail,
+.retry-card-detail,
+.notice-chip-detail {
+  padding: 9px 12px 11px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  min-width: 0;
+}
+
+.notice-chip-detail {
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 9px;
+}
+
+/* —— 紧凑 chip（info / 已恢复） —— */
+.notice-chip-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.notice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--notice-tone) 26%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--notice-tone) 8%, var(--surface));
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+button.notice-chip {
+  cursor: pointer;
+}
+
+button.notice-chip:hover {
+  background: color-mix(in oklab, var(--notice-tone) 12%, var(--surface));
+}
+
+.notice-chip-icon {
+  flex: none;
+  color: var(--notice-tone);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.notice-chip-label {
+  flex: none;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice-chip-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* —— 重试进度 / 失败卡 —— */
+.retry-card {
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--notice-tone) 28%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--notice-tone) 7%, var(--surface));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  min-width: 0;
+}
+
+.retry-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 12px 9px 13px;
+  min-width: 0;
+}
+
+.retry-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--notice-tone) 15%, transparent);
+  color: var(--notice-tone);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.retry-card[data-state='retrying'] .retry-card-icon {
+  animation: notice-retry-pulse 1.6s ease-in-out infinite;
+}
+
+.retry-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.retry-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.retry-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.retry-card-count {
+  color: var(--muted);
+  font-family: var(--app-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.retry-card-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.retry-progress {
+  overflow: hidden;
+  width: 100%;
+  max-width: 320px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.retry-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--notice-tone);
+  transition: width 0.25s ease;
+}
+
+.retry-card-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.retry-card-toggle:hover {
+  border-color: color-mix(in srgb, var(--border) 85%, transparent);
+  color: var(--ink);
+}
+
+@keyframes notice-retry-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* —— 动作按钮 —— */
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notice-action {
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--notice-tone) 32%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 82%, var(--notice-tone) 6%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.notice-action:hover {
+  background: color-mix(in srgb, var(--surface) 70%, var(--notice-tone) 14%);
+}
+
+/* —— 展开详情的网格（独立前缀，不改 .compact-detail-grid） —— */
+.notice-detail-grid {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  min-width: 0;
+}
+
+.notice-detail-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  min-width: 0;
+}
+
+.notice-detail-grid dt {
+  color: var(--faint);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.notice-detail-grid dd {
+  margin: 0;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice-url {
+  font-family: var(--app-font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.notice-error-text {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  font-family: var(--app-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice-card-chevron,
+  .retry-card-chevron,
+  .notice-chip-chevron,
+  .retry-progress-fill {
+    transition: none;
+  }
+
+  .retry-card[data-state='retrying'] .retry-card-icon {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .retry-card-main {
+    flex-wrap: wrap;
+  }
+
+  .retry-card-toggle {
+    margin-left: 31px;
+  }
+}

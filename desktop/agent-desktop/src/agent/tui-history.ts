@@ -2,13 +2,22 @@ import type { ChatMessage, ToolCard, ThinkingPart } from '../types'
 import { isSwitchNote } from './meta-notes'
 import { mergeChanges, parseEditNote } from '../lib/file-edits'
 import { compactionFromBlock, isCompactionMetaBlock } from '../lib/compaction-card'
-import { appendCompaction, appendText, appendTool, setChangesMarker } from '../lib/message-segments'
+import {
+  appendCompaction,
+  appendNotice,
+  appendText,
+  appendTool,
+  setChangesMarker,
+} from '../lib/message-segments'
+import { normalizeNotice } from '../lib/notice-state'
+import { noticeFromLegacyMeta } from '../lib/notice-parse'
 import type { TuiStreamBlock } from './tui-types'
 
 /** Map TUI session blocks → desktop chat messages for /resume（对齐 web 块语义）。 */
 export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
   const out: ChatMessage[] = []
   let assistant: ChatMessage | null = null
+  let lastLegacyRetryKey: string | null = null
 
   const ensureAssistant = (): ChatMessage => {
     if (!assistant) {
@@ -48,6 +57,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
     switch (block.kind) {
       case 'user': {
         assistant = null
+        lastLegacyRetryKey = null
         out.push({
           id: crypto.randomUUID(),
           role: 'user',
@@ -96,7 +106,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
       case 'meta': {
         finishThinking()
         // Same rule as the live mapper: the edit tally rebuilds as a card, not
-        // as a `（提示）改动文件：` paragraph. Old transcripts carry only text.
+        // as a plain prose paragraph. Old transcripts carry only text.
         const changes = block.err
           ? null
           : ((block.files?.length ? block.files : parseEditNote(block.text)) ?? null)
@@ -104,6 +114,10 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           const msg = ensureAssistant()
           msg.changes = mergeChanges(msg.changes, changes)
           updateAssistant(setChangesMarker(msg))
+          break
+        }
+        if (block.metaKind === 'notice' && block.notice) {
+          updateAssistant(appendNotice(ensureAssistant(), normalizeNotice(block.notice)))
           break
         }
         if (isCompactionMetaBlock(block)) {
@@ -114,10 +128,16 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           updateAssistant(appendCompaction(ensureAssistant(), card))
           break
         }
-        if (block.err || !isSwitchNote(block.text)) {
-          updateAssistant(
-            appendText(ensureAssistant(), `\n（${block.err ? '错误' : '提示'}）${block.text}\n`),
-          )
+        if (!block.err && isSwitchNote(block.text)) break
+        let legacy = noticeFromLegacyMeta(block.text, block.err)
+        if (legacy) {
+          if (legacy.kind === 'llm-retry') {
+            if (lastLegacyRetryKey) legacy = { ...legacy, key: lastLegacyRetryKey }
+            else lastLegacyRetryKey = legacy.key
+          } else if (legacy.kind !== 'llm-retry-recovered' && legacy.kind !== 'llm-retry-failed') {
+            lastLegacyRetryKey = null
+          }
+          updateAssistant(appendNotice(ensureAssistant(), legacy))
         }
         break
       }

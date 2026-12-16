@@ -1,6 +1,7 @@
 import type { DesignNode, DesignTree } from '@waw/shared-types'
 import type { TuiTimelineNode, TuiTreeMergePlan } from './agent/tui-types'
 import { deriveSyncVitals, type SyncVitals } from './lib/tree-vitals-status'
+import { demoNoticeMessages } from './fixtures-notice'
 import type { Project, Session, Step } from './types'
 
 const now = Date.now()
@@ -759,8 +760,14 @@ export const DEMO_DESIGN_TREE: DesignTree = {
   ],
 }
 
+const NOTICE_DEMO_SESSION: Session = {
+  ...seedSession('demo', '提示与错误卡片演示', { updatedAt: now - 60_000 }),
+  messages: demoNoticeMessages(now),
+}
+
 export const SESSIONS: Session[] = [
   seedSession('demo', '整理侧栏会话', { updatedAt: now - 120_000 }),
+  NOTICE_DEMO_SESSION,
   seedSession('demo', '新会话', { updatedAt: now - 3_600_000 }),
   seedSession('demo', '旧讨论', { updatedAt: now - 3 * 86_400_000, archived: true }),
 ]
