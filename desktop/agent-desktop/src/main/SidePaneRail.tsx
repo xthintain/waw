@@ -1,5 +1,5 @@
 /**
- * The right rail: 设计树 / 任务与汇报 as a full-height column at the shell's
+ * The right rail: 执行树 / 任务与汇报 as a full-height column at the shell's
  * edge, beside the chat card rather than inside its padding — the same measure
  * as the node-tree panel. The chat card keeps its own margins and rounded
  * corners; the rail owns the last grid column (see app-shell.css) and is

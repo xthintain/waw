@@ -254,7 +254,7 @@ function seedSession(
 }
 
 /**
- * Demo design tree for the side pane's 「设计树」 tab.
+ * Demo design tree for the side pane's 「执行树」 tab.
  *
  * One of every status on the tree (done / awaiting confirmation / in progress /
  * blocked / skipped / pending), a failed verification with an issue chip, and
@@ -345,7 +345,7 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'module',
       '核心',
       demoDesignDoc({
-        overview: '会话、设计树与流式输出合成一条可确认、可验证的实现链路。',
+        overview: '会话、执行树与流式输出合成一条可确认、可验证的实现链路。',
         mechanism: [
           ['分支推进', '一次只推进一个分支，currentNodeId 唯一，下一节点由模型选定。'],
           [
@@ -360,7 +360,7 @@ export const DEMO_DESIGN_TREE: DesignTree = {
         ],
         architecture: [
           ['宿主', 'tui/src/plugins/design-tree：规则、落盘与 design_tree_updated 广播。'],
-          ['桌面', '副栏「设计树」页签订阅同一事件，文本树与详细设计都在这里。'],
+          ['桌面', '副栏「执行树」页签订阅同一事件，文本树与详细设计都在这里。'],
         ],
         boundary: [['专注模式', '没有副栏；树与确认状态保留，回标准模式即恢复。']],
         acceptance: [
@@ -381,7 +381,7 @@ export const DEMO_DESIGN_TREE: DesignTree = {
         mechanism: [
           [
             '首连快照',
-            '连接后先收 plan / goal / report / suggestions 与设计树，之后才是增量事件。',
+            '连接后先收 plan / goal / report / suggestions 与执行树，之后才是增量事件。',
           ],
           ['断线重连', 'sync 补发 memory_sync、activeRun 与半截消息，前端据此重建。'],
           ['按会话归属', '事件自带 sessionId，切走的会话也照常更新自己的状态。'],
@@ -394,7 +394,7 @@ export const DEMO_DESIGN_TREE: DesignTree = {
         boundary: [['宿主重启', '未完成的 run 不自动恢复，只保留落盘内容。']],
         acceptance: [
           ['重连', '断网 30s 后重连，历史不缺、不重复。'],
-          ['首连', '首次连接就能看到当前设计树。'],
+          ['首连', '首次连接就能看到当前执行树。'],
         ],
       }),
       'done',
@@ -404,9 +404,9 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'd-f2',
       'd-m1',
       'feature',
-      '设计树展示',
+      '执行树展示',
       demoDesignDoc({
-        overview: '把设计树放进右侧副栏，以文本树呈现，点节点进入详细设计。',
+        overview: '把执行树放进右侧副栏，以文本树呈现，点节点进入详细设计。',
         mechanism: [
           ['文本树', 'DFS 排序，├─ / └─ 与竖线引导表达层级，整行等宽，标题不被缩进挤碎。'],
           [
@@ -414,7 +414,7 @@ export const DEMO_DESIGN_TREE: DesignTree = {
             '✓ 已确认、◆ 待确认、● 进行中、✕ 受阻、○ 未开始、– 跳过；当前行带左侧强调边。',
           ],
           ['自动跟随', 'currentNodeId 变化时把该行滚到中间并闪一次；用户点开的节点不被抢走。'],
-          ['页签', '「设计树 / 任务与汇报」按会话记住选择，没有选择时打开有树的那一页。'],
+          ['页签', '「执行树 / 任务与汇报」按会话记住选择，没有选择时打开有树的那一页。'],
         ],
         strategy: [
           ['树只读展示', '结构由模型维护，树里不提供加/删/移动，用户只确认与编辑计划。'],
@@ -670,7 +670,7 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       'feature',
       '设置项',
       demoDesignDoc({
-        overview: '设计树模块与工具模块的开关，以及树内的聚焦偏好。',
+        overview: '执行树模块与工具模块的开关，以及树内的聚焦偏好。',
         mechanism: [
           ['开关落状态', '设置面板写宿主 app_state，宿主与前端各读自己的键。'],
           ['默认全开', '缺省时模块与页签都出现，关闭后才消失。'],

@@ -16,7 +16,7 @@ function mockSummaryLlm(summary = '紧凑摘要：保留关键结论。'): LlmPr
 function makeToolChain(rounds: number, bodySize = 800): LlmMessage[] {
   const messages: LlmMessage[] = [
     { role: 'user', content: '[上下文压缩]\n历史摘要' },
-    { role: 'user', content: '把设计树全部实现' },
+    { role: 'user', content: '把执行树全部实现' },
   ]
   for (let i = 0; i < rounds; i += 1) {
     messages.push({

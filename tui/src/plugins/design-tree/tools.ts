@@ -1,5 +1,5 @@
 /**
- * 设计树的工具族：`cmd::design::*`。
+ * 执行树的工具族：`cmd::design::*`。
  *
  * 这是机制而不是界面：树由模型维护，完成也由模型自检后确认；用户在副栏只
  * 保留打回。工具负责把模型的设计变成可展示、可确认、可验证的节点；规则全在
@@ -33,7 +33,7 @@ export const DESIGN_TOOL_NAMES = [
 const KIND_ENUM = ['module', 'feature', 'capability', 'description'] as const
 
 const DESIGN_HINT =
-  '整棵树在桌面右侧副栏「设计树」页签；不要把节点或 tag 贴进聊天。手动推进一次只开一个分支，complete_node 后自检并 confirm_node；要并发实现叶子用 cmd::design::run，依赖未完成的节点会阻塞等待。'
+  '整棵树在桌面右侧副栏「执行树」页签；不要把节点或 tag 贴进聊天。手动推进一次只开一个分支，complete_node 后自检并 confirm_node；要并发实现叶子用 cmd::design::run，依赖未完成的节点会阻塞等待。叶子 tag 必须是原子计划（一件交付、一条验收、≤3 个落点），多件事拆成兄弟叶子。'
 
 function executionView(
   execution: DesignExecution | undefined,
@@ -104,7 +104,7 @@ export function designTools(deps: {
     result: DesignServiceResult,
     extra: Record<string, unknown> = {},
   ): CallToolResult {
-    if (!result.tree) return fail('设计树状态丢失；用 cmd::design::get 重新读取')
+    if (!result.tree) return fail('执行树状态丢失；用 cmd::design::get 重新读取')
     return jsonResult({ ok: true, ...extra, ...guide(result.tree) })
   }
 
@@ -147,7 +147,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::open',
         description:
-          '开一棵设计树：把一次设计——新项目，或对现有项目的整体性修改/更新——表达成「项目 → 模块 → 功能 → 能力组件/功能描述」的节点树，实时展示在桌面右侧副栏。每个节点必须带 tag（该节点的详细设计文档，按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层，机制与策略每条给出可点名的设计决定）。树与 todo 同机制，完成由模型自检后确认，并按会话落盘（强杀 / 暂停后回来状态还在）。',
+          '开一棵执行树：把一次设计——新项目，或对现有项目的整体性修改/更新——表达成「项目 → 模块 → 功能 → 能力组件/功能描述」的节点树，实时展示在桌面右侧副栏。每个节点必须带 tag（该节点的详细设计文档，按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层，机制与策略每条给出可点名的设计决定）。可执行叶子（无子节点的 capability / description）的 tag 必须是原子计划：一件交付、一条验收、≤3 个落点；多件事拆成兄弟叶子并用 depends_on 串联。树与 todo 同机制，完成由模型自检后确认，并按会话落盘（强杀 / 暂停后回来状态还在）。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -157,7 +157,7 @@ export function designTools(deps: {
           required: ['title'],
         },
         usage:
-          '用于方案设计、架构、模块拆分，以及对现有项目的整体性修改/更新（改哪些模块、每个功能怎么改）。先 open，再按层次 add_node 建树；树只建一次，后续用 add/update/start/complete 推进。小问答、单文件小改不要建树。open 的返回带方法书，先读完再动手。',
+          '用于方案设计、架构、模块拆分，以及对现有项目的整体性修改/更新（改哪些模块、每个功能怎么改）。先 open，再按层次 add_node 建树；叶子节点写成原子计划（一件交付、一条验收、≤3 个落点），多件事拆成兄弟叶子。树只建一次，后续用 add/update/start/complete 推进。小问答、单文件小改不要建树。open 的返回带方法书，先读完再动手。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -177,7 +177,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::add_node',
         description:
-          '往设计树加一个节点。根节点必须是 module；module 下放 feature（或子 module），feature 下放 capability / description。tag 必填且要写成该节点的详细设计文档（概述 / 机制 / 策略 / 架构 / 边界 / 验收），机制与策略每条先给可点名的设计决定，不是一句标题复述。',
+          '往执行树加一个节点。根节点必须是 module；module 下放 feature（或子 module），feature 下放 capability / description。tag 必填且要写成该节点的详细设计文档（概述 / 机制 / 策略 / 架构 / 边界 / 验收），机制与策略每条先给可点名的设计决定，不是一句标题复述。capability / description 叶子必须是原子计划：概述一句话、验收一条、架构落点 ≤3；多件事拆成同级叶子。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -187,7 +187,7 @@ export function designTools(deps: {
             tag: {
               type: 'string',
               description:
-                '该节点的详细设计文档：## 概述 / ## 机制 / ## 策略 / ## 架构 / ## 边界 / ## 验收；机制与策略每条写成「名字：说明」',
+                '该节点的详细设计文档：## 概述 / ## 机制 / ## 策略 / ## 架构 / ## 边界 / ## 验收；机制与策略每条写成「名字：说明」；capability/description 叶子必须是原子计划：一条验收、架构 ≤3 个落点',
             },
             depends_on: {
               type: 'array',
@@ -198,7 +198,7 @@ export function designTools(deps: {
           required: ['kind', 'title', 'tag'],
         },
         usage:
-          '建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。',
+          '建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。叶子 tag 保持原子（一件交付/一条验收/≤3 落点），多交付拆成兄弟叶子。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -229,7 +229,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::update_node',
         description:
-          '改已有节点的标题、tag（详细设计文档）、类型或依赖。tag 不能改成空，仍按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层；改类型时层级归属必须合法。',
+          '改已有节点的标题、tag（详细设计文档）、类型或依赖。tag 不能改成空，仍按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层；capability/description 叶子仍须是原子计划（一件交付、一条验收、≤3 个落点）；改类型时层级归属必须合法。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -246,7 +246,7 @@ export function designTools(deps: {
           required: ['nodeId'],
         },
         usage:
-          '用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认——按新 tag 重做并重新确认。树已 close 就先 close status="active" 重开。',
+          '用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。叶子 tag 保持原子（一件交付/一条验收/≤3 落点）。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认——按新 tag 重做并重新确认。树已 close 就先 close status="active" 重开。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -409,7 +409,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::run',
         description:
-          '并行实现运行：把 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回设计树（副栏可见），运行期间不能改树。',
+          '并行实现运行：把 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回执行树（副栏可见），运行期间不能改树。叶子 tag 应是原子计划；多交付叶子会在 verify 被 tag_not_atomic 拦下，先拆成兄弟叶子。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -443,7 +443,7 @@ export function designTools(deps: {
         const action = String(args.action ?? 'run').trim() || 'run'
         if (action === 'status') {
           const tree = await service.read(ctx.sessionId)
-          if (!tree || tree.status === 'cleared') return fail('本会话还没有设计树')
+          if (!tree || tree.status === 'cleared') return fail('本会话还没有执行树')
           return jsonResult({
             ok: true,
             execution: executionView(tree.execution, tree),
@@ -491,7 +491,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::verify',
         description:
-          '阻塞式完整性验证：先跑结构检查（tag 为空/缺段、功能无子节点、同级重名、未完成节点），通过后启动并发工作流——每个需要核对的功能一个只读 Agent，核对工作区里是否真的按 tag 实现；工作流进度实时显示在副栏。默认增量：只重验子树变过或上次没通过的功能，其余沿用上次结论；full=true 才整棵树重跑。工具要等验证结束才返回。',
+          '阻塞式完整性验证：先跑结构检查（tag 为空/缺段、叶子 tag 非原子、功能无子节点、同级重名、未完成节点），通过后启动并发工作流——每个需要核对的功能一个只读 Agent，核对工作区里是否真的按 tag 实现；工作流进度实时显示在副栏。默认增量：只重验子树变过或上次没通过的功能，其余沿用上次结论；full=true 才整棵树重跑。工具要等验证结束才返回。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -502,7 +502,7 @@ export function designTools(deps: {
           },
         },
         usage:
-          '本次设计（含对现有项目的整体性修改/更新）的实现全部完成并确认后调用。不通过就按返回的 issues 补实现或补描述，再 verify（只会重跑上次没通过/改过的功能）。验证通过且树未再变更才允许 close。若代码改动没有经过设计树（树没变但工作区变了），用 full=true 强制全量。',
+          '本次设计（含对现有项目的整体性修改/更新）的实现全部完成并确认后调用。不通过就按返回的 issues 补实现、补描述或改树后再 verify（只会重跑上次没通过/改过的功能）。结构检查会报 tag_not_atomic：叶子 tag 须是原子计划（一件交付、一条验收、≤3 个落点），按 issues 拆成兄弟叶子或收敛 tag 后重新 verify。验证通过且树未再变更才允许 close。若代码改动没有经过执行树（树没变但工作区变了），用 full=true 强制全量。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -531,7 +531,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::close',
         description:
-          '结束设计树（status="done"）或重新打开（status="active"）。done 要求：所有节点已确认完成（或 skipped），且完整性验证 passed、验证时的 revision 与当前树一致。',
+          '结束执行树（status="done"）或重新打开（status="active"）。done 要求：所有节点已确认完成（或 skipped），且完整性验证 passed、验证时的 revision 与当前树一致。',
         inputSchema: {
           type: 'object',
           properties: { status: { type: 'string', enum: ['active', 'done'] } },
@@ -554,7 +554,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::get',
         description:
-          '读当前设计树的位置：当前分支路径、当前节点全文 tag、待确认节点、nextUp、结构与验证状态。只回必要的部分，不返回整棵树。',
+          '读当前执行树的位置：当前分支路径、当前节点全文 tag、待确认节点、nextUp、结构与验证状态。只回必要的部分，不返回整棵树。',
         inputSchema: { type: 'object', properties: {} },
         usage:
           '上下文压缩、恢复会话或不确定下一步时调用；整棵树在副栏，不要要求用户贴树。每完成并确认一个分支后用 nextUp 选下一个。',
@@ -566,7 +566,7 @@ export function designTools(deps: {
         if (!tree || tree.status === 'cleared') {
           return jsonResult({
             tree: null,
-            hint: '本会话还没有设计树；设计类任务先 cmd::design::open。',
+            hint: '本会话还没有执行树；设计类任务先 cmd::design::open。',
           })
         }
         return jsonResult(guide(tree))

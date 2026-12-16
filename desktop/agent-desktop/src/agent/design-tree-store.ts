@@ -2,7 +2,7 @@ import type { DesignTree } from '@waw/shared-types'
 import { isOlderUpdate } from '../slash/updated-at'
 
 /**
- * 前端设计树缓存，按会话分键。
+ * 前端执行树缓存，按会话分键。
  *
  * 权威在 TUI 宿主（`.waw/design/<sessionId>.json`），经 `design_tree_updated`
  * 与连接快照同步。连接快照和重放帧可能乱序到达，所以先比 `revision`，同版本

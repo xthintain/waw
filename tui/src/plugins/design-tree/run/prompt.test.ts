@@ -49,6 +49,7 @@ describe('implementPrompt', () => {
     expect(prompt).toContain('- [feature] 登录')
     expect(prompt).toContain('本次只实现这个节点：[capability] 错误提示（c2）')
     expect(prompt).toContain('该节点没有依赖')
+    expect(prompt).toContain('本节点是原子计划')
     expect(prompt).toContain('"ok": true')
     expect(prompt).not.toContain('- [capability] 错误提示')
   })
@@ -80,6 +81,10 @@ describe('implementPrompt', () => {
   it('tells the agent it has no human channel and may not touch other nodes', () => {
     expect(IMPLEMENT_SYSTEM).toContain('人工确认通道')
     expect(IMPLEMENT_SYSTEM).toContain('只改本节点')
+    expect(IMPLEMENT_SYSTEM).toContain('执行树')
+    expect(IMPLEMENT_SYSTEM).toContain('原子计划')
+    expect(INTEGRATE_SYSTEM).toContain('执行树')
+    expect(INTEGRATE_SYSTEM).toContain('原子计划')
     expect(INTEGRATE_SYSTEM).toContain('真实测试命令')
   })
 })

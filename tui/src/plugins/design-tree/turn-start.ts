@@ -1,5 +1,5 @@
 /**
- * 每轮开始前把设计树的「位置」放回模型眼前。
+ * 每轮开始前把执行树的「位置」放回模型眼前。
  *
  * 树在磁盘上、完整内容在副栏；上下文压缩或恢复会话后，模型可能忘了自己做到
  * 哪个分支、哪个节点等确认。这里只注入一屏摘要：当前分支路径、当前节点的
@@ -10,7 +10,14 @@ import type { ChainStage } from '../../plugin/module-handle.js'
 import type { DesignTree } from '@waw/shared-types'
 import { nextNode, pathOf, progressOf } from './tree.js'
 
-export const DESIGN_SNAPSHOT_TAG = '[系统·设计树快照]'
+export const DESIGN_SNAPSHOT_TAG = '[系统·执行树快照]'
+/** Previous product name; conversations recorded before the rename may still carry it. */
+export const LEGACY_DESIGN_SNAPSHOT_TAG = '[系统·设计树快照]'
+const SNAPSHOT_TAGS = [DESIGN_SNAPSHOT_TAG, LEGACY_DESIGN_SNAPSHOT_TAG] as const
+
+function isSnapshotText(text: string): boolean {
+  return SNAPSHOT_TAGS.some((tag) => text.startsWith(tag))
+}
 
 const TAG_PREVIEW_MAX = 900
 
@@ -93,9 +100,7 @@ export function createDesignTurnStart(
         return text.startsWith(DESIGN_SNAPSHOT_TAG) && text.includes(`快照: ${fingerprint}`)
       })
       if (fresh) return next(input)
-      const messages = input.messages.filter(
-        (message) => !textOf(message).startsWith(DESIGN_SNAPSHOT_TAG),
-      )
+      const messages = input.messages.filter((message) => !isSnapshotText(textOf(message)))
       messages.push({ role: 'user', content: designSnapshotText(tree, fingerprint) })
       return next({ ...input, messages })
     },

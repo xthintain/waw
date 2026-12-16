@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignIssue, DesignTree } from '@waw/shared-types'
-import { createDesignTurnStart, designSnapshotText, DESIGN_SNAPSHOT_TAG } from './turn-start.js'
+import {
+  createDesignTurnStart,
+  designSnapshotText,
+  DESIGN_SNAPSHOT_TAG,
+  LEGACY_DESIGN_SNAPSHOT_TAG,
+} from './turn-start.js'
 import type { TurnStartInput } from '../../agent/pipelines.js'
 
 function tree(patch: Partial<DesignTree> = {}): DesignTree {
@@ -106,6 +111,29 @@ describe('createDesignTurnStart', () => {
 
     const second = await stage.stage({ ...base, messages: first.messages }, (input) => input)
     expect(snapshotCount(second)).toBe(1)
+  })
+
+  it('replaces a legacy snapshot tag with the renamed one', async () => {
+    expect(DESIGN_SNAPSHOT_TAG).toBe('[系统·执行树快照]')
+    expect(LEGACY_DESIGN_SNAPSHOT_TAG).toBe('[系统·设计树快照]')
+    const stage = createDesignTurnStart(async () => tree())
+    const legacy: TurnStartInput = {
+      round: 1,
+      messages: [
+        { role: 'user', content: '继续' },
+        { role: 'user', content: `${LEGACY_DESIGN_SNAPSHOT_TAG} 登录改造\n快照: old` },
+      ],
+      sessionId: 's1',
+    }
+    const out = await stage.stage(legacy, (value) => value)
+    expect(snapshotCount(out)).toBe(1)
+    expect(
+      out.messages.some(
+        (message) =>
+          typeof message.content === 'string' &&
+          message.content.startsWith(LEGACY_DESIGN_SNAPSHOT_TAG),
+      ),
+    ).toBe(false)
   })
 
   it('leaves a finished tree out of the conversation', async () => {

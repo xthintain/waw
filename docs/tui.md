@@ -476,14 +476,14 @@ specs/<NNN>-<slug>/
 唯一写入路径；这是已知的能力不对称，不是路由 bug。写是文件级 last-write-wins，与正在跑的模型 run
 可能互相覆盖，路由层没有锁。
 
-## 设计树（`cmd::design::*`）
+## 执行树（`cmd::design::*`）
 
 把一次设计——新项目，或对现有项目的整体性修改/更新——表达成
 `module → feature → capability/description` 的节点树。桌面壳把它放在**右侧副栏的
-「设计树」页签**：按 `tree(1)` 的写法铺成文本树（`├─` / `└─` / 竖线引导），当前
+「执行树」页签**：按 `tree(1)` 的写法铺成文本树（`├─` / `└─` / 竖线引导），当前
 节点带强调边，模型推进时自动滚到中间；点一行进入该节点的**详细设计**（概述 /
 机制 / 策略 / 架构 / 边界 / 验收），子设计可继续下钻，计划可就地编辑。副栏的两个
-页签「设计树 / 任务与汇报」按会话记住选择，没有选择时打开有树的那一页；专注模式
+页签「执行树 / 任务与汇报」按会话记住选择，没有选择时打开有树的那一页；专注模式
 没有副栏，切回标准模式即恢复。收到 `design_tree_updated` 会自动打开副栏。
 
 每个节点必须带 `tag`（该节点的详细设计文档，分层书写；机制与策略每条给出可点名
@@ -505,6 +505,12 @@ specs/<NNN>-<slug>/
 ```
 
 旧树里的自由文本仍可读（整段落在「设计」一节），但新写或重写的 tag 必须分层。
+
+可执行叶子（无子节点的 `capability` / `description`）的 tag 必须是**原子计划**：`## 概述`
+一句话、`## 验收` 一条、`## 架构` 至多 3 个落点；多件事拆成兄弟叶子并用 `depends_on`
+串联（`module` / `feature` / 父 capability 只是分组，不受限）。结构检查对带标题且形状
+合规的叶子报 `tag_not_atomic`，只在 `verify` 预检硬拦截（工具返回的 `structuralIssues`
+软提示），`close` 不重跑结构检查；旧自由文本 tag 不受影响。
 
 - **机制**：与 plan 同构的 bundled plugin（`tui/src/plugins/design-tree/`）。
   纯规则在 `tree.ts`，磁盘 `.waw/design/<sessionId>.json`，configDir 快照
@@ -537,8 +543,8 @@ specs/<NNN>-<slug>/
   可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；
   已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新
   验证。任何节点变化都会让 `revision` +1，旧验证结论随之过期。
-- **完整性验证（增量）**：`verify` 先跑结构检查（空 tag、tag 缺段、feature
-  无子节点、同级重名、未完成），再只为「子树指纹变了或上次没通过」的 feature
+- **完整性验证（增量）**：`verify` 先跑结构检查（空 tag、tag 缺段、叶子 tag 非原子、
+  feature 无子节点、同级重名、未完成），再只为「子树指纹变了或上次没通过」的 feature
   启动并发工作流（每个 feature 一个只读 `Agent` → `Output`，`maxConcurrent: 4`、
   `timeoutSec: 900`、`network: deny`），工具同步等待结果（`WorkflowRuns.wait`）。
   其余 feature 沿用 `verification.features` 的上次结论；全部未变时直接重盖
@@ -559,12 +565,12 @@ specs/<NNN>-<slug>/
   否则 `verify` / `close` 会被永远挡住。连接快照（`session-state.ts`）与
   `GET /design-tree` 一样经 service 读取，重连后不会再显示「验证中」。
   `interrupted` 是给模型的系统注记而不是给用户的错误：副栏不显示该 issue
-  也不显示「验证未通过」；下一轮 turn-start 的设计树快照会写明「上次完整性
+  也不显示「验证未通过」；下一轮 turn-start 的执行树快照会写明「上次完整性
   验证被中断，没有结论；继续之前先重新 verify，通过后才能 close」。
 - **方法书**：`tui/skills/waw-design-tree/SKILL.md`，`open` 的返回体前置全文；
   系统提示的桌面规则段在模块开启时注入。
 - **开关**：`/modules` 关掉 `design-tree` 即隐藏工具、turn-start 注入与
-  副栏「设计树」页签的数据来源；已有树文件保留。
+  副栏「执行树」页签的数据来源；已有树文件保留。
 
 ## 远端 agent（TUI host 作为控制面）
 

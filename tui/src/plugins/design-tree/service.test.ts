@@ -126,6 +126,51 @@ describe('design service', () => {
     expect(result.tree?.verification?.status).toBe('failed')
   })
 
+  it('rejects a non-atomic leaf tag in verify structural checks and keeps carried features', async () => {
+    const scopes: string[][] = []
+    const verifier = scopeVerifier(scopes)
+    const start = vi.spyOn(verifier, 'start')
+    const service = createDesignService(root, undefined, verifier)
+    const { featureId, capId } = await seeded(service)
+    await confirmAll(service)
+    const first = await service.verify('s1')
+    expect(first.ok).toBe(true)
+    expect(start).toHaveBeenCalledTimes(1)
+    const priorRecord = first.tree?.verification?.features?.[featureId]
+    expect(priorRecord?.ok).toBe(true)
+
+    const nonAtomic =
+      '## 概述\n- 交付一\n- 交付二\n\n## 机制\n- 决定：说明\n\n## 验收\n- 单测\n- 集成'
+    await service.updateNode({ nodeId: capId, tag: nonAtomic }, 's1')
+    await service.startNode(capId, 's1')
+    await service.completeNode({ nodeId: capId }, 's1')
+    await service.confirmNodes([capId], 's1')
+    const beforeRevision = (await service.read('s1'))?.revision
+
+    const failed = await service.verify('s1')
+    expect(failed.ok).toBe(false)
+    expect(failed.error).toContain('结构检查未通过')
+    expect(
+      failed.issues?.some((issue) => issue.code === 'tag_not_atomic' && issue.nodeId === capId),
+    ).toBe(true)
+    expect(start).toHaveBeenCalledTimes(1)
+    const reread = await service.read('s1')
+    expect(reread?.verification?.status).toBe('failed')
+    expect(reread?.verification?.checked).toBe(0)
+    expect(reread?.verification?.revision).toBe(reread?.revision)
+    expect(reread?.revision).toBe(beforeRevision)
+    expect(reread?.verification?.features?.[featureId]).toEqual(priorRecord)
+
+    const atomic = '## 概述\n表单校验\n\n## 机制\n- 决定：说明\n\n## 验收\n单测覆盖三种失败'
+    await service.updateNode({ nodeId: capId, tag: atomic }, 's1')
+    await service.startNode(capId, 's1')
+    await service.completeNode({ nodeId: capId }, 's1')
+    await service.confirmNodes([capId], 's1')
+    const passed = await service.verify('s1')
+    expect(passed.ok).toBe(true)
+    expect(scopes[1]).toEqual([featureId])
+  })
+
   it('writes running, then the workflow verdict, and gates close on it', async () => {
     let release: (value: { ok: boolean; checked: number; issues: never[] }) => void = () => {}
     const verifier: DesignVerifier = {
@@ -453,7 +498,7 @@ describe('design service execution', () => {
 
   it('refuses to start without a tree, a workflow module or executable leaves', async () => {
     const bare = createDesignService(root)
-    expect((await bare.startExecution({}, 's1')).error).toContain('还没有设计树')
+    expect((await bare.startExecution({}, 's1')).error).toContain('还没有执行树')
 
     const noWorkflow = createDesignService(root)
     await seeded(noWorkflow)

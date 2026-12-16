@@ -1,0 +1,155 @@
+/**
+ * 执行树 tag 的纯规则：标题分层检查与叶子原子性检查。
+ *
+ * 与 `tree.ts` 同域，只依赖 `@waw/shared-types` 的类型，不做任何 I/O。
+ */
+import type { DesignIssue, DesignNode } from '@waw/shared-types'
+
+/** The tag sections the method book makes mandatory once a tag uses headings. */
+const TAG_REQUIRED_SECTIONS = ['概述', '机制', '验收'] as const
+
+export const TAG_ATOMIC_ACCEPTANCE_MAX = 1
+export const TAG_ATOMIC_ARCH_PATHS_MAX = 3
+export const TAG_ATOMIC_OVERVIEW_MAX = 1
+
+const HEADING_LINE_RE = /^#{1,3}[ \t]+(.+?)[ \t]*$/
+const LIST_ITEM_RE = /^ {0,3}(?:[-*•]\s+|\d+[.)、]\s+)/
+
+/**
+ * Headed tags must carry the skill's minimum sections; free text stays legal.
+ *
+ * Legacy trees wrote the plan as one paragraph and the skill promises they keep
+ * rendering, so the check only applies once a tag opts into headings.
+ */
+export function tagShapeIssue(node: DesignNode): DesignIssue | null {
+  const headings = [...node.tag.matchAll(/^#{1,3}[ \t]+(.+?)[ \t]*$/gm)].map((match) =>
+    match[1]!.trim(),
+  )
+  if (headings.length === 0) return null
+  const missing = TAG_REQUIRED_SECTIONS.filter((name) => !headings.includes(name))
+  if (missing.length === 0) return null
+  return {
+    nodeId: node.id,
+    code: 'tag_shape',
+    message: `「${node.title}」的 tag 缺少 ${missing.join('、')} 段（新写的 tag 按 概述/机制/策略/架构/边界/验收 分层；旧自由文本不受影响）`,
+  }
+}
+
+export interface TagSection {
+  name: string
+  body: string
+}
+
+/** Split a headed tag into ordered `{ name, body }` sections (same heading regex). */
+export function tagSections(tag: string): TagSection[] {
+  const sections: TagSection[] = []
+  let current: { name: string; lines: string[] } | null = null
+  for (const line of tag.split(/\r?\n/)) {
+    const heading = HEADING_LINE_RE.exec(line)
+    if (heading) {
+      if (current) sections.push({ name: current.name, body: current.lines.join('\n') })
+      current = { name: heading[1]!.trim(), lines: [] }
+    } else if (current) {
+      current.lines.push(line)
+    }
+  }
+  if (current) sections.push({ name: current.name, body: current.lines.join('\n') })
+  return sections
+}
+
+/**
+ * Count the deliverables a section body lists.
+ *
+ * Explicit top-level bullets/numbers are each one entry (continuation lines
+ * belong to the previous item); without a list, blank-line-separated
+ * paragraphs are the entries, so a wrapped sentence stays a single one.
+ */
+export function sectionEntries(body: string): string[] {
+  const lines = body.split(/\r?\n/)
+  const listEntries: string[] = []
+  for (const line of lines) {
+    if (LIST_ITEM_RE.test(line)) listEntries.push(line.trim())
+  }
+  if (listEntries.length > 0) return listEntries
+  return body
+    .split(/\r?\n[ \t]*\r?\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph.length > 0)
+}
+
+/** Non-empty clauses separated by ASCII or full-width semicolons. */
+export function clauseCount(body: string): number {
+  return body
+    .split(/[;；]/)
+    .map((clause) => clause.trim())
+    .filter((clause) => clause.length > 0).length
+}
+
+/**
+ * De-duplicated path/file landing points mentioned in a section body.
+ *
+ * Backtick spans and bare ASCII path-like tokens count; URLs, commands with
+ * spaces and plain Chinese prose do not. A trailing `:line` / `#anchor`,
+ * leading `./` and Windows separators are normalised away.
+ */
+export function pathTokens(body: string): Set<string> {
+  const out = new Set<string>()
+  const add = (raw: string): void => {
+    let token = raw.trim().replace(/[.,;:!?，。；：、)）\]}"'」』]+$/u, '')
+    if (!token || /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(token)) return
+    token = token
+      .replace(/#.*$/, '')
+      .replace(/:\d+(?::\d+)?$/, '')
+      .replace(/^\.\//, '')
+    token = token.replace(/\\/g, '/').toLowerCase()
+    if (!token) return
+    const multiSegment = /^\/?(?:[a-z0-9_.-]+\/)+[a-z0-9_.-]+$/.test(token) && token.includes('/')
+    const fileLike = /^[a-z0-9_-][a-z0-9_.-]*\.[a-z][a-z0-9]{0,9}$/.test(token)
+    if (multiSegment || fileLike) out.add(token)
+  }
+  for (const match of body.matchAll(/`([^`]+)`/g)) add(match[1] ?? '')
+  const prose = body.replace(/\bhttps?:\/\/\S+/gi, ' ')
+  for (const match of prose.matchAll(
+    /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
+  )) {
+    add(match[0])
+  }
+  return out
+}
+
+/**
+ * A leaf capability/description tag must be an atomic plan: one delivery, one
+ * acceptance goal, concentrated landing points. Non-leaves and free-text tags
+ * stay exempt; a tag with a shape issue only reports `tag_shape`.
+ */
+export function tagAtomicityIssue(node: DesignNode, isLeaf: boolean): DesignIssue | null {
+  if (!isLeaf) return null
+  if (node.kind !== 'capability' && node.kind !== 'description') return null
+  if (tagShapeIssue(node)) return null
+  const sections = tagSections(node.tag)
+  if (sections.length === 0) return null
+  const firstSection = (name: string): TagSection | undefined =>
+    sections.find((section) => section.name === name)
+  const reasons: string[] = []
+  const overview = firstSection('概述')
+  if (overview) {
+    const count = Math.max(sectionEntries(overview.body).length, clauseCount(overview.body))
+    if (count > TAG_ATOMIC_OVERVIEW_MAX) reasons.push(`## 概述 有 ${count} 项/子句`)
+  }
+  const acceptance = firstSection('验收')
+  if (acceptance) {
+    const count = sectionEntries(acceptance.body).length
+    if (count > TAG_ATOMIC_ACCEPTANCE_MAX) reasons.push(`## 验收 有 ${count} 条`)
+  }
+  const arch = firstSection('架构')
+  if (arch) {
+    const count = pathTokens(arch.body).size
+    if (count > TAG_ATOMIC_ARCH_PATHS_MAX) reasons.push(`## 架构 列出 ${count} 个落点`)
+  }
+  if (reasons.length === 0) return null
+  return {
+    nodeId: node.id,
+    code: 'tag_not_atomic',
+    message: `「${node.title}」不是原子计划：${reasons.join('；')}。拆成多个 capability/description 叶子，或把本节点收敛为单一可验收交付`,
+  }
+}

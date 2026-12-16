@@ -1,5 +1,5 @@
 /**
- * 设计树的纯规则。
+ * 执行树的纯规则。
  *
  * 一次设计——新项目，或对现有项目的整体性修改/更新——被表达成一棵树：
  * 项目 → 模块 → 功能 → 能力组件/功能描述。每个节点必须带 `tag`，它就是该
@@ -20,6 +20,15 @@ import type {
   DesignNodeStatus,
   DesignTree,
 } from '@waw/shared-types'
+import { tagAtomicityIssue, tagShapeIssue } from './tag-rules.js'
+
+export {
+  TAG_ATOMIC_ACCEPTANCE_MAX,
+  TAG_ATOMIC_ARCH_PATHS_MAX,
+  TAG_ATOMIC_OVERVIEW_MAX,
+  tagAtomicityIssue,
+  tagShapeIssue,
+} from './tag-rules.js'
 
 export const DESIGN_KINDS: readonly DesignNodeKind[] = [
   'module',
@@ -71,7 +80,7 @@ export interface UpdateDesignNodeInput {
 
 export function createDesignTree(input: OpenDesignInput): DesignMutation {
   const title = input.title.trim()
-  if (!title) return { ok: false, error: '设计树标题不能为空' }
+  if (!title) return { ok: false, error: '执行树标题不能为空' }
   const tree: DesignTree = {
     id: input.id,
     sessionId: input.sessionId,
@@ -139,29 +148,6 @@ export function featureFingerprint(tree: DesignTree, featureId: string): string 
     hash = Math.imul(hash, 0x01000193)
   }
   return `${(hash >>> 0).toString(16)}:${rows.length}`
-}
-
-/** The tag sections the method book makes mandatory once a tag uses headings. */
-const TAG_REQUIRED_SECTIONS = ['概述', '机制', '验收'] as const
-
-/**
- * Headed tags must carry the skill's minimum sections; free text stays legal.
- *
- * Legacy trees wrote the plan as one paragraph and the skill promises they keep
- * rendering, so the check only applies once a tag opts into headings.
- */
-function tagShapeIssue(node: DesignNode): DesignIssue | null {
-  const headings = [...node.tag.matchAll(/^#{1,3}[ \t]+(.+?)[ \t]*$/gm)].map((match) =>
-    match[1]!.trim(),
-  )
-  if (headings.length === 0) return null
-  const missing = TAG_REQUIRED_SECTIONS.filter((name) => !headings.includes(name))
-  if (missing.length === 0) return null
-  return {
-    nodeId: node.id,
-    code: 'tag_shape',
-    message: `「${node.title}」的 tag 缺少 ${missing.join('、')} 段（新写的 tag 按 概述/机制/策略/架构/边界/验收 分层；旧自由文本不受影响）`,
-  }
 }
 
 /** Root → node, inclusive. Empty when the id is unknown. */
@@ -270,7 +256,7 @@ function bump(tree: DesignTree, nodes: DesignNode[], at: string): DesignTree {
 function requireActive(tree: DesignTree): string | null {
   return tree.status === 'active'
     ? null
-    : '设计树已结束（status 不是 active），先 cmd::design::close status="active" 重开'
+    : '执行树已结束（status 不是 active），先 cmd::design::close status="active" 重开'
 }
 
 function validateText(title: string, tag: string): string | null {
@@ -626,6 +612,9 @@ export function nextNode(tree: DesignTree): DesignNode | null {
 export function structuralIssues(tree: DesignTree): DesignIssue[] {
   const issues: DesignIssue[] = []
   const ids = new Set(tree.nodes.map((node) => node.id))
+  const parentIds = new Set(
+    tree.nodes.map((node) => node.parentId).filter((id): id is string => id !== null),
+  )
   for (const node of tree.nodes) {
     for (const dep of node.dependsOn ?? []) {
       if (dep === node.id) {
@@ -661,7 +650,12 @@ export function structuralIssues(tree: DesignTree): DesignIssue[] {
       })
     } else {
       const shape = tagShapeIssue(node)
-      if (shape) issues.push(shape)
+      if (shape) {
+        issues.push(shape)
+      } else {
+        const atomic = tagAtomicityIssue(node, !parentIds.has(node.id))
+        if (atomic) issues.push(atomic)
+      }
     }
     if (node.status === 'blocked') {
       issues.push({
@@ -722,7 +716,7 @@ export function structuralIssues(tree: DesignTree): DesignIssue[] {
  * or status change bumps `revision` and the result is stale.
  */
 export function closeGate(tree: DesignTree): string | null {
-  if (tree.nodes.length === 0) return '设计树还没有节点'
+  if (tree.nodes.length === 0) return '执行树还没有节点'
   const unfinished = tree.nodes.filter(
     (node) => node.status !== 'done' && node.status !== 'skipped',
   )

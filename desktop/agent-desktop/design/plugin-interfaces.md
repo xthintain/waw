@@ -53,7 +53,7 @@ export interface SurfaceContribution {
 }
 ```
 
-- `panes` 出现在标准模式右栏（与「设计树 / 任务与汇报」并列），`surfaces` 出现在专注模式的 Stage 页签（与「代码更改 / 控制台 / 任务」并列）。两者同名不同命名空间：页签存 `<domain>:<pluginId>:<id>`，同一插件可以只提供其中一边。
+- `panes` 出现在标准模式右栏（与「执行树 / 任务与汇报」并列），`surfaces` 出现在专注模式的 Stage 页签（与「代码更改 / 控制台 / 任务」并列）。两者同名不同命名空间：页签存 `<domain>:<pluginId>:<id>`，同一插件可以只提供其中一边。
 - 侧栏页签选择按会话持久化在 `localStorage['waw.sidePaneTab.<sessionId>']`；插件被注销或页签消失时 `resolveSidePaneTab` 回退到仍可用的页签（`src/agent/pane-tab-store.ts`，纯函数有单测）。
 - Stage 的插件页恒为 ready，不参与 `preferredSurface` 的内置页自动抢焦点；`noteSurface` 遇到 `plugin:` 前缀不会改动当前页。
 - 组件统一经 `PluginRender` → `ContributionBoundary` 挂载，一个贡献点崩溃只留下错误边界，不会带走整块壳。

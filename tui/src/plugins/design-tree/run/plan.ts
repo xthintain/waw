@@ -1,5 +1,5 @@
 /**
- * 把设计树折成一次并行实现运行的计划（纯函数）。
+ * 把执行树折成一次并行实现运行的计划（纯函数）。
  *
  * 执行单元只是 `capability` / `description` 叶子：`feature` / `module` 是设计
  * 分组，由集成 agent 与完整性验证收尾。`awaiting_confirmation` 的叶子不派
@@ -58,7 +58,7 @@ export function buildExecutionPlan(tree: DesignTree): ExecutionPlan {
       isExecutableNode(node) && (node.status === 'awaiting_confirmation' || node.status === 'done'),
   )
   if (units.length === 0 && implementedBefore.length === 0) {
-    return { ok: false, error: '设计树里没有可执行的 capability/description 节点' }
+    return { ok: false, error: '执行树里没有可执行的 capability/description 节点' }
   }
 
   const byId = new Map(tree.nodes.map((node) => [node.id, node]))

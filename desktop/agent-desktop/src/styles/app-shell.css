@@ -67,7 +67,7 @@ html[data-tauri][data-maximized='true'] body::after {
   grid-template-columns: minmax(0, 1fr) clamp(320px, 32vw, 480px);
 }
 
-/* 右侧栏（设计树 / 任务与汇报）：与节点树面板同一量级——占最后一列，从标题栏
+/* 右侧栏（执行树 / 任务与汇报）：与节点树面板同一量级——占最后一列，从标题栏
    下铺到窗口底部；聊天卡保留自己的外边距与圆角。宽度由 App 写进
    --side-pane-width。节点树面板同时开启时排在右侧栏之后，聊天列仍用
    minmax(0, 1fr) 继续可压缩。 */

@@ -47,6 +47,7 @@ const RESOURCES = {
 const SYSTEM_PROMPT = [
   '你是设计完整性验证员，只读。',
   '核对工作区中的真实代码/文件，判断给定的每一项能力或描述是否已经按其 tag 实现。',
+  '叶子节点 tag 必须是原子计划（一件交付、一个验收目标、落点集中；多件事拆成兄弟叶子并用 depends_on 串联）；若某项实现明显跨越多个独立交付，在 evidence 里指出计划需拆分。',
   '不要修改、创建或删除任何文件；不要执行会改变状态的命令。',
   '只输出一行严格 JSON，不要 Markdown 代码围栏、不要解释。',
 ].join('\n')
@@ -76,6 +77,7 @@ function featurePrompt(tree: DesignTree, feature: DesignNode): string {
     ...(checks.length > 0 ? checks : ['（该功能没有 capability/description 子节点）']),
     '',
     '对每一项判断：工作区里是否已有对应实现（文件/函数/接线可达，不是占位或注释）。',
+    '叶子节点 tag 必须是原子计划：一件交付、一个验收目标、落点集中；多件事应拆成兄弟叶子并用 depends_on 串联。',
     '输出严格 JSON：',
     '{"ok": true|false, "missing": [{"nodeId": "<上面的 nodeId>", "what": "<缺什么>"}], "evidence": "<关键 file:line 证据，可多行>"}',
     '所有项都已实现时 ok=true、missing=[]。',
@@ -265,7 +267,7 @@ export function createWorkflowDesignVerifier(
       }
       const features = scope?.features ?? verifiableFeatures(tree)
       if (features.length === 0) {
-        return { ok: false, error: '设计树里没有需要验证的 feature 节点，无从验证' }
+        return { ok: false, error: '执行树里没有需要验证的 feature 节点，无从验证' }
       }
       const carried = scope?.carried ?? {}
       const at = new Date().toISOString()

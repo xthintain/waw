@@ -197,7 +197,7 @@ export type TuiTaskOutput = {
   logTruncated: boolean
 }
 
-// ── 设计树（cmd::design / design_tree_updated） ───────────────────────
+// ── 执行树（cmd::design / design_tree_updated） ───────────────────────
 //
 // 模型把一次设计（新项目，或对现有项目的整体性修改/更新）表达成节点树：
 // 项目 → 模块 → 功能 → 能力组件/功能描述。每个节点必须带 tag（该节点的
@@ -244,6 +244,8 @@ export type DesignIssue = {
     | 'dependency_cycle'
     /** tag 已按标题分层，但缺少 概述 / 机制 / 验收 这几段。 */
     | 'tag_shape'
+    /** 叶子节点的 tag 夹杂多个交付/验收/落点，不是原子计划。 */
+    | 'tag_not_atomic'
     /** 上次验证随进程/对话中断，没有结论；只给模型，不当作给用户的错误。 */
     | 'interrupted'
   message: string
@@ -301,7 +303,7 @@ export type DesignExecutionEntry = {
 }
 
 /**
- * 设计树的并行实现运行：叶子节点按依赖并发派发，全部完成后由集成 agent
+ * 执行树的并行实现运行：叶子节点按依赖并发派发，全部完成后由集成 agent
  * 接线并跑真实测试。
  *
  * 运行只在内存里推进（与 workflow run 注册表同理）；树里保留的是快照，进程

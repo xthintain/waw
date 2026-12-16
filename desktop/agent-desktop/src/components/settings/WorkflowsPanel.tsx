@@ -155,7 +155,7 @@ export function WorkflowsPanel() {
                 <span className="settings-row-label">
                   {template.name}
                   <i className="chip">{nodeCount(template)} 节点</i>
-                  {template.trigger ? <i className="chip">设计树触发</i> : null}
+                  {template.trigger ? <i className="chip">执行树触发</i> : null}
                 </span>
                 <span className="settings-row-note">
                   {template.description || '无描述'} · {template.id}
@@ -168,7 +168,7 @@ export function WorkflowsPanel() {
                   disabled={busy === `start:${template.id}` || Boolean(template.trigger)}
                   title={
                     template.trigger === 'design-tree'
-                      ? '由设计树右侧副栏的「并行实现」启动'
+                      ? '由执行树右侧副栏的「并行实现」启动'
                       : undefined
                   }
                   onClick={() => void start(template)}

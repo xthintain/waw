@@ -14,8 +14,13 @@ describe('panelIssues', () => {
     const issues = [
       { code: 'interrupted' as const, message: '上次完整性验证在运行中被中断，没有结论' },
       { nodeId: 'n1', code: 'not_implemented' as const, message: '没有对应实现' },
+      {
+        nodeId: 'n2',
+        code: 'tag_not_atomic' as const,
+        message: '「C」不是原子计划：## 验收 有 2 条',
+      },
     ]
-    expect(panelIssues(verification('failed', issues))).toEqual([issues[1]])
+    expect(panelIssues(verification('failed', issues))).toEqual([issues[1], issues[2]])
   })
 
   it('has nothing to show without a verification', () => {

@@ -477,7 +477,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
         // reject every unit.
         if (template.trigger) {
           return textResult(
-            `模板「${template.name}」只能由${template.trigger === 'design-tree' ? '设计树的「并行实现」' : '它的触发机制'}启动，不能手动运行`,
+            `模板「${template.name}」只能由${template.trigger === 'design-tree' ? '执行树的「并行实现」' : '它的触发机制'}启动，不能手动运行`,
             true,
           )
         }

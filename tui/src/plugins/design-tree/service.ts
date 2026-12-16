@@ -1,5 +1,5 @@
 /**
- * 设计树的读写门面：纯规则（tree.ts） + `.waw/design` 落盘 + 变更广播。
+ * 执行树的读写门面：纯规则（tree.ts） + `.waw/design` 落盘 + 变更广播。
  *
  * 模型工具与桌面宿主路由（打回）都通过它改树，所以「保存后谁会收到
  * design_tree_updated」只有一个答案。验证也在这里串起来：结构检查、启动
@@ -274,14 +274,14 @@ export function createDesignService(
   ): Promise<DesignServiceResult> => {
     const snapshot = await read(sessionId)
     if (!snapshot || snapshot.status === 'cleared') {
-      return { ok: false, error: '本会话还没有设计树；先用 cmd::design::open 建树' }
+      return { ok: false, error: '本会话还没有执行树；先用 cmd::design::open 建树' }
     }
     // The run snapshotted the plan; editing it mid-run would make node ids,
     // dependencies and tags disagree with what the agents are doing.
     if (!options.allowWhileRunning && snapshot.execution?.status === 'running') {
       return {
         ok: false,
-        error: '并行实现运行中，不能改设计树；先 cmd::design::run action="cancel" 停止',
+        error: '并行实现运行中，不能改执行树；先 cmd::design::run action="cancel" 停止',
       }
     }
     // Verification reads the tree as a snapshot; an edit mid-run would make the
@@ -291,7 +291,7 @@ export function createDesignService(
     if (snapshot.verification?.status === 'running') {
       return {
         ok: false,
-        error: '完整性验证运行中，不能改设计树；等它结束后再改（验证本身是阻塞的）',
+        error: '完整性验证运行中，不能改执行树；等它结束后再改（验证本身是阻塞的）',
       }
     }
     const result = operation(snapshot)
@@ -395,12 +395,12 @@ export function createDesignService(
     open(input, sessionId) {
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
         const title = input.title.trim()
-        if (!title) return { ok: false, error: '设计树标题不能为空' }
+        if (!title) return { ok: false, error: '执行树标题不能为空' }
         const existing = await read(sessionId)
         if (existing && existing.status !== 'cleared') {
           return {
             ok: false,
-            error: `本会话已有设计树「${existing.title}」（${existing.status}，revision ${existing.revision}）；继续 add_node，或用 close status="done" 收尾后重开`,
+            error: `本会话已有执行树「${existing.title}」（${existing.status}，revision ${existing.revision}）；继续 add_node，或用 close status="done" 收尾后重开`,
           }
         }
         const created = createDesignTree({
@@ -515,12 +515,12 @@ export function createDesignService(
       return serialized(sessionId, async (): Promise<Prepared> => {
         const tree = await read(sessionId)
         if (!tree || tree.status === 'cleared') {
-          return { ok: false, result: { ok: false, error: '本会话还没有设计树' } }
+          return { ok: false, result: { ok: false, error: '本会话还没有执行树' } }
         }
         if (tree.status !== 'active') {
           return {
             ok: false,
-            result: { ok: false, error: '设计树已结束；先 close status="active"' },
+            result: { ok: false, error: '执行树已结束；先 close status="active"' },
           }
         }
         if (tree.execution?.status === 'running') {
@@ -545,7 +545,7 @@ export function createDesignService(
         if (features.length === 0) {
           return {
             ok: false,
-            result: { ok: false, error: '设计树里没有 feature 节点，无从验证' },
+            result: { ok: false, error: '执行树里没有 feature 节点，无从验证' },
           }
         }
         const carried = carriedFeatures(tree)
@@ -670,7 +670,7 @@ export function createDesignService(
         try {
           return await serialized(sessionId, async (): Promise<DesignServiceResult> => {
             const tree = await read(sessionId)
-            if (!tree) return { ok: false, error: '设计树在验证期间被删除' }
+            if (!tree) return { ok: false, error: '执行树在验证期间被删除' }
             const current = tree.nodes.filter((node) => node.kind === 'feature')
             const merged = mergeOutcomeFeatures(
               tree,
@@ -724,10 +724,10 @@ export function createDesignService(
       const started = serialized(sessionId, async (): Promise<DesignServiceResult> => {
         const tree = await read(sessionId)
         if (!tree || tree.status === 'cleared') {
-          return { ok: false, error: '本会话还没有设计树' }
+          return { ok: false, error: '本会话还没有执行树' }
         }
         if (tree.status !== 'active') {
-          return { ok: false, error: '设计树已结束；先 close status="active" 重开' }
+          return { ok: false, error: '执行树已结束；先 close status="active" 重开' }
         }
         const runPort = runProvider?.()
         if (!runPort) {
@@ -865,7 +865,7 @@ export function createDesignService(
         const tree = await read(sessionId)
         const execution = tree?.execution
         if (!tree || !execution) {
-          return { ok: false, error: '设计树在运行期间被删除' }
+          return { ok: false, error: '执行树在运行期间被删除' }
         }
         return execution.status === 'passed'
           ? { ok: true, tree }
@@ -893,7 +893,7 @@ export function createDesignService(
     close(status, sessionId) {
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
         const tree = await read(sessionId)
-        if (!tree || tree.status === 'cleared') return { ok: false, error: '本会话还没有设计树' }
+        if (!tree || tree.status === 'cleared') return { ok: false, error: '本会话还没有执行树' }
         if (tree.execution?.status === 'running') {
           return { ok: false, error: '并行实现运行中；停止或等它结束后再 close' }
         }
@@ -914,10 +914,10 @@ export function createDesignService(
         const tree = await read(sessionId)
         if (!tree) return { ok: true, tree: null }
         if (tree.execution?.status === 'running') {
-          return { ok: false, error: '并行实现运行中；先停止再清除设计树' }
+          return { ok: false, error: '并行实现运行中；先停止再清除执行树' }
         }
         if (tree.verification?.status === 'running') {
-          return { ok: false, error: '完整性验证运行中；等它结束后再清除设计树' }
+          return { ok: false, error: '完整性验证运行中；等它结束后再清除执行树' }
         }
         const cleared: DesignTree = { ...tree, status: 'cleared' }
         await writeDesignTree(workspaceRoot, cleared)
@@ -955,7 +955,7 @@ export function summaryForModel(tree: DesignTree | null): Record<string, unknown
       awaitingConfirmation: awaiting.map((node) => ({ id: node.id, title: node.title })),
       nextUp: next ? { id: next.id, title: next.title, kind: next.kind } : null,
       verification: verificationForModel(tree.verification),
-      hint: '整棵树在桌面右侧副栏的「设计树」页签里，不要贴进聊天。一次只推进一个分支：start_node → 实现 → complete_node → 自检后 confirm_node。收尾前必须 verify。',
+      hint: '整棵树在桌面右侧副栏的「执行树」页签里，不要贴进聊天。一次只推进一个分支：start_node → 实现 → complete_node → 自检后 confirm_node。收尾前必须 verify。',
     },
   }
 }

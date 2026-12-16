@@ -27,11 +27,11 @@ describe('parseDesignDoc', () => {
   })
 
   it('keeps a legacy free-form tag under one section', () => {
-    const sections = parseDesignDoc('会话、设计树与流式输出。验收：一轮对话内树实时更新。')
+    const sections = parseDesignDoc('会话、执行树与流式输出。验收：一轮对话内树实时更新。')
     expect(sections).toEqual([
       {
         title: '设计',
-        items: [{ body: '会话、设计树与流式输出。验收：一轮对话内树实时更新。' }],
+        items: [{ body: '会话、执行树与流式输出。验收：一轮对话内树实时更新。' }],
       },
     ])
   })

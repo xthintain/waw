@@ -43,7 +43,7 @@ export function ModeDock() {
   const nodesShown = treeProject !== null && nodeTreeUi().projectId === treeProject.id
   const tasksLabel =
     awaiting > 0
-      ? `设计树（${awaiting} 个节点待确认）`
+      ? `执行树（${awaiting} 个节点待确认）`
       : unread > 0
         ? `任务与汇报（${unread} 条新内容）`
         : '任务与汇报'

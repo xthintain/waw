@@ -1,5 +1,5 @@
 /**
- * 设计树：把一次设计（新项目，或对现有项目的整体性修改/更新）变成副栏里可
+ * 执行树：把一次设计（新项目，或对现有项目的整体性修改/更新）变成副栏里可
  * 确认、可验证的节点树。
  *
  * 为什么是插件而不是散落的工具：它跨轮持有状态（树、当前分支、确认、验证
@@ -33,7 +33,7 @@ interface WorkflowModuleApi {
 
 export const designTreePlugin: BundledPlugin = {
   name: 'design-tree',
-  summary: '设计树（cmd::design::*）：模块→功能→能力节点、逐分支确认、阻塞式完整性验证',
+  summary: '执行树（cmd::design::*）：模块→功能→能力节点、逐分支确认、阻塞式完整性验证',
   factory(api, host) {
     const snapshots = createDesignSnapshotStore(host.paths.configDir)
     const service = createDesignService(
@@ -49,7 +49,7 @@ export const designTreePlugin: BundledPlugin = {
     api.modules.declare({
       id: 'design-tree',
       summary:
-        '设计树：模型把设计表达成节点树，逐分支实现并确认，副栏可打回，收尾做阻塞式完整性验证（cmd::design::*）。关掉只是不再提供工具与注入；已有树文件保留。',
+        '执行树：模型把设计表达成节点树，逐分支实现并确认，副栏可打回，收尾做阻塞式完整性验证（cmd::design::*）。关掉只是不再提供工具与注入；已有树文件保留。',
       owns: { tools: [...DESIGN_TOOL_NAMES], pipelines: ['turnStart'] },
       api: service,
     })

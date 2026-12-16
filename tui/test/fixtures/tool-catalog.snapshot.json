@@ -1,7 +1,7 @@
 {
   "schema": "waw-tool-catalog/1",
   "count": 121,
-  "digest": "99d89d336a2363e481eec8004f8475b0e57e295decd60630d95396c96bcca72b",
+  "digest": "624e350b8c22626644f9d42543bf0aaa4fafdb0c7edbe2cac9a82f8be9a2de32",
   "tools": [
     {
       "name": "bdy::cp",
@@ -37,11 +37,11 @@
     },
     {
       "name": "cmd::design::add_node",
-      "digest": "2373078a854fd23f11e31b617fe71a8310a9427d3b7f40db527af290d04e3a00"
+      "digest": "b5232c5e3284ec8ff39fdd9e9835bc6cc36ffc649c204fadc9c7ee4c84b9442a"
     },
     {
       "name": "cmd::design::close",
-      "digest": "9efa5043ce059486e613066db44429c16b0ee853bc388ad987ba325ae4405230"
+      "digest": "fb5d26c9ac4748dd88757fdbe4beabc247d4ebd923e0d1e9cb5639d94b3f7a2c"
     },
     {
       "name": "cmd::design::complete_node",
@@ -57,7 +57,7 @@
     },
     {
       "name": "cmd::design::get",
-      "digest": "a4957c88b6f2ad615bd0707ed22b910d3f97e52a1b98a6fa9a2ff215663923df"
+      "digest": "3305fee6a253a02a7b7beed94c7c9f54036e99d03f0d6222a8bb164be6c6e1de"
     },
     {
       "name": "cmd::design::move_node",
@@ -65,11 +65,11 @@
     },
     {
       "name": "cmd::design::open",
-      "digest": "3d99da7c591ed69a959efd3ba732d444d23b5b279c8686b48c12693ebd26aac0"
+      "digest": "5cc6ceeee199441654623edcec2a346e89055df93cd712477e1310a4e006f859"
     },
     {
       "name": "cmd::design::run",
-      "digest": "f529128843190fbcba9f39c1554f02a5473749aa35f914a12fde47b1d761373c"
+      "digest": "e908986315c857824e2067b3c749d7669b92ee677f6e63bbceabdd3d24104a71"
     },
     {
       "name": "cmd::design::start_node",
@@ -77,11 +77,11 @@
     },
     {
       "name": "cmd::design::update_node",
-      "digest": "6195a45cd67d08fd3bb1cb1658019d59c306f25dce9199e008d580e9dff9ca71"
+      "digest": "a6e799e68a04a5a5260eb64d20e2c9125125cc1a32b22cbe017e1794436a2103"
     },
     {
       "name": "cmd::design::verify",
-      "digest": "52147ea967ace3154420239028130c13d60a658425d8f03c7f7df8a68e5eb7f6"
+      "digest": "bb36f2e2c8c61d0921f65c5c3154727b922e59362b0fe161bf5b5a56cfb44922"
     },
     {
       "name": "cmd::goal::control",

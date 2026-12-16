@@ -124,7 +124,7 @@ export type SlashContribution = {
 
 /**
  * A pane a plugin adds to the standard-mode right rail. `dock: true` puts an
- * entry in the mode dock; the pane itself is a tab beside 设计树 / 任务与汇报.
+ * entry in the mode dock; the pane itself is a tab beside 执行树 / 任务与汇报.
  */
 export type PaneContribution = {
   id: string

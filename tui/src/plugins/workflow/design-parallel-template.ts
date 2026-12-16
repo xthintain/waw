@@ -85,9 +85,9 @@ function designParallelGraph(): WorkflowPrompt {
 
 export const DESIGN_PARALLEL_TEMPLATE: BuiltinWorkflowTemplate = {
   id: DESIGN_PARALLEL_TEMPLATE_ID,
-  name: '并行实现（设计树）',
+  name: '并行实现（执行树）',
   description:
-    '由设计树「并行实现」按钮触发：按依赖并行实现叶子节点，全部完成后集成并跑测试；失败会让任务面板显示 failed。',
+    '由执行树「并行实现」按钮触发：按依赖并行实现叶子节点，全部完成后集成并跑测试；失败会让任务面板显示 failed。',
   prompt: designParallelGraph(),
   resources: RESOURCES,
   createdAt: '1970-01-01T00:00:00.000Z',

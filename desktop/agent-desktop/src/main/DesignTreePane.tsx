@@ -1,5 +1,5 @@
 /**
- * 副栏「设计树」页签：文本树 + 节点详细设计。
+ * 副栏「执行树」页签：文本树 + 节点详细设计。
  *
  * 树用 `tree(1)` 的写法（`├─` / `└─` / 竖线引导）铺成纯文本行，模型推进时当前
  * 节点自动滚到中间；点一行进入该节点的详细设计（概述 / 机制 / 策略 / 架构 /
@@ -515,7 +515,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
           ) : null}
 
           <div className="design-tree-scroll" ref={scrollRef}>
-            <div className="design-tree" role="tree" aria-label="设计树节点">
+            <div className="design-tree" role="tree" aria-label="执行树节点">
               {rows.map((row) => (
                 <button
                   key={row.node.id}
@@ -622,7 +622,7 @@ function NodeDetail({
     <>
       <div className="design-detail-top">
         <button type="button" className="design-back" onClick={onBack}>
-          ← 设计树
+          ← 执行树
         </button>
         <span className="design-detail-mode">
           {KIND_LABEL[node.kind]} · {STATUS_LABEL[node.status]}

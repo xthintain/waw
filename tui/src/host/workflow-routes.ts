@@ -306,7 +306,7 @@ export async function handleWorkflowRoutes(
       if (template.trigger) {
         sendJson(res, 409, {
           ok: false,
-          message: `模板「${template.name}」只能由设计树的「并行实现」启动`,
+          message: `模板「${template.name}」只能由执行树的「并行实现」启动`,
         })
         return true
       }

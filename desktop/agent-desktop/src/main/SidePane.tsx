@@ -9,7 +9,7 @@
  *
  * TABS
  *
- * A conversation with a design tree gets two tabs, 设计树 / 任务与汇报. The
+ * A conversation with a design tree gets two tabs, 执行树 / 任务与汇报. The
  * reader's choice is stored per session; with no choice the pane opens on the
  * tree, because that is what the conversation is waiting on. Without a tree
  * there is one view and no tab strip.
@@ -296,7 +296,7 @@ export function SidePane({ onClose }: { onClose: () => void }) {
                 aria-selected={tab === 'design'}
                 onClick={() => setSidePaneTab(session.id, 'design')}
               >
-                设计树
+                执行树
                 {awaiting > 0 ? <span className="side-pane-tab-count">{awaiting}</span> : null}
               </button>
             ) : null}
@@ -340,7 +340,7 @@ export function SidePane({ onClose }: { onClose: () => void }) {
       </header>
       {tab === 'feed' && error ? <p className="side-pane-error">{error}</p> : null}
       {tab === 'design' && designTree ? (
-        <div className="side-pane-design" role="tabpanel" aria-label="设计树">
+        <div className="side-pane-design" role="tabpanel" aria-label="执行树">
           <DesignTreePane sessionId={session.id} />
         </div>
       ) : pane ? (
