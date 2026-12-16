@@ -4,9 +4,15 @@
  */
 import type { DesignTree } from '@waw/shared-types'
 import { sessionKey } from '../session-file.js'
+import { collectCodeDigests } from './code-digest.js'
 import { writeDesignTree } from './store.js'
 import { structuralIssues } from './tree.js'
-import { carriedFeatures, dirtyFeatures, mergeOutcomeFeatures } from './verification-plan.js'
+import {
+  carriedFeatures,
+  dirtyFeatures,
+  mergeOutcomeFeatures,
+  stampCodeDigests,
+} from './verification-plan.js'
 import { now, type DesignServiceContext } from './service-shared.js'
 import type { DesignService, DesignServiceResult, DesignVerifierOutcome } from './service.js'
 
@@ -22,6 +28,8 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
           revision: number
           runId: string
           scope: string[]
+          codeDigests: Record<string, string>
+          treeDigest?: string
           running: Promise<DesignVerifierOutcome>
         }
       | { ok: true; kind: 'passed'; result: DesignServiceResult }
@@ -94,10 +102,11 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
         }
       }
 
-      // Incremental: re-check only features whose subtree changed or that
-      // failed last time. `full` is the escape hatch for code changes that
-      // never touched the tree.
-      const dirty = dirtyFeatures(tree, features, carried, options)
+      // Incremental: re-check only features whose subtree changed, whose
+      // declared landing-point code changed, or that failed last time. `full`
+      // is the escape hatch for code changes that never touched the tree.
+      const { perFeature: codeDigests, treeDigest } = await collectCodeDigests(workspaceRoot, tree)
+      const dirty = dirtyFeatures(tree, features, carried, { ...options, codeDigests })
 
       if (dirty.length === 0) {
         const passed: DesignTree = {
@@ -106,9 +115,10 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
             status: 'passed',
             at: now(),
             revision: tree.revision,
+            ...(treeDigest !== undefined ? { codeDigest: treeDigest } : {}),
             checked: features.length,
             issues: [],
-            features: carried,
+            features: stampCodeDigests(carried, features, codeDigests),
             scope: [],
           },
         }
@@ -165,6 +175,8 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
         revision: tree.revision,
         runId: start.runId,
         scope: dirty.map((feature) => feature.id),
+        codeDigests,
+        ...(treeDigest !== undefined ? { treeDigest } : {}),
         running: start.result,
       }
     }).then(async (prepared): Promise<DesignServiceResult> => {
@@ -183,10 +195,19 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
       }
       try {
         return await serialized(sessionId, async (): Promise<DesignServiceResult> => {
+          // Cancelled while the workflow was winding down: discard the late
+          // result rather than overwriting the cancelled verdict.
+          if (!activeVerifications.has(prepared.runId)) {
+            return { ok: false, error: '完整性验证已被取消，没有结论；需要重新 verify' }
+          }
           const tree = await lockedRead(sessionId)
           if (!tree) return { ok: false, error: '执行树在验证期间被删除' }
           const current = tree.nodes.filter((node) => node.kind === 'feature')
-          const merged = mergeOutcomeFeatures(tree, current, outcome, carriedFeatures(tree), now())
+          const merged = stampCodeDigests(
+            mergeOutcomeFeatures(tree, current, outcome, carriedFeatures(tree), now()),
+            current,
+            prepared.codeDigests,
+          )
           const perFeature = current.flatMap((feature) => merged[feature.id]?.issues ?? [])
           const issues = perFeature.length > 0 ? perFeature : outcome.issues
           const passed =
@@ -201,6 +222,7 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
               at: now(),
               revision: prepared.revision,
               ...(tree.verification?.runId ? { runId: tree.verification.runId } : {}),
+              ...(prepared.treeDigest !== undefined ? { codeDigest: prepared.treeDigest } : {}),
               checked: passed ? current.length : outcome.checked,
               issues,
               features: merged,
@@ -225,6 +247,53 @@ export function createVerify(ctx: DesignServiceContext): DesignService['verify']
       } finally {
         activeVerifications.delete(prepared.runId)
       }
+    })
+  }
+}
+
+export function createCancelVerification(
+  ctx: DesignServiceContext,
+): DesignService['cancelVerification'] {
+  const { workspaceRoot, onChange, verifier, activeVerifications, serialized, lockedRead } = ctx
+
+  return function cancelVerification(sessionId) {
+    return serialized(sessionId, async (): Promise<DesignServiceResult> => {
+      const tree = await lockedRead(sessionId)
+      const verification = tree?.verification
+      const runId = verification?.runId
+      if (
+        !tree ||
+        tree.status === 'cleared' ||
+        verification?.status !== 'running' ||
+        !runId ||
+        !activeVerifications.has(runId)
+      ) {
+        return { ok: false, error: '当前没有运行中的完整性验证' }
+      }
+      try {
+        await verifier?.cancel?.(runId)
+      } catch {
+        // The run registry may already be gone; the cancelled verdict still wins.
+      }
+      activeVerifications.delete(runId)
+      const cancelled: DesignTree = {
+        ...tree,
+        verification: {
+          ...verification,
+          status: 'failed',
+          endedAt: now(),
+          issues: [
+            {
+              nodeId: '',
+              code: 'interrupted',
+              message: '完整性验证已被取消，没有结论；需要重新 verify',
+            },
+          ],
+        },
+      }
+      await writeDesignTree(workspaceRoot, cancelled)
+      onChange?.(cancelled, sessionId)
+      return { ok: true, tree: cancelled }
     })
   }
 }

@@ -13,16 +13,15 @@
  * `revision` 只随节点内容/状态变化 +1。验证结论的写入不动 revision——否则
  * 「验证通过」本身就会让刚写下的 `verification.revision` 过期。
  */
-import type {
-  DesignIssue,
-  DesignNode,
-  DesignNodeKind,
-  DesignNodeStatus,
-  DesignTree,
-} from '@waw/shared-types'
+import type { DesignNode, DesignNodeKind, DesignNodeStatus, DesignTree } from '@waw/shared-types'
 import { resetDependentNodes, type CascadedNode } from './cascade.js'
-import { isExecutableLeaf } from './leaf.js'
-import { tagAtomicityIssue, tagShapeIssue } from './tag-rules.js'
+import {
+  childrenOf,
+  dependsOnError,
+  nodeById,
+  normalizeDependsOn,
+  subtreeOf,
+} from './tree-graph.js'
 
 export { isExecutableLeaf } from './leaf.js'
 export type { CascadedNode } from './cascade.js'
@@ -34,6 +33,17 @@ export {
   tagAtomicityIssue,
   tagShapeIssue,
 } from './tag-rules.js'
+
+export {
+  childrenOf,
+  depthOf,
+  findDependencyCycle,
+  nodeById,
+  normalizeDependsOn,
+  pathOf,
+  subtreeOf,
+} from './tree-graph.js'
+export { closeGate, structuralIssues } from './tree-gates.js'
 
 export const DESIGN_KINDS: readonly DesignNodeKind[] = [
   'module',
@@ -106,28 +116,6 @@ export function createDesignTree(input: OpenDesignInput): DesignMutation {
   return { ok: true, tree }
 }
 
-export function nodeById(tree: DesignTree, nodeId: string): DesignNode | undefined {
-  return tree.nodes.find((node) => node.id === nodeId)
-}
-
-/** Siblings in display order. */
-export function childrenOf(tree: DesignTree, parentId: string | null): DesignNode[] {
-  return tree.nodes.filter((node) => node.parentId === parentId).sort((a, b) => a.order - b.order)
-}
-
-/** The node and everything beneath it, depth-first in display order. */
-export function subtreeOf(tree: DesignTree, nodeId: string): DesignNode[] {
-  const out: DesignNode[] = []
-  const visit = (id: string) => {
-    const node = nodeById(tree, id)
-    if (!node) return
-    out.push(node)
-    for (const child of childrenOf(tree, id)) visit(child.id)
-  }
-  visit(nodeId)
-  return out
-}
-
 /**
  * Content fingerprint of one feature subtree (the feature itself + descendants).
  *
@@ -161,90 +149,8 @@ export function featureFingerprint(tree: DesignTree, featureId: string): string 
   return `${(hash >>> 0).toString(16)}:${rows.length}`
 }
 
-/** Root → node, inclusive. Empty when the id is unknown. */
-export function pathOf(tree: DesignTree, nodeId: string | null | undefined): DesignNode[] {
-  if (!nodeId) return []
-  const path: DesignNode[] = []
-  let current = nodeById(tree, nodeId)
-  const seen = new Set<string>()
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id)
-    path.unshift(current)
-    current = current.parentId ? nodeById(tree, current.parentId) : undefined
-  }
-  return path
-}
-
-export function depthOf(tree: DesignTree, nodeId: string): number {
-  return Math.max(0, pathOf(tree, nodeId).length - 1)
-}
-
-/** Trimmed, de-duplicated dependency ids in authored order. */
-export function normalizeDependsOn(ids: readonly string[] | undefined): string[] {
-  const out: string[] = []
-  for (const raw of ids ?? []) {
-    const id = raw.trim()
-    if (!id || out.includes(id)) continue
-    out.push(id)
-  }
-  return out
-}
-
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
-}
-
-/**
- * A cycle in the dependency graph, as the path that closes it.
- *
- * `override` lets `addNode` check the graph the new node is about to join,
- * before it exists in `tree.nodes`.
- */
-function findDependencyCycle(
-  nodes: DesignNode[],
-  override?: { nodeId: string; dependsOn: string[] },
-): string[] | null {
-  const deps = new Map<string, string[]>()
-  for (const node of nodes) deps.set(node.id, node.dependsOn ?? [])
-  if (override) deps.set(override.nodeId, override.dependsOn)
-  const state = new Map<string, 'visiting' | 'done'>()
-  const stack: string[] = []
-  const visit = (id: string): string[] | null => {
-    const seen = state.get(id)
-    if (seen === 'done') return null
-    if (seen === 'visiting') {
-      const start = stack.indexOf(id)
-      return [...stack.slice(start >= 0 ? start : 0), id]
-    }
-    state.set(id, 'visiting')
-    stack.push(id)
-    for (const dep of deps.get(id) ?? []) {
-      if (!deps.has(dep)) continue
-      const found = visit(dep)
-      if (found) return found
-    }
-    stack.pop()
-    state.set(id, 'done')
-    return null
-  }
-  for (const id of deps.keys()) {
-    const found = visit(id)
-    if (found) return found
-  }
-  return null
-}
-
-function dependsOnError(
-  nodes: DesignNode[],
-  nodeId: string,
-  dependsOn: readonly string[],
-): string | null {
-  for (const dep of dependsOn) {
-    if (dep === nodeId) return '节点不能依赖自己'
-    if (!nodes.some((node) => node.id === dep)) return `依赖的节点不存在：${dep}`
-  }
-  const cycle = findDependencyCycle(nodes, { nodeId, dependsOn: [...dependsOn] })
-  return cycle ? `依赖成环：${cycle.join(' → ')}` : null
 }
 
 /** module → feature → capability/description; sub-modules are allowed. */
@@ -629,129 +535,6 @@ export function nextNode(tree: DesignTree): DesignNode | null {
     return null
   }
   return visit(childrenOf(tree, null))
-}
-
-/** Cheap, deterministic checks — run before spending any model calls. */
-export function structuralIssues(tree: DesignTree): DesignIssue[] {
-  const issues: DesignIssue[] = []
-  const ids = new Set(tree.nodes.map((node) => node.id))
-  for (const node of tree.nodes) {
-    for (const dep of node.dependsOn ?? []) {
-      if (dep === node.id) {
-        issues.push({
-          nodeId: node.id,
-          code: 'missing_dependency',
-          message: `「${node.title}」依赖自己`,
-        })
-      } else if (!ids.has(dep)) {
-        issues.push({
-          nodeId: node.id,
-          code: 'missing_dependency',
-          message: `「${node.title}」依赖的节点已不存在：${dep}`,
-        })
-      }
-    }
-  }
-  const cycle = findDependencyCycle(tree.nodes)
-  if (cycle) {
-    const first = cycle[0]
-    issues.push({
-      nodeId: first,
-      code: 'dependency_cycle',
-      message: `依赖成环：${cycle.map((id) => nodeById(tree, id)?.title ?? id).join(' → ')}`,
-    })
-  }
-  for (const node of tree.nodes) {
-    if (!node.tag.trim()) {
-      issues.push({
-        nodeId: node.id,
-        code: 'empty_tag',
-        message: `「${node.title}」没有 tag（详细计划）`,
-      })
-    } else {
-      const shape = tagShapeIssue(node)
-      if (shape) {
-        issues.push(shape)
-      } else {
-        const atomic = tagAtomicityIssue(node, isExecutableLeaf(tree, node))
-        if (atomic) issues.push(atomic)
-      }
-    }
-    if (node.status === 'blocked') {
-      issues.push({
-        nodeId: node.id,
-        code: 'unfinished',
-        message: `「${node.title}」仍受阻${node.note ? `：${node.note}` : ''}`,
-      })
-    } else if (node.status !== 'done' && node.status !== 'skipped') {
-      issues.push({
-        nodeId: node.id,
-        code: 'unfinished',
-        message: `「${node.title}」尚未完成并确认（${node.status}）`,
-      })
-    }
-    if (node.kind === 'feature') {
-      const descendants = subtreeOf(tree, node.id).filter((row) => row.id !== node.id)
-      if (!descendants.some((row) => row.kind === 'capability' || row.kind === 'description')) {
-        issues.push({
-          nodeId: node.id,
-          code: 'missing_children',
-          message: `功能「${node.title}」下面没有 capability/description 节点`,
-        })
-      }
-    }
-  }
-  // Duplicate titles are only confusing among siblings; the same name under two
-  // modules is a legitimate coincidence.
-  const byParent = new Map<string, DesignNode[]>()
-  for (const node of tree.nodes) {
-    const key = node.parentId ?? ''
-    const list = byParent.get(key) ?? []
-    list.push(node)
-    byParent.set(key, list)
-  }
-  for (const siblings of byParent.values()) {
-    const seen = new Map<string, DesignNode>()
-    for (const node of siblings) {
-      const key = node.title.trim().toLowerCase()
-      const first = seen.get(key)
-      if (first) {
-        issues.push({
-          nodeId: node.id,
-          code: 'duplicate_title',
-          message: `同级标题重复：「${node.title}」（与 ${first.id} 同名）`,
-        })
-      } else {
-        seen.set(key, node)
-      }
-    }
-  }
-  return issues
-}
-
-/**
- * Why `close status="done"` must be refused, or null.
- *
- * A passing verification only counts for the exact tree it checked: any content
- * or status change bumps `revision` and the result is stale.
- */
-export function closeGate(tree: DesignTree): string | null {
-  if (tree.nodes.length === 0) return '执行树还没有节点'
-  const unfinished = tree.nodes.filter(
-    (node) => node.status !== 'done' && node.status !== 'skipped',
-  )
-  if (unfinished.length > 0) {
-    return `还有 ${unfinished.length} 个节点未确认完成（如「${unfinished[0]?.title ?? ''}」）；逐个完成并 confirm_node 确认`
-  }
-  const verification = tree.verification
-  if (!verification) return '还没有做完整性验证（cmd::design::verify）'
-  if (verification.status !== 'passed') {
-    return `上次完整性验证未通过（${verification.status}）；修完 issues 后重新 verify`
-  }
-  if (verification.revision !== tree.revision) {
-    return `完整性验证针对的是 revision ${verification.revision}，树已变到 ${tree.revision}；必须重新 verify`
-  }
-  return null
 }
 
 /** Progress for the panel/model summary, counting every node. */

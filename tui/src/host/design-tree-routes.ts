@@ -56,7 +56,8 @@ export async function handleDesignTreeRoutes(
     path !== '/design-tree/update' &&
     path !== '/design-tree/reject' &&
     path !== '/design-tree/run' &&
-    path !== '/design-tree/run/cancel'
+    path !== '/design-tree/run/cancel' &&
+    path !== '/design-tree/verify/cancel'
   ) {
     return false
   }
@@ -96,6 +97,20 @@ export async function handleDesignTreeRoutes(
   const sessionId = sessionOf(body, deps)
   if (!sessionId) {
     fail(res, 'sessionId required: no current session and none supplied')
+    return true
+  }
+
+  if (path === '/design-tree/verify/cancel') {
+    try {
+      const result = await api.cancelVerification(sessionId)
+      if (!result.ok) {
+        fail(res, result.error ?? 'cancel verification failed', 409)
+        return true
+      }
+      sendJson(res, 200, { ok: true, tree: result.tree ?? null })
+    } catch (err) {
+      fail(res, err instanceof Error ? err.message : String(err), 500)
+    }
     return true
   }
 

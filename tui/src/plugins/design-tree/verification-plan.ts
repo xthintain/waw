@@ -42,13 +42,43 @@ export function dirtyFeatures(
   tree: DesignTree,
   features: DesignNode[],
   carried: Record<string, DesignVerifiedFeature>,
-  options: { full?: boolean } = {},
+  options: { full?: boolean; codeDigests?: Record<string, string> } = {},
 ): DesignNode[] {
   if (options.full) return features
   return features.filter((feature) => {
     const record = carried[feature.id]
-    return !record || !record.ok || record.fingerprint !== featureFingerprint(tree, feature.id)
+    if (!record || !record.ok || record.fingerprint !== featureFingerprint(tree, feature.id)) {
+      return true
+    }
+    if (options.codeDigests) {
+      // Working-tree code behind the feature's declared landing points changed
+      // since the last verdict (or an old record never recorded a digest).
+      if (record.codeDigest !== options.codeDigests[feature.id]) return true
+    }
+    return false
   })
+}
+
+/**
+ * Stamp each current feature record with its current code digest (or clear a
+ * stale one when the feature declares no landing points).
+ */
+export function stampCodeDigests(
+  records: Record<string, DesignVerifiedFeature>,
+  features: DesignNode[],
+  codeDigests: Record<string, string>,
+): Record<string, DesignVerifiedFeature> {
+  const out: Record<string, DesignVerifiedFeature> = {}
+  for (const feature of features) {
+    const record = records[feature.id]
+    if (!record) continue
+    const digest = codeDigests[feature.id]
+    const next: DesignVerifiedFeature = { ...record }
+    if (digest !== undefined) next.codeDigest = digest
+    else delete next.codeDigest
+    out[feature.id] = next
+  }
+  return out
 }
 
 /** True when `nodeId` is `rootId` or one of its descendants. */

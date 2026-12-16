@@ -59,6 +59,11 @@ export function designSnapshotText(tree: DesignTree, fingerprint: string): strin
     )
   }
   if (next) lines.push(`下一可做: ${next.id} [${next.kind}] ${next.title}`)
+  if (tree.execution?.status === 'interrupted') {
+    lines.push(
+      '执行: 上次并行实现被中断，残留进行中节点已回退待处理；可用 `cmd::design::run` 重新执行未完成单元。',
+    )
+  }
   if (verification) {
     const interrupted = verification.issues.some((issue) => issue.code === 'interrupted')
     if (interrupted) {
@@ -94,7 +99,7 @@ export function createDesignTurnStart(
       if (!tree || tree.status !== 'active') return next(input)
       // `at` and the issue codes tell one verdict from the next at the same
       // revision (e.g. interrupted → failed), so a stale snapshot is replaced.
-      const fingerprint = `${tree.id}@${tree.revision}@${tree.verification?.status ?? 'none'}@${tree.verification?.revision ?? '-'}@${tree.verification?.at ?? '-'}@${(tree.verification?.issues ?? []).map((issue) => issue.code).join(',')}`
+      const fingerprint = `${tree.id}@${tree.revision}@${tree.execution?.status ?? 'none'}@${tree.verification?.status ?? 'none'}@${tree.verification?.revision ?? '-'}@${tree.verification?.at ?? '-'}@${(tree.verification?.issues ?? []).map((issue) => issue.code).join(',')}`
       const fresh = input.messages.some((message) => {
         const text = textOf(message)
         return text.startsWith(DESIGN_SNAPSHOT_TAG) && text.includes(`快照: ${fingerprint}`)

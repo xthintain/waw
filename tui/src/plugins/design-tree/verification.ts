@@ -14,6 +14,7 @@
  */
 import type { DesignIssue, DesignNode, DesignTree, DesignVerifiedFeature } from '@waw/shared-types'
 import type { DesignVerifier, DesignVerifierOutcome, DesignVerifierScope } from './service.js'
+import { isSafeRelativePath } from './code-digest.js'
 import { featureFingerprint, subtreeOf } from './tree.js'
 
 /**
@@ -48,6 +49,7 @@ export interface DesignWorkflowPort {
     outputs?: Record<string, unknown>
     error?: string
   }>
+  cancel?(runId: string): boolean | Promise<boolean>
 }
 
 const RESOURCES = {
@@ -62,6 +64,7 @@ const SYSTEM_PROMPT = [
   '核对工作区中的真实代码/文件，判断给定的每一项能力或描述是否已经按其 tag 实现。',
   '叶子节点 tag 必须是原子计划（一件交付、一个验收目标、落点集中；多件事拆成兄弟叶子并用 depends_on 串联）；若某项实现明显跨越多个独立交付，在 evidence 里指出计划需拆分。',
   '不要修改、创建或删除任何文件；不要执行会改变状态的命令。',
+  '通过（ok=true）必须在 evidence 里列出实际核对过的工作区相对路径与行号（如 "src/a.ts:10-25"），空口自报不计。',
   '只输出一行严格 JSON，不要 Markdown 代码围栏、不要解释。',
 ].join('\n')
 
@@ -92,7 +95,8 @@ function featurePrompt(tree: DesignTree, feature: DesignNode): string {
     '对每一项判断：工作区里是否已有对应实现（文件/函数/接线可达，不是占位或注释）。',
     '叶子节点 tag 必须是原子计划：一件交付、一个验收目标、落点集中；多件事应拆成兄弟叶子并用 depends_on 串联。',
     '输出严格 JSON：',
-    '{"ok": true|false, "missing": [{"nodeId": "<上面的 nodeId>", "what": "<缺什么>"}], "evidence": "<关键 file:line 证据，可多行>"}',
+    '{"ok": true|false, "missing": [{"nodeId": "<上面的 nodeId>", "what": "<缺什么>"}], "evidence": ["relative/path.ts:10-25", ...]}',
+    'ok=true 时 evidence 必填且非空：列出实际核对过的工作区相对路径与行号（格式 relative/path.ts:start-end），声称的文件必须真实存在。',
     '所有项都已实现时 ok=true、missing=[]。',
   ].join('\n')
 }
@@ -133,12 +137,58 @@ export function buildVerificationPrompt(
   return { prompt, featureIds }
 }
 
-/** Tolerate a fenced or chatty reply; the contract asks for bare JSON. */
-export function parseVerdict(raw: unknown): {
+export interface VerdictEvidenceOptions {
+  /** Optional existence check against the workspace (pure tests omit it). */
+  pathExists?: (relPath: string) => boolean
+}
+
+export interface ParsedVerdict {
   ok: boolean
   missing: Array<{ nodeId?: string; what?: string }>
   evidence?: string
-} | null {
+  /** Relative workspace paths named in evidence (suffixes stripped, `..` rejected). */
+  evidencePaths: string[]
+  /** Present when a claimed pass was downgraded for missing/unverifiable evidence. */
+  insufficientEvidence?: string
+}
+
+const EVIDENCE_ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc'])
+
+/** Extract relative workspace paths from evidence strings, stripping `:line`/`:a-b`. */
+export function extractEvidencePaths(items: readonly string[]): string[] {
+  const out: string[] = []
+  for (const rawItem of items) {
+    const item = rawItem.replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g, ' ')
+    for (const match of item.matchAll(
+      /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+|[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,9}/g,
+    )) {
+      let token = (match[0] ?? '').replace(/[.,;:!?，。；：、)）\]}"'`]+$/u, '')
+      token = token.replace(/#.*$/, '').replace(/:\d+(?::\d+)?(?:-\d+)?$/, '')
+      token = token.replace(/\\/g, '/').replace(/^\.\//, '')
+      if (!token || EVIDENCE_ABBREVIATIONS.has(token.toLowerCase())) continue
+      if (!isSafeRelativePath(token)) continue
+      if (!out.includes(token)) out.push(token)
+    }
+  }
+  return out
+}
+
+function evidenceStringsOf(raw: unknown): string[] {
+  if (typeof raw === 'string') return raw.trim() ? [raw.trim()] : []
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+  }
+  return []
+}
+
+/** Tolerate a fenced or chatty reply; the contract asks for bare JSON. */
+export function parseVerdict(
+  raw: unknown,
+  options: VerdictEvidenceOptions = {},
+): ParsedVerdict | null {
   const text =
     typeof raw === 'string'
       ? raw
@@ -162,11 +212,41 @@ export function parseVerdict(raw: unknown): {
           }
         })
       : []
-    return {
+    const evidenceItems = evidenceStringsOf(parsed.evidence)
+    const evidence = evidenceItems.length > 0 ? evidenceItems.join('\n') : undefined
+    const evidencePaths = extractEvidencePaths(evidenceItems)
+    const base: ParsedVerdict = {
       ok: parsed.ok,
       missing,
-      ...(typeof parsed.evidence === 'string' ? { evidence: parsed.evidence } : {}),
+      evidencePaths,
+      ...(evidence !== undefined ? { evidence } : {}),
     }
+    if (!parsed.ok) return base
+    if (!evidence || !evidence.trim()) {
+      return {
+        ...base,
+        ok: false,
+        insufficientEvidence:
+          '声称通过但未提供代码证据（evidence 需列出实际核对过的相对路径与行号）',
+      }
+    }
+    if (options.pathExists) {
+      if (evidencePaths.length === 0) {
+        return {
+          ...base,
+          ok: false,
+          insufficientEvidence: '声称通过但 evidence 里没有可核对的相对路径（格式 path:line）',
+        }
+      }
+      if (!evidencePaths.some((path) => options.pathExists?.(path) === true)) {
+        return {
+          ...base,
+          ok: false,
+          insufficientEvidence: `声称通过但 evidence 列出的文件在工作区都不存在：${evidencePaths.join('、')}`,
+        }
+      }
+    }
+    return base
   } catch {
     return null
   }
@@ -187,14 +267,16 @@ export function verdictOf(
     features?: DesignNode[]
     carried?: Record<string, DesignVerifiedFeature>
     at?: string
+    pathExists?: (relPath: string) => boolean
   } = {},
 ): DesignVerifierOutcome {
   const at = options.at ?? new Date().toISOString()
   const features = options.features ?? verifiableFeatures(tree)
   const records: Record<string, DesignVerifiedFeature> = { ...(options.carried ?? {}) }
   const outputs = run.outputs ?? {}
+  const parseOptions = options.pathExists ? { pathExists: options.pathExists } : {}
   for (const feature of features) {
-    const verdict = parseVerdict(outputs[feature.id])
+    const verdict = parseVerdict(outputs[feature.id], parseOptions)
     if (!verdict) {
       const message =
         run.status === 'completed'
@@ -217,7 +299,13 @@ export function verdictOf(
       }
       continue
     }
-    if (verdict.missing.length === 0) {
+    if (verdict.insufficientEvidence) {
+      issues.push({
+        nodeId: feature.id,
+        code: 'insufficient_evidence',
+        message: `「${feature.title}」${verdict.insufficientEvidence}`,
+      })
+    } else if (verdict.missing.length === 0) {
       issues.push({
         nodeId: feature.id,
         code: 'not_implemented',
@@ -271,8 +359,14 @@ export function verdictOf(
 
 export function createWorkflowDesignVerifier(
   port: () => DesignWorkflowPort | undefined,
+  options: { pathExists?: (relPath: string) => boolean } = {},
 ): DesignVerifier {
+  const pathOption = options.pathExists ? { pathExists: options.pathExists } : {}
   return {
+    cancel(runId) {
+      const runs = port()
+      return runs?.cancel?.(runId) ?? false
+    },
     async start(tree, sessionId, scope?: DesignVerifierScope) {
       const runs = port()
       if (!runs) {
@@ -297,7 +391,7 @@ export function createWorkflowDesignVerifier(
       const first = startBatch(features)
       const result = (async (): Promise<DesignVerifierOutcome> => {
         const summary = await first.summary
-        let outcome = verdictOf(tree, summary, { features, carried, at })
+        let outcome = verdictOf(tree, summary, { features, carried, at, ...pathOption })
         // One retry for replies we could not parse — but only when the run
         // itself finished. A timed-out batch would just time out again.
         if (summary.status === 'completed') {
@@ -315,6 +409,7 @@ export function createWorkflowDesignVerifier(
               features: retry,
               carried: outcome.features ?? carried,
               at,
+              ...pathOption,
             })
           }
         }

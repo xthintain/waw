@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import type { DesignIssue, DesignNode, DesignTree, DesignVerifiedFeature } from '@waw/shared-types'
 import { sessionKey } from '../session-file.js'
 import { atomicityWarningsForNode } from './atomicity.js'
+import { collectCodeDigests } from './code-digest.js'
 import { normalizeInterruptedTree } from './interrupt.js'
 import type { DesignRunPort } from './run/ports.js'
 import { readDesignTree, writeDesignTree } from './store.js'
@@ -29,7 +30,7 @@ import {
   type CascadedNode,
   type DesignMutation,
 } from './tree.js'
-import { createVerify } from './service-verify.js'
+import { createCancelVerification, createVerify } from './service-verify.js'
 import { createExecutionActions } from './service-execution.js'
 import { now, type DesignServiceContext, type LiveDesignRun } from './service-shared.js'
 
@@ -68,6 +69,7 @@ export interface DesignVerifier {
     sessionId: string,
     scope?: DesignVerifierScope,
   ): Promise<DesignVerifierStart>
+  cancel?(runId: string): boolean | Promise<boolean>
 }
 
 export interface DesignServiceResult {
@@ -142,6 +144,8 @@ export interface DesignService {
   rejectNode(nodeId: string, note?: string, sessionId?: string): Promise<DesignServiceResult>
   /** 完整性验证：默认只重验变化/未通过的功能；`full` 强制整棵树。 */
   verify(sessionId?: string, options?: { full?: boolean }): Promise<DesignServiceResult>
+  /** 取消正在运行的完整性验证，落盘为 cancelled/failed 并解除锁树。 */
+  cancelVerification(sessionId?: string): Promise<DesignServiceResult>
   /** Parallel implementation of the executable leaves, with dependency blocking. */
   startExecution(input: StartDesignExecutionInput, sessionId?: string): Promise<DesignServiceResult>
   cancelExecution(sessionId?: string): Promise<DesignServiceResult>
@@ -395,6 +399,7 @@ export function createDesignService(
       ),
 
     verify: createVerify(ctx),
+    cancelVerification: createCancelVerification(ctx),
 
     ...createExecutionActions(ctx),
 
@@ -409,7 +414,8 @@ export function createDesignService(
           return { ok: false, error: '完整性验证运行中；等它结束后再 close' }
         }
         if (status === 'done') {
-          const blocked = closeGate(tree)
+          const { treeDigest } = await collectCodeDigests(workspaceRoot, tree)
+          const blocked = closeGate(tree, { currentCodeDigest: treeDigest })
           if (blocked) return { ok: false, error: blocked }
         }
         const next: DesignTree = { ...tree, status }

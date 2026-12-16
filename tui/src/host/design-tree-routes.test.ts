@@ -9,7 +9,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDesignService, type DesignService } from '../plugins/design-tree/service.js'
+import {
+  createDesignService,
+  type DesignService,
+  type DesignVerifier,
+  type DesignVerifierOutcome,
+} from '../plugins/design-tree/service.js'
 import type {
   DesignRunPort,
   DesignRunStartInput,
@@ -76,12 +81,12 @@ interface Harness {
 }
 
 async function harness(
-  options: { disabled?: boolean; currentSession?: string } = {},
+  options: { disabled?: boolean; currentSession?: string; verifier?: DesignVerifier } = {},
 ): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'waw-design-routes-'))
   dirs.push(root)
   const runPort = fakeRunPort()
-  const service = createDesignService(root, undefined, undefined, () => runPort)
+  const service = createDesignService(root, undefined, options.verifier, () => runPort)
   await service.open({ title: '项目' }, 's1')
   const mod = await service.addNode({ kind: 'module', title: '模块', tag: 'tag' }, 's1')
   const moduleId = mod.tree?.nodes[0]?.id
@@ -229,6 +234,53 @@ describe('design-tree routes', () => {
       expect((await h.service.read('s1'))?.execution?.status).toBe('cancelled')
     })
     const again = await post(h.base, '/design-tree/run/cancel', { sessionId: 's1' })
+    expect(again.status).toBe(409)
+  })
+
+  it('POST /design-tree/verify/cancel cancels a live verification and refuses when idle', async () => {
+    let release: (value: DesignVerifierOutcome) => void = () => {}
+    const cancel = vi.fn(() => true)
+    const verifier: DesignVerifier = {
+      cancel,
+      start: async () => ({
+        ok: true,
+        runId: 'run-verify',
+        result: new Promise<DesignVerifierOutcome>((resolve) => {
+          release = resolve
+        }),
+      }),
+    }
+    const h = await harness({ verifier })
+    const idle = await post(h.base, '/design-tree/verify/cancel', { sessionId: 's1' })
+    expect(idle.status).toBe(409)
+
+    const tree = await h.service.read('s1')
+    if (!tree) throw new Error('tree missing')
+    for (const node of tree.nodes) {
+      await h.service.startNode(node.id, 's1')
+      await h.service.completeNode({ nodeId: node.id }, 's1')
+      await h.service.confirmNodes([node.id], 's1')
+    }
+    const pending = h.service.verify('s1')
+    await vi.waitFor(async () => {
+      expect((await h.service.read('s1'))?.verification?.status).toBe('running')
+    })
+
+    const cancelled = await post(h.base, '/design-tree/verify/cancel', { sessionId: 's1' })
+    expect(cancelled.status).toBe(200)
+    const body = (await cancelled.json()) as {
+      ok: boolean
+      tree: { verification?: { status: string; issues: Array<{ code: string }> } }
+    }
+    expect(body.ok).toBe(true)
+    expect(body.tree.verification?.status).toBe('failed')
+    expect(body.tree.verification?.issues[0]?.code).toBe('interrupted')
+    expect(cancel).toHaveBeenCalledWith('run-verify')
+
+    release({ ok: true, checked: 1, issues: [] })
+    expect((await pending).ok).toBe(false)
+
+    const again = await post(h.base, '/design-tree/verify/cancel', { sessionId: 's1' })
     expect(again.status).toBe(409)
   })
 

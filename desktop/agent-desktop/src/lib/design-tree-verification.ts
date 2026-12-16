@@ -5,7 +5,8 @@
  * an `interrupted` issue: the next turn's design-tree snapshot tells the model
  * to verify again, so the panel shows nothing rather than an error the user
  * cannot act on. Real verdicts (including a feature whose check returned no
- * verdict) keep their issues and their chip.
+ * verdict, insufficient code evidence, or a failed integration test) keep their
+ * issues and their chip.
  */
 import type { DesignIssue, DesignVerification } from '@waw/shared-types'
 

@@ -297,6 +297,10 @@ export type DesignIssue = {
     | 'tag_not_atomic'
     /** 上次验证随进程/对话中断，没有结论；只给模型，不当作给用户的错误。 */
     | 'interrupted'
+    /** 最近一次并行实现的集成测试未通过，验证/收尾前必须修复并重跑。 */
+    | 'integration_test_failed'
+    /** 验证只读 Agent 声称通过，但没有给出可核对且存在的代码证据。 */
+    | 'insufficient_evidence'
   message: string
 }
 
@@ -310,6 +314,8 @@ export type DesignVerifiedFeature = {
   fingerprint: string
   ok: boolean
   checkedAt: string
+  /** 验证时该 feature 子树声明的落点代码摘要；无落点或旧记录时缺省。 */
+  codeDigest?: string
   /** 失败时的逐项问题；通过时缺省。 */
   issues?: DesignIssue[]
 }
@@ -317,12 +323,16 @@ export type DesignVerifiedFeature = {
 export type DesignVerification = {
   status: 'running' | 'passed' | 'failed'
   at: string
+  /** 验证结束时间（取消/完成时写入）。 */
+  endedAt?: string
   /** 验证时的树版本；之后树再变即视为过期。 */
   revision: number
   /** 验证工作流 run，用于展示进度。 */
   runId?: string
   /** 已验证的功能数。 */
   checked: number
+  /** 验证时整棵树落点代码摘要；与 close 时的当前摘要不一致即过期。 */
+  codeDigest?: string
   issues: DesignIssue[]
   /** 每个功能的上次结论；增量验证据此跳过未变化的功能。 */
   features?: Record<string, DesignVerifiedFeature>

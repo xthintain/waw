@@ -566,22 +566,48 @@ specs/<NNN>-<slug>/
   已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新
   验证。任何节点变化都会让 `revision` +1，旧验证结论随之过期。
 - **完整性验证（增量）**：`verify` 先跑结构检查（空 tag、tag 缺段、叶子 tag 非原子、
-  feature 无子节点、同级重名、未完成），再只为「子树指纹变了或上次没通过」的 feature
-  启动并发工作流（每个 feature 一个只读 `Agent` → `Output`，`maxConcurrent: 4`、
-  `timeoutSec: 900`、`network: deny`），工具同步等待结果（`WorkflowRuns.wait`）。
-  其余 feature 沿用 `verification.features` 的上次结论；全部未变时直接重盖
-  `passed`（`scope: []`），不启动 run。`full: true` 才整棵树重跑。
-  `verification.features[featureId] = { fingerprint, ok, checkedAt, issues? }`，
+  feature 无子节点、同级重名、未完成，以及最近一次并行实现的集成测试未通过 →
+  `integration_test_failed`），再只为「子树指纹变了、落点代码摘要变了或上次没通过」
+  的 feature 启动并发工作流（每个 feature 一个只读 `Agent` → `Output`，
+  `maxConcurrent: 4`、`timeoutSec: 900`、`network: deny`），工具同步等待结果
+  （`WorkflowRuns.wait`）。其余 feature 沿用 `verification.features` 的上次结论；
+  全部未变时直接重盖 `passed`（`scope: []`），不启动 run。`full: true` 才整棵树重跑。
+  `verification.features[featureId] = { fingerprint, ok, checkedAt, codeDigest?, issues? }`，
   指纹覆盖 feature 自身与全部子孙的 id / kind / 状态 / 标题 / 依赖 / tag
   （`tree.ts` 的 `featureFingerprint`），note 与顺序不算——它们不进验证员的输入。
+- **落点代码摘要（C1）**：`code-digest.ts` 从每个 feature 及其后代 tag 的 `## 架构`
+  提取相对落点路径（`archLandingPoints`，拒绝绝对路径与 `..` 逃逸），对存在文件算
+  SHA-256 截断 16 hex（缺失记 `missing`，>2MB 按 size+mtime 降级），合成该 feature 的
+  `codeDigest`（无落点则为 `undefined`），再按 `featureId=digest` 排序哈希成整棵树的
+  `verification.codeDigest`。`dirtyFeatures` 比较上次记录的 `codeDigest` 与当前值
+  （旧记录缺字段而当前有值也视为脏）；`verify` 把逐 feature 与整树摘要落盘。
+  `close status="done"` 时 service 重新采集当前摘要，与 `verification.codeDigest`
+  不一致即拒绝（「验证后工作区落点代码已变更，请重新 `cmd::design::verify`」）；
+  旧树无 `verification.codeDigest` 仍可关闭。
+- **集成测试门禁（C2）**：最近一次并行实现的 `execution.test.status === 'failed'`
+  时，`verify` 的结构预检直接返回 `integration_test_failed` 并写 `failed`，不启动只读
+  验证 Agent；`close status="done"` 同样拒绝并提示集成测试未通过。从未运行过并行实现
+  （`execution` 为空）或最近一次 `test.status === 'passed'` 不拦截。
+- **证据校验（C3）**：验证只读 Agent 的提示要求 `ok: true` 时在 JSON 回复提供
+  `evidence: ["relative/path.ts:10-25", ...]`。`parseVerdict` 兼容 `string[]` 或非空
+  `string`，提取相对路径并去掉 `:line` / `:start-end` 后缀；声称通过但无有效 evidence、
+  或注入的 `pathExists`（宿主按 `workspaceRoot` 注入）判定所有声称文件都不存在时，
+  降级为 `ok: false` 并产出 `insufficient_evidence` issue；至少一条证据文件存在才放行。
+  纯单测不传 `pathExists` 时只检查 evidence 非空、不碰磁盘。
 - **超时与解析失败**：超时/失败的 run 仍会解析已产出的 Output：完成的功能保留
   结论，其余记 `no_verdict`（带 `nodeId`），工具错误带上 run 的失败原因。run 正常
   结束但个别回复解析不出来时，只对这些功能重试一次。
 - **验证期间锁树**：`mutate` / `close` / `clear` 在 `verification.status === 'running'`
   时一律拒绝；`running` 的守卫按 `activeVerifications` 里的 runId 判断，不再按
   revision（`read` 已把死掉的 run 改写成 `failed`）。解析失败记为 `no_verdict`，
-  不会当作通过。`close status="done"` 要求 `verification.status === 'passed'` 且
-  `verification.revision === tree.revision`。
+  不会当作通过。`close status="done"` 要求 `verification.status === 'passed'`、
+  `verification.revision === tree.revision` 且落点代码摘要一致（见上）。
+- **取消验证（D4）**：`POST /design-tree/verify/cancel`（无活跃验证 409，成功 200 +
+  `{ tree }`）走 service 的 `cancelVerification`：调用 verifier 的 `cancel(runId)`
+  透传 workflow `runs.cancel`，从 `activeVerifications` 移除并落盘 `status: 'failed'`、
+  `endedAt` 与 issue `interrupted`「完整性验证已被取消，没有结论；需要重新 verify」，
+  触发 `design_tree_updated` 解除锁树；晚到的原 `verify` 协程结果因 runId 已不在
+  `activeVerifications` 而被丢弃，不会覆盖已取消状态。
 - **验证中断的恢复**：run 只在内存里。进程在验证中死亡后，磁盘上残留的
   `running` 会被 service 的 `read` 改写成 `failed`（issue code `interrupted`），
   否则 `verify` / `close` 会被永远挡住。连接快照（`session-state.ts`）与
@@ -589,6 +615,10 @@ specs/<NNN>-<slug>/
   `interrupted` 是给模型的系统注记而不是给用户的错误：副栏不显示该 issue
   也不显示「验证未通过」；下一轮 turn-start 的执行树快照会写明「上次完整性
   验证被中断，没有结论；继续之前先重新 verify，通过后才能 close」。
+- **中断执行提示（D5）**：`tree.execution?.status === 'interrupted'` 时，turn-start 的
+  `[系统·执行树快照]` 追加一行「上次并行实现被中断，残留进行中节点已回退待处理；
+  可用 `cmd::design::run` 重新执行未完成单元。」（快照指纹也包含 execution 状态，
+  状态变化会刷新旧快照）。
 - **方法书**：`tui/skills/waw-design-tree/SKILL.md`，`open` 的返回体前置全文；
   系统提示的桌面规则段在模块开启时注入。
 - **标识**：内部标识仍为 `design-*`（`cmd::design::*`、`design_tree_updated`、

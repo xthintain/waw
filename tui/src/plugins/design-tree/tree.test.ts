@@ -302,6 +302,76 @@ describe('design tree rules', () => {
     const stale: DesignTree = { ...passed, revision: passed.revision + 1 }
     expect(closeGate(stale)).toContain('重新 verify')
   })
+
+  it('blocks close on a failed integration test and a changed landing-point code digest', () => {
+    const { tree } = withNodes()
+    const allDone = tree.nodes.reduce<DesignTree>((current, node) => {
+      const started = startNode(current, { nodeId: node.id, at: AT })
+      if (!started.ok) return current
+      const awaiting = completeNode(started.tree, { nodeId: node.id, at: AT })
+      if (!awaiting.ok) return current
+      const confirmed = confirmNodes(awaiting.tree, { nodeIds: [node.id], at: AT })
+      return confirmed.ok ? confirmed.tree : current
+    }, tree)
+    const passed: DesignTree = {
+      ...allDone,
+      verification: {
+        status: 'passed',
+        at: AT,
+        revision: allDone.revision,
+        checked: 1,
+        issues: [],
+        codeDigest: 'digest-a',
+      },
+    }
+    expect(closeGate(passed, { currentCodeDigest: 'digest-a' })).toBeNull()
+    expect(closeGate(passed, { currentCodeDigest: 'digest-b' })).toContain(
+      '重新 cmd::design::verify',
+    )
+    expect(closeGate(passed, { currentCodeDigest: undefined })).toContain(
+      '重新 cmd::design::verify',
+    )
+    // Old trees recorded no code digest: they stay closable.
+    const legacy: DesignTree = {
+      ...passed,
+      verification: {
+        status: 'passed',
+        at: AT,
+        revision: allDone.revision,
+        checked: 1,
+        issues: [],
+      },
+    }
+    expect(closeGate(legacy, { currentCodeDigest: 'digest-b' })).toBeNull()
+    const failedTest: DesignTree = {
+      ...passed,
+      execution: {
+        id: 'exec-1',
+        status: 'failed',
+        startedAt: AT,
+        maxConcurrent: 1,
+        entries: [],
+        test: { status: 'failed', command: 'pnpm test', summary: 'red' },
+      },
+    }
+    expect(closeGate(failedTest, { currentCodeDigest: 'digest-a' })).toContain('集成测试未通过')
+    expect(
+      structuralIssues(failedTest).some(
+        (issue) => issue.code === 'integration_test_failed' && issue.nodeId === '',
+      ),
+    ).toBe(true)
+    const passedTest: DesignTree = {
+      ...failedTest,
+      execution: {
+        ...failedTest.execution!,
+        test: { status: 'passed', command: 'pnpm test', summary: 'green' },
+      },
+    }
+    expect(closeGate(passedTest, { currentCodeDigest: 'digest-a' })).toBeNull()
+    expect(
+      structuralIssues(passedTest).some((issue) => issue.code === 'integration_test_failed'),
+    ).toBe(false)
+  })
 })
 
 describe('dependencies', () => {

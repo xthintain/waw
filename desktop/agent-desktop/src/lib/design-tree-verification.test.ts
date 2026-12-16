@@ -23,6 +23,24 @@ describe('panelIssues', () => {
     expect(panelIssues(verification('failed', issues))).toEqual([issues[1], issues[2]])
   })
 
+  it('keeps integration_test_failed and insufficient_evidence visible', () => {
+    const issues: DesignIssue[] = [
+      {
+        nodeId: '',
+        code: 'integration_test_failed',
+        message: '最近一次并行实现的集成测试未通过，请修复并重跑测试后再 verify',
+      },
+      {
+        nodeId: 'n1',
+        code: 'insufficient_evidence',
+        message: '「登录」声称通过但未提供代码证据',
+      },
+    ]
+    const v = verification('failed', issues)
+    expect(panelIssues(v)).toEqual(issues)
+    expect(showsVerification(v, panelIssues(v))).toBe(true)
+  })
+
   it('has nothing to show without a verification', () => {
     expect(panelIssues(undefined)).toEqual([])
   })

@@ -85,6 +85,23 @@ describe('designSnapshotText', () => {
     expect(text).toContain('1 issues')
     expect(text).not.toContain('被中断')
   })
+
+  it('tells the model an interrupted parallel execution can be rerun', () => {
+    const text = designSnapshotText(
+      tree({
+        execution: {
+          id: 'run-1',
+          status: 'interrupted',
+          startedAt: '2026-01-01T00:00:00.000Z',
+          maxConcurrent: 3,
+          entries: [],
+        },
+      }),
+      'fp',
+    )
+    expect(text).toContain('上次并行实现被中断')
+    expect(text).toContain('cmd::design::run')
+  })
 })
 
 describe('createDesignTurnStart', () => {

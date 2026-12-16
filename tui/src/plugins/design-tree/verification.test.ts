@@ -86,25 +86,63 @@ describe('design verification', () => {
     expect(Object.keys(prompt).sort()).toEqual(['agent_1', 'agent_2', 'out_1', 'out_2'])
     expect(prompt.agent_1?.inputs?.prompt).toContain('校验')
     expect(prompt.agent_1?.inputs?.prompt).toContain('空值/格式')
+    expect(prompt.agent_1?.inputs?.prompt).toContain('evidence')
     expect(prompt.out_1?.inputs).toMatchObject({ value: ['agent_1', 0], key: 'f1' })
   })
 
   it('parses bare and fenced verdicts, and refuses garbage', () => {
-    expect(parseVerdict('{"ok":true,"missing":[]}')).toEqual({ ok: true, missing: [] })
+    expect(parseVerdict('{"ok":true,"missing":[],"evidence":["src/login.ts:12-25"]}')).toEqual({
+      ok: true,
+      missing: [],
+      evidence: 'src/login.ts:12-25',
+      evidencePaths: ['src/login.ts'],
+    })
     expect(
       parseVerdict(
         '结论如下：\n```json\n{"ok":false,"missing":[{"nodeId":"c1","what":"没有校验"}]}\n```',
       ),
-    ).toEqual({ ok: false, missing: [{ nodeId: 'c1', what: '没有校验' }] })
+    ).toEqual({
+      ok: false,
+      missing: [{ nodeId: 'c1', what: '没有校验' }],
+      evidencePaths: [],
+    })
     expect(parseVerdict('看起来差不多')).toBeNull()
     expect(parseVerdict('{"missing":[]}')).toBeNull()
+  })
+
+  it('refuses a claimed pass with no evidence or with only nonexistent evidence paths', () => {
+    const noEvidence = parseVerdict('{"ok":true,"missing":[]}')
+    expect(noEvidence?.ok).toBe(false)
+    expect(noEvidence?.insufficientEvidence).toBeTruthy()
+
+    const emptyList = parseVerdict('{"ok":true,"missing":[],"evidence":[]}')
+    expect(emptyList?.ok).toBe(false)
+    expect(emptyList?.insufficientEvidence).toBeTruthy()
+
+    const paths = parseVerdict(
+      '{"ok":true,"missing":[],"evidence":["src/a.ts:1-5","backend/b.ts:10"]}',
+    )
+    expect(paths?.evidencePaths).toEqual(['src/a.ts', 'backend/b.ts'])
+    expect(paths?.ok).toBe(true)
+
+    const missing = parseVerdict('{"ok":true,"missing":[],"evidence":["src/a.ts:1-5"]}', {
+      pathExists: () => false,
+    })
+    expect(missing?.ok).toBe(false)
+    expect(missing?.insufficientEvidence).toContain('都不存在')
+
+    const present = parseVerdict(
+      '{"ok":true,"missing":[],"evidence":["src/a.ts:1-5","src/b.ts:2"]}',
+      { pathExists: (path) => path === 'src/b.ts' },
+    )
+    expect(present?.ok).toBe(true)
   })
 
   it('turns a completed run into issues, never treating silence as a pass', () => {
     const result = verdictOf(tree(), {
       status: 'completed',
       outputs: {
-        f1: '{"ok":true,"missing":[],"evidence":"src/login.ts:12"}',
+        f1: '{"ok":true,"missing":[],"evidence":["src/login.ts:12"]}',
         // f2 produced no parseable verdict — that is a failure, not a pass.
         f2: '完成了',
       },
@@ -114,12 +152,40 @@ describe('design verification', () => {
     expect(result.issues).toEqual([expect.objectContaining({ nodeId: 'f2', code: 'no_verdict' })])
   })
 
+  it('maps insufficient evidence to an insufficient_evidence issue', () => {
+    const result = verdictOf(tree(), {
+      status: 'completed',
+      outputs: {
+        f1: '{"ok":true,"missing":[],"evidence":["src/login.ts:12"]}',
+        f2: '{"ok":true,"missing":[]}',
+      },
+    })
+    expect(result.ok).toBe(false)
+    expect(result.issues).toEqual([
+      expect.objectContaining({ nodeId: 'f2', code: 'insufficient_evidence' }),
+    ])
+
+    const nonexistent = verdictOf(
+      tree(),
+      {
+        status: 'completed',
+        outputs: {
+          f1: '{"ok":true,"missing":[],"evidence":["src/ghost.ts:1"]}',
+          f2: '{"ok":true,"missing":[],"evidence":["src/ghost.ts:2"]}',
+        },
+      },
+      { pathExists: () => false },
+    )
+    expect(nonexistent.ok).toBe(false)
+    expect(nonexistent.issues.every((issue) => issue.code === 'insufficient_evidence')).toBe(true)
+  })
+
   it('attaches missing pieces to the node that owns them', () => {
     const result = verdictOf(tree(), {
       status: 'completed',
       outputs: {
         f1: '{"ok":false,"missing":[{"nodeId":"c1","what":"只校验了空值"}]}',
-        f2: '{"ok":true,"missing":[]}',
+        f2: '{"ok":true,"missing":[],"evidence":["src/logout.ts:3-8"]}',
       },
     })
     expect(result.ok).toBe(false)
@@ -147,7 +213,7 @@ describe('design verification', () => {
     const result = verdictOf(tree(), {
       status: 'failed',
       error: 'run timed out after 900s',
-      outputs: { f1: '{"ok":true,"missing":[]}' },
+      outputs: { f1: '{"ok":true,"missing":[],"evidence":["src/login.ts:1-5"]}' },
     })
     expect(result.ok).toBe(false)
     expect(result.features?.f1?.ok).toBe(true)
@@ -160,8 +226,11 @@ describe('design verification', () => {
     const t = tree()
     const prompts: WorkflowPrompt[] = []
     const replies: Array<Record<string, string>> = [
-      { f1: '这不是 JSON', f2: '{"ok":true,"missing":[]}' },
-      { f1: '{"ok":true,"missing":[]}' },
+      {
+        f1: '这不是 JSON',
+        f2: '{"ok":true,"missing":[],"evidence":["src/logout.ts:3-8"]}',
+      },
+      { f1: '{"ok":true,"missing":[],"evidence":["src/login.ts:1-5"]}' },
     ]
     let batch = 0
     const verifier = createWorkflowDesignVerifier(() => ({

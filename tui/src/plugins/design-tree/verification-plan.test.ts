@@ -40,8 +40,13 @@ function tree(): DesignTree {
   }
 }
 
-function record(t: DesignTree, id: string, ok = true): DesignVerifiedFeature {
-  return { fingerprint: featureFingerprint(t, id), ok, checkedAt: AT }
+function record(t: DesignTree, id: string, ok = true, codeDigest?: string): DesignVerifiedFeature {
+  return {
+    fingerprint: featureFingerprint(t, id),
+    ok,
+    checkedAt: AT,
+    ...(codeDigest !== undefined ? { codeDigest } : {}),
+  }
 }
 
 describe('dirtyFeatures', () => {
@@ -87,6 +92,34 @@ describe('dirtyFeatures', () => {
     const features = base.nodes.filter((node) => node.kind === 'feature')
     expect(dirtyFeatures(base, features, carried)).toEqual([])
     expect(dirtyFeatures(base, features, carried, { full: true })).toEqual(features)
+  })
+
+  it('marks a feature dirty when its landing-point code digest changed or was never recorded', () => {
+    const base = tree()
+    const features = base.nodes.filter((node) => node.kind === 'feature')
+    const carried = {
+      f1: record(base, 'f1', true, 'digest-a'),
+      f2: record(base, 'f2', true, 'digest-b'),
+    }
+    expect(
+      dirtyFeatures(base, features, carried, { codeDigests: { f1: 'digest-a' } }).map((n) => n.id),
+    ).toEqual(['f2'])
+    expect(
+      dirtyFeatures(base, features, carried, {
+        codeDigests: { f1: 'digest-x', f2: 'digest-b' },
+      }).map((n) => n.id),
+    ).toEqual(['f1'])
+    // An old record with no digest becomes dirty once a digest exists (even if
+    // the digest matches nothing); with no digest on both sides it stays clean.
+    const oldRecord = { f1: record(base, 'f1'), f2: record(base, 'f2') }
+    expect(dirtyFeatures(base, features, oldRecord, { codeDigests: {} })).toEqual([])
+    expect(
+      dirtyFeatures(base, features, oldRecord, { codeDigests: { f1: 'digest-a' } }).map(
+        (n) => n.id,
+      ),
+    ).toEqual(['f1'])
+    // Omitting `codeDigests` keeps the legacy behaviour (only fingerprint/verdict).
+    expect(dirtyFeatures(base, features, carried)).toEqual([])
   })
 })
 
