@@ -700,6 +700,17 @@
   color: var(--faint);
 }
 
+.row-run.is-complete {
+  color: var(--ok);
+}
+
+.row-run-check {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 700;
+}
+
 .mode-dock {
   margin-top: auto;
   padding: 12px 8px 2px;

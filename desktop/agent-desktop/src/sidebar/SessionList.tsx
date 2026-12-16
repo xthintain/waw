@@ -28,8 +28,6 @@ import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'
 import { forgetSessionModel, setSessionModel } from '../llm/session-models'
 import { formatRunDuration } from '../lib/run-clock-format'
-import { stepFromPhase, THINKING_STEP_LABEL } from '../lib/run-steps'
-import { useThinkingPhrase } from '../lib/use-thinking-phrase'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionRun, useDesktop } from '../store'
 import type { Project, Session } from '../types'
@@ -39,6 +37,7 @@ import { itemActions } from './item-actions'
 import type { RowMenuEntry, RowMenuRequest } from './row-menu'
 import { RowMenu } from './RowMenu'
 import { ParallelSessionRows } from './ParallelSessionRows'
+import { sessionRowStatus } from './session-row-status'
 import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
 import { ProjectIcon } from './ProjectIcon'
 import { RemoteProjectMark } from './RemoteProjectMark'
@@ -376,65 +375,79 @@ export function SessionList() {
                 </div>
                 {open ? <TreeTimeline project={project} /> : null}
                 <div className="project-sessions" hidden={!open} aria-hidden={!open}>
-                  {sessions.map((session) => (
-                    <UiSlot key={session.id} id="sidebar.session">
-                      <div
-                        className={
-                          session.id === state.activeSessionId
-                            ? session.archived
-                              ? 'row on archived'
-                              : 'row on'
-                            : session.archived
-                              ? 'row archived'
-                              : 'row'
-                        }
-                        onContextMenu={(event) =>
-                          openRowMenu(event, '对话操作', sessionMenuItems(session))
-                        }
-                        onKeyDown={(event) =>
-                          openRowMenuFromKeyboard(event, '对话操作', sessionMenuItems(session))
-                        }
-                      >
-                        <button
-                          type="button"
-                          className="row-main"
-                          tabIndex={open ? 0 : -1}
-                          title={session.title}
-                          onClick={() => dispatch({ type: 'select-session', id: session.id })}
+                  {sessions.map((session) => {
+                    const live = sessionRun(state, session.id)
+                    const lastRun =
+                      !live && state.lastRun?.sessionId === session.id ? state.lastRun : null
+                    const rowStatus = sessionRowStatus(live, lastRun)
+                    return (
+                      <UiSlot key={session.id} id="sidebar.session">
+                        <div
+                          className={
+                            session.id === state.activeSessionId
+                              ? session.archived
+                                ? 'row on archived'
+                                : 'row on'
+                              : session.archived
+                                ? 'row archived'
+                                : 'row'
+                          }
+                          onContextMenu={(event) =>
+                            openRowMenu(event, '对话操作', sessionMenuItems(session))
+                          }
+                          onKeyDown={(event) =>
+                            openRowMenuFromKeyboard(event, '对话操作', sessionMenuItems(session))
+                          }
                         >
-                          <span className="row-title">
-                            {session.pinned ? (
-                              <Tip label="已置顶">
-                                <span className="pin-dot">
-                                  <span className="sr-only">已置顶</span>
+                          <button
+                            type="button"
+                            className="row-main"
+                            tabIndex={open ? 0 : -1}
+                            title={session.title}
+                            onClick={() => dispatch({ type: 'select-session', id: session.id })}
+                          >
+                            <span className="row-title">
+                              {session.pinned ? (
+                                <Tip label="已置顶">
+                                  <span className="pin-dot">
+                                    <span className="sr-only">已置顶</span>
+                                  </span>
+                                </Tip>
+                              ) : null}
+                              <span className="row-title-text">{session.title}</span>
+                              {session.archived ? (
+                                <Tip label="已归档">
+                                  <span className="tag-glyph" aria-label="已归档">
+                                    <Icon name="archive" size={10} />
+                                  </span>
+                                </Tip>
+                              ) : null}
+                            </span>
+                            <span className="sub" title={formatExactWhen(session.updatedAt)}>
+                              {rowStatus?.kind === 'running' ? (
+                                <SessionRunStatus startedAt={rowStatus.startedAt} />
+                              ) : rowStatus?.kind === 'complete' ? (
+                                <span className="row-run is-complete" role="status">
+                                  <span className="row-run-check" aria-hidden="true">
+                                    ✓
+                                  </span>
+                                  <span className="row-run-label">{rowStatus.label}</span>
+                                  {rowStatus.elapsedMs != null ? (
+                                    <span className="row-run-time">
+                                      {formatRunDuration(rowStatus.elapsedMs)}
+                                    </span>
+                                  ) : null}
                                 </span>
-                              </Tip>
-                            ) : null}
-                            <span className="row-title-text">{session.title}</span>
-                            {session.archived ? (
-                              <Tip label="已归档">
-                                <span className="tag-glyph" aria-label="已归档">
-                                  <Icon name="archive" size={10} />
-                                </span>
-                              </Tip>
-                            ) : null}
-                          </span>
-                          <span className="sub" title={formatExactWhen(session.updatedAt)}>
-                            {sessionRun(state, session.id) ? (
-                              <SessionRunStatus
-                                sessionId={session.id}
-                                startedAt={sessionRun(state, session.id)!.startedAt}
-                                phase={sessionRun(state, session.id)!.phase}
-                              />
-                            ) : (
-                              formatWhen(session.updatedAt, now)
-                            )}
-                          </span>
-                        </button>
-                      </div>
-                      <ParallelSessionRows parentId={session.id} />
-                    </UiSlot>
-                  ))}
+                              ) : (
+                                formatWhen(session.updatedAt, now)
+                              )}
+                            </span>
+                          </button>
+                        </div>
+                        <ParallelSessionRows parentId={session.id} />
+                      </UiSlot>
+                    )
+                  })}
                   {sessions.length === 0 ? <p className="empty-hint">暂无会话</p> : null}
                 </div>
               </div>
@@ -448,16 +461,8 @@ export function SessionList() {
   )
 }
 
-/** Compact twin of the run status bar above the composer (spinner + phase + clock). */
-function SessionRunStatus({
-  sessionId,
-  startedAt,
-  phase,
-}: {
-  sessionId: string
-  startedAt: number | null
-  phase: string | null
-}) {
+/** Compact running badge in the sidebar row (spinner + "Running" + clock). */
+function SessionRunStatus({ startedAt }: { startedAt: number | null }) {
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -466,25 +471,10 @@ function SessionRunStatus({
     return () => window.clearInterval(id)
   }, [startedAt])
 
-  // The row mirrors the strip above the composer, thinking lines included: it
-  // must not fall back to the bare phase word the strip deliberately dropped.
-  const thinking = stepFromPhase(phase ?? '') === THINKING_STEP_LABEL
-  const livePhrase = useThinkingPhrase(thinking, `${sessionId}:${startedAt ?? 0}`)
-  const label = (phase ? stepFromPhase(phase) : null) ?? '运行中'
   return (
     <span className="row-run" role="status" aria-live="polite">
       <i className="run-status-spin" aria-hidden />
-      <span className="row-run-label">
-        {livePhrase ? (
-          <>
-            {/* Eyes only; the live region keeps announcing the stable word. */}
-            <span aria-hidden="true">{livePhrase}</span>
-            <span className="sr-only">{THINKING_STEP_LABEL}</span>
-          </>
-        ) : (
-          label
-        )}
-      </span>
+      <span className="row-run-label">Running</span>
       {startedAt != null ? (
         <span className="row-run-time">{formatRunDuration(Math.max(0, now - startedAt))}</span>
       ) : null}

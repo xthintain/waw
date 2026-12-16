@@ -53,10 +53,17 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
+    const startedAt = Date.now()
     dispatch({ type: 'running', running: true, sessionId })
     dispatch({ type: 'draft', sessionId, draft: '' })
     void playSteps(sessionId, steps, dispatch, controller.signal).finally(() => {
       if (abortRef.current !== controller) return
+      dispatch({ type: 'run-timing', sessionId, elapsedMs: Math.max(0, Date.now() - startedAt) })
+      dispatch({
+        type: 'run-outcome',
+        sessionId,
+        outcome: controller.signal.aborted ? 'interrupted' : 'done',
+      })
       dispatch({ type: 'running', running: false, sessionId })
       dispatch({ type: 'settle-slot', sessionId })
     })
