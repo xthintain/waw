@@ -207,6 +207,13 @@ export function pathTokens(body: string): Set<string> {
   return out
 }
 
+/** Landing points declared in the tag's `## 架构` section (empty when absent). */
+export function archLandingPoints(tag: string): string[] {
+  const arch = tagSections(tag).find((section) => section.name === '架构')
+  if (!arch) return []
+  return [...pathTokens(arch.body)].sort()
+}
+
 /**
  * A leaf capability/description tag must be an atomic plan: one delivery, one
  * acceptance goal, concentrated landing points. Non-leaves and free-text tags

@@ -10,14 +10,14 @@
  * 节点仍会发生——快照让一次运行的判定不随确认动作漂移。
  */
 import type { DesignExecutionEntry, DesignNode, DesignTree } from '@waw/shared-types'
-
-const IMPLEMENTABLE = new Set<DesignNode['kind']>(['capability', 'description'])
+import { isExecutableLeaf } from '../leaf.js'
 
 /** Statuses that satisfy a dependency without this run doing anything. */
 const SATISFIED_STATUSES = new Set(['done', 'skipped', 'awaiting_confirmation'])
 
-export function isExecutableNode(node: DesignNode): boolean {
-  return IMPLEMENTABLE.has(node.kind)
+/** Executable unit = a leaf capability/description (same rule as tree.ts). */
+export function isExecutableNode(tree: DesignTree, node: DesignNode): boolean {
+  return isExecutableLeaf(tree, node)
 }
 
 /**
@@ -28,7 +28,7 @@ export function isExecutableNode(node: DesignNode): boolean {
 export function executionUnits(tree: DesignTree): DesignNode[] {
   return tree.nodes.filter(
     (node) =>
-      isExecutableNode(node) &&
+      isExecutableNode(tree, node) &&
       (node.status === 'pending' || node.status === 'blocked' || node.status === 'in_progress'),
   )
 }
@@ -55,7 +55,8 @@ export function buildExecutionPlan(tree: DesignTree): ExecutionPlan {
   const units = executionUnits(tree)
   const implementedBefore = tree.nodes.filter(
     (node) =>
-      isExecutableNode(node) && (node.status === 'awaiting_confirmation' || node.status === 'done'),
+      isExecutableNode(tree, node) &&
+      (node.status === 'awaiting_confirmation' || node.status === 'done'),
   )
   if (units.length === 0 && implementedBefore.length === 0) {
     return { ok: false, error: '执行树里没有可执行的 capability/description 节点' }

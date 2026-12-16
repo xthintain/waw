@@ -20,7 +20,12 @@ import type {
   DesignNodeStatus,
   DesignTree,
 } from '@waw/shared-types'
+import { resetDependentNodes, type CascadedNode } from './cascade.js'
+import { isExecutableLeaf } from './leaf.js'
 import { tagAtomicityIssue, tagShapeIssue } from './tag-rules.js'
+
+export { isExecutableLeaf } from './leaf.js'
+export type { CascadedNode } from './cascade.js'
 
 export {
   TAG_ATOMIC_ACCEPTANCE_MAX,
@@ -47,7 +52,13 @@ export const DESIGN_STATUSES: readonly DesignNodeStatus[] = [
 ]
 
 export type DesignMutation =
-  | { ok: true; tree: DesignTree; deleted?: number; confirmed?: number }
+  | {
+      ok: true
+      tree: DesignTree
+      deleted?: number
+      confirmed?: number
+      cascaded?: CascadedNode[]
+    }
   | { ok: false; error: string }
 
 export interface OpenDesignInput {
@@ -377,9 +388,16 @@ export function updateNode(tree: DesignTree, input: UpdateDesignNodeInput): Desi
   for (const row of nodes) {
     if (row.id === node.id && needsRedo) delete row.confirmedAt
   }
-  const next = bump(tree, nodes, input.at)
+  const cascade = needsRedo
+    ? resetDependentNodes(nodes, node.id, title, input.at)
+    : { nodes, cascaded: [] }
+  const next = bump(tree, cascade.nodes, input.at)
   if (needsRedo && next.currentNodeId === node.id) delete next.currentNodeId
-  return { ok: true, tree: next }
+  return {
+    ok: true,
+    tree: next,
+    ...(cascade.cascaded.length > 0 ? { cascaded: cascade.cascaded } : {}),
+  }
 }
 
 export function moveNode(
@@ -568,7 +586,7 @@ export function rejectNode(
     return { ok: false, error: `只有待确认节点能打回（当前 ${node.status}）` }
   }
   const reason = input.note?.trim()
-  const nodes = tree.nodes.map((row) =>
+  const rejected = tree.nodes.map((row) =>
     row.id === node.id
       ? {
           ...row,
@@ -578,7 +596,12 @@ export function rejectNode(
         }
       : row,
   )
-  return { ok: true, tree: { ...bump(tree, nodes, input.at), currentNodeId: node.id } }
+  const cascade = resetDependentNodes(rejected, node.id, node.title, input.at)
+  return {
+    ok: true,
+    tree: { ...bump(tree, cascade.nodes, input.at), currentNodeId: node.id },
+    ...(cascade.cascaded.length > 0 ? { cascaded: cascade.cascaded } : {}),
+  }
 }
 
 /**
@@ -612,9 +635,6 @@ export function nextNode(tree: DesignTree): DesignNode | null {
 export function structuralIssues(tree: DesignTree): DesignIssue[] {
   const issues: DesignIssue[] = []
   const ids = new Set(tree.nodes.map((node) => node.id))
-  const parentIds = new Set(
-    tree.nodes.map((node) => node.parentId).filter((id): id is string => id !== null),
-  )
   for (const node of tree.nodes) {
     for (const dep of node.dependsOn ?? []) {
       if (dep === node.id) {
@@ -653,7 +673,7 @@ export function structuralIssues(tree: DesignTree): DesignIssue[] {
       if (shape) {
         issues.push(shape)
       } else {
-        const atomic = tagAtomicityIssue(node, !parentIds.has(node.id))
+        const atomic = tagAtomicityIssue(node, isExecutableLeaf(tree, node))
         if (atomic) issues.push(atomic)
       }
     }

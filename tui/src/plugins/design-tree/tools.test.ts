@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { CallToolResult, ToolContext, ToolHandler } from '../../agent/types.js'
 import { createDesignService, type DesignService } from './service.js'
 import { DESIGN_TOOL_NAMES, designTools } from './tools.js'
+import type { DesignTree } from '@waw/shared-types'
 
 const roots: string[] = []
 afterEach(() => {
@@ -95,5 +96,50 @@ describe('cmd::design::confirm_node', () => {
     expect(text(result)).toContain('missing')
     const tree = await service.read('s1')
     expect(tree?.nodes.find((node) => node.id === capId)?.status).toBe('awaiting_confirmation')
+  })
+})
+
+describe('cmd::design::add_node / update_node atomicity warnings', () => {
+  it('returns a soft atomicityWarnings field without rejecting the write', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-design-tools-'))
+    roots.push(root)
+    const service = createDesignService(root)
+    await service.open({ title: '项目' }, 's1')
+    const mod = await service.addNode({ kind: 'module', title: '模块', tag: 'tag' }, 's1')
+    const moduleId = mod.tree?.nodes[0]?.id
+    if (!moduleId) throw new Error('module missing')
+    const feat = await service.addNode(
+      { parentId: moduleId, kind: 'feature', title: '功能', tag: 'tag' },
+      's1',
+    )
+    const featureId = feat.tree?.nodes.find((node) => node.kind === 'feature')?.id
+    if (!featureId) throw new Error('feature missing')
+    const tools = designTools({ service, method: () => null })
+    const add = tools.find(([def]) => def.name === 'cmd::design::add_node')?.[1]
+    const update = tools.find(([def]) => def.name === 'cmd::design::update_node')?.[1]
+    if (!add || !update) throw new Error('add/update tools missing')
+    const ctx: ToolContext = {
+      requestId: 't',
+      signal: new AbortController().signal,
+      workspaceRoot: root,
+      sessionId: 's1',
+    }
+    const nonAtomic =
+      '## 概述\n- 交付一\n- 交付二\n\n## 机制\n- 决定：说明\n\n## 验收\n- 单测\n- 集成'
+    const added = await add(
+      { parentId: featureId, kind: 'capability', title: '多交付', tag: nonAtomic },
+      ctx,
+    )
+    expect(added.isError).toBe(false)
+    expect(text(added)).toContain('atomicityWarnings')
+    expect(text(added)).toContain('tag_not_atomic')
+
+    const tree = (await service.read('s1')) as DesignTree
+    const nodeId = tree.nodes.find((node) => node.title === '多交付')?.id
+    if (!nodeId) throw new Error('node missing')
+    const updated = await update({ nodeId, tag: nonAtomic.replace('集成', '端到端') }, ctx)
+    expect(updated.isError).toBe(false)
+    expect(text(updated)).toContain('atomicityWarnings')
+    expect(text(updated)).toContain('tag_not_atomic')
   })
 })

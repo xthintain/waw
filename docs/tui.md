@@ -506,12 +506,17 @@ specs/<NNN>-<slug>/
 
 旧树里的自由文本仍可读（整段落在「设计」一节），但新写或重写的 tag 必须分层。
 
-可执行叶子（无子节点的 `capability` / `description`）的 tag 必须是**原子计划**：`## 概述`
-一句话、`## 验收` 一条、`## 架构` 至多 3 个落点；多件事拆成兄弟叶子并用 `depends_on`
-串联（`module` / `feature` / 父 capability 只是分组，不受限）。结构检查对带标题且形状
-合规的叶子报 `tag_not_atomic`，只在 `verify` 预检硬拦截（工具返回的 `structuralIssues`
-软提示），`close` 不重跑结构检查；旧自由文本 tag 不受影响。「落点」按文件路径计
-（`## 架构` 中的文件 / 路径 token，反引号里的模块名不算落点）。
+可执行叶子（无子节点的 `capability` / `description`，唯一判定在 `leaf.ts` 的
+`isExecutableLeaf`；有子节点的分组 `capability` / `description` 不派发）的 tag 必须是
+**原子计划**：`## 概述` 一句话、`## 验收` 一条、`## 架构` 至多 3 个落点；多件事拆成
+兄弟叶子并用 `depends_on` 串联（`module` / `feature` / 父 capability 只是分组，不受限）。
+结构检查对带标题且形状合规的叶子报 `tag_not_atomic`，在 `verify` 预检硬拦截，`close`
+不重跑结构检查；旧自由文本 tag 不受影响。「落点」按文件路径计（`## 架构` 中的文件 /
+路径 token，反引号里的模块名不算落点）。`add_node` / `update_node` 写入成功后在返回体
+附 `atomicityWarnings` 软警告（不拒绝写入）；`cmd::design::run` 启动前对全部执行单元
+做同一原子检查，命中 `tag_not_atomic` 默认拒绝启动并列出节点与原因，显式
+`allow_non_atomic: true` 才放行（返回体带 `atomicityWarnings`；宿主路由
+`POST /design-tree/run` 接受同名字段或 `allowNonAtomic`）。
 
 - **机制**：与 plan 同构的 bundled plugin（`tui/src/plugins/design-tree/`）。
   纯规则在 `tree.ts`，磁盘 `.waw/design/<sessionId>.json`，configDir 快照
@@ -526,8 +531,9 @@ specs/<NNN>-<slug>/
   `add_node` / `update_node` 写入，不是 tag 里的一段散文；自依赖、未知 id、成环会被
   拒绝，删除被外部节点依赖的子树也会被拒绝（错误里列出依赖者）。`cmd::design::run`
   起一次并行实现（宿主路由 `POST /design-tree/run`，`POST /design-tree/run/cancel`
-  停止）：只派发状态为 `pending` / `blocked` / `in_progress` 的 `capability` /
-  `description` 叶子，`done` / `skipped` / `awaiting_confirmation` 视为已满足；依赖
+  停止）：只派发状态为 `pending` / `blocked` / `in_progress` 的**无子节点**
+  `capability` / `description` 叶子（有子节点的分组 capability/description 不派发），
+  `done` / `skipped` / `awaiting_confirmation` 视为已满足；依赖
   未满足的节点停在 `waiting`、不占并发也不派 agent，依赖一完成就派发新的 `nested`
   agent（同会话 workspace、无 HITL、隔离子 run）；依赖失败沿传递闭包变 `blocked`，
   与失败无关的分支照常跑完，单节点失败先重试一次。全部实现后 `execution.phase` 走
@@ -536,12 +542,27 @@ specs/<NNN>-<slug>/
   `DesignTree.execution`，节点状态沿用 `in_progress` / `awaiting_confirmation` /
   `blocked` 映射；运行期间 service 拒绝改树（`cancel` 后才能改），`confirm_node`
   仍允许。执行句柄只在内存里，进程重启后 `read` 把残留的 `running` 改写成
-  `interrupted`（running 条目记 `failed`）。
+  `interrupted`（running 条目记 `failed`），并同步把该次运行中仍为 `in_progress`
+  的节点回退为 `pending`（note「运行被中断」；中断不是失败也不是依赖阻塞，退回
+  pending 才能被 `nextNode` 选中、手动 `start_node` 继续或重新 `run` 幂等重派）、
+  已实现保持 `awaiting_confirmation`、`done` / `skipped` 不动；归一化结果写盘一次并
+  发一次 `design_tree_updated`。
+- **落点冲突预检**：启动前解析每个执行单元 tag 的 `## 架构` 落点（`tag-rules.ts` 的
+  `archLandingPoints` / `pathTokens`）。两个彼此没有依赖关系（双向传递闭包都不可达）
+  的叶子声明同一路径即冲突：不拒绝运行，而是在本次调度里按既有依赖的拓扑序给后者加
+  隐式依赖串行化（不改树上用户声明的 `dependsOn`），冲突与串行化决定写入
+  `execution.conflicts` 并经工具返回 `execution.conflicts` 暴露；无落点的单元不参与
+  冲突判定。
 - **并行写的边界**：TUI 没有 per-node worktree，所有实现 agent 在同一个会话
   workspace 里并发写文件；默认并发 3（上限 6），每个 agent 只改自己 tag「架构」落点
-  与接线必需文件，跨节点冲突由集成阶段兜底，不保证无冲突。
+  与接线必需文件；重叠落点对自动串行，其余跨节点冲突仍由集成阶段兜底，不保证无冲突。
 - **更新机制**：`add_node` / `update_node` / `move_node` / `delete_node` 随时
-  可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；
+  可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；上游因
+  `update_node` 改计划退回 `pending` 或被用户打回（`reject`）时，所有传递依赖它且
+  状态为 `awaiting_confirmation` / `done` 的下游节点在同一次修改里级联重置为
+  `pending`、清掉确认，note 写明「上游「<标题>」变更，需重新实现/确认」，
+  `in_progress` / `pending` / `blocked` / `skipped` 不动，工具/路由返回 `cascaded`
+  列出被重置节点（一次 revision +1）；`awaiting_confirmation` 仍视为满足依赖。
   已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新
   验证。任何节点变化都会让 `revision` +1，旧验证结论随之过期。
 - **完整性验证（增量）**：`verify` 先跑结构检查（空 tag、tag 缺段、叶子 tag 非原子、
@@ -570,6 +591,8 @@ specs/<NNN>-<slug>/
   验证被中断，没有结论；继续之前先重新 verify，通过后才能 close」。
 - **方法书**：`tui/skills/waw-design-tree/SKILL.md`，`open` 的返回体前置全文；
   系统提示的桌面规则段在模块开启时注入。
+- **标识**：内部标识仍为 `design-*`（`cmd::design::*`、`design_tree_updated`、
+  `.waw/design/`、`/design-tree*`、`Design*` 契约），用户可见名为「执行树」。
 - **开关**：`/modules` 关掉 `design-tree` 即隐藏工具、turn-start 注入与
   副栏「执行树」页签的数据来源；已有树文件保留。
 

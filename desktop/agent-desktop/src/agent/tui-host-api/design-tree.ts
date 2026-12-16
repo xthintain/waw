@@ -39,6 +39,7 @@ export async function tuiDesignTreeRunStart(input: {
   sessionId: string
   maxConcurrent?: number
   testCommand?: string
+  allowNonAtomic?: boolean
 }): Promise<TuiDesignTreeMutationResult> {
   const r = await post<{ tree?: DesignTree | null }>('/design-tree/run', input)
   return { ok: r.ok, tree: r.tree, message: r.message }

@@ -60,6 +60,15 @@ function executionView(
       total: execution.entries.length,
     },
     ...(execution.test ? { test: execution.test } : {}),
+    ...(execution.conflicts?.length
+      ? {
+          conflicts: execution.conflicts.map((conflict) => ({
+            nodeIds: conflict.nodeIds,
+            paths: conflict.paths,
+            serialized: conflict.serialized,
+          })),
+        }
+      : {}),
     ...(execution.error ? { error: execution.error } : {}),
     ...(notable.length > 0
       ? {
@@ -105,7 +114,13 @@ export function designTools(deps: {
     extra: Record<string, unknown> = {},
   ): CallToolResult {
     if (!result.tree) return fail('执行树状态丢失；用 cmd::design::get 重新读取')
-    return jsonResult({ ok: true, ...extra, ...guide(result.tree) })
+    return jsonResult({
+      ok: true,
+      ...extra,
+      ...(result.cascaded?.length ? { cascaded: result.cascaded } : {}),
+      ...(result.atomicityWarnings?.length ? { atomicityWarnings: result.atomicityWarnings } : {}),
+      ...guide(result.tree),
+    })
   }
 
   function guide(tree: DesignTree): Record<string, unknown> {
@@ -198,7 +213,7 @@ export function designTools(deps: {
           required: ['kind', 'title', 'tag'],
         },
         usage:
-          '建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。叶子 tag 保持原子（一件交付/一条验收/≤3 落点），多交付拆成兄弟叶子。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。',
+          '建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。叶子 tag 保持原子（一件交付/一条验收/≤3 落点），多交付拆成兄弟叶子；写入非原子叶子不会被拒绝，但返回体会附 atomicityWarnings 软警告。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -246,7 +261,7 @@ export function designTools(deps: {
           required: ['nodeId'],
         },
         usage:
-          '用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。叶子 tag 保持原子（一件交付/一条验收/≤3 落点）。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认——按新 tag 重做并重新确认。树已 close 就先 close status="active" 重开。',
+          '用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。叶子 tag 保持原子（一件交付/一条验收/≤3 落点）；非原子时返回体附 atomicityWarnings 软警告。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认，并级联把传递依赖它且已确认/待确认的下游退回 pending（返回 cascaded 列出）——按新 tag 重做并重新确认。树已 close 就先 close status="active" 重开。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -284,8 +299,7 @@ export function designTools(deps: {
           },
           required: ['nodeId'],
         },
-        usage:
-          '发现模块/功能归属拆错时整理层级；层级不设深度与宽度上限，但展示层会只聚焦当前分支。',
+        usage: '发现模块/功能归属拆错时整理层级；层级不设深度与宽度上限，副栏显示整棵树。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -334,7 +348,7 @@ export function designTools(deps: {
           required: ['nodeId'],
         },
         usage:
-          '按 get 的 nextUp 选下一个可做节点，一次一个分支（纵向或横向超过 5 级也只推进当前分支）。开始后先读该节点的 tag，按它实现。',
+          '按 get 的 nextUp 选下一个可做节点，一次推进一个分支。开始后先读该节点的 tag，按它实现。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -409,7 +423,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::run',
         description:
-          '并行实现运行：把 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回执行树（副栏可见），运行期间不能改树。叶子 tag 应是原子计划；多交付叶子会在 verify 被 tag_not_atomic 拦下，先拆成兄弟叶子。',
+          '并行实现运行：把无子节点的 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。启动前会检查所有执行单元的原子性：非原子叶子默认拒绝启动（列出节点与原因），显式 allow_non_atomic: true 才放行；无依赖关系且「架构」落点重叠的单元会在本次运行中自动串行化（不改树上的 depends_on，冲突决定写入 execution.conflicts）。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回执行树（副栏可见），运行期间不能改树。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -431,11 +445,16 @@ export function designTools(deps: {
               description:
                 'true 则阻塞到运行结束（像 verify 一样直接拿结论）；默认 false 立即返回运行快照。',
             },
+            allow_non_atomic: {
+              type: 'boolean',
+              description:
+                'true = 显式覆盖原子性前置检查，派发 tag_not_atomic 的叶子（默认 false 拒绝启动）。',
+            },
           },
           required: [],
         },
         usage:
-          '设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的叶子；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；confirm_node 不受影响。',
+          '设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的可执行叶子（无子节点的 capability/description）；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。叶子 tag 非原子会被拒绝，先拆成兄弟叶子或收敛 tag，或显式 allow_non_atomic: true 覆盖。落点冲突对在本次运行自动串行，返回 execution.conflicts 列出。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；confirm_node 不受影响。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -467,6 +486,7 @@ export function designTools(deps: {
               ? { testCommand: args.test_command.trim() }
               : {}),
             ...(args.wait === true ? { wait: true } : {}),
+            ...(args.allow_non_atomic === true ? { allowNonAtomic: true } : {}),
           },
           ctx.sessionId,
         )
@@ -475,6 +495,7 @@ export function designTools(deps: {
             {
               ok: false,
               error: result.error,
+              ...(result.issues?.length ? { issues: result.issues } : {}),
               execution: executionView(result.tree?.execution, result.tree),
             },
             true,
@@ -483,6 +504,9 @@ export function designTools(deps: {
         return jsonResult({
           ok: true,
           execution: executionView(result.tree?.execution, result.tree),
+          ...(result.atomicityWarnings?.length
+            ? { atomicityWarnings: result.atomicityWarnings }
+            : {}),
           ...(result.tree ? guide(result.tree) : {}),
         })
       },

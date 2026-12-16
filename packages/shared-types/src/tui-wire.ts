@@ -201,7 +201,8 @@ export type TuiTaskOutput = {
 //
 // 模型把一次设计（新项目，或对现有项目的整体性修改/更新）表达成节点树：
 // 项目 → 模块 → 功能 → 能力组件/功能描述。每个节点必须带 tag（该节点的
-// 详细计划）。节点状态与 todo 同构，但「完成」需用户在面板确认。
+// 详细计划）。节点状态与 todo 同构；完成由模型自检后 confirm_node 确认，
+// 用户在面板只能打回（不能确认）。
 
 export type DesignNodeKind = 'module' | 'feature' | 'capability' | 'description'
 
@@ -309,6 +310,16 @@ export type DesignExecutionEntry = {
  * 运行只在内存里推进（与 workflow run 注册表同理）；树里保留的是快照，进程
  * 重启后读回 `running` 会按中断处理，不会永远挡住下一次运行。
  */
+/** 两个无依赖关系的执行单元声明了同一落点；后者在本次运行中隐式等待前者。 */
+export type DesignExecutionConflict = {
+  /** 两个落点重叠的单元 id，按调度顺序（前者先实现）。 */
+  nodeIds: [string, string]
+  /** 重叠的落点路径。 */
+  paths: string[]
+  /** 只影响本次调度，不改树上用户声明的 dependsOn。 */
+  serialized: { nodeId: string; dependsOn: string }
+}
+
 export type DesignExecution = {
   id: string
   status: 'running' | 'passed' | 'failed' | 'cancelled' | 'interrupted'
@@ -320,6 +331,8 @@ export type DesignExecution = {
   endedAt?: string
   maxConcurrent: number
   entries: DesignExecutionEntry[]
+  /** 落点冲突与串行化决定（无冲突时缺省）。 */
+  conflicts?: DesignExecutionConflict[]
   /** 集成阶段的真实测试结果。 */
   test?: {
     command?: string

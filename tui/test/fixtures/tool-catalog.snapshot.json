@@ -1,7 +1,7 @@
 {
   "schema": "waw-tool-catalog/1",
   "count": 121,
-  "digest": "624e350b8c22626644f9d42543bf0aaa4fafdb0c7edbe2cac9a82f8be9a2de32",
+  "digest": "368de5c9c3ded6e5de13e034970d98d00c8ec03db1c1fe680c89c64b1453f44b",
   "tools": [
     {
       "name": "bdy::cp",
@@ -37,7 +37,7 @@
     },
     {
       "name": "cmd::design::add_node",
-      "digest": "b5232c5e3284ec8ff39fdd9e9835bc6cc36ffc649c204fadc9c7ee4c84b9442a"
+      "digest": "0d62cb621a7ab8412e6e4710d7c9bf02a24fd0f524b671e8725fc9956b53ab3f"
     },
     {
       "name": "cmd::design::close",
@@ -61,7 +61,7 @@
     },
     {
       "name": "cmd::design::move_node",
-      "digest": "c603d84e9f869185f05aa9302843eccabd10eea520028b008394506a796406be"
+      "digest": "64fd6b06626482af8a9a786c6dda5e706927015bc2b4b1cd3183cdf7688b5746"
     },
     {
       "name": "cmd::design::open",
@@ -69,15 +69,15 @@
     },
     {
       "name": "cmd::design::run",
-      "digest": "e908986315c857824e2067b3c749d7669b92ee677f6e63bbceabdd3d24104a71"
+      "digest": "a341aad578a5195913c473e58951d07df84e51dc96e7e3ac9e8b4b508e9ed6de"
     },
     {
       "name": "cmd::design::start_node",
-      "digest": "473c69e05d5136b62713c325ec870ca48c8dfa82ad9866189ed0dbb28b8d4826"
+      "digest": "4a232a8c565affd407b4973717c17b71be03f8ae3a6c08ade95e5809d6ea6ec0"
     },
     {
       "name": "cmd::design::update_node",
-      "digest": "a6e799e68a04a5a5260eb64d20e2c9125125cc1a32b22cbe017e1794436a2103"
+      "digest": "a2f1dec94be23b0b52efbf89d956596a29bb821f685594ed951530c6e8c45e7c"
     },
     {
       "name": "cmd::design::verify",

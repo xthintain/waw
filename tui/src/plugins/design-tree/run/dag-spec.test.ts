@@ -96,6 +96,35 @@ describe('buildDesignDag', () => {
     expect(String(built.fills['3.text'])).toContain('pnpm test')
   })
 
+  it('adds implicit dependencies and context for landing conflicts', () => {
+    const arch = (path: string): string =>
+      `## 概述\n一件交付。\n\n## 机制\n- 决定：说明。\n\n## 架构\n- \`${path}\`\n\n## 验收\n单测通过`
+    const tree = treeOf([
+      node({ id: 'c1', kind: 'capability', title: '校验', tag: arch('src/a.ts') }),
+      node({ id: 'c2', kind: 'capability', title: '提交', tag: arch('src/a.ts') }),
+    ])
+    const plan = buildExecutionPlan(tree)
+    expect(plan.ok).toBe(true)
+    if (!plan.ok) return
+    const built = buildDesignDag({
+      tree,
+      entries: plan.entries,
+      satisfied: plan.satisfied,
+      maxConcurrent: 3,
+      conflicts: [
+        {
+          nodeIds: ['c1', 'c2'],
+          paths: ['src/a.ts'],
+          serialized: { nodeId: 'c2', dependsOn: 'c1' },
+        },
+      ],
+    })
+    expect(built.spec.units[0]?.dependsOn).toEqual([])
+    expect(built.spec.units[1]?.dependsOn).toEqual(['c1'])
+    expect(built.spec.context).toContain('落点冲突串行化')
+    expect(built.spec.context).toContain('src/a.ts')
+  })
+
   it('marks an integrate-only run as allowEmpty', () => {
     const tree = treeOf([
       node({

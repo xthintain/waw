@@ -514,3 +514,115 @@ describe('atomic leaf tag plans', () => {
     expect(issues.some((issue) => issue.code === 'tag_not_atomic')).toBe(false)
   })
 })
+
+describe('upstream change cascade', () => {
+  function cascadeTree(): DesignTree {
+    let tree = empty()
+    const add = (input: Parameters<typeof addNode>[1]): void => {
+      const result = addNode(tree, input)
+      if (!result.ok) throw new Error(result.error)
+      tree = result.tree
+    }
+    add({ id: 'm', parentId: null, kind: 'module', title: '模块', tag: 'tag', at: AT })
+    add({ id: 'f', parentId: 'm', kind: 'feature', title: '功能', tag: 'tag', at: AT })
+    add({ id: 'a', parentId: 'f', kind: 'capability', title: '上游', tag: 'tag', at: AT })
+    add({
+      id: 'b',
+      parentId: 'f',
+      kind: 'capability',
+      title: '直接下游',
+      tag: 'tag',
+      dependsOn: ['a'],
+      at: AT,
+    })
+    add({
+      id: 'c',
+      parentId: 'f',
+      kind: 'capability',
+      title: '传递下游',
+      tag: 'tag',
+      dependsOn: ['b'],
+      at: AT,
+    })
+    add({ id: 'd', parentId: 'f', kind: 'capability', title: '无关分支', tag: 'tag', at: AT })
+    add({
+      id: 'e',
+      parentId: 'f',
+      kind: 'capability',
+      title: '跳过分支',
+      tag: 'tag',
+      dependsOn: ['a'],
+      at: AT,
+    })
+    const statuses: Record<string, DesignTree['nodes'][number]['status']> = {
+      f: 'done',
+      a: 'done',
+      b: 'done',
+      c: 'awaiting_confirmation',
+      d: 'done',
+      e: 'skipped',
+    }
+    return {
+      ...tree,
+      nodes: tree.nodes.map((node) =>
+        statuses[node.id]
+          ? {
+              ...node,
+              status: statuses[node.id]!,
+              ...(node.status === 'done' ? { confirmedAt: AT } : {}),
+            }
+          : node,
+      ),
+    }
+  }
+
+  it('resets direct and transitive done/awaiting dependents on plan edit, in one revision', () => {
+    const tree = cascadeTree()
+    const before = tree.revision
+    const result = updateNode(tree, { nodeId: 'a', tag: '新计划', at: AT })
+    if (!result.ok) throw new Error(result.error)
+    expect(result.tree.revision).toBe(before + 1)
+    expect(result.cascaded?.map((row) => row.id).sort()).toEqual(['b', 'c'])
+    expect(nodeById(result.tree, 'a')?.status).toBe('pending')
+    expect(nodeById(result.tree, 'b')?.status).toBe('pending')
+    expect(nodeById(result.tree, 'b')?.confirmedAt).toBeUndefined()
+    expect(nodeById(result.tree, 'b')?.note).toContain('上游「上游」变更')
+    expect(nodeById(result.tree, 'c')?.status).toBe('pending')
+    expect(nodeById(result.tree, 'c')?.note).toContain('上游「上游」变更')
+    expect(nodeById(result.tree, 'd')?.status).toBe('done')
+    expect(nodeById(result.tree, 'e')?.status).toBe('skipped')
+    expect(nodeById(result.tree, 'f')?.status).toBe('done')
+  })
+
+  it('does not cascade when the edit leaves a pending node pending', () => {
+    const base = cascadeTree()
+    const tree: DesignTree = {
+      ...base,
+      nodes: base.nodes.map((node) =>
+        node.id === 'a' ? { ...node, status: 'pending' as const } : node,
+      ),
+    }
+    const result = updateNode(tree, { nodeId: 'a', tag: '新计划', at: AT })
+    if (!result.ok) throw new Error(result.error)
+    expect(result.cascaded).toBeUndefined()
+    expect(nodeById(result.tree, 'b')?.status).toBe('done')
+  })
+
+  it('resets dependents when the user rejects a node', () => {
+    const base = cascadeTree()
+    const tree: DesignTree = {
+      ...base,
+      nodes: base.nodes.map((node) =>
+        node.id === 'a' ? { ...node, status: 'awaiting_confirmation' as const } : node,
+      ),
+    }
+    const result = rejectNode(tree, { nodeId: 'a', note: '再改改', at: AT })
+    if (!result.ok) throw new Error(result.error)
+    expect(result.cascaded?.map((row) => row.id).sort()).toEqual(['b', 'c'])
+    expect(nodeById(result.tree, 'a')?.status).toBe('in_progress')
+    expect(nodeById(result.tree, 'b')?.status).toBe('pending')
+    expect(nodeById(result.tree, 'c')?.status).toBe('pending')
+    expect(nodeById(result.tree, 'd')?.status).toBe('done')
+    expect(nodeById(result.tree, 'e')?.status).toBe('skipped')
+  })
+})

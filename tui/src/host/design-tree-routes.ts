@@ -112,6 +112,9 @@ export async function handleDesignTreeRoutes(
                 ...(typeof body.testCommand === 'string' && body.testCommand.trim()
                   ? { testCommand: body.testCommand.trim() }
                   : {}),
+                ...(body.allowNonAtomic === true || body.allow_non_atomic === true
+                  ? { allowNonAtomic: true }
+                  : {}),
               },
               sessionId,
             )
@@ -159,7 +162,14 @@ export async function handleDesignTreeRoutes(
         fail(res, result.error ?? 'update failed', 409)
         return true
       }
-      sendJson(res, 200, { ok: true, tree: result.tree ?? null })
+      sendJson(res, 200, {
+        ok: true,
+        tree: result.tree ?? null,
+        ...(result.cascaded?.length ? { cascaded: result.cascaded } : {}),
+        ...(result.atomicityWarnings?.length
+          ? { atomicityWarnings: result.atomicityWarnings }
+          : {}),
+      })
       return true
     }
     const note = typeof body.note === 'string' ? body.note : undefined
@@ -168,7 +178,11 @@ export async function handleDesignTreeRoutes(
       fail(res, result.error ?? 'reject failed', 409)
       return true
     }
-    sendJson(res, 200, { ok: true, tree: result.tree ?? null })
+    sendJson(res, 200, {
+      ok: true,
+      tree: result.tree ?? null,
+      ...(result.cascaded?.length ? { cascaded: result.cascaded } : {}),
+    })
     return true
   } catch (err) {
     fail(res, err instanceof Error ? err.message : String(err), 500)

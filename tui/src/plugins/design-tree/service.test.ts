@@ -6,7 +6,7 @@ import type { BundledNested } from '../../plugin/bundled.js'
 import { BUILTIN_TEMPLATES } from '../workflow/builtin-templates.js'
 import { WorkflowRuns } from '../workflow/runs.js'
 import { createDesignService, type DesignVerifier, type DesignVerifierOutcome } from './service.js'
-import { featureFingerprint, nodeById } from './tree.js'
+import { featureFingerprint, nextNode, nodeById } from './tree.js'
 import { readDesignTree, writeDesignTree } from './store.js'
 import { INTEGRATE_SYSTEM } from './run/prompt.js'
 
@@ -297,6 +297,128 @@ describe('design service', () => {
     expect(closed.error).toContain('重新 verify')
     const reread = await service.read('s1')
     expect(reread ? nodeById(reread, capId) : undefined).toBeUndefined()
+  })
+  it('rolls interrupted execution nodes back to pending, persists once and emits once', async () => {
+    const onChange = vi.fn()
+    const service = createDesignService(root, onChange)
+    const { featureId, capId } = await seeded(service)
+    const extra = await service.addNode(
+      { parentId: featureId, kind: 'capability', title: '已确认能力', tag: '已完成' },
+      's1',
+    )
+    const doneId = extra.tree?.nodes.find((node) => node.title === '已确认能力')?.id
+    if (!doneId) throw new Error('done id missing')
+    const tree = await readDesignTree(root, 's1')
+    if (!tree) throw new Error('tree missing')
+    await writeDesignTree(root, {
+      ...tree,
+      nodes: tree.nodes.map((node) => {
+        if (node.id === capId) return { ...node, status: 'in_progress' as const }
+        if (node.id === doneId) return { ...node, status: 'done' as const }
+        return node
+      }),
+      execution: {
+        id: 'run-dead',
+        status: 'running',
+        phase: 'implementing',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        maxConcurrent: 3,
+        entries: [
+          { nodeId: capId, state: 'running', dependsOn: [], attempts: 1 },
+          { nodeId: doneId, state: 'implemented', dependsOn: [], attempts: 1 },
+        ],
+      },
+    })
+    onChange.mockClear()
+    const reread = await service.read('s1')
+    expect(reread?.execution?.status).toBe('interrupted')
+    expect(reread ? nodeById(reread, capId)?.status : undefined).toBe('pending')
+    expect(reread ? nodeById(reread, capId)?.note : undefined).toBe('运行被中断')
+    expect(reread ? nodeById(reread, doneId)?.status : undefined).toBe('done')
+    expect(reread ? nextNode(reread)?.id : undefined).toBe(capId)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    const onDisk = await readDesignTree(root, 's1')
+    expect(onDisk?.execution?.status).toBe('interrupted')
+    expect(onDisk ? nodeById(onDisk, capId)?.status : undefined).toBe('pending')
+    // Already normalized on disk: a second read neither rewrites nor re-emits.
+    await service.read('s1')
+    expect(onChange).toHaveBeenCalledTimes(1)
+    const started = await service.startNode(capId, 's1')
+    expect(started.ok).toBe(true)
+  })
+
+  it('returns soft atomicity warnings on add and update without rejecting', async () => {
+    const service = createDesignService(root)
+    const { featureId } = await seeded(service)
+    const nonAtomic =
+      '## 概述\n- 交付一\n- 交付二\n\n## 机制\n- 决定：说明\n\n## 验收\n- 单测\n- 集成'
+    const added = await service.addNode(
+      { parentId: featureId, kind: 'capability', title: '多交付', tag: nonAtomic },
+      's1',
+    )
+    expect(added.ok).toBe(true)
+    expect(added.atomicityWarnings?.map((issue) => issue.code)).toEqual(['tag_not_atomic'])
+    const addedId = added.tree?.nodes.find((node) => node.title === '多交付')?.id
+    if (!addedId) throw new Error('added id missing')
+    const updated = await service.updateNode(
+      { nodeId: addedId, tag: nonAtomic.replace('集成', '端到端') },
+      's1',
+    )
+    expect(updated.ok).toBe(true)
+    expect(updated.atomicityWarnings?.[0]?.nodeId).toBe(addedId)
+  })
+
+  it('cascades plan edits to downstream confirmed nodes in the same mutate', async () => {
+    const service = createDesignService(root)
+    const { featureId, capId } = await seeded(service)
+    const add = async (title: string, dependsOn?: string[]): Promise<string> => {
+      const result = await service.addNode(
+        {
+          parentId: featureId,
+          kind: 'capability',
+          title,
+          tag: 'tag',
+          ...(dependsOn ? { dependsOn } : {}),
+        },
+        's1',
+      )
+      if (!result.ok) throw new Error(result.error)
+      const id = result.tree?.nodes.find((node) => node.title === title)?.id
+      if (!id) throw new Error('missing id')
+      return id
+    }
+    const direct = await add('直接下游', [capId])
+    const transitive = await add('传递下游', [direct])
+    const unrelated = await add('无关分支')
+    const skipped = await add('跳过分支', [capId])
+    const tree = await readDesignTree(root, 's1')
+    if (!tree) throw new Error('tree missing')
+    const statuses: Record<string, 'done' | 'awaiting_confirmation' | 'skipped'> = {
+      [capId]: 'done',
+      [direct]: 'done',
+      [transitive]: 'awaiting_confirmation',
+      [unrelated]: 'done',
+      [skipped]: 'skipped',
+    }
+    await writeDesignTree(root, {
+      ...tree,
+      nodes: tree.nodes.map((node) =>
+        statuses[node.id] ? { ...node, status: statuses[node.id]! } : node,
+      ),
+    })
+    const before = (await service.read('s1'))!
+    const updated = await service.updateNode({ nodeId: capId, tag: '新计划' }, 's1')
+    expect(updated.ok).toBe(true)
+    expect(updated.tree?.revision).toBe(before.revision + 1)
+    expect(updated.cascaded?.map((row) => row.id).sort()).toEqual([direct, transitive].sort())
+    const after = updated.tree
+    if (!after) throw new Error('tree missing')
+    expect(nodeById(after, capId)?.status).toBe('pending')
+    expect(nodeById(after, direct)?.status).toBe('pending')
+    expect(nodeById(after, transitive)?.status).toBe('pending')
+    expect(nodeById(after, transitive)?.note).toContain('上游「表单校验」变更')
+    expect(nodeById(after, unrelated)?.status).toBe('done')
+    expect(nodeById(after, skipped)?.status).toBe('skipped')
   })
 })
 
@@ -625,5 +747,54 @@ describe('design service execution', () => {
 
     release({ ok: true, checked: 1, issues: [] })
     expect((await verification).ok).toBe(true)
+  })
+
+  it('refuses non-atomic leaves before starting a run and allows explicit override', async () => {
+    const service = createTestService(successNested)
+    const { capId } = await seeded(service)
+    const nonAtomic =
+      '## 概述\n- 交付一\n- 交付二\n\n## 机制\n- 决定：说明\n\n## 验收\n- 单测\n- 集成'
+    expect((await service.updateNode({ nodeId: capId, tag: nonAtomic }, 's1')).ok).toBe(true)
+    const refused = await service.startExecution({}, 's1')
+    expect(refused.ok).toBe(false)
+    expect(refused.error).toContain('不是原子计划')
+    expect(refused.issues?.map((issue) => issue.code)).toEqual(['tag_not_atomic'])
+    expect((await service.read('s1'))?.execution).toBeUndefined()
+
+    const allowed = await service.startExecution(
+      { wait: true, allowNonAtomic: true, testCommand: 'pnpm test' },
+      's1',
+    )
+    expect(allowed.ok).toBe(true)
+    expect(allowed.atomicityWarnings?.[0]?.code).toBe('tag_not_atomic')
+    expect(allowed.tree?.execution?.status).toBe('passed')
+  })
+
+  it('serializes landing conflicts and records them in the execution snapshot', async () => {
+    const service = createTestService(successNested)
+    const { featureId, capId } = await seeded(service)
+    const atomic = (path: string): string =>
+      `## 概述\n一件交付\n\n## 机制\n- 决定：说明\n\n## 架构\n- \`${path}\`\n\n## 验收\n单测通过`
+    expect(
+      (await service.updateNode({ nodeId: capId, tag: atomic('src/shared.ts') }, 's1')).ok,
+    ).toBe(true)
+    const second = await service.addNode(
+      {
+        parentId: featureId,
+        kind: 'capability',
+        title: '另一交付',
+        tag: atomic('src/shared.ts'),
+      },
+      's1',
+    )
+    const secondId = second.tree?.nodes.find((node) => node.title === '另一交付')?.id
+    if (!secondId) throw new Error('second id missing')
+
+    const result = await service.startExecution({ wait: true }, 's1')
+    expect(result.ok).toBe(true)
+    const conflicts = result.tree?.execution?.conflicts ?? []
+    expect(conflicts).toHaveLength(1)
+    expect(conflicts[0]?.paths).toEqual(['src/shared.ts'])
+    expect(conflicts[0]?.serialized).toEqual({ nodeId: secondId, dependsOn: capId })
   })
 })

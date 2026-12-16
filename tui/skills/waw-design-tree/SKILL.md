@@ -60,7 +60,8 @@ description: 执行树方法：把新项目设计或对现有项目的整体性�
 - **多件事就拆**：拆成多个**兄弟叶子**（同级 capability/description），用 `depends_on` 串联先后；或下钻成父 capability + 子 capability/description（父节点只是分组）。
 - `module` / `feature` / 父 capability 是分组计划，可写多条验收与多个落点，不受原子规则约束。
 - 旧自由文本 tag 继续合法；原子规则只检查带标题且已通过形状检查的叶子 tag。
-- `cmd::design::verify` 的结构预检会用 `tag_not_atomic` 拦下非原子叶子；平时工具返回的 `structuralIssues` 也会给出软提示，按提示拆节点或收敛 tag。
+- `add_node` / `update_node` 写入非原子叶子不会被拒绝，但返回体会附 `atomicityWarnings` 软警告，当场按提示拆节点或收敛 tag。
+- `cmd::design::run` 启动前会对全部执行单元做原子检查：命中 `tag_not_atomic` 默认**拒绝启动**并列出节点与原因；只有显式传 `allow_non_atomic: true` 才放行（返回体带 `atomicityWarnings`）。`cmd::design::verify` 的结构预检仍会硬拦非原子叶子。
 
 ## 一次一个分支
 
@@ -70,7 +71,7 @@ description: 执行树方法：把新项目设计或对现有项目的整体性�
 - **自检后自己确认**：按 tag 的验收项核对实现与证据，再 `confirm_node`（可批量传 `nodeIds`）把节点置为 done。确认前不要开下一个分支，也不要等用户点按钮。
 - 用户打回：节点回到进行中，`note` 里带打回原因；继续改，再 `complete_node` → `confirm_node`。
 
-层级或兄弟数超过 5 时，副栏默认只展示当前分支（祖先路径 + 当前子树），整棵树仍然完整保存；用户可随时「看全部」。你也只需要聚焦当前分支，不要一次推进多处。
+副栏始终显示整棵树；你只需要聚焦当前分支，一次推进一个分支，不要一次推进多处。
 
 模块和功能节点也要收口：一个 feature 的所有 capability/description 都确认后，对 feature 本身 `start_node → complete_node → 自检 → confirm_node`（note 写「子项均已确认」，不用再改代码）；所有 feature 确认后，对 module 同样收口。`verify` 的结构检查把任何仍为 pending 的父节点算作未完成，跳过它们一定会失败。
 
@@ -83,7 +84,8 @@ description: 执行树方法：把新项目设计或对现有项目的整体性�
   - 全部实现后进入集成阶段：一个集成 agent 跨节点接线（import / 路由 / 契约），并运行项目真实测试；`test_command` 可指定命令，未指定时由它按 `package.json` 判断。测试通过运行才算 `passed`。
   - 运行期间不能改树：add/update/move/delete/start/complete/reject 都会被拒绝，要改先 `action="cancel"`。已实现节点变为待确认，由模型用 `confirm_node` 确认（运行期间也可确认）。
   - `action="status"` 看进度，`action="run"` 启动，`max_concurrent` 默认 3（上限 6），`wait: true` 阻塞到终态并返回结论。
-- 并行 agent 在同一个工作区里写文件（没有 per-node worktree）：每个节点的「架构」必须写清自己的落点，跨节点文件冲突留给集成阶段兜底。
+- 并行 agent 在同一个工作区里写文件（没有 per-node worktree）：每个节点的「架构」必须写清自己的落点。启动前会解析各单元的 `## 架构` 落点：两个**没有依赖关系**（双向传递闭包都不可达）的单元声明同一路径时视为落点冲突，不拒绝运行，而是在本次调度里把后者隐式排在前者之后（不改树上用户声明的 `depends_on`），并在 `execution.conflicts` 与工具返回里列出冲突与串行化决定；无落点的单元不参与冲突判定，跨节点剩余冲突仍由集成阶段兜底。
+- 进程重启或对话停止后，残留的 `running` 并行实现读回为 `interrupted`：运行中仍为 `in_progress` 的节点回退为 `pending`（note「运行被中断」），已实现节点保持待确认，已确认/跳过节点不动；可以直接 `start_node` 继续或重新 `run` 幂等重派未完成单元。
 
 ## 用户改主意 / 项目变了
 
@@ -91,6 +93,8 @@ description: 执行树方法：把新项目设计或对现有项目的整体性�
 
 - 先改树，再改代码：`update_node` 改 tag/标题/类型，`add_node` 补新能力，`delete_node` 删掉放弃的分支，`move_node` 调整归属。副栏会实时更新，用户看到的就是最新计划。
 - 改一个已确认（done）或待确认节点的计划，它会自动回到 `pending` 并清掉确认——确认是对旧计划给的，必须按新 tag 重新实现、重新确认。
+- 级联失效：上游节点因 `update_node` 改计划而退回 `pending`，或被用户打回（reject）时，所有**传递依赖它**且状态为 `awaiting_confirmation` / `done` 的下游节点在同一次修改里重置为 `pending`、清掉确认，note 写明「上游「<标题>」变更，需重新实现/确认」；`in_progress` / `pending` / `blocked` / `skipped` 不动。工具返回的 `cascaded` 列出被重置的节点。
+- `awaiting_confirmation` 仍视为满足依赖（下游可继续并行派发），直到上游被改写/打回触发上述级联。
 - 树已经 `close status="done"` 后又变了：先 `close status="active"` 重开，再改；改完必须重新 `verify`（旧结论只对旧 revision 有效）。
 - 不要为了省事另建一棵树，也不要用新节点遮住旧节点：改原节点，让历史位置保持连续。
 

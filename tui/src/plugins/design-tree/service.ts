@@ -19,7 +19,14 @@ import type {
   DesignVerifiedFeature,
 } from '@waw/shared-types'
 import { sessionKey } from '../session-file.js'
+import {
+  atomicityWarningsForNode,
+  nonAtomicIssuesMessage,
+  nonAtomicUnitIssues,
+} from './atomicity.js'
+import { normalizeInterruptedTree } from './interrupt.js'
 import { buildDesignDag, normalizeMaxConcurrent } from './run/dag-spec.js'
+import { planLandingConflicts } from './run/conflicts.js'
 import { buildExecutionPlan } from './run/plan.js'
 import { DESIGN_RUN_TEMPLATE_ID, type DesignRunPort, type DesignRunSummary } from './run/ports.js'
 import { applyRunToExecution } from './run/run-mapping.js'
@@ -32,20 +39,16 @@ import {
   createDesignTree,
   deleteNode,
   moveNode,
-  nextNode,
-  pathOf,
   rejectNode,
   startNode,
   structuralIssues,
   updateNode,
+  type CascadedNode,
   type DesignMutation,
 } from './tree.js'
-import {
-  carriedFeatures,
-  dirtyFeatures,
-  mergeOutcomeFeatures,
-  verificationForModel,
-} from './verification-plan.js'
+import { carriedFeatures, dirtyFeatures, mergeOutcomeFeatures } from './verification-plan.js'
+
+export { summaryForModel } from './summary.js'
 
 /** 树变了：`tree === null` 表示被清除。 */
 export type DesignChange = (tree: DesignTree | null, sessionId?: string) => void
@@ -89,6 +92,9 @@ export interface DesignServiceResult {
   issues?: DesignIssue[]
   deleted?: number
   confirmed?: number
+  cascaded?: CascadedNode[]
+  /** Soft warnings (add/update) or explicit-override notes (run allow_non_atomic). */
+  atomicityWarnings?: DesignIssue[]
 }
 
 export interface OpenDesignInput {
@@ -126,6 +132,8 @@ export interface StartDesignExecutionInput {
   testCommand?: string
   /** Block until the run reaches a terminal state (model tool `wait`). */
   wait?: boolean
+  /** Explicitly dispatch non-atomic leaves (default false: refuse before starting). */
+  allowNonAtomic?: boolean
 }
 
 export interface DesignService {
@@ -183,63 +191,6 @@ export function createDesignService(
   const activeExecutions = new Set<string>()
   const liveRuns = new Map<string, { id: string; runId: string; promise: Promise<void> }>()
 
-  const read = async (sessionId?: string): Promise<DesignTree | null> => {
-    const stored = await readDesignTree(workspaceRoot, sessionId)
-    if (!stored) return stored
-    let tree = stored
-
-    const verification = tree.verification
-    if (
-      verification?.status === 'running' &&
-      !(verification.runId && activeVerifications.has(verification.runId))
-    ) {
-      tree = {
-        ...tree,
-        verification: {
-          status: 'failed',
-          at: verification.at,
-          revision: verification.revision,
-          ...(verification.runId ? { runId: verification.runId } : {}),
-          checked: verification.checked,
-          // Keep the per-feature records: the interruption says nothing about
-          // the features that had already passed, and the next verify can carry
-          // them instead of paying for the whole tree again.
-          ...(verification.features ? { features: verification.features } : {}),
-          ...(verification.scope ? { scope: verification.scope } : {}),
-          issues: [
-            {
-              // Not a user-facing failure: the next turn's design-tree snapshot
-              // tells the model to verify again. The panel hides this code.
-              code: 'interrupted',
-              message: '上次完整性验证在运行中被中断（进程重启或对话停止），没有结论',
-            },
-          ],
-        },
-      }
-    }
-
-    const execution = tree.execution
-    if (execution?.status === 'running' && !activeExecutions.has(execution.id)) {
-      const at = now()
-      tree = {
-        ...tree,
-        execution: {
-          ...execution,
-          status: 'interrupted',
-          phase: undefined,
-          endedAt: execution.endedAt ?? at,
-          error: '上次并行实现在运行中被中断（进程重启或对话停止），可重新运行',
-          entries: execution.entries.map((entry) =>
-            entry.state === 'running'
-              ? { ...entry, state: 'failed' as const, endedAt: at, note: '运行被中断' }
-              : entry,
-          ),
-        },
-      }
-    }
-    return tree
-  }
-
   /**
    * One queue per session: a mutation spans read → await disk → write, and two
    * callers in that window (panel confirm + a model tool call) would otherwise
@@ -261,6 +212,29 @@ export function createDesignService(
     return next
   }
 
+  /**
+   * Read inside the per-session queue: normalize orphaned runs and persist the
+   * normalized snapshot once (with a change event) so a dead run's interrupted
+   * state does not have to be re-derived on every read.
+   */
+  const lockedRead = async (sessionId?: string): Promise<DesignTree | null> => {
+    const stored = await readDesignTree(workspaceRoot, sessionId)
+    if (!stored) return stored
+    const normalized = normalizeInterruptedTree(stored, {
+      activeVerifications,
+      activeExecutions,
+      at: now(),
+    })
+    if (normalized.changed) {
+      await writeDesignTree(workspaceRoot, normalized.tree)
+      onChange?.(normalized.tree, sessionId)
+    }
+    return normalized.tree
+  }
+
+  const read = (sessionId?: string): Promise<DesignTree | null> =>
+    serialized(sessionId, () => lockedRead(sessionId))
+
   const commit = async (tree: DesignTree, sessionId?: string): Promise<DesignServiceResult> => {
     await writeDesignTree(workspaceRoot, tree)
     onChange?.(tree, sessionId)
@@ -272,7 +246,7 @@ export function createDesignService(
     sessionId?: string,
     options: { allowWhileRunning?: boolean } = {},
   ): Promise<DesignServiceResult> => {
-    const snapshot = await read(sessionId)
+    const snapshot = await lockedRead(sessionId)
     if (!snapshot || snapshot.status === 'cleared') {
       return { ok: false, error: '本会话还没有执行树；先用 cmd::design::open 建树' }
     }
@@ -301,6 +275,7 @@ export function createDesignService(
       ...committed,
       ...(result.deleted === undefined ? {} : { deleted: result.deleted }),
       ...(result.confirmed === undefined ? {} : { confirmed: result.confirmed }),
+      ...(result.cascaded === undefined ? {} : { cascaded: result.cascaded }),
     }
   }
 
@@ -382,7 +357,7 @@ export function createDesignService(
     sessionId?: string,
   ): Promise<void> => {
     await serialized(sessionId, async () => {
-      const tree = await read(sessionId)
+      const tree = await lockedRead(sessionId)
       if (!tree || tree.status === 'cleared') return
       if (tree.execution?.id !== expectedId) return
       await writeExecution(tree, applyRunToExecution(tree.execution, run), sessionId)
@@ -396,7 +371,7 @@ export function createDesignService(
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
         const title = input.title.trim()
         if (!title) return { ok: false, error: '执行树标题不能为空' }
-        const existing = await read(sessionId)
+        const existing = await lockedRead(sessionId)
         if (existing && existing.status !== 'cleared') {
           return {
             ok: false,
@@ -415,12 +390,13 @@ export function createDesignService(
       })
     },
 
-    addNode: (input, sessionId) =>
-      serialized(sessionId, () =>
-        mutate(
+    addNode: (input, sessionId) => {
+      const nodeId = randomUUID()
+      return serialized(sessionId, async () => {
+        const result = await mutate(
           (tree) =>
             addNode(tree, {
-              id: randomUUID(),
+              id: nodeId,
               parentId: input.parentId ?? null,
               kind: input.kind,
               title: input.title,
@@ -429,12 +405,16 @@ export function createDesignService(
               at: now(),
             }),
           sessionId,
-        ),
-      ),
+        )
+        if (!result.ok || !result.tree) return result
+        const warnings = atomicityWarningsForNode(result.tree, nodeId, [input.parentId ?? null])
+        return { ...result, ...(warnings.length > 0 ? { atomicityWarnings: warnings } : {}) }
+      })
+    },
 
     updateNode: (input, sessionId) =>
-      serialized(sessionId, () =>
-        mutate(
+      serialized(sessionId, async () => {
+        const result = await mutate(
           (tree) =>
             updateNode(tree, {
               nodeId: input.nodeId,
@@ -445,8 +425,12 @@ export function createDesignService(
               at: now(),
             }),
           sessionId,
-        ),
-      ),
+        )
+        if (!result.ok || !result.tree) return result
+        const node = result.tree.nodes.find((row) => row.id === input.nodeId)
+        const warnings = atomicityWarningsForNode(result.tree, input.nodeId, [node?.parentId])
+        return { ...result, ...(warnings.length > 0 ? { atomicityWarnings: warnings } : {}) }
+      }),
 
     moveNode: (input, sessionId) =>
       serialized(sessionId, () =>
@@ -513,7 +497,7 @@ export function createDesignService(
         | { ok: true; kind: 'passed'; result: DesignServiceResult }
 
       return serialized(sessionId, async (): Promise<Prepared> => {
-        const tree = await read(sessionId)
+        const tree = await lockedRead(sessionId)
         if (!tree || tree.status === 'cleared') {
           return { ok: false, result: { ok: false, error: '本会话还没有执行树' } }
         }
@@ -669,7 +653,7 @@ export function createDesignService(
         }
         try {
           return await serialized(sessionId, async (): Promise<DesignServiceResult> => {
-            const tree = await read(sessionId)
+            const tree = await lockedRead(sessionId)
             if (!tree) return { ok: false, error: '执行树在验证期间被删除' }
             const current = tree.nodes.filter((node) => node.kind === 'feature')
             const merged = mergeOutcomeFeatures(
@@ -722,7 +706,7 @@ export function createDesignService(
 
     startExecution(input, sessionId) {
       const started = serialized(sessionId, async (): Promise<DesignServiceResult> => {
-        const tree = await read(sessionId)
+        const tree = await lockedRead(sessionId)
         if (!tree || tree.status === 'cleared') {
           return { ok: false, error: '本会话还没有执行树' }
         }
@@ -746,6 +730,15 @@ export function createDesignService(
         const plan = buildExecutionPlan(tree)
         if (!plan.ok) return { ok: false, error: plan.error }
 
+        const nonAtomic = nonAtomicUnitIssues(
+          tree,
+          plan.entries.map((entry) => entry.nodeId),
+        )
+        if (nonAtomic.length > 0 && !input.allowNonAtomic) {
+          return { ok: false, error: nonAtomicIssuesMessage(nonAtomic), issues: nonAtomic }
+        }
+        const conflicts = planLandingConflicts(tree, plan.entries)
+
         const maxConcurrent = normalizeMaxConcurrent(input.maxConcurrent)
         let built: ReturnType<typeof buildDesignDag>
         try {
@@ -755,6 +748,7 @@ export function createDesignService(
             satisfied: plan.satisfied,
             maxConcurrent,
             ...(input.testCommand ? { testCommand: input.testCommand } : {}),
+            ...(conflicts.length > 0 ? { conflicts } : {}),
           })
         } catch (err) {
           return {
@@ -789,6 +783,7 @@ export function createDesignService(
           startedAt: now(),
           maxConcurrent,
           entries: plan.entries,
+          ...(conflicts.length > 0 ? { conflicts } : {}),
         }
         const unitIds = new Set(plan.entries.map((entry) => entry.nodeId))
         const nodes = tree.nodes.map((node) =>
@@ -832,7 +827,7 @@ export function createDesignService(
             // made it to disk and only flip the run's status.
             try {
               await serialized(sessionId, async () => {
-                const current = await read(sessionId)
+                const current = await lockedRead(sessionId)
                 if (!current?.execution || current.execution.id !== execution.id) return
                 const failed: DesignExecution = {
                   ...current.execution,
@@ -853,26 +848,33 @@ export function createDesignService(
             if (liveRuns.get(key)?.id === execution.id) liveRuns.delete(key)
           })
         liveRuns.set(key, { id: execution.id, runId: run.id, promise })
-        return { ok: true, tree: startedTree }
+        return {
+          ok: true,
+          tree: startedTree,
+          ...(nonAtomic.length > 0 ? { atomicityWarnings: nonAtomic } : {}),
+        }
       })
       if (!input.wait) return started
       // Waiting happens OUTSIDE the per-session queue: the run itself writes
       // through that queue, so awaiting it inside would deadlock.
       return started.then(async (result): Promise<DesignServiceResult> => {
         if (!result.ok) return result
+        const warnings = result.atomicityWarnings
+        const extra = warnings ? { atomicityWarnings: warnings } : {}
         const live = liveRuns.get(sessionKey(sessionId))
         if (live) await live.promise
-        const tree = await read(sessionId)
+        const tree = await lockedRead(sessionId)
         const execution = tree?.execution
         if (!tree || !execution) {
-          return { ok: false, error: '执行树在运行期间被删除' }
+          return { ok: false, error: '执行树在运行期间被删除', ...extra }
         }
         return execution.status === 'passed'
-          ? { ok: true, tree }
+          ? { ok: true, tree, ...extra }
           : {
               ok: false,
               error: execution.error ?? `并行实现未通过（${execution.status}）`,
               tree,
+              ...extra,
             }
       })
     },
@@ -885,14 +887,14 @@ export function createDesignService(
         // The registry aborts the run; the watcher writes the cancelled
         // snapshot. Returning the current tree keeps this call non-blocking.
         runProvider?.()?.cancel(live.runId)
-        const tree = await read(sessionId)
+        const tree = await lockedRead(sessionId)
         return { ok: true, ...(tree ? { tree } : {}) }
       })
     },
 
     close(status, sessionId) {
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
-        const tree = await read(sessionId)
+        const tree = await lockedRead(sessionId)
         if (!tree || tree.status === 'cleared') return { ok: false, error: '本会话还没有执行树' }
         if (tree.execution?.status === 'running') {
           return { ok: false, error: '并行实现运行中；停止或等它结束后再 close' }
@@ -911,7 +913,7 @@ export function createDesignService(
 
     clear(sessionId) {
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
-        const tree = await read(sessionId)
+        const tree = await lockedRead(sessionId)
         if (!tree) return { ok: true, tree: null }
         if (tree.execution?.status === 'running') {
           return { ok: false, error: '并行实现运行中；先停止再清除执行树' }
@@ -924,38 +926,6 @@ export function createDesignService(
         onChange?.(null, sessionId)
         return { ok: true, tree: null }
       })
-    },
-  }
-}
-
-/** Compact summary the model gets back from most mutating tools. */
-export function summaryForModel(tree: DesignTree | null): Record<string, unknown> {
-  if (!tree) return { tree: null }
-  const current = tree.currentNodeId
-    ? pathOf(tree, tree.currentNodeId)
-        .map((node) => node.title)
-        .join(' / ')
-    : null
-  const inProgress = tree.nodes.find((node) => node.status === 'in_progress')
-  const awaiting = tree.nodes.filter((node) => node.status === 'awaiting_confirmation')
-  const next = nextNode(tree)
-  return {
-    tree: {
-      id: tree.id,
-      title: tree.title,
-      status: tree.status,
-      revision: tree.revision,
-      progress: {
-        total: tree.nodes.length,
-        done: tree.nodes.filter((node) => node.status === 'done').length,
-        awaiting: awaiting.length,
-      },
-      currentBranch: current,
-      inProgress: inProgress ? { id: inProgress.id, title: inProgress.title } : null,
-      awaitingConfirmation: awaiting.map((node) => ({ id: node.id, title: node.title })),
-      nextUp: next ? { id: next.id, title: next.title, kind: next.kind } : null,
-      verification: verificationForModel(tree.verification),
-      hint: '整棵树在桌面右侧副栏的「执行树」页签里，不要贴进聊天。一次只推进一个分支：start_node → 实现 → complete_node → 自检后 confirm_node。收尾前必须 verify。',
     },
   }
 }

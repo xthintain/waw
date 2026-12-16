@@ -49,6 +49,79 @@ describe('executionUnits', () => {
   })
 })
 
+describe('executable leaf definition', () => {
+  it('does not dispatch a capability/description that still has children', () => {
+    const base = createDesignTree({ id: 'tree', sessionId: 's1', title: '项目', at: AT })
+    if (!base.ok) throw new Error(base.error)
+    let tree = base.tree
+    const add = (input: Parameters<typeof addNode>[1]): void => {
+      const result = addNode(tree, input)
+      if (!result.ok) throw new Error(result.error)
+      tree = result.tree
+    }
+    add({ id: 'm', parentId: null, kind: 'module', title: '模块', tag: 'tag', at: AT })
+    add({ id: 'f', parentId: 'm', kind: 'feature', title: '功能', tag: 'tag', at: AT })
+    add({ id: 'parent', parentId: 'f', kind: 'capability', title: '分组能力', tag: 'tag', at: AT })
+    add({
+      id: 'child',
+      parentId: 'parent',
+      kind: 'capability',
+      title: '叶子能力',
+      tag: 'tag',
+      at: AT,
+    })
+    add({
+      id: 'desc',
+      parentId: 'parent',
+      kind: 'description',
+      title: '分组描述',
+      tag: 'tag',
+      at: AT,
+    })
+
+    expect(executionUnits(tree).map((node) => node.id)).toEqual(['child', 'desc'])
+    const plan = buildExecutionPlan(tree)
+    if (!plan.ok) throw new Error(plan.error)
+    expect(plan.entries.map((entry) => entry.nodeId)).toEqual(['child', 'desc'])
+
+    // A grouping parent that is already implemented must not count as an
+    // implemented leaf either.
+    tree = {
+      ...tree,
+      nodes: tree.nodes.map((node) => {
+        if (node.id === 'child' || node.id === 'desc') return node
+        if (node.id === 'parent') return { ...node, status: 'done' }
+        if (node.id === 'f' || node.id === 'm') return { ...node, status: 'done' }
+        return node
+      }),
+    }
+    expect(executionUnits(tree).map((node) => node.id)).toEqual(['child', 'desc'])
+  })
+
+  it('refuses an integration-only run when the only implemented node is a grouping parent', () => {
+    const base = createDesignTree({ id: 'tree', sessionId: 's1', title: '项目', at: AT })
+    if (!base.ok) throw new Error(base.error)
+    let tree = base.tree
+    const add = (input: Parameters<typeof addNode>[1]): void => {
+      const result = addNode(tree, input)
+      if (!result.ok) throw new Error(result.error)
+      tree = result.tree
+    }
+    add({ id: 'm', parentId: null, kind: 'module', title: '模块', tag: 'tag', at: AT })
+    add({ id: 'f', parentId: 'm', kind: 'feature', title: '功能', tag: 'tag', at: AT })
+    add({ id: 'p', parentId: 'f', kind: 'capability', title: '父', tag: 'tag', at: AT })
+    add({ id: 'c', parentId: 'p', kind: 'description', title: '子', tag: 'tag', at: AT })
+    tree = {
+      ...tree,
+      nodes: tree.nodes.map((node) =>
+        node.id === 'p' ? { ...node, status: 'awaiting_confirmation' } : node,
+      ),
+    }
+    expect(executionUnits(tree).map((node) => node.id)).toEqual(['c'])
+    expect(buildExecutionPlan(tree).ok).toBe(true)
+  })
+})
+
 describe('buildExecutionPlan', () => {
   it('snapshots dependencies and satisfied ids', () => {
     const tree = finish(treeWithLeaves(), 'done')

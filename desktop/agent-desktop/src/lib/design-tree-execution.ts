@@ -33,11 +33,21 @@ export function executionCounts(execution: DesignExecution): ExecutionCounts {
   }
 }
 
+/**
+ * Executable leaf: a capability/description with no children. Mirrors the TUI
+ * rule (`tui/src/plugins/design-tree/leaf.ts`, covered by the same cases in
+ * both test suites); a grouping parent is not dispatched by a run.
+ */
+export function isExecutableLeaf(tree: DesignTree, node: DesignNode): boolean {
+  if (node.kind !== 'capability' && node.kind !== 'description') return false
+  return !tree.nodes.some((row) => row.parentId === node.id)
+}
+
 /** Leaves a run can still implement. */
 export function runnableLeaves(tree: DesignTree): DesignNode[] {
   return tree.nodes.filter(
     (node) =>
-      (node.kind === 'capability' || node.kind === 'description') &&
+      isExecutableLeaf(tree, node) &&
       (node.status === 'pending' || node.status === 'blocked' || node.status === 'in_progress'),
   )
 }
@@ -51,7 +61,7 @@ export function controlFor(tree: DesignTree | null): RunControlMode {
   // and re-tests.
   const implemented = tree.nodes.some(
     (node) =>
-      (node.kind === 'capability' || node.kind === 'description') &&
+      isExecutableLeaf(tree, node) &&
       (node.status === 'awaiting_confirmation' || node.status === 'done'),
   )
   return implemented ? 'rerun' : 'none'

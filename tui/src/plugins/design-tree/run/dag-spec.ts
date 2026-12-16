@@ -6,11 +6,13 @@
  * the node's tag, its ancestors and its satisfied dependencies.
  */
 import type {
+  DesignExecutionConflict,
   DesignExecutionEntry,
   DesignNode,
   DesignTree,
   TuiAgentDagSpec,
 } from '@waw/shared-types'
+import { implicitConflictDependsOn } from './conflicts.js'
 import {
   IMPLEMENT_SYSTEM,
   INTEGRATE_SYSTEM,
@@ -34,6 +36,8 @@ export interface DesignDagBuildInput {
   satisfied: readonly string[]
   maxConcurrent: number
   testCommand?: string
+  /** Landing conflicts serialized for this run (see run/conflicts.ts). */
+  conflicts?: readonly DesignExecutionConflict[]
 }
 
 export interface DesignDagBuild {
@@ -47,6 +51,7 @@ export function buildDesignDag(input: DesignDagBuildInput): DesignDagBuild {
   const byId = new Map(tree.nodes.map((node) => [node.id, node]))
   const satisfied = new Set(input.satisfied)
   const unitIds = new Set(entries.map((entry) => entry.nodeId))
+  const implicitDeps = implicitConflictDependsOn(input.conflicts ?? [])
 
   const units = entries.map((entry) => {
     const node = byId.get(entry.nodeId)
@@ -73,8 +78,12 @@ export function buildDesignDag(input: DesignDagBuildInput): DesignDagBuild {
         dependencies,
       }),
       // Only unit→unit edges belong in the spec; satisfied dependencies are
-      // context in the prompt, not scheduling constraints.
-      dependsOn: entry.dependsOn.filter((depId) => unitIds.has(depId)),
+      // context in the prompt, not scheduling constraints. Implicit edges from
+      // landing conflicts serialize overlapping writes in this run only.
+      dependsOn: [
+        ...entry.dependsOn.filter((depId) => unitIds.has(depId)),
+        ...(implicitDeps.get(node.id) ?? []).filter((depId) => unitIds.has(depId)),
+      ],
       maxAttempts: 2,
       requireVerdict: true,
     }
@@ -86,6 +95,7 @@ export function buildDesignDag(input: DesignDagBuildInput): DesignDagBuild {
       `项目：${tree.title}`,
       ...(tree.objective ? [`目标：${tree.objective}`] : []),
       '工作区就是本会话绑定的项目；只实现本次列出的单元，不要越过节点 tag 的落点。',
+      ...conflictContext(tree, input.conflicts ?? []),
     ].join('\n'),
     maxConcurrent: normalizeMaxConcurrent(input.maxConcurrent),
     ...(units.length === 0 ? { allowEmpty: true } : {}),
@@ -105,6 +115,21 @@ export function buildDesignDag(input: DesignDagBuildInput): DesignDagBuild {
       '4.text': INTEGRATE_SYSTEM,
     },
   }
+}
+
+function conflictContext(
+  tree: DesignTree,
+  conflicts: readonly DesignExecutionConflict[],
+): string[] {
+  if (conflicts.length === 0) return []
+  const title = (id: string): string => tree.nodes.find((node) => node.id === id)?.title ?? id
+  return [
+    '落点冲突串行化（同一文件路径由无依赖关系的单元声明，本次运行按顺序执行，不改树的 depends_on）：',
+    ...conflicts.map(
+      (conflict) =>
+        `- 「${title(conflict.serialized.dependsOn)}」→「${title(conflict.serialized.nodeId)}」：${conflict.paths.join('、')}`,
+    ),
+  ]
 }
 
 function ancestorPath(byId: ReadonlyMap<string, DesignNode>, node: DesignNode): DesignNode[] {

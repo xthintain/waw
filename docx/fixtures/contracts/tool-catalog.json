@@ -209,7 +209,7 @@
     {
       "name": "cmd::design::add_node",
       "description": "往执行树加一个节点。根节点必须是 module；module 下放 feature（或子 module），feature 下放 capability / description。tag 必填且要写成该节点的详细设计文档（概述 / 机制 / 策略 / 架构 / 边界 / 验收），机制与策略每条先给可点名的设计决定，不是一句标题复述。capability / description 叶子必须是原子计划：概述一句话、验收一条、架构落点 ≤3；多件事拆成同级叶子。",
-      "usage": "建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。叶子 tag 保持原子（一件交付/一条验收/≤3 落点），多交付拆成兄弟叶子。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。",
+      "usage": "建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。叶子 tag 保持原子（一件交付/一条验收/≤3 落点），多交付拆成兄弟叶子；写入非原子叶子不会被拒绝，但返回体会附 atomicityWarnings 软警告。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -336,7 +336,7 @@
     {
       "name": "cmd::design::move_node",
       "description": "把节点（连同子树）移到另一个父节点下；parentId 留空表示移到根。不能移到自己的后代下。",
-      "usage": "发现模块/功能归属拆错时整理层级；层级不设深度与宽度上限，但展示层会只聚焦当前分支。",
+      "usage": "发现模块/功能归属拆错时整理层级；层级不设深度与宽度上限，副栏显示整棵树。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -378,8 +378,8 @@
     },
     {
       "name": "cmd::design::run",
-      "description": "并行实现运行：把 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回执行树（副栏可见），运行期间不能改树。叶子 tag 应是原子计划；多交付叶子会在 verify 被 tag_not_atomic 拦下，先拆成兄弟叶子。",
-      "usage": "设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的叶子；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；confirm_node 不受影响。",
+      "description": "并行实现运行：把无子节点的 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。启动前会检查所有执行单元的原子性：非原子叶子默认拒绝启动（列出节点与原因），显式 allow_non_atomic: true 才放行；无依赖关系且「架构」落点重叠的单元会在本次运行中自动串行化（不改树上的 depends_on，冲突决定写入 execution.conflicts）。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回执行树（副栏可见），运行期间不能改树。",
+      "usage": "设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的可执行叶子（无子节点的 capability/description）；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。叶子 tag 非原子会被拒绝，先拆成兄弟叶子或收敛 tag，或显式 allow_non_atomic: true 覆盖。落点冲突对在本次运行自动串行，返回 execution.conflicts 列出。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；confirm_node 不受影响。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -399,6 +399,10 @@
           "wait": {
             "type": "boolean",
             "description": "true 则阻塞到运行结束（像 verify 一样直接拿结论）；默认 false 立即返回运行快照。"
+          },
+          "allow_non_atomic": {
+            "type": "boolean",
+            "description": "true = 显式覆盖原子性前置检查，派发 tag_not_atomic 的叶子（默认 false 拒绝启动）。"
           }
         },
         "required": []
@@ -410,7 +414,7 @@
     {
       "name": "cmd::design::start_node",
       "description": "把某个节点设为当前实现目标（in_progress），它成为副栏聚焦的分支。同一时间只能有一个；还有节点等确认时不能开新分支。",
-      "usage": "按 get 的 nextUp 选下一个可做节点，一次一个分支（纵向或横向超过 5 级也只推进当前分支）。开始后先读该节点的 tag，按它实现。",
+      "usage": "按 get 的 nextUp 选下一个可做节点，一次推进一个分支。开始后先读该节点的 tag，按它实现。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -427,7 +431,7 @@
     {
       "name": "cmd::design::update_node",
       "description": "改已有节点的标题、tag（详细设计文档）、类型或依赖。tag 不能改成空，仍按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层；capability/description 叶子仍须是原子计划（一件交付、一条验收、≤3 个落点）；改类型时层级归属必须合法。",
-      "usage": "用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。叶子 tag 保持原子（一件交付/一条验收/≤3 落点）。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认——按新 tag 重做并重新确认。树已 close 就先 close status=\"active\" 重开。",
+      "usage": "用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。叶子 tag 保持原子（一件交付/一条验收/≤3 落点）；非原子时返回体附 atomicityWarnings 软警告。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认，并级联把传递依赖它且已确认/待确认的下游退回 pending（返回 cascaded 列出）——按新 tag 重做并重新确认。树已 close 就先 close status=\"active\" 重开。",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -6,6 +6,7 @@ import {
   executionCounts,
   executionDetail,
   executionLabel,
+  isExecutableLeaf,
   runnableLeaves,
 } from './design-tree-execution'
 
@@ -72,6 +73,34 @@ describe('runnableLeaves', () => {
       ]),
     )
     expect(leaves.map((leaf) => leaf.id)).toEqual(['a', 'd'])
+  })
+
+  it('does not treat a grouping capability/description with children as a leaf', () => {
+    const value = tree([
+      node('m', 'module', 'pending'),
+      node('f', 'feature', 'pending', 'm'),
+      node('p', 'capability', 'pending', 'f'),
+      node('child', 'capability', 'pending', 'p'),
+      node('desc', 'description', 'pending', 'p'),
+      node('d', 'description', 'pending', 'p'),
+    ])
+    expect(isExecutableLeaf(value, value.nodes[2]!)).toBe(false)
+    expect(isExecutableLeaf(value, value.nodes[3]!)).toBe(true)
+    expect(isExecutableLeaf(value, value.nodes[4]!)).toBe(true)
+    expect(runnableLeaves(value).map((leaf) => leaf.id)).toEqual(['child', 'desc', 'd'])
+  })
+
+  it('does not count a grouping parent awaiting confirmation as an implemented leaf', () => {
+    const value = tree([
+      node('p', 'capability', 'awaiting_confirmation'),
+      node('child', 'capability', 'pending', 'p'),
+    ])
+    expect(controlFor(value)).toBe('start')
+    const onlyParent = tree([
+      node('p', 'capability', 'awaiting_confirmation'),
+      node('child', 'capability', 'skipped', 'p'),
+    ])
+    expect(controlFor(onlyParent)).toBe('none')
   })
 })
 
