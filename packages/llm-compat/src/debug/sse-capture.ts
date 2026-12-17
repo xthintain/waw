@@ -1,13 +1,15 @@
 /** 上游 SSE 调试库：原样落盘请求体 + 完整 SSE，只保留最近 TTL（默认 30 分钟）。 */
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '../types'
 
 export const SSE_DEBUG_TTL_MS = 30 * 60 * 1000
-// os.tmpdir(): Windows 上 `/tmp` 会落到当前盘符根目录，而不是临时目录。
-export const DEFAULT_SSE_DEBUG_DIR = join(tmpdir(), 'waw-sse-debug')
+export const SSE_DEBUG_DIR_MODE = 0o700
+export const SSE_DEBUG_FILE_MODE = 0o600
+// 默认放在用户私有目录（~/.waw/sse-debug），避免共享 /tmp 下被本机其他用户读取。
+export const DEFAULT_SSE_DEBUG_DIR = join(homedir(), '.waw', 'sse-debug')
 
 const SECRET_KEY = /^(api[_-]?key|authorization|token|secret|password|cookie)$/i
 
@@ -32,10 +34,11 @@ export interface SseCaptureRecord {
 type ProcessEnv = Record<string, string | undefined>
 
 export function sseDebugEnabled(env: ProcessEnv = process.env): boolean {
-  const v = (env.LLM_SSE_DEBUG ?? '').trim().toLowerCase()
-  if (v === '0' || v === 'false' || v === 'off') return false
-  if (v === '1' || v === 'true' || v === 'on') return true
-  return env.VITEST !== 'true' && env.NODE_ENV !== 'test'
+  for (const raw of [env.LLM_SSE_DEBUG, env.WAW_SSE_CAPTURE]) {
+    const v = (raw ?? '').trim().toLowerCase()
+    if (v === '1' || v === 'true' || v === 'on') return true
+  }
+  return false
 }
 
 export function sseDebugDir(env: ProcessEnv = process.env): string {
@@ -103,7 +106,7 @@ export class SseDebugStore {
 
     const boot = this.bootCapture(capDir, id, startedAt, meta, requestBody)
       .then(() => {
-        writer = createWriteStream(file)
+        writer = createWriteStream(file, { mode: SSE_DEBUG_FILE_MODE })
         writer.on('error', () => {
           broken = true
           pending.length = 0
@@ -132,9 +135,10 @@ export class SseDebugStore {
           dir: capDir,
           meta,
         }
-        await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2)).catch(
-          () => undefined,
-        )
+        await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2), {
+          encoding: 'utf8',
+          mode: SSE_DEBUG_FILE_MODE,
+        }).catch(() => undefined)
       })
     }
 
@@ -231,7 +235,10 @@ export class SseDebugStore {
     requestBody?: unknown,
   ): Promise<void> {
     await this.prune(startedAt)
-    await mkdir(capDir, { recursive: true })
+    await mkdir(this.dir, { recursive: true, mode: SSE_DEBUG_DIR_MODE })
+    await chmod(this.dir, SSE_DEBUG_DIR_MODE).catch(() => undefined)
+    await mkdir(capDir, { recursive: true, mode: SSE_DEBUG_DIR_MODE })
+    await chmod(capDir, SSE_DEBUG_DIR_MODE).catch(() => undefined)
     const rec: SseCaptureRecord = {
       id,
       startedAt: new Date(startedAt).toISOString(),
@@ -239,11 +246,15 @@ export class SseDebugStore {
       dir: capDir,
       meta,
     }
-    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2))
+    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2), {
+      encoding: 'utf8',
+      mode: SSE_DEBUG_FILE_MODE,
+    })
     if (requestBody !== undefined) {
       await writeFile(
         join(capDir, 'request.json'),
         JSON.stringify(redactForDebug(requestBody), null, 2),
+        { encoding: 'utf8', mode: SSE_DEBUG_FILE_MODE },
       )
     }
   }
@@ -253,7 +264,10 @@ export class SseDebugStore {
     const id = `${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}_${Math.random().toString(36).slice(2, 8)}`
     const capDir = join(this.dir, id)
     await this.bootCapture(capDir, id, startedAt, meta, requestBody)
-    await writeFile(join(capDir, 'error.txt'), errorText.slice(0, 8_000)).catch(() => undefined)
+    await writeFile(join(capDir, 'error.txt'), errorText.slice(0, 8_000), {
+      encoding: 'utf8',
+      mode: SSE_DEBUG_FILE_MODE,
+    }).catch(() => undefined)
     const rec: SseCaptureRecord = {
       id,
       startedAt: new Date(startedAt).toISOString(),
@@ -262,7 +276,10 @@ export class SseDebugStore {
       dir: capDir,
       meta,
     }
-    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2)).catch(() => undefined)
+    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2), {
+      encoding: 'utf8',
+      mode: SSE_DEBUG_FILE_MODE,
+    }).catch(() => undefined)
   }
 
   private async readMeta(capDir: string): Promise<SseCaptureRecord | undefined> {

@@ -1,4 +1,4 @@
-import { ensureRootEnv, loadEnvFile } from './env.js'
+import { ensureRootEnv, loadEnvFile, validateJwtSecret } from './env.js'
 import { preferredPostgresPort } from './ensure-database.js'
 import { ensureWawDir, rootEnvPath } from './paths.js'
 import { startEmbeddedPostgres } from './postgres.js'
@@ -15,10 +15,9 @@ export async function runSetup(): Promise<void> {
       : `[setup] using existing ${envResult.path}`,
   )
 
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'change-me-to-a-long-random-string') {
-    console.warn(
-      '[setup] JWT_SECRET is still the example placeholder; set a real secret in .env for anything beyond local demo.',
-    )
+  const jwtProblem = validateJwtSecret(process.env.JWT_SECRET)
+  if (jwtProblem) {
+    throw new Error(`[setup] ${jwtProblem}`)
   }
 
   console.log('[setup] building shared packages...')

@@ -7,6 +7,14 @@ export interface EntryProxy {
 }
 
 /**
+ * 入口反代监听地址：默认仅回环 127.0.0.1，避免把 Vite dev server 的
+ * 工作区文件读取面暴露到局域网；只有显式配置 WAW_DEV_BIND / HOST 才放宽。
+ */
+export function resolveEntryProxyHost(env: NodeJS.ProcessEnv = process.env): string {
+  return env.WAW_DEV_BIND?.trim() || env.HOST?.trim() || '127.0.0.1'
+}
+
+/**
  * 单入口反代：
  * - /api → gateway
  * - /agent → agent（含 WS）
@@ -17,6 +25,8 @@ export function startEntryProxy(input: {
   gatewayPort: number
   agentPort: number
   webPort: number
+  /** 覆盖监听地址；缺省按 resolveEntryProxyHost（默认 127.0.0.1）。 */
+  bindHost?: string
   /** listen 失败（如 EADDRINUSE）时回调；调用方负责清理已拉起的子进程。 */
   onError?: (err: NodeJS.ErrnoException) => void
 }): EntryProxy {
@@ -72,7 +82,8 @@ export function startEntryProxy(input: {
     input.onError?.(err)
   })
 
-  server.listen(input.entryPort, '0.0.0.0')
+  const bindHost = input.bindHost?.trim() || resolveEntryProxyHost()
+  server.listen(input.entryPort, bindHost)
 
   return {
     server,

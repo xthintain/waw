@@ -34,6 +34,9 @@ export function resolveMaxOutputTokens(value: unknown): number {
  */
 export const HTTP_ERROR_BODY_LIMIT = 4_000
 
+/** 读取非 2xx 响应体时的字节上限（UTF-8 多字节也足够覆盖 4000 字符）。 */
+export const HTTP_ERROR_BODY_BYTES_LIMIT = 16_384
+
 export function httpErrorBodyText(body: string): string {
   if (body.length <= HTTP_ERROR_BODY_LIMIT) return body
   return `${body.slice(0, HTTP_ERROR_BODY_LIMIT)}…（错误响应过长，已截断）`

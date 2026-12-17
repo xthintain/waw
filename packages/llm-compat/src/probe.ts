@@ -1,5 +1,37 @@
 import { buildAuthHeaders } from './auth'
 import type { LlmAuthStrategy, LlmWireFormat } from './types'
+import { readResponseTextBounded } from './wire/read-bounded'
+
+/** probe 响应体读取上限（防止响应头到达后无限流式灌数据）。 */
+export const PROBE_MAX_BODY_BYTES = 2 * 1024 * 1024
+/** 非 2xx 探测错误里展示的响应体前缀长度。 */
+export const PROBE_ERROR_SNIPPET_CHARS = 200
+const CLOUD_METADATA_HOST = '169.254.169.254'
+
+/**
+ * 校验 probe 的 baseUrl：仅允许 http(s) 与带 host 的合法 URL，拒绝云元数据地址。
+ * 本机与内网地址（127.0.0.1 / 192.168.x.x 等本地模型网关）保持可用。
+ */
+export function validateProbeBaseUrl(rawBaseUrl: string): string | null {
+  const raw = rawBaseUrl.trim()
+  if (!raw) return 'baseUrl is required'
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return `invalid baseUrl: ${raw}`
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return `unsupported baseUrl protocol: ${parsed.protocol.replace(/:$/, '')}`
+  }
+  if (!parsed.hostname) return 'baseUrl must include a host'
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+  if (host === CLOUD_METADATA_HOST) return 'metadata address is not allowed'
+  return null
+}
 
 function trimBase(url: string): string {
   return url.replace(/\/+$/, '')
@@ -92,30 +124,66 @@ export interface ProbeRequest {
   timeoutMs?: number
 }
 
-async function fetchWithTimeout(
+/** 在超时控制下执行 fetch，并把超时控制覆盖到 consume 读取 body 的全程。 */
+async function withTimeoutFetch<T>(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> {
+  consume: (res: Response) => Promise<T>,
+): Promise<T> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  const timer = setTimeout(
+    () => ctrl.abort(new Error(`probe timed out after ${timeoutMs}ms`)),
+    timeoutMs,
+  )
   const onAbort = () => ctrl.abort()
-  init.signal?.addEventListener('abort', onAbort)
+  init.signal?.addEventListener('abort', onAbort, { once: true })
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal })
+    const res = await fetch(url, { ...init, signal: ctrl.signal })
+    return await consume(res)
   } finally {
     clearTimeout(timer)
     init.signal?.removeEventListener('abort', onAbort)
   }
 }
 
+async function fetchProbeStatus(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<{ ok: boolean; status: number; statusText: string }> {
+  return withTimeoutFetch(url, init, timeoutMs, async (res) => {
+    const out = { ok: res.ok, status: res.status, statusText: res.statusText }
+    await res.body?.cancel().catch(() => undefined)
+    return out
+  })
+}
+
+async function fetchProbeText(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  maxBytes: number,
+): Promise<{ ok: boolean; status: number; statusText: string; text: string }> {
+  return withTimeoutFetch(url, init, timeoutMs, async (res) => ({
+    ok: res.ok,
+    status: res.status,
+    statusText: res.statusText,
+    text: await readResponseTextBounded(res, maxBytes),
+  }))
+}
+
 /** 拉取上游模型列表（OpenAI 兼容 GET /v1/models） */
 export async function probeRemoteModels(req: ProbeRequest): Promise<ProbeModelsResult> {
   const wire = req.wireFormat ?? 'openai_chat'
+  const invalid = validateProbeBaseUrl(req.baseUrl)
+  if (invalid) {
+    return { ok: false, models: [], latencyMs: 0, endpoint: req.baseUrl, error: invalid }
+  }
   const endpoint = buildModelsListUrl(req.baseUrl, wire)
   const started = Date.now()
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchProbeText(
       endpoint,
       {
         method: 'GET',
@@ -126,19 +194,20 @@ export async function probeRemoteModels(req: ProbeRequest): Promise<ProbeModelsR
         signal: req.signal,
       },
       req.timeoutMs ?? 12_000,
+      PROBE_MAX_BODY_BYTES,
     )
     const latencyMs = Date.now() - started
     if (!res.ok) {
-      const text = await res.text().catch(() => '')
+      const text = res.text
       return {
         ok: false,
         models: [],
         latencyMs,
         endpoint,
-        error: `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
+        error: `HTTP ${res.status}${text ? `: ${text.slice(0, PROBE_ERROR_SNIPPET_CHARS)}` : ''}`,
       }
     }
-    const json: unknown = await res.json()
+    const json: unknown = JSON.parse(res.text)
     const models = parseModelsListBody(json)
     return { ok: true, models, latencyMs, endpoint }
   } catch (err) {
@@ -154,6 +223,10 @@ export async function probeRemoteModels(req: ProbeRequest): Promise<ProbeModelsR
 
 /** 健康检查：优先 /health，回退 /models */
 export async function probeProviderHealth(req: ProbeRequest): Promise<ProbeHealthResult> {
+  const invalid = validateProbeBaseUrl(req.baseUrl)
+  if (invalid) {
+    return { ok: false, status: 'unreachable', latencyMs: 0, detail: invalid, checked: [] }
+  }
   const checked: string[] = []
   const started = Date.now()
   const headers = {
@@ -164,7 +237,7 @@ export async function probeProviderHealth(req: ProbeRequest): Promise<ProbeHealt
   for (const url of buildHealthCandidateUrls(req.baseUrl)) {
     checked.push(url)
     try {
-      const res = await fetchWithTimeout(
+      const res = await fetchProbeStatus(
         url,
         { method: 'GET', headers, signal: req.signal },
         req.timeoutMs ?? 8_000,

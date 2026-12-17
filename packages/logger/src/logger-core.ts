@@ -173,39 +173,44 @@ const useStderr = logDest !== undefined && logDest.toLowerCase() === 'stderr'
 const devPretty = !dest && process.env.NODE_ENV === 'development'
 const prettyTarget = devPretty ? resolvePrettyTarget() : null
 
+export const REDACT_CENSOR = '[REDACTED]'
+
+/** 敏感字段脱敏路径（pino redact paths；导出便于测试契约一致性）。 */
+export const REDACT_PATHS: readonly string[] = [
+  'token',
+  '*.token',
+  'accessToken',
+  '*.accessToken',
+  'access_token',
+  '*.access_token',
+  'refreshToken',
+  '*.refreshToken',
+  'refresh_token',
+  '*.refresh_token',
+  'password',
+  '*.password',
+  'authorization',
+  '*.authorization',
+  'cookie',
+  '*.cookie',
+  'secret',
+  '*.secret',
+  'secret_key',
+  '*.secret_key',
+  'app_key',
+  '*.app_key',
+  'apiKey',
+  '*.apiKey',
+  'privateKeyPath',
+  '*.privateKeyPath',
+]
+
 export const rootLogger: Logger = pino(
   {
     level,
     redact: {
-      paths: [
-        'token',
-        '*.token',
-        'accessToken',
-        '*.accessToken',
-        'access_token',
-        '*.access_token',
-        'refreshToken',
-        '*.refreshToken',
-        'refresh_token',
-        '*.refresh_token',
-        'password',
-        '*.password',
-        'authorization',
-        '*.authorization',
-        'cookie',
-        '*.cookie',
-        'secret',
-        '*.secret',
-        'secret_key',
-        '*.secret_key',
-        'app_key',
-        '*.app_key',
-        'apiKey',
-        '*.apiKey',
-        'privateKeyPath',
-        '*.privateKeyPath',
-      ],
-      censor: '[REDACTED]',
+      paths: [...REDACT_PATHS],
+      censor: REDACT_CENSOR,
     },
     ...(service ? { base: { service } } : {}),
     ...(!useStderr && dest

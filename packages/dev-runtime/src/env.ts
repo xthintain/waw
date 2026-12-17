@@ -1,5 +1,37 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { rootEnvExamplePath, rootEnvPath } from './paths.js'
+
+export const MIN_JWT_SECRET_LENGTH = 32
+/** 公开示例 / 模板里出现过的占位值，禁止作为有效签名密钥。 */
+export const KNOWN_EXAMPLE_JWT_SECRETS: readonly string[] = [
+  'change-me-to-a-long-random-string',
+  'change-me',
+]
+
+/** 校验 JWT_SECRET：缺失、过短或等于公开示例值都拒绝。返回问题描述或 null。 */
+export function validateJwtSecret(secret: string | undefined): string | null {
+  const s = secret?.trim() ?? ''
+  if (!s) return 'JWT_SECRET is required in .env (run pnpm setup)'
+  if (KNOWN_EXAMPLE_JWT_SECRETS.includes(s)) {
+    return 'JWT_SECRET must not be the public example value; set a random secret in .env (run pnpm setup)'
+  }
+  if (s.length < MIN_JWT_SECRET_LENGTH) {
+    return `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters; generate one with pnpm setup`
+  }
+  return null
+}
+
+function replaceEnvValue(content: string, key: string, value: string): string {
+  const lineRe = new RegExp(`^${key}=.*$`, 'm')
+  if (lineRe.test(content)) return content.replace(lineRe, `${key}=${value}`)
+  return content.endsWith('\n') ? `${content}${key}=${value}\n` : `${content}\n${key}=${value}\n`
+}
+
+/** 由 .env.example 生成首份 .env 内容：把公开 JWT_SECRET 占位值替换为随机密钥。 */
+export function bootstrapEnvContent(exampleContent: string, jwtSecret: string): string {
+  return replaceEnvValue(exampleContent, 'JWT_SECRET', jwtSecret)
+}
 
 /** TCP 探测 DATABASE_URL 对应主机端口是否可连 */
 export async function canReachPostgres(databaseUrl: string, timeoutMs = 1500): Promise<boolean> {
@@ -85,7 +117,10 @@ export function ensureRootEnv(): { created: boolean; path: string } {
   if (!existsSync(example)) {
     throw new Error(`missing ${example}; cannot bootstrap .env`)
   }
-  writeFileSync(path, readFileSync(example, 'utf8'), 'utf8')
+  // 不能原样复制示例里的公开 JWT_SECRET：否则局域网客户端可伪造任意用户 token。
+  const jwtSecret = randomBytes(32).toString('hex')
+  const content = bootstrapEnvContent(readFileSync(example, 'utf8'), jwtSecret)
+  writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 })
   return { created: true, path }
 }
 

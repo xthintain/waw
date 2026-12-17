@@ -4,7 +4,7 @@ import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { closeTruncatedJson } from './truncated-args'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
-import { httpErrorBodyText, validMaxOutputTokens } from '../limits'
+import { httpErrorBodyText, HTTP_ERROR_BODY_BYTES_LIMIT, validMaxOutputTokens } from '../limits'
 import {
   applyReasoningToBody,
   isLocalOrPrivateLlmHost,
@@ -22,6 +22,7 @@ import type {
   LlmWireContext,
 } from '../types'
 import { readStreamChunk, releaseReader } from './read-stream'
+import { assertSseBufferLimit, readResponseTextBounded } from './read-bounded'
 import { ReasoningStreamMixer, type ThinkStreamPart } from './think-stream'
 
 /** Any OpenAI Responses-protocol event frame (`response.created`, `response.output_text.delta`, …). */
@@ -130,7 +131,9 @@ export class OpenAiChatWire implements LlmWireAdapter {
       signal,
     })
     if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => '')
+      const errText = await readResponseTextBounded(res, HTTP_ERROR_BODY_BYTES_LIMIT).catch(
+        () => '',
+      )
       void captureFailedLlmRequest(
         {
           url,
@@ -294,7 +297,10 @@ export async function* parseOpenAiSse(
         const cur = acc.get(idx) ?? { id: '', name: '', args: '' }
         if (tc.id) cur.id = tc.id
         if (tc.function?.name) cur.name += tc.function.name
-        if (tc.function?.arguments) cur.args += tc.function.arguments
+        if (tc.function?.arguments) {
+          cur.args += tc.function.arguments
+          assertSseBufferLimit(cur.args, 'openai_chat tool arguments')
+        }
         acc.set(idx, cur)
       }
     }
@@ -307,6 +313,7 @@ export async function* parseOpenAiSse(
       const { value, done } = await readStreamChunk(reader, signal)
       if (done || signal.aborted) break
       buffer += decoder.decode(value, { stream: true })
+      assertSseBufferLimit(buffer, 'openai_chat SSE buffer')
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
       for (const line of lines) {
@@ -335,6 +342,9 @@ export async function* parseOpenAiSse(
       ...(reason ? { stopReason: reason } : {}),
       ...(droppedTool ? { incompleteTool: droppedTool } : {}),
     }
+  } catch (err) {
+    await reader.cancel().catch(() => undefined)
+    throw err
   } finally {
     releaseReader(reader)
   }

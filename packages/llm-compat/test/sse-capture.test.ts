@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  captureSseResponse,
   DEFAULT_SSE_DEBUG_DIR,
   redactForDebug,
   sseDebugDir,
@@ -53,20 +54,27 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 describe('sseDebugEnabled', () => {
-  it('测试环境默认关，LLM_SSE_DEBUG=1 才开', () => {
+  it('默认关闭，只有显式开启环境变量才启用', () => {
+    expect(sseDebugEnabled({})).toBe(false)
     expect(sseDebugEnabled({ VITEST: 'true' })).toBe(false)
     expect(sseDebugEnabled({ NODE_ENV: 'test' })).toBe(false)
-    expect(sseDebugEnabled({ VITEST: 'true', LLM_SSE_DEBUG: '1' })).toBe(true)
+    expect(sseDebugEnabled({ NODE_ENV: 'production' })).toBe(false)
     expect(sseDebugEnabled({ LLM_SSE_DEBUG: '0' })).toBe(false)
-    expect(sseDebugEnabled({})).toBe(true)
+    expect(sseDebugEnabled({ LLM_SSE_DEBUG: '1' })).toBe(true)
+    expect(sseDebugEnabled({ WAW_SSE_CAPTURE: '1' })).toBe(true)
+    expect(sseDebugEnabled({ VITEST: 'true', LLM_SSE_DEBUG: 'on' })).toBe(true)
+  })
+
+  it('captureSseResponse 默认原样返回上游流', () => {
+    const body = sseStream('data: x\n\n')
+    expect(captureSseResponse(body, { url: 'http://x/v1', wireFormat: 'openai_chat' })).toBe(body)
   })
 })
 
 describe('sseDebugDir', () => {
-  it('默认落在系统临时目录，而不是盘符根下的 /tmp', () => {
-    expect(sseDebugDir({})).toBe(join(tmpdir(), 'waw-sse-debug'))
-    expect(DEFAULT_SSE_DEBUG_DIR).toBe(join(tmpdir(), 'waw-sse-debug'))
-    expect(DEFAULT_SSE_DEBUG_DIR.startsWith(tmpdir())).toBe(true)
+  it('默认落在用户私有目录，而不是共享临时目录', () => {
+    expect(sseDebugDir({})).toBe(join(homedir(), '.waw', 'sse-debug'))
+    expect(DEFAULT_SSE_DEBUG_DIR).toBe(join(homedir(), '.waw', 'sse-debug'))
   })
 
   it('LLM_SSE_DEBUG_DIR 覆盖默认目录', () => {
@@ -120,6 +128,14 @@ describe('SseDebugStore', () => {
       apiKey: string
     }
     expect(req.apiKey).toBe('[redacted]')
+    if (process.platform !== 'win32') {
+      const dirStat = await stat(list[0]!.dir)
+      const fileStat = await stat(join(list[0]!.dir, 'response.sse'))
+      const metaStat = await stat(join(list[0]!.dir, 'meta.json'))
+      expect(dirStat.mode & 0o777).toBe(0o700)
+      expect(fileStat.mode & 0o777).toBe(0o600)
+      expect(metaStat.mode & 0o777).toBe(0o600)
+    }
   })
 
   it('上游读到一半出错也会收尾并写 endedAt', async () => {

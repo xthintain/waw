@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { ensureWawDir, runtimeStatePath } from './paths.js'
 
 export interface RuntimeState {
@@ -19,9 +20,13 @@ export interface RuntimeState {
   }
 }
 
-export function writeRuntimeState(state: RuntimeState): void {
-  ensureWawDir()
-  writeFileSync(runtimeStatePath(), JSON.stringify(state, null, 2) + '\n', 'utf8')
+export function writeRuntimeState(state: RuntimeState, path: string = runtimeStatePath()): void {
+  if (path === runtimeStatePath()) {
+    ensureWawDir()
+  } else {
+    mkdirSync(dirname(path), { recursive: true })
+  }
+  writeFileSync(path, JSON.stringify(state, null, 2) + '\n', 'utf8')
 }
 
 export function readRuntimeState(): RuntimeState | null {
@@ -34,8 +39,7 @@ export function readRuntimeState(): RuntimeState | null {
   }
 }
 
-export function clearRuntimeState(): void {
-  const path = runtimeStatePath()
+export function clearRuntimeState(path: string = runtimeStatePath()): void {
   if (existsSync(path)) {
     try {
       unlinkSync(path)

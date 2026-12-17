@@ -4,7 +4,7 @@ import { buildUpstreamUrl } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { closeTruncatedJson } from './truncated-args'
 import { captureSseResponse } from '../debug/sse-capture'
-import { httpErrorBodyText, resolveMaxOutputTokens } from '../limits'
+import { httpErrorBodyText, HTTP_ERROR_BODY_BYTES_LIMIT, resolveMaxOutputTokens } from '../limits'
 import { applyReasoningToBody, type ReasoningApplyContext } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import {
@@ -22,6 +22,7 @@ import type {
   LlmWireContext,
 } from '../types'
 import { readStreamChunk, releaseReader } from './read-stream'
+import { assertSseBufferLimit, readResponseTextBounded } from './read-bounded'
 import { wireToolNameMapFromContext, type WireToolNameMap } from './tool-name'
 
 interface ToolAcc {
@@ -75,7 +76,9 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       signal,
     })
     if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => '')
+      const errText = await readResponseTextBounded(res, HTTP_ERROR_BODY_BYTES_LIMIT).catch(
+        () => '',
+      )
       throw new Error(
         `Anthropic LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
@@ -354,6 +357,7 @@ export async function* parseAnthropicSse(
         const idx = json.index as number
         const cur = toolAcc.get(idx) ?? { id: '', name: '', args: '' }
         cur.args += delta.partial_json
+        assertSseBufferLimit(cur.args, 'anthropic tool arguments')
         toolAcc.set(idx, cur)
       }
     }
@@ -408,6 +412,7 @@ export async function* parseAnthropicSse(
       const { value, done } = await readStreamChunk(reader, signal)
       if (done || signal.aborted) break
       buffer += decoder.decode(value, { stream: true })
+      assertSseBufferLimit(buffer, 'anthropic SSE buffer')
       const blocks = buffer.split('\n\n')
       buffer = blocks.pop() ?? ''
       for (const block of blocks) yield* handleBlock(block)
@@ -428,6 +433,9 @@ export async function* parseAnthropicSse(
       yield finishItem(dropped ? INCOMPLETE_TOOL_CALL_REASON : undefined)
     }
     yield* usageItem()
+  } catch (err) {
+    await reader.cancel().catch(() => undefined)
+    throw err
   } finally {
     releaseReader(reader)
   }

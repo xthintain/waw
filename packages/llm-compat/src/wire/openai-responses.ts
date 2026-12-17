@@ -2,12 +2,13 @@ import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
-import { httpErrorBodyText } from '../limits'
+import { httpErrorBodyText, HTTP_ERROR_BODY_BYTES_LIMIT } from '../limits'
 import { applyReasoningToBody, type ReasoningApplyContext } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
 import { buildResponsesBody } from './responses-request'
 import { readStreamChunk, releaseReader } from './read-stream'
+import { assertSseBufferLimit, readResponseTextBounded, SseBufferLimitError } from './read-bounded'
 import { wireToolNameMapFromContext } from './tool-name'
 import { closeTruncatedJson } from './truncated-args'
 
@@ -62,7 +63,9 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
       signal,
     })
     if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => '')
+      const errText = await readResponseTextBounded(res, HTTP_ERROR_BODY_BYTES_LIMIT).catch(
+        () => '',
+      )
       throw new Error(
         `Responses LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
@@ -271,7 +274,10 @@ export async function* parseResponsesSse(
         if (itemId) tools.set(itemId, cur)
         if (callIdField) tools.set(callIdField, cur)
       }
-      if (typeof json.delta === 'string') cur.args += json.delta
+      if (typeof json.delta === 'string') {
+        cur.args += json.delta
+        assertSseBufferLimit(cur.args, 'responses tool arguments')
+      }
       if (json.name && !cur.name) cur.name = String(json.name)
       if (callIdField && !cur.callId) cur.callId = callIdField
       return
@@ -299,6 +305,7 @@ export async function* parseResponsesSse(
         if (json.name && !cur.name) cur.name = String(json.name)
         if (typeof json.arguments === 'string' && json.arguments) {
           cur.args = json.arguments
+          assertSseBufferLimit(cur.args, 'responses tool arguments')
         }
         yield* emitTool(cur)
       }
@@ -372,6 +379,7 @@ export async function* parseResponsesSse(
       const { value, done } = await readStreamChunk(reader, signal)
       if (done || signal.aborted) break
       buffer += decoder.decode(value, { stream: true })
+      assertSseBufferLimit(buffer, 'responses SSE buffer')
 
       const blocks = buffer.split('\n\n')
       buffer = blocks.pop() ?? ''
@@ -381,7 +389,8 @@ export async function* parseResponsesSse(
         if (!data) continue
         try {
           yield* handleJson(JSON.parse(data) as Record<string, unknown>, event)
-        } catch {
+        } catch (err) {
+          if (err instanceof SseBufferLimitError) throw err
           continue
         }
       }
@@ -393,7 +402,8 @@ export async function* parseResponsesSse(
       if (data) {
         try {
           yield* handleJson(JSON.parse(data) as Record<string, unknown>, event)
-        } catch {
+        } catch (err) {
+          if (err instanceof SseBufferLimitError) throw err
           // ignore
         }
       }
@@ -417,6 +427,9 @@ export async function* parseResponsesSse(
       ...(reason ? { stopReason: reason } : {}),
       ...(droppedTool ? { incompleteTool: droppedTool } : {}),
     }
+  } catch (err) {
+    await reader.cancel().catch(() => undefined)
+    throw err
   } finally {
     releaseReader(reader)
   }
