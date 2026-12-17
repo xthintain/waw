@@ -71,6 +71,7 @@ quick 不建 spec、不写 docs；若中途发现需要规格或跨层，停下�
 
 ## 七、切换点
 
+- 动手前想先只读扫一遍目标范围的漏洞与缺口 → `waw-playbook-preflight-audit`。
 - 需求含糊、无法写验收 → `waw-spec-clarify`（或先 `misc::ask_human` 一次问全）。
 - 改动涉及协议/数据/发布 → `waw-playbook-deep-change`。
 - 交付后要审验/上线 → `waw-playbook-verify-release`。

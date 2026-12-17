@@ -59,6 +59,7 @@ description: 复核与交付链路：审 diff、在真实入口验收、以及�
 
 ## 六、切换点
 
+- 动手前想先只读扫一遍目标范围的漏洞与缺口 → `waw-playbook-preflight-audit`。
 - 审验发现问题需要修 → `waw-playbook-diagnose` 或 `waw-playbook-deliver`。
 - 发布涉及数据迁移/协议 → 先 `waw-playbook-deep-change`。
 - 需要多环境并行冒烟 → `waw-playbook-orchestrate`。

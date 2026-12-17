@@ -369,20 +369,21 @@ spawn 任意进程**的插件路由，所以它**只接受 loopback**；`id` 必
 
 路由表本身在 `@waw/plan-core` 的 `TASK_ROUTES`（`packages/plan-core/src/route.ts`），`tui/src/agent/task-chain-router.ts` 只负责把它渲染成 prompt 行。P4 之前这里是一份手写映射，与 `playbookForPlan(kind, weight)` 并存，两条规则对 onboard / verify-release / observe / orchestrate 给不出同一个答案；现在链路按意图选择，`planRoute(id)` 是唯一查询入口。
 
-路由器只放一行一条映射，不抄步骤；8 本 `waw-playbook-*` 按需读取：
+路由器只放一行一条映射，不抄步骤；9 本 `waw-playbook-*` 按需读取：
 
-| id                            | 覆盖                                               |
-| ----------------------------- | -------------------------------------------------- |
-| `waw-playbook-onboard`        | 接手既有项目、影响面/调用链查询（本链路不改实现）  |
-| `waw-playbook-diagnose`       | 复现 → 根因 → 修复 → 回归；线上/性能/构建/兼容变体 |
-| `waw-playbook-deliver`        | quick 三步、feature + spec-kit、测试先行           |
-| `waw-playbook-deep-change`    | 协议/数据/发布/不可逆与架构迁移：影响面、回滚演练  |
-| `waw-playbook-build-spec`     | 新项目骨架、完整 spec、宪法原则、外部调研          |
-| `waw-playbook-verify-release` | diff 审验、真实入口冒烟、发布/灰度/回滚            |
-| `waw-playbook-observe`        | 事故复盘、文档同步、记忆沉淀、展示汇报             |
-| `waw-playbook-orchestrate`    | 子代理、后台任务、定时、工作流、浏览器/远端/插件   |
+| id                             | 覆盖                                                 |
+| ------------------------------ | ---------------------------------------------------- |
+| `waw-playbook-onboard`         | 接手既有项目、影响面/调用链查询（本链路不改实现）    |
+| `waw-playbook-diagnose`        | 复现 → 根因 → 修复 → 回归；线上/性能/构建/兼容变体   |
+| `waw-playbook-deliver`         | quick 三步、feature + spec-kit、测试先行             |
+| `waw-playbook-deep-change`     | 协议/数据/发布/不可逆与架构迁移：影响面、回滚演练    |
+| `waw-playbook-build-spec`      | 新项目骨架、完整 spec、宪法原则、外部调研            |
+| `waw-playbook-verify-release`  | diff 审验、真实入口冒烟、发布/灰度/回滚              |
+| `waw-playbook-observe`         | 事故复盘、文档同步、记忆沉淀、展示汇报               |
+| `waw-playbook-orchestrate`     | 子代理、后台任务、定时、工作流、浏览器/远端/插件     |
+| `waw-playbook-preflight-audit` | 规划前审计/改前扫漏洞与缺口：三条审计轴 + 三视角复核 |
 
-- 8 本追加在 `BUILTIN_SKILL_IDS` **末尾**（阶段书之后），因此不挤占 prompt 索引的 25 本上限；它们由路由器按 id 点名，`skill::read` 仍可读，索引尾部显示「另有 N 个已安装 skill 未列出」。
+- 9 本追加在 `BUILTIN_SKILL_IDS` **末尾**（阶段书之后），因此不挤占 prompt 索引的 25 本上限；它们由路由器按 id 点名，`skill::read` 仍可读，索引尾部显示「另有 N 个已安装 skill 未列出」。
 - 计划摘要**不带 `playbook` 字段**。`kind`+`weight` 推不出链路（同一 `feature/standard` 可以是新增功能、接手项目或审验），P1 的 `playbookForPlan` 因此与 router 矛盾；摘要改为只给 `kind`/`weight`/`currentTodo.stage`/`currentTodo.skill`，链路在选择时由 router 读一次。这样 TUI 与 agent-service 的摘要字段也完全一致。
 
 ## 规格工作流（spec-kit 移植）

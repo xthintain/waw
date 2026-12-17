@@ -185,11 +185,11 @@ describe('ensureBuiltinSkillBooks', () => {
     expect(section).toContain(`另有 ${hidden.length} 个已安装 skill 未列出`)
   })
 
-  it('ships the eight task-chain playbooks with a name and description', () => {
+  it('ships the nine task-chain playbooks with a name and description', () => {
     if (!sourceDir) throw new Error('the repo must ship tui/skills')
     const books = readBuiltinBooks(sourceDir)
     const ids = books.map((b) => b.id)
-    expect(ids.slice(-8)).toEqual([
+    expect(ids.slice(-9)).toEqual([
       'waw-playbook-onboard',
       'waw-playbook-diagnose',
       'waw-playbook-deliver',
@@ -198,6 +198,7 @@ describe('ensureBuiltinSkillBooks', () => {
       'waw-playbook-verify-release',
       'waw-playbook-observe',
       'waw-playbook-orchestrate',
+      'waw-playbook-preflight-audit',
     ])
     for (const book of books.filter((b) => b.id.startsWith('waw-playbook-'))) {
       expect(book.name).toBe(book.id)

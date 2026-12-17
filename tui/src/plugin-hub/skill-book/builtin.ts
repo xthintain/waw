@@ -59,6 +59,7 @@ export const BUILTIN_SKILL_IDS = [
   'waw-playbook-verify-release',
   'waw-playbook-observe',
   'waw-playbook-orchestrate',
+  'waw-playbook-preflight-audit',
 ] as const
 
 export type BuiltinSkillId = (typeof BUILTIN_SKILL_IDS)[number]
@@ -72,7 +73,7 @@ export const BUILTIN_SKILL_ID_SET: ReadonlySet<string> = new Set(BUILTIN_SKILL_I
  * source tree, and the version is not bumped between edits, so a version-keyed
  * marker would never refresh a book the user already has on disk.
  */
-export const BUILTIN_SKILLS_VERSION = 13
+export const BUILTIN_SKILLS_VERSION = 14
 
 /** One shipped book, already read and parsed. */
 export interface BuiltinBook {

@@ -261,6 +261,7 @@ describe('buildSystemPrompt', () => {
       'waw-playbook-verify-release',
       'waw-playbook-observe',
       'waw-playbook-orchestrate',
+      'waw-playbook-preflight-audit',
     ]) {
       expect(p, id).toContain(id)
     }

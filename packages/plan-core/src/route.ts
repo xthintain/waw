@@ -23,6 +23,7 @@ export const PLAYBOOK_IDS = {
   verifyRelease: 'waw-playbook-verify-release',
   observe: 'waw-playbook-observe',
   orchestrate: 'waw-playbook-orchestrate',
+  preflightAudit: 'waw-playbook-preflight-audit',
 } as const
 
 export type PlaybookId = (typeof PLAYBOOK_IDS)[keyof typeof PLAYBOOK_IDS]
@@ -126,6 +127,15 @@ export const TASK_ROUTES: readonly TaskRoute[] = [
     note: '带修复用 feature/standard，发布用 deep',
     opening: 'git diff + 真实运行',
     playbook: PLAYBOOK_IDS.verifyRelease,
+  },
+  {
+    id: 'preflight-audit',
+    intent: '规划前审计/改前扫漏洞与缺口',
+    kind: 'feature',
+    weight: 'standard',
+    note: '只读，不修代码',
+    opening: 'code::map structure/importers + 只读扫描',
+    playbook: PLAYBOOK_IDS.preflightAudit,
   },
   {
     id: 'retro',

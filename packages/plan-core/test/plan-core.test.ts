@@ -189,6 +189,8 @@ describe('templates and route', () => {
     expect(planRoute('diagnose')?.playbook).toBe(PLAYBOOK_IDS.diagnose)
     expect(planRoute('diagnose')?.kind).toBe('problem')
     expect(planRoute('verify')?.playbook).toBe(PLAYBOOK_IDS.verifyRelease)
+    expect(planRoute('preflight-audit')?.playbook).toBe(PLAYBOOK_IDS.preflightAudit)
+    expect(planRoute('preflight-audit')?.weight).toBe('standard')
     expect(planRoute('nope')).toBeUndefined()
     // Ids are the lookup key, so they must be unique.
     expect(new Set(TASK_ROUTES.map((route) => route.id)).size).toBe(TASK_ROUTES.length)
