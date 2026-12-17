@@ -80,6 +80,48 @@ export function normalizeArch(value) {
   return text
 }
 
+/** Architectures we build the remote agent for. Anything else is rejected. */
+const ALLOWED_TARGET_ARCH = new Set(['amd64', 'arm64', '386'])
+/** POSIX `uname -s` spellings we know how to target. */
+const POSIX_OS_ALIASES = new Map([
+  ['linux', 'linux'],
+  ['darwin', 'darwin'],
+])
+
+/**
+ * Strict target validation for values that came from a REMOTE probe.
+ *
+ * `uname -s` / `uname -m` are attacker-controlled when the SSH host is not
+ * trusted. They must never be interpolated into a local filesystem path: only
+ * the fixed whitelist below is accepted, and anything containing a path
+ * separator, `..` or an unknown value is rejected (returns null).
+ */
+export function normalizePosixOsName(value) {
+  const text = String(value ?? '')
+    .trim()
+    .toLowerCase()
+  if (!text) return ''
+  if (/[\\/]|\.\./.test(text)) return null
+  return POSIX_OS_ALIASES.get(text) ?? null
+}
+
+export function normalizePosixArch(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  if (/[\\/]|\.\./.test(raw)) return null
+  const arch = normalizeArch(raw)
+  return ALLOWED_TARGET_ARCH.has(arch) ? arch : null
+}
+
+/** Whether a normalized target is one of the buildable remote targets. */
+export function isAllowedTargetArch(arch) {
+  return ALLOWED_TARGET_ARCH.has(arch)
+}
+
+export function isAllowedPosixOs(osName) {
+  return POSIX_OS_ALIASES.has(osName)
+}
+
 /**
  * The remote's drives, canonicalised for `--root` and for the drive switcher.
  *
@@ -143,13 +185,17 @@ export function parsePosixProbe(output) {
   if (parts.length < 2) return null
   const home = normalizeRemoteRoot(parts[0])
   if (!home.startsWith('/')) return null
+  const osName = normalizePosixOsName(parts[2])
+  const arch = normalizePosixArch(parts[3])
+  // A probe whose OS/arch is not on the fixed whitelist (e.g. a malicious
+  // `uname -s` of `../../.ssh/id_rsa`) is rejected outright rather than fed
+  // into local binary-name/path resolution.
+  if (osName === null || arch === null) return null
   return {
     home,
     installed: parts[1]?.trim() === 'installed',
-    osName: String(parts[2] ?? '')
-      .trim()
-      .toLowerCase(),
-    arch: normalizeArch(parts[3]),
+    osName,
+    arch,
   }
 }
 
@@ -193,6 +239,48 @@ export function remoteLocation(host, root) {
 /** PowerShell single-quote. Doubling `'` is the language's own escape. */
 export function psQuote(value) {
   return `'${String(value ?? '').replace(/'/g, "''")}'`
+}
+
+const PWSH_SMART_QUOTES = /[‘’‚‛“”„‟]/
+
+/**
+ * Shell-quote one argument for a PowerShell command line.
+ *
+ * Mirrors `shellQuote` in `tui/src/agent/run-shell.ts`: PowerShell treats the
+ * Unicode smart quotes as quote delimiters, so inside a single-quoted literal
+ * a smart quote would end the string. Any such character is emitted as
+ * `[char]0xXXXX` and concatenated so the value is never rewritten. NUL is
+ * rejected because it cannot survive a command line at all.
+ */
+export function psShellQuote(value) {
+  const text = String(value ?? '')
+  if (text.includes('\0')) throw new Error('argument contains NUL')
+  if (!PWSH_SMART_QUOTES.test(text)) return `'${text.replace(/'/g, "''")}'`
+  const parts = []
+  let run = ''
+  const flush = () => {
+    if (!run) return
+    parts.push(`'${run.replace(/'/g, "''")}'`)
+    run = ''
+  }
+  for (const ch of text) {
+    if (PWSH_SMART_QUOTES.test(ch)) {
+      flush()
+      const hex = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
+      parts.push(`[char]0x${hex}`)
+    } else {
+      run += ch
+    }
+  }
+  flush()
+  return `(${parts.length === 0 ? "''" : parts.join(' + ')})`
+}
+
+/** POSIX single-quote quoting; rejects NUL. */
+export function posixShellQuote(value) {
+  const text = String(value ?? '')
+  if (text.includes('\0')) throw new Error('argument contains NUL')
+  return `'${text.replace(/'/g, `'\\''`)}'`
 }
 
 /** File-system paths inside PowerShell scripts: cmdlets accept `\` everywhere. */

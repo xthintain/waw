@@ -1,4 +1,4 @@
-<#
+﻿<#
   Windows 安装脚本（install-local.sh 的对应物）
 
   做什么：

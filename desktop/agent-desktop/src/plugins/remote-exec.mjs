@@ -12,7 +12,9 @@ import { delimiter, join } from 'node:path'
 import {
   isAbsoluteRemoteRoot,
   normalizeRemoteRoot,
+  posixShellQuote,
   psQuote,
+  psShellQuote,
   remoteFlavorOf,
   toForwardSlashes,
 } from './remote-os.mjs'
@@ -258,6 +260,58 @@ function localCodemapBinary() {
 }
 
 /**
+ * Build the remote shell command for `code::map` / `code::syntax`.
+ *
+ * SEC-017: model-controlled path/ref values must never be interpolated as
+ * JSON into a shell command line — `JSON.stringify` leaves `$()` / backticks
+ * (and PowerShell smart quotes) live. Every argument is single-quoted with the
+ * target shell's own escaping, NUL is rejected, and positional file arguments
+ * follow `--` so a leading dash cannot become an option.
+ */
+export function buildRemoteCodeCommand(call, opts = {}) {
+  const flavor = opts.flavor === 'windows' ? 'windows' : 'posix'
+  const requireText = (value, label) => {
+    const text = String(value ?? '')
+    if (text.includes('\0')) throw new Error(`${label} contains NUL`)
+    return text
+  }
+  if (call.name === 'code::map') {
+    if (flavor === 'windows') throw new Error('code::map is not supported on Windows remotes')
+    const bin = requireText(opts.codemapBin ?? 'codemap', 'codemap binary')
+    const mode = String(call.args?.mode ?? 'structure')
+    const path = requireText(call.args?.path ?? '.', 'path')
+    const qBin = posixShellQuote(bin)
+    const qPath = posixShellQuote(path)
+    if (mode === 'deps') {
+      return `${qBin} --deps --exclude node_modules,dist,.git -- ${qPath}`
+    }
+    if (mode === 'importers') {
+      return `${qBin} --importers=${qPath} --depth 2`
+    }
+    if (mode === 'diff') {
+      const ref = requireText(call.args?.ref ?? 'main', 'ref')
+      return `${qBin} --diff --ref=${posixShellQuote(ref)}`
+    }
+    return `${qBin} --exclude node_modules,dist,.git -- ${qPath}`
+  }
+  const path = requireText(call.args?.path ?? '', 'path')
+  if (!path) throw new Error('path required')
+  const language = String(call.args?.language ?? '').toLowerCase()
+  const typescript =
+    language === 'ts' || language === 'typescript' || path.endsWith('.ts') || path.endsWith('.tsx')
+  if (flavor === 'windows') {
+    const literal = psShellQuote(toForwardSlashes(path))
+    return typescript
+      ? `npx --yes tsc --noEmit --pretty false ${literal} 2>&1 | Select-Object -First 40`
+      : `node --check -- ${literal}`
+  }
+  const literal = posixShellQuote(path)
+  return typescript
+    ? `npx --yes tsc --noEmit --pretty false ${literal} 2>&1 | head -n 40`
+    : `node --check -- ${literal}`
+}
+
+/**
  * Code tools are shell commands on the remote host. Reusing the exec primitive
  * keeps the workspace cwd, timeout handling and error sanitising in one place.
  */
@@ -281,36 +335,34 @@ async function remoteCode(ws, call) {
         isError: true,
       }
     }
-    const mode = String(call.args?.mode ?? 'structure')
-    const path = String(call.args?.path ?? '.')
-    command = `${shQuote(bin)} --exclude node_modules,dist,.git ${JSON.stringify(path)}`
-    if (mode === 'deps') {
-      command = `${shQuote(bin)} --deps --exclude node_modules,dist,.git ${JSON.stringify(path)}`
-    } else if (mode === 'importers') {
-      command = `${shQuote(bin)} --importers ${JSON.stringify(path)} --depth 2`
-    } else if (mode === 'diff') {
-      command = `${shQuote(bin)} --diff --ref ${JSON.stringify(String(call.args?.ref ?? 'main'))}`
+    try {
+      command = buildRemoteCodeCommand(call, {
+        flavor: remoteFlavorOf(ws.root),
+        codemapBin: bin,
+      })
+    } catch (err) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `invalid code::map argument: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ],
+        isError: true,
+      }
     }
   } else {
-    const path = String(call.args?.path ?? '')
-    if (!path) {
-      return { content: [{ type: 'text', text: 'path required' }], isError: true }
-    }
-    const language = String(call.args?.language ?? '').toLowerCase()
-    const typescript =
-      language === 'ts' ||
-      language === 'typescript' ||
-      path.endsWith('.ts') ||
-      path.endsWith('.tsx')
-    if (remoteFlavorOf(ws.root) === 'windows') {
-      const literal = psQuote(toForwardSlashes(path))
-      command = typescript
-        ? `npx --yes tsc --noEmit --pretty false ${literal} 2>&1 | Select-Object -First 40`
-        : `node --check ${literal}`
-    } else {
-      command = typescript
-        ? `npx --yes tsc --noEmit --pretty false ${JSON.stringify(path)} 2>&1 | head -n 40`
-        : `node --check ${JSON.stringify(path)}`
+    try {
+      command = buildRemoteCodeCommand(call, { flavor: remoteFlavorOf(ws.root) })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (message === 'path required') {
+        return { content: [{ type: 'text', text: 'path required' }], isError: true }
+      }
+      return {
+        content: [{ type: 'text', text: `invalid code::syntax argument: ${message}` }],
+        isError: true,
+      }
     }
   }
   const result = await primitives.exec(command, { cwd: ws.root, timeoutMs: 60_000 })

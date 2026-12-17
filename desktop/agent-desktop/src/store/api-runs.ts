@@ -1,6 +1,7 @@
 // 对话运行相关动作：启动/续跑/重新生成/上传附件/预热历史/排队与并行。
 import {
   getTuiHostBase,
+  getTuiHostToken,
   tuiCancel,
   tuiCreateParallel,
   tuiFetchHistory,
@@ -356,6 +357,21 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
         return { ok: false, message: attachErrorMessage(file, uploaded) }
       }
       const stored = uploaded.attachment
+      let previewUrl: string | undefined
+      if (stored.contentType.startsWith('image/')) {
+        const direct = `${getTuiHostBase()}/attachments/${stored.id}`
+        previewUrl = direct
+        // A token-protected host rejects a bare <img src> (no headers). Fetch
+        // the bytes with the authenticated client and hand the UI a Blob URL.
+        if (getTuiHostToken()) {
+          try {
+            const res = await fetch(direct)
+            if (res.ok) previewUrl = URL.createObjectURL(await res.blob())
+          } catch {
+            // Keep the direct URL; the host will answer 403 rather than crash.
+          }
+        }
+      }
       dispatch({
         type: 'attach',
         sessionId,
@@ -364,9 +380,7 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
           name: stored.filename,
           size: stored.size,
           contentType: stored.contentType,
-          ...(stored.contentType.startsWith('image/')
-            ? { previewUrl: `${getTuiHostBase()}/attachments/${stored.id}` }
-            : {}),
+          ...(previewUrl ? { previewUrl } : {}),
         },
       })
       return { ok: true }

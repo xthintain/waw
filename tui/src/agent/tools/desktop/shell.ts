@@ -9,6 +9,7 @@ import { SHELL_APPROVAL_REQUIRED, evaluateShellPolicy } from '../../shell-policy
 import { resolveShellTarget } from '../../shell-target.js'
 import { nativeToolRuntimeMode } from './native-runtime.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
+import { getRemoteWorkspace } from '../../session-workspace.js'
 
 /** Meta tools the model must not be able to switch off (aligned with web). */
 const PROTECTED_TOOL_NAMES = new Set([
@@ -78,7 +79,15 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       // The conversation's binding is live: a project switch reaches the next
       // call, while a concurrent chat keeps its own root.
       const root = ports.rootFor(ctx.sessionId)
-      if (!proxy.url) return inner(args, { ...ctx, workspaceRoot: root })
+      // SEC-014: a remote-bound conversation must NEVER take this local proxy
+      // path. The inner handler routes the command through the remote agent
+      // (and refuses when that transport is missing); running
+      // `execShellWithBudget` here would execute on the local machine with the
+      // local root instead. Proxy env is local-only, so it is simply not
+      // injected for remote commands — never let it redirect them locally.
+      if (getRemoteWorkspace(ctx.sessionId) || !proxy.url) {
+        return inner(args, { ...ctx, workspaceRoot: root })
+      }
       const command = typeof args.command === 'string' ? args.command : ''
       const decision = evaluateShellPolicy(command, ports.shellPolicy, {
         bypassBlacklist: ctx.bypassShellBlacklist,
@@ -158,7 +167,15 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       source: 'builtin',
       category: 'shell',
     },
-    async (args) => {
+    async (args, ctx) => {
+      // A remote-bound session executes on another host; a local shell proxy
+      // has no meaning there and must not be set up to steer later commands.
+      if (getRemoteWorkspace(ctx.sessionId)) {
+        return textResult(
+          '当前会话绑定远端工作区，本机 shell 代理不适用于远端命令（未修改代理设置）。',
+          true,
+        )
+      }
       const url = typeof args.url === 'string' ? args.url.trim() : ''
       const noProxy = typeof args.noProxy === 'string' ? args.noProxy.trim() : ''
       ports.shellProxy.set({ url: url || null, noProxy: noProxy || null })
@@ -198,6 +215,15 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       category: 'shell',
     },
     async (args, ctx) => {
+      // SEC-014: shell::register installs a template that runs through local
+      // `runShell`. A conversation confined to a remote host must not gain a
+      // local execution path through it.
+      if (getRemoteWorkspace(ctx.sessionId)) {
+        return textResult(
+          '当前会话绑定远端工作区，不能注册在本机执行的 shell 模板工具；请直接使用 shell::exec 在远端执行。',
+          true,
+        )
+      }
       const name = sanitizeToolName(String(args.name ?? ''))
       const description = String(args.description ?? '').trim()
       const commandTemplate = String(args.commandTemplate ?? '').trim()
@@ -222,6 +248,15 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
           category: 'dynamic',
         },
         async (callArgs, callCtx) => {
+          // Checked at CALL time, not only registration: the registry is
+          // process-wide, so a tool registered from a local conversation could
+          // otherwise be invoked while a remote-bound conversation runs.
+          if (getRemoteWorkspace(callCtx.sessionId)) {
+            return textResult(
+              '当前会话绑定远端工作区，不能在本机执行 shell::register 模板工具；请改用 shell::exec（远端执行）。',
+              true,
+            )
+          }
           const command = applyTemplate(commandTemplate, callArgs)
           const decision = evaluateShellPolicy(command, ports.shellPolicy, {
             bypassBlacklist: callCtx.bypassShellBlacklist,

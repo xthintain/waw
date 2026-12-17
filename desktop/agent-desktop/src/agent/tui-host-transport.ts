@@ -34,12 +34,71 @@ export function resolveTuiHostBase(): string {
  */
 let base = resolveTuiHostBase()
 
+/**
+ * Per-process token for the shell-managed TUI host (SEC-031).
+ *
+ * The Tauri shell spawns the host with `WAW_HOST_TOKEN` and hands the same
+ * value to the trusted main webview through the ACL-protected `tui_host_auth`
+ * IPC command. Every request to the host carries it, so a local process that
+ * squatted the loopback port before the host started cannot serve plugin
+ * modules or intercept control-plane traffic. Empty in browser dev, where the
+ * host runs without a token.
+ */
+let hostToken = ''
+
+export function getTuiHostToken(): string {
+  return hostToken
+}
+
+export function hostAuthHeaders(): Record<string, string> {
+  return hostToken ? { 'X-WAW-Token': hostToken } : {}
+}
+
+function isHostUrl(url: string): boolean {
+  if (!hostToken) return false
+  const anchor =
+    typeof window !== 'undefined' && window.location ? window.location.href : 'http://127.0.0.1/'
+  try {
+    const resolved = new URL(url, anchor)
+    const baseAbs = new URL(base, anchor)
+    const prefix = `${baseAbs.origin}${baseAbs.pathname}`.replace(/\/+$/, '')
+    const target = `${resolved.origin}${resolved.pathname}`
+    return target === prefix || target.startsWith(`${prefix}/`)
+  } catch {
+    return false
+  }
+}
+
+let fetchAuthInstalled = false
+
+/**
+ * Attach the host token to every `fetch` aimed at the host base. Existing
+ * call sites in `tui-host-api/*` and `lib/host-state` call global `fetch`
+ * directly, so this single boundary keeps them all authenticated without
+ * changing their URLs.
+ */
+function installHostFetchAuth(): void {
+  if (fetchAuthInstalled || typeof globalThis.fetch !== 'function') return
+  fetchAuthInstalled = true
+  const original = globalThis.fetch.bind(globalThis)
+  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (!isHostUrl(url)) return original(input, init)
+    const headers = new Headers(
+      init?.headers ??
+        (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined),
+    )
+    headers.set('X-WAW-Token', hostToken)
+    return original(input, { ...init, headers })
+  }
+}
+
 let configurePromise: Promise<string> | null = null
 
 /**
- * Ask the shell for the port before the first probe. Safe to call more than
- * once: a failed call leaves the default in place. In the browser this is a
- * no-op and the Vite proxy keeps working.
+ * Ask the shell for the port (and host token) before the first probe. Safe to
+ * call more than once: a failed call leaves the default in place. In the
+ * browser this is a no-op and the Vite proxy keeps working.
  */
 export function configureTuiHost(): Promise<string> {
   configurePromise ??= (async () => {
@@ -47,10 +106,19 @@ export function configureTuiHost(): Promise<string> {
     if (fromEnv || !isTauriRuntime()) return base
     try {
       const { invoke } = await import('@tauri-apps/api/core')
-      const port = await invoke<number>('tui_host_port')
-      if (Number.isInteger(port) && port > 0 && port < 65_536) {
+      let port: unknown
+      try {
+        const auth = await invoke<{ port?: unknown; token?: unknown }>('tui_host_auth')
+        port = auth?.port
+        if (typeof auth?.token === 'string' && auth.token) hostToken = auth.token
+      } catch {
+        // Older shell without `tui_host_auth`: keep the port-only contract.
+        port = await invoke<number>('tui_host_port')
+      }
+      if (typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65_536) {
         base = `http://127.0.0.1:${port}`
       }
+      if (hostToken) installHostFetchAuth()
     } catch {
       // Older shell without the command, or IPC not ready yet: keep the default
       // for this caller but let a later call ask again (the page may be probing
@@ -135,7 +203,7 @@ export async function post<T extends Record<string, unknown> = { ok: boolean }>(
   try {
     const res = await fetch(`${base}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...hostAuthHeaders() },
       body: body === undefined ? undefined : JSON.stringify(body),
       // Most calls are control-plane requests; the create-project flow mounts
       // Git history and needs its own budget.
@@ -179,7 +247,26 @@ export async function probeTuiHost(): Promise<boolean> {
         `TUI 宿主协议 v${data.protocol} 与桌面 v${TUI_HOST_PROTOCOL} 不一致，部分功能可能不可用。`,
       )
     }
-    return data.ok === true
+    if (data.ok !== true) return false
+    // When a token is configured, prove the listener is the host the shell
+    // started (not a squatter answering /health): the token-gated state route
+    // must accept our token and return the standard envelope.
+    if (hostToken) {
+      try {
+        const probe = await fetch(`${base}/state?key=waw-host-probe`, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: hostAuthHeaders(),
+          signal: timeoutSignal(HEALTH_TIMEOUT_MS),
+        })
+        if (!probe.ok) return false
+        const body = (await probe.json()) as { ok?: unknown; key?: unknown }
+        if (body.ok !== true || body.key !== 'waw-host-probe') return false
+      } catch {
+        return false
+      }
+    }
+    return true
   } catch {
     return false
   }
@@ -296,7 +383,12 @@ export function connectTuiHost(): boolean {
       : cursor > 0
         ? `${base}/events?after=${cursor}`
         : `${base}/events`
-  const es = new EventSource(url)
+  // EventSource cannot set request headers; the host accepts the token as a
+  // query parameter on `/events` only.
+  const authUrl = hostToken
+    ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(hostToken)}`
+    : url
+  const es = new EventSource(authUrl)
   source = es
   streamInstance = null
   lastEventAt = Date.now()

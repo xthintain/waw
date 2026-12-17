@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 cargo build --release --manifest-path (Join-Path $root 'Cargo.toml')
 $dist = Join-Path $root 'dist'

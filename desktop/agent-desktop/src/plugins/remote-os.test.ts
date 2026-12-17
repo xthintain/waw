@@ -188,3 +188,15 @@ describe('remote-os', () => {
     expect(decoded).toContain('[Console]::Error.WriteLine')
   })
 })
+
+describe('remote probe target whitelist (SEC-016)', () => {
+  it('rejects malicious or unknown uname values', async () => {
+    const os = await load()
+    expect(
+      os.parsePosixProbe('/home/o__WAW__installed__WAW__../../.ssh/id_rsa__WAW__x86_64'),
+    ).toBeNull()
+    expect(os.parsePosixProbe('/home/o__WAW__installed__WAW__Linux__WAW__../../escape')).toBeNull()
+    expect(os.parsePosixProbe('/home/o__WAW__installed__WAW__FreeBSD__WAW__amd64')).toBeNull()
+    expect(os.parsePosixProbe('/home/o__WAW__installed__WAW__linux__WAW__mips')).toBeNull()
+  })
+})

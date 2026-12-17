@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-tui-host"
+description = "Allow the desktop shell UI to discover the managed TUI host port/token and restart the host"
+commands.allow = ["tui_host_port", "tui_host_auth", "restart_tui_host"]

@@ -49,11 +49,19 @@ export function resolveBdyBinary(cwd: string = process.cwd()): string | null {
   const fromEnv = process.env.BDY_CORE_BIN
   if (fromEnv && existsSync(fromEnv)) return fromEnv
   const name = binaryName()
+  const resources = process.env.WAW_RESOURCES_DIR?.trim()
   const candidates = [
     resolve(cwd, '..', 'native', 'bdy-core', 'dist', name),
     resolve(cwd, 'native', 'bdy-core', 'dist', name),
     resolve(cwd, '..', '..', 'native', 'bdy-core', 'dist', name),
     resolve(cwd, 'native', 'bdy-core', name),
+    ...(resources
+      ? [resolve(resources, 'bin', name), resolve(resources, 'resources', 'bin', name)]
+      : []),
+    // Bundled host cwd is `<resources>/host`, so the sidecar is one level up.
+    resolve(cwd, '..', 'bin', name),
+    resolve(cwd, 'bin', name),
+    resolve(cwd, '..', 'resources', 'bin', name),
     join(wawExtrasDir(), 'bin', name),
   ]
   return candidates.find((candidate) => existsSync(candidate)) ?? null

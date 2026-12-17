@@ -7,17 +7,18 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   PS_PRELUDE,
   browseRoot,
   isAbsoluteRemoteRoot,
   joinRemotePath,
-  normalizeArch,
   normalizeDrives,
+  normalizePosixArch,
+  normalizePosixOsName,
   normalizeRemoteRoot,
   parsePosixProbe,
   parseWindowsProbe,
@@ -115,7 +116,9 @@ export function getSshPassphrase() {
 }
 
 export function shQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`
+  const text = String(value ?? '')
+  if (text.includes('\0')) throw new Error('argument contains NUL')
+  return `'${text.replace(/'/g, `'\\''`)}'`
 }
 
 /**
@@ -278,22 +281,40 @@ const localTarget = {
   osName: NODE_OS[process.platform] ?? process.platform,
   arch: NODE_ARCH[process.arch] ?? process.arch,
 }
+const ALLOWED_ARCH = new Set(['amd64', 'arm64', '386'])
 
 /**
- * Candidate file names for a remote target, most specific first.
+ * Validate a remote-reported target before it is used to name a LOCAL file.
  *
- * Extracted from `localBinary` so the name choice is testable without touching
- * the disk: dropping the arch from a name silently uploads a binary the host
- * cannot execute, and that is the kind of mistake a test has to catch.
- *
- * `local` describes this desktop's own build (the unversioned `waw-remote-agent`
- * file is only ever that build; it is never offered to a different target).
+ * `uname -s` / `uname -m` come from the remote SSH host, so they are untrusted
+ * input. Only the fixed whitelist (`linux`/`darwin` + `amd64`/`arm64`/`386`)
+ * is accepted; path separators, `..` and unknown values throw instead of
+ * reaching a path join.
  */
 function targetOf(os, info = {}, local = localTarget) {
-  return {
-    arch: normalizeArch(info.arch) || local.arch,
-    osName: os === 'windows' ? 'windows' : info.osName || local.osName,
+  const rawOs = typeof info.osName === 'string' ? info.osName.trim() : ''
+  const rawArch = info.arch == null ? '' : String(info.arch).trim()
+  let osName
+  if (os === 'windows') {
+    osName = 'windows'
+  } else if (rawOs) {
+    const normalized = normalizePosixOsName(rawOs)
+    if (!normalized) throw new Error(`invalid remote os from probe: ${JSON.stringify(rawOs)}`)
+    osName = normalized
+  } else {
+    osName = local.osName
   }
+  let arch = local.arch
+  if (rawArch) {
+    if (/[\\/]|\.\./.test(rawArch)) {
+      throw new Error(`invalid remote arch from probe: ${JSON.stringify(rawArch)}`)
+    }
+    const normalized = normalizePosixArch(rawArch)
+    if (!normalized) throw new Error(`invalid remote arch from probe: ${JSON.stringify(rawArch)}`)
+    arch = normalized
+  }
+  if (!ALLOWED_ARCH.has(arch)) arch = 'amd64'
+  return { arch, osName }
 }
 
 export function binaryNamesFor(os = 'posix', info = {}, local = localTarget) {
@@ -313,33 +334,77 @@ export function binaryNamesFor(os = 'posix', info = {}, local = localTarget) {
 }
 
 /**
+ * A path is acceptable only when its realpath is a regular file strictly inside
+ * one of the allowed binary roots. Symlinks are resolved first, so a link
+ * planted inside dist/ cannot redirect the upload to an arbitrary local file.
+ */
+function allowedRegularFile(root, candidate) {
+  try {
+    if (!existsSync(candidate)) return null
+    const realRoot = existsSync(root) ? realpathSync(root) : resolve(root)
+    const real = realpathSync(candidate)
+    const rel = relative(realRoot, real)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null
+    if (!statSync(real).isFile()) return null
+    return real
+  } catch {
+    return null
+  }
+}
+
+/** Packaged resource directory candidates (installer ships sidecars in bin/). */
+function resourceDirs() {
+  const dirs = []
+  const resources = process.env.WAW_RESOURCES_DIR?.trim()
+  if (resources) {
+    dirs.push(join(resources, 'bin'), join(resources, 'resources', 'bin'))
+  }
+  return dirs
+}
+
+/**
  * The local binary to upload for a remote of `os` — NOT the host's own binary.
  *
  * The target comes from what the probe found (`info.osName` / `info.arch`), so a
  * Windows arm64 laptop gets the arm64 `.exe` and nothing is assumed to be amd64.
  * `WAW_REMOTE_AGENT_BIN` overrides POSIX, `WAW_REMOTE_AGENT_WIN_BIN` Windows.
  */
-function localBinary(os = 'posix', info = {}) {
+export function localBinary(os = 'posix', info = {}) {
+  const { osName, arch } = targetOf(os, info)
+  const names = binaryNamesFor(os, info)
+  const here = dirname(fileURLToPath(import.meta.url))
+  const distDirs = [
+    resolve(here, '../../../../native/waw-remote-agent/dist'),
+    resolve(process.cwd(), 'native/waw-remote-agent/dist'),
+    resolve(process.cwd(), '../native/waw-remote-agent/dist'),
+  ]
+  const extras = extrasDirs().map((dir) => join(dir, 'bin'))
+  // Relative to the bundled host cwd (`<resources>/host` → `<resources>/bin`).
+  const bundledBinDirs = [
+    ...resourceDirs(),
+    resolve(process.cwd(), '..', 'bin'),
+    resolve(process.cwd(), '..', 'resources', 'bin'),
+  ]
+  // Checkout builds first, then packaged resources, then the extras fallback.
+  const roots = [...distDirs, ...bundledBinDirs, ...extras]
   const override =
     os === 'windows'
       ? process.env.WAW_REMOTE_AGENT_WIN_BIN?.trim()
       : process.env.WAW_REMOTE_AGENT_BIN?.trim()
-  if (override && existsSync(override)) return override
-  const { osName, arch } = targetOf(os, info)
-  const names = binaryNamesFor(os, info)
-  const here = dirname(fileURLToPath(import.meta.url))
-  const dist = (name) => [
-    resolve(here, `../../../../native/waw-remote-agent/dist/${name}`),
-    resolve(process.cwd(), `native/waw-remote-agent/dist/${name}`),
-    resolve(process.cwd(), `../native/waw-remote-agent/dist/${name}`),
-  ]
-  const candidates = [
-    ...names.flatMap((name) => dist(name)),
-    ...extrasDirs().flatMap((dir) => names.map((name) => join(dir, 'bin', name))),
-  ]
-  for (const path of candidates) {
-    if (existsSync(path)) return path
+  if (override) {
+    for (const root of roots) {
+      const found = allowedRegularFile(root, override)
+      if (found) return found
+    }
+    throw new Error(`refusing remote agent binary outside allowed directories: ${override}`)
   }
+  for (const root of roots) {
+    for (const name of names) {
+      const found = allowedRegularFile(root, join(root, name))
+      if (found) return found
+    }
+  }
+  const candidates = roots.flatMap((root) => names.map((name) => join(root, name)))
   throw new Error(
     `waw-remote-agent binary for ${osName}/${arch} missing (set ${
       os === 'windows' ? 'WAW_REMOTE_AGENT_WIN_BIN' : 'WAW_REMOTE_AGENT_BIN'

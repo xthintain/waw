@@ -128,3 +128,66 @@ describe('parseLineCount', () => {
     expect(mod.parseLineCount('wc: cannot read')).toEqual({ reason: 'error' })
   })
 })
+
+type CodeModule = {
+  buildRemoteCodeCommand(
+    call: { name: string; args?: Record<string, unknown> },
+    opts?: { flavor?: 'posix' | 'windows'; codemapBin?: string },
+  ): string
+}
+
+async function codeModule(): Promise<CodeModule> {
+  return (await import('./remote-exec.mjs' as string)) as CodeModule
+}
+
+describe('remote code command injection hardening (SEC-017)', () => {
+  it('quotes path/ref as shell literals instead of JSON', async () => {
+    const mod = await codeModule()
+    const payload = "a\"; $(id); `whoami` 'x'.js"
+    const syntax = mod.buildRemoteCodeCommand(
+      { name: 'code::syntax', args: { path: payload } },
+      { flavor: 'posix' },
+    )
+    expect(syntax).toContain(`'a"; $(id); \`whoami\` '\\''x'\\''.js'`)
+    expect(syntax).not.toContain(JSON.stringify(payload))
+    expect(syntax).toContain('node --check -- ')
+
+    const ts = mod.buildRemoteCodeCommand(
+      { name: 'code::syntax', args: { path: '${(id)}.ts' } },
+      { flavor: 'posix' },
+    )
+    expect(ts).toContain("'${(id)}.ts'")
+
+    const map = mod.buildRemoteCodeCommand(
+      { name: 'code::map', args: { mode: 'structure', path: '$(id)`whoami`' } },
+      { flavor: 'posix', codemapBin: '/usr/local/bin/codemap' },
+    )
+    expect(map).toContain('/usr/local/bin/codemap')
+    expect(map).toContain("'$(id)`whoami`'")
+    expect(map).not.toContain(JSON.stringify('$(id)`whoami`'))
+
+    const ref = mod.buildRemoteCodeCommand(
+      { name: 'code::map', args: { mode: 'diff', ref: "main'; id; '" } },
+      { flavor: 'posix', codemapBin: 'codemap' },
+    )
+    expect(ref).toContain("--ref='main'\\''; id; '\\'''")
+  })
+
+  it('uses PowerShell smart-quote-safe quoting and rejects NUL', async () => {
+    const mod = await codeModule()
+    const payload = 'it\u2019s; $(id) `whoami`'
+    const pwsh = mod.buildRemoteCodeCommand(
+      { name: 'code::syntax', args: { path: `C:/ws/${payload}.js` } },
+      { flavor: 'windows' },
+    )
+    expect(pwsh).toContain('[char]0x2019')
+    expect(pwsh).toContain('node --check -- ')
+    expect(pwsh).not.toContain('\u2019')
+    expect(() =>
+      mod.buildRemoteCodeCommand(
+        { name: 'code::syntax', args: { path: 'bad\u0000name' } },
+        { flavor: 'posix' },
+      ),
+    ).toThrow(/NUL/)
+  })
+})

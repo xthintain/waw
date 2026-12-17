@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -152,5 +152,70 @@ describe('ssh host validation and argv', () => {
     expect(args.slice(dashDash)).toEqual(['--', 'user@example.com', 'printf', 'ok'])
     expect(() => sshTargetArgs('-oProxyCommand=id')).toThrow(/invalid ssh host/)
     expect(() => sshTargetArgs('host with space')).toThrow(/invalid ssh host/)
+  })
+})
+
+describe('local binary target/path hardening (SEC-016)', () => {
+  it('rejects path traversal in remote os/arch', async () => {
+    const mod = (await import('./remote-bridge.mjs' as string)) as Bridge & {
+      localBinary(os?: 'posix' | 'windows', info?: { osName?: string; arch?: string }): string
+    }
+    expect(() => mod.localBinary('posix', { osName: '../../.ssh/id_rsa', arch: 'amd64' })).toThrow(
+      /invalid remote os/,
+    )
+    expect(() => mod.localBinary('posix', { osName: 'linux', arch: '../../.ssh/id_rsa' })).toThrow(
+      /invalid remote arch/,
+    )
+    expect(() => mod.localBinary('posix', { osName: 'linux', arch: 'mips' })).toThrow(
+      /invalid remote arch/,
+    )
+  })
+
+  it('finds a sidecar in the bundled resource bin', async () => {
+    const mod = (await import('./remote-bridge.mjs' as string)) as Bridge & {
+      localBinary(os?: 'posix' | 'windows', info?: { osName?: string; arch?: string }): string
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'waw-bridge-res-'))
+    const resources = join(dir, 'resources')
+    const bin = join(resources, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const binary = join(bin, 'waw-remote-agent-darwin-amd64')
+    writeFileSync(binary, 'binary')
+    const previousResources = process.env.WAW_RESOURCES_DIR
+    const previousAgent = process.env.WAW_REMOTE_AGENT_BIN
+    delete process.env.WAW_REMOTE_AGENT_BIN
+    process.env.WAW_RESOURCES_DIR = resources
+    try {
+      expect(mod.localBinary('posix', { osName: 'darwin', arch: 'amd64' })).toBe(
+        realpathSync(binary),
+      )
+    } finally {
+      if (previousResources === undefined) delete process.env.WAW_RESOURCES_DIR
+      else process.env.WAW_RESOURCES_DIR = previousResources
+      if (previousAgent === undefined) delete process.env.WAW_REMOTE_AGENT_BIN
+      else process.env.WAW_REMOTE_AGENT_BIN = previousAgent
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a binary override outside the allowed local directories', async () => {
+    const mod = (await import('./remote-bridge.mjs' as string)) as Bridge & {
+      localBinary(os?: 'posix' | 'windows', info?: { osName?: string; arch?: string }): string
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'waw-bridge-sec-'))
+    const outside = join(dir, 'secret.txt')
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(outside, 'secret')
+    const previous = process.env.WAW_REMOTE_AGENT_BIN
+    process.env.WAW_REMOTE_AGENT_BIN = outside
+    try {
+      expect(() => mod.localBinary('posix', { osName: 'linux', arch: 'amd64' })).toThrow(
+        /outside allowed directories/,
+      )
+    } finally {
+      if (previous === undefined) delete process.env.WAW_REMOTE_AGENT_BIN
+      else process.env.WAW_REMOTE_AGENT_BIN = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

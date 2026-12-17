@@ -198,12 +198,20 @@ export function resolveWawToolsBinary(cwd: string = process.cwd()): string | nul
   const fromEnv = process.env.WAW_TOOLS_BIN?.trim()
   if (fromEnv && existsSync(fromEnv)) return fromEnv
   const name = binaryName()
+  const resources = process.env.WAW_RESOURCES_DIR?.trim()
   const candidates = [
     resolve(cwd, '..', 'native', 'waw-tools', 'dist', name),
     resolve(cwd, 'native', 'waw-tools', 'dist', name),
     resolve(cwd, '..', '..', 'native', 'waw-tools', 'dist', name),
     resolve(cwd, '..', 'native', 'waw-tools', 'target', 'release', name),
     resolve(cwd, 'native', 'waw-tools', 'target', 'release', name),
+    ...(resources
+      ? [resolve(resources, 'bin', name), resolve(resources, 'resources', 'bin', name)]
+      : []),
+    // Bundled host cwd is `<resources>/host`, so the sidecar is one level up.
+    resolve(cwd, '..', 'bin', name),
+    resolve(cwd, 'bin', name),
+    resolve(cwd, '..', 'resources', 'bin', name),
     join(wawExtrasDir(), 'bin', name),
   ]
   return candidates.find((candidate) => existsSync(candidate)) ?? null
