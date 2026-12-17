@@ -5,9 +5,11 @@ import { AccordionChevron } from '../ui/chrome'
 
 function formatDuration(startedAt: number, finishedAt?: number): string {
   const end = finishedAt ?? Date.now()
-  const ms = Math.max(0, end - startedAt)
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+  const totalSec = Math.max(0, Math.floor((end - startedAt) / 1000))
+  if (totalSec < 60) return `${totalSec}s`
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 /**

@@ -16,11 +16,12 @@ describe('resolveContextLimit', () => {
 })
 
 describe('formatRunDuration', () => {
-  it('一分钟内用两位小数的秒', () => {
-    expect(formatRunDuration(0)).toBe('0.00 s')
-    expect(formatRunDuration(120)).toBe('0.12 s')
-    expect(formatRunDuration(1_000)).toBe('1.00 s')
-    expect(formatRunDuration(59_999)).toBe('59.99 s')
+  it('一分钟内用整数秒（不带小数）', () => {
+    expect(formatRunDuration(0)).toBe('0s')
+    expect(formatRunDuration(120)).toBe('0s')
+    expect(formatRunDuration(1_000)).toBe('1s')
+    expect(formatRunDuration(28_330)).toBe('28s')
+    expect(formatRunDuration(59_999)).toBe('59s')
   })
 
   it('一小时内用分:秒，秒补零', () => {
@@ -36,7 +37,7 @@ describe('formatRunDuration', () => {
   })
 
   it('负数按 0 处理，不出现负号', () => {
-    expect(formatRunDuration(-500)).toBe('0.00 s')
+    expect(formatRunDuration(-500)).toBe('0s')
   })
 })
 

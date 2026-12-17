@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { fmtClock, fmtRuntime, pct, shortModel } from '../src/lib/format.js'
+import { fmtClock, fmtMs, fmtRuntime, pct, shortModel } from '../src/lib/format.js'
 
 describe('format', () => {
+  it('fmtMs renders integer seconds without decimals', () => {
+    expect(fmtMs(-100)).toBe('0s')
+    expect(fmtMs(0)).toBe('0s')
+    expect(fmtMs(823)).toBe('0s')
+    expect(fmtMs(2450)).toBe('2s')
+    expect(fmtMs(59_999)).toBe('59s')
+    expect(fmtMs(64_900)).toBe('1m04s')
+  })
+
   it('pct clamps used/cap to 0–100', () => {
     expect(pct(50, 128_000)).toBe(0)
     expect(pct(64_000, 128_000)).toBe(50)

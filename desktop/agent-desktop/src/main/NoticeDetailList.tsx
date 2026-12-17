@@ -1,13 +1,9 @@
 import type { ReactNode } from 'react'
 import type { TuiNotice } from '@waw/shared-types'
+import { formatIntegerSeconds } from '../lib/run-clock-format'
 
 function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return ''
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
-  const m = Math.floor(ms / 60_000)
-  const s = Math.round((ms % 60_000) / 1000)
-  return `${m}m${String(s).padStart(2, '0')}s`
+  return formatIntegerSeconds(ms, 'unit')
 }
 
 /** Structured key/value rows shared by NoticeCard / NoticeChip / RetryCard. */

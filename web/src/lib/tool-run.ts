@@ -66,9 +66,11 @@ export function extractActionDescription(args: unknown): string | null {
 
 export function formatDurationMs(startedAt: number, finishedAt?: number): string {
   if (!finishedAt) return '…'
-  const ms = finishedAt - startedAt
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+  const totalSec = Math.max(0, Math.floor((finishedAt - startedAt) / 1000))
+  if (totalSec < 60) return `${totalSec}s`
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 export function formatJson(value: unknown): string {

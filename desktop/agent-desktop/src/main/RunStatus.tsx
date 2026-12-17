@@ -6,7 +6,7 @@
  * tucking prior steps into an upward-growing history drawer (`N 步 ▴`).
  */
 import { useEffect, useRef, useState } from 'react'
-import { formatRunDuration } from '../lib/run-clock-format'
+import { formatIntegerSeconds, formatRunDuration } from '../lib/run-clock-format'
 import { isBodyPhase, stepFromPhase, THINKING_STEP_LABEL } from '../lib/run-steps'
 import { useThinkingPhrase } from '../lib/use-thinking-phrase'
 import { UiSlot } from '../plugin/UiSlot'
@@ -15,15 +15,9 @@ import type { LastRunSummary, RunTrailStep } from '../types'
 
 const EMPTY_TRAIL: RunTrailStep[] = []
 
-/** Stable 0.1s steps so a delayed tick never prints an awkward 0.5/0.8 jump. */
+/** Integer-second step/tool duration (`0s`, `12s`, `1:05`), no decimals. */
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.max(0, Math.floor(ms / 100) * 100)}ms`
-  const tenths = Math.floor(ms / 100) / 10
-  if (tenths < 60) return `${tenths.toFixed(1)}s`
-  const totalSec = Math.floor(ms / 1000)
-  const m = Math.floor(totalSec / 60)
-  const rest = totalSec % 60
-  return `${m}:${String(rest).padStart(2, '0')}`
+  return formatIntegerSeconds(ms, 'colon')
 }
 
 /** Terminal label for the status line once the run is over. */
@@ -78,7 +72,7 @@ export function RunStatus() {
     }
     tick()
     if (!ownsRun) return
-    const id = window.setInterval(tick, 100)
+    const id = window.setInterval(tick, 250)
     return () => window.clearInterval(id)
   }, [ownsRun, runStartedAt])
 
@@ -95,7 +89,7 @@ export function RunStatus() {
       if (el.textContent !== next) el.textContent = next
     }
     tick()
-    const id = window.setInterval(tick, 100)
+    const id = window.setInterval(tick, 250)
     return () => window.clearInterval(id)
   }, [stepStartedAt])
 

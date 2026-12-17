@@ -463,7 +463,7 @@ export function buildRestartReport(input: RestartReportInput): string {
   const servers = input.servers
   const active = servers.filter((server) => server.state === 'active').length
   const errored = servers.filter((server) => server.state === 'error')
-  const seconds = (input.elapsedMs / 1000).toFixed(1)
+  const seconds = Math.max(0, Math.floor(input.elapsedMs / 1000))
   const lines = [
     `TUI 宿主已重启（实例 ${input.instance}，pid ${input.pid}），从发起到新宿主监听用时 ${seconds}s。`,
     `插件文件 ${files.length} 个：已加载 ${loaded}，停用 ${disabled}，失败 ${failed.length}；` +

@@ -1,5 +1,6 @@
 /** 对齐 web ThinkingBlock：默认折叠；流式显示「思考中」与耗时。 */
 import { useEffect, useState } from 'react'
+import { formatIntegerSeconds } from '../lib/run-clock-format'
 import { UiSlot } from '../plugin/UiSlot'
 import { useAppSettings } from '../settings/app-settings'
 import type { ThinkingPart } from '../types'
@@ -7,8 +8,7 @@ import { CollapseTail } from './CollapseTail'
 
 function formatDuration(startedAt: number, finishedAt?: number, now = Date.now()): string {
   const ms = Math.max(0, (finishedAt ?? now) - startedAt)
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+  return formatIntegerSeconds(ms, 'colon')
 }
 
 export function ThinkingBlock({ block }: { block: ThinkingPart }) {

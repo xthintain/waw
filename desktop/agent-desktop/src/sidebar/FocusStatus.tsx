@@ -35,7 +35,7 @@ export function FocusStatus() {
       if (el.textContent !== next) el.textContent = next
     }
     tick()
-    const id = window.setInterval(tick, 100)
+    const id = window.setInterval(tick, 250)
     return () => window.clearInterval(id)
   }, [startedAt])
 

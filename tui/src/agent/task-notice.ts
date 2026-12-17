@@ -51,9 +51,7 @@ export function formatWakeText(tasks: TaskSummary[]): string {
 }
 
 export function formatDuration(ms: number | undefined): string {
-  const value = ms ?? 0
-  if (value < 1000) return `${value}ms`
-  const sec = Math.round(value / 1000)
+  const sec = Math.max(0, Math.floor((ms ?? 0) / 1000))
   if (sec < 60) return `${sec}s`
   const min = Math.floor(sec / 60)
   return `${min}m${String(sec % 60).padStart(2, '0')}s`

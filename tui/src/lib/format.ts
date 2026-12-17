@@ -18,16 +18,14 @@ export function fmtRuntime(ms: number): string {
 }
 
 /**
- * Compact duration for per-turn/per-tool stats: `823ms` under a second, `2.4s`
- * under a minute, then `1m04s` — stable width per magnitude so stream lines
- * don't jitter.
+ * Compact duration for per-turn/per-tool stats: integer seconds (`0s`, `2s`)
+ * under a minute, then `1m04s` — no decimals or milliseconds.
  */
 export function fmtMs(ms: number): string {
-  const v = Math.max(0, ms)
-  if (v < 1000) return `${Math.round(v)}ms`
-  if (v < 60_000) return `${(v / 1000).toFixed(1)}s`
-  const m = Math.floor(v / 60_000)
-  const s = Math.round((v % 60_000) / 1000)
+  const totalSec = Math.floor(Math.max(0, ms) / 1000)
+  if (totalSec < 60) return `${totalSec}s`
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
   return `${m}m${String(s).padStart(2, '0')}s`
 }
 
