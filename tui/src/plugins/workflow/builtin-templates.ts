@@ -11,6 +11,7 @@
  */
 import type { BuiltinWorkflowTemplate, WorkflowPrompt, WorkflowResources } from './types.js'
 import { DESIGN_PARALLEL_TEMPLATE } from './design-parallel-template.js'
+import { PREFLIGHT_AUDIT_TEMPLATE } from './preflight-audit-template.js'
 
 export type { BuiltinWorkflowTemplate }
 
@@ -178,4 +179,5 @@ export const BUILTIN_TEMPLATES: readonly BuiltinWorkflowTemplate[] = [
     builtin: true,
   },
   DESIGN_PARALLEL_TEMPLATE,
+  PREFLIGHT_AUDIT_TEMPLATE,
 ]

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
-import type { ToolDefinition, ToolHandler } from './types.js'
+import type { ToolContext, ToolDefinition, ToolHandler } from './types.js'
 
 const builtin: ToolDefinition = {
   name: 'shell::exec',
@@ -165,5 +166,88 @@ describe('the tool gate is asked at the moment of USE, not only when advertising
     reg.register(builtin, handler)
     const s = new RunToolSurface(reg)
     expect(s.isDisabled('shell::exec')).toBe(false)
+  })
+})
+
+describe('run-local tools (injected for one child run only)', () => {
+  const localDef: ToolDefinition = {
+    name: 'agent::dispatch',
+    description: '派发动态子 Agent',
+    inputSchema: { type: 'object', properties: { prompt: { type: 'string' } } },
+    source: 'builtin',
+    category: 'workflow',
+  }
+  const ctx = (): ToolContext => ({
+    requestId: 'r1',
+    signal: new AbortController().signal,
+    workspaceRoot: process.cwd(),
+  })
+
+  it('offers a local tool on the run that added it, without touching the registry', () => {
+    const reg = new ToolRegistry()
+    reg.register(builtin, handler)
+    const child = new RunToolSurface(reg, undefined, undefined, {
+      isOnDemand: () => true,
+    })
+    child.addLocal(localDef)
+    expect(child.toOpenAiTools().map((t) => t.function.name)).toContain('agent::dispatch')
+    expect(child.detailFor('agent::dispatch')?.name).toBe('agent::dispatch')
+    // The conversation's own surface never learns about it.
+    const main = new RunToolSurface(reg)
+    expect(main.toOpenAiTools().map((t) => t.function.name)).not.toContain('agent::dispatch')
+    expect(reg.get('agent::dispatch')).toBeUndefined()
+  })
+
+  it('honours disable on a local tool', () => {
+    const reg = new ToolRegistry()
+    const s = new RunToolSurface(reg)
+    s.addLocal(localDef)
+    s.disable('agent::dispatch')
+    expect(s.toOpenAiTools().map((t) => t.function.name)).not.toContain('agent::dispatch')
+  })
+
+  it('executes a local tool only on the executor bound to it', async () => {
+    const reg = new ToolRegistry()
+    const surface = new RunToolSurface(reg)
+    surface.addLocal(localDef)
+    const executor = new ToolExecutor(reg, surface)
+    executor.setLocalTools(
+      new Map([
+        [
+          'agent::dispatch',
+          (async (args) => ({
+            content: [{ type: 'text' as const, text: `dispatched: ${String(args.prompt)}` }],
+          })) as ToolHandler,
+        ],
+      ]),
+    )
+    const res = await executor.call('agent::dispatch', { prompt: 'x' }, ctx())
+    expect(res.isError).toBeUndefined()
+    expect(res.content[0]?.type === 'text' ? res.content[0].text : '').toBe('dispatched: x')
+
+    // A second executor (another run) has no such tool.
+    const other = new ToolExecutor(reg, new RunToolSurface(reg))
+    const refused = await other.call('agent::dispatch', { prompt: 'x' }, ctx())
+    expect(refused.isError).toBe(true)
+  })
+
+  it('refuses a disabled local tool even when its handler is bound', async () => {
+    const reg = new ToolRegistry()
+    const surface = new RunToolSurface(reg)
+    surface.addLocal(localDef)
+    surface.disable('agent::dispatch')
+    const executor = new ToolExecutor(reg, surface)
+    executor.setLocalTools(
+      new Map([
+        [
+          'agent::dispatch',
+          (async () => ({
+            content: [{ type: 'text' as const, text: 'should not run' }],
+          })) as ToolHandler,
+        ],
+      ]),
+    )
+    const res = await executor.call('agent::dispatch', {}, ctx())
+    expect(res.isError).toBe(true)
   })
 })

@@ -30,7 +30,7 @@ export interface SubProgressRow {
   id: string
   parentId: string
   label?: string
-  role?: 'unit' | 'integration'
+  role?: 'unit' | 'integration' | 'dynamic'
   status: NodeRunStatus
   attempts?: number
   startedAt?: string

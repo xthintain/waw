@@ -72,12 +72,16 @@ description: 工作流（workflow::*）使用指南：按需加载工具、发�
 节点以 ComfyUI API 格式存储：`prompt` 是 `nodeId → { class_type, inputs, _meta? }` 的对象；`inputs` 里的值是字面量或边引用 `[srcNodeId, outputSlot]`。实际清单与 schema 以 `workflow::list_nodes` / `workflow::get_node_info` 为准，常见类型：
 
 - **input**：`InputText`（STRING）、`InputJson`（JSON）、`InputInt`（INT）、`InputFloat`（FLOAT）、`InputBoolean`（BOOLEAN）——可被 `fill_run` 填参；
-- **agent**：`Agent`（`prompt` 必填，`system?`，`model_id?`；输出 `AGENT_REPLY`/`STRING`，隔离的对话写入绑定 session）、`AgentDag`（按 `spec` 依赖图并行派发隔离子 agent，`system?` `integration_prompt?` `integration_system?` `model_id?` `deny_tools?`）、`Tool`（单次调用已注册工具：`name` 必填，`args?`）；
+- **agent**：`Agent`（`prompt` 必填，`system?`，`model_id?`；输出 `AGENT_REPLY`/`STRING`，隔离的对话写入绑定 session）、`AgentDag`（按 `spec` 依赖图并行派发隔离子 agent，`system?` `integration_prompt?` `integration_system?` `model_id?` `deny_tools?`）、`DynamicAgents`（外层图静态、节点内部动态：编排 Agent 用运行内工具 `agent::dispatch` 在运行中下发子 Agent，`prompt` `system?` `model_id?` `max_concurrent?` `max_nodes?` `max_depth?` `deny_tools?` `wait_timeout_sec?`；输出 `result`(JSON) / `report`(STRING) / `message`(STRING)）、`Tool`（单次调用已注册工具：`name` 必填，`args?`）；
 - **output**：`Output`（`value` 必填，`key?` 作为 Run outputs 的键名）；
 - **text**：`TextCombine`（`text_a` `text_b` `separator?`）、`TextTemplate`（`template` + `vars` JSON，`{{key}}` 替换）；
 - **json / logic / utils**：`JsonGet`（`value` + `path` 点路径如 `a.b.0`）、`Switch`（`condition` 为真取 `a` 否则 `b`）、`Assert`（`condition` 为假整个 run 失败；`message?` `after?` 仅排先后）、`Note`（透传 `value`，`note?` 注释）。
 
-内置模板：`explore`（定位→追踪→综合）、`explore-quick`（定位→综合）、设计并行模板（`trigger: 'design-tree'`，只能由执行树启动，不能手动 run）。
+内置模板：`explore`（定位→追踪→综合）、`explore-quick`（定位→综合）、`preflight-audit`（规划前审计：`DynamicAgents` 编排 + 动态子 Agent，`notify: 'wake'`，可手动 run）、设计并行模板（`trigger: 'design-tree'`，只能由执行树启动，不能手动 run）。
+
+`DynamicAgents` 的 `agent::dispatch` 是**运行内工具**：只注入该节点派发的编排/子 Agent 的上下文（不进 `tools[]`、不进工具目录），节点结束即消失。`action` 取 `dispatch`（默认，立即返回）/ `wait`（可带 `ids`）/ `status`；超并发、总数、层级上限返回错误与原因。动态子 Agent 在进度里显示为节点内的子进度行（`role: 'dynamic'`）。
+
+`task` / `tasks` 可带 `dependsOn`（必须先完成的节点 id）：只能指向已提交的节点，或**本批中排在前面的节点**（自依赖与成环因此不可表达，违反时整批拒绝、不建节点）。依赖未满足时节点停在 `blocked`，依赖完成后自动 `queued`，依赖失败/跳过则本节点结算为 `skipped` 并带原因。用它把「采集 → 每条候选的三个复核视角」一次串成 DAG。
 
 ## 设计要点
 

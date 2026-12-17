@@ -26,6 +26,7 @@ import {
 } from './progress.js'
 import { applyFills, extractFillSlots } from './fill-slots.js'
 import { mergeResources, type WorkflowPrompt, type WorkflowResources } from './types.js'
+import { PREFLIGHT_AUDIT_TEMPLATE_ID } from './preflight-audit-template.js'
 import type { WorkflowTemplate } from './templates.js'
 import { validateWorkflowPrompt } from './validate.js'
 
@@ -419,6 +420,123 @@ function elapsedLabel(run: WorkflowRunSummary): string {
   return `${Math.floor(seconds / 60)}m${seconds % 60}s`
 }
 
+/**
+ * The audit run's wake-up: a SUMMARY, never the report body.
+ *
+ * The orchestrator ends with a small JSON object (report path, counts,
+ * coverage, top risks). Reading it back here is what keeps the conversation at
+ * "one short message" instead of a 100 KB report pasted into the transcript —
+ * the body lives on disk under `.waw/audits/`.
+ */
+function auditWakeMessage(run: WorkflowRunSummary, label: string): string {
+  const result = run.outputs?.result as { orchestration?: { text?: unknown } } | undefined
+  const text = typeof result?.orchestration?.text === 'string' ? result.orchestration.text : ''
+  const summary = parseAuditSummary(text)
+  if (!summary) {
+    const fallback = clipText(outputText(run), AUDIT_WAKE_MAX)
+    return [
+      `[audit] 规划前审计完成：${label}`,
+      `状态：completed · 用时：${elapsedLabel(run)}`,
+      '摘要：',
+      fallback || '（无输出）',
+      '（编排 Agent 没有返回约定的摘要 JSON；完整内容见「任务」面板。）',
+    ].join('\n')
+  }
+  const by = summary.bySeverity
+  const counts = summary.counts
+  const sev = by
+    ? `（P0 ${by.P0 ?? 0} / P1 ${by.P1 ?? 0} / P2 ${by.P2 ?? 0} / P3 ${by.P3 ?? 0}）`
+    : ''
+  const lines = [
+    `[audit] 规划前审计完成：${label}`,
+    `状态：completed · 用时：${elapsedLabel(run)}`,
+    `报告：${summary.reportPath ?? '（未给出路径）'}`,
+    `发现：确认 ${counts?.confirmed ?? 0}${sev} · 争议 ${counts?.disputed ?? 0} · 既有 ${counts?.predates ?? 0}`,
+    ...(summary.coverage ? [`覆盖：${summary.coverage}`] : []),
+    ...(summary.topRisks.length > 0
+      ? ['Top 风险：', ...summary.topRisks.slice(0, 5).map((risk) => `- ${risk}`)]
+      : []),
+    '（报告正文已落盘；节点进度见「任务」面板。下一份计划的第一个定位待办引用报告路径与发现编号。）',
+  ]
+  return clipText(lines.join('\n'), AUDIT_WAKE_MAX)
+}
+
+interface AuditSummary {
+  reportPath?: string
+  counts?: { confirmed?: number; disputed?: number; predates?: number }
+  bySeverity?: { P0?: number; P1?: number; P2?: number; P3?: number }
+  coverage?: string
+  topRisks: string[]
+}
+
+function parseAuditSummary(raw: string): AuditSummary | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const start = trimmed.indexOf('{')
+  const end = trimmed.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed.slice(start, end + 1))
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const record = parsed as Record<string, unknown>
+  const reportPath =
+    typeof record.reportPath === 'string' && record.reportPath.trim()
+      ? record.reportPath.trim()
+      : undefined
+  const countsRaw =
+    record.counts && typeof record.counts === 'object'
+      ? (record.counts as Record<string, unknown>)
+      : undefined
+  const counts = countsRaw
+    ? {
+        ...(typeof countsRaw.confirmed === 'number' ? { confirmed: countsRaw.confirmed } : {}),
+        ...(typeof countsRaw.disputed === 'number' ? { disputed: countsRaw.disputed } : {}),
+        ...(typeof countsRaw.predates === 'number' ? { predates: countsRaw.predates } : {}),
+      }
+    : undefined
+  const byRaw =
+    countsRaw && countsRaw.bySeverity && typeof countsRaw.bySeverity === 'object'
+      ? (countsRaw.bySeverity as Record<string, unknown>)
+      : undefined
+  const bySeverity = byRaw
+    ? {
+        ...(typeof byRaw.P0 === 'number' ? { P0: byRaw.P0 } : {}),
+        ...(typeof byRaw.P1 === 'number' ? { P1: byRaw.P1 } : {}),
+        ...(typeof byRaw.P2 === 'number' ? { P2: byRaw.P2 } : {}),
+        ...(typeof byRaw.P3 === 'number' ? { P3: byRaw.P3 } : {}),
+      }
+    : undefined
+  const coverage =
+    typeof record.coverage === 'string' && record.coverage.trim()
+      ? record.coverage.trim()
+      : undefined
+  const topRisks = Array.isArray(record.topRisks)
+    ? record.topRisks
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .map((item) => item.trim())
+    : []
+  // A JSON object with none of the agreed fields is not a summary.
+  if (!reportPath && !counts && !coverage && topRisks.length === 0) return null
+  return {
+    ...(reportPath ? { reportPath } : {}),
+    ...(counts ? { counts } : {}),
+    ...(bySeverity ? { bySeverity } : {}),
+    ...(coverage ? { coverage } : {}),
+    topRisks,
+  }
+}
+
+function clipText(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n…（已截断）` : text
+}
+
+/** The audit wake-up is a summary: one short message, never the report body. */
+const AUDIT_WAKE_MAX = 1500
+
 function wakeMessage(run: WorkflowRunSummary): string {
   const label = run.label || run.templateId || run.id
   if (run.status === 'failed') {
@@ -428,6 +546,7 @@ function wakeMessage(run: WorkflowRunSummary): string {
       '可在「任务」面板查看节点进度，必要时修正后重跑。',
     ].join('\n')
   }
+  if (run.templateId === PREFLIGHT_AUDIT_TEMPLATE_ID) return auditWakeMessage(run, label)
   const report = outputText(run)
   const clipped =
     report.length > WAKE_REPORT_MAX

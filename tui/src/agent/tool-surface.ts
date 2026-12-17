@@ -84,6 +84,15 @@ export interface OnDemandBrief {
 export class RunToolSurface {
   private readonly advertised = new Set<string>()
   private readonly disabled = new Set<string>()
+  /**
+   * Tools that exist only in THIS run's surface.
+   *
+   * A workflow node may grant a dispatched child a capability the conversation
+   * never sees (`agent::dispatch` for DynamicAgents). Registering it in the
+   * shared registry would advertise it to every session and every concurrent
+   * run; keeping it on the surface instance means it disappears with the run.
+   */
+  private readonly locals = new Map<string, ToolDefinition>()
 
   constructor(
     private readonly registry: ToolRegistry,
@@ -102,6 +111,17 @@ export class RunToolSurface {
       }
     }
     return out
+  }
+
+  /**
+   * Offer a tool bound to this run alone.
+   *
+   * It bypasses the on-demand disclosure policy on purpose: this is a capability
+   * the run was explicitly handed, not a pack waiting for `tool::load`. It still
+   * honours `disable`, so a child's deny list can take it away.
+   */
+  addLocal(def: ToolDefinition): void {
+    this.locals.set(def.name, def)
   }
 
   isAdvertised(name: string): boolean {
@@ -295,6 +315,11 @@ export class RunToolSurface {
       out.push(toWire(d))
       seen.add(d.name)
     }
+    for (const d of this.locals.values()) {
+      if (this.disabled.has(d.name) || seen.has(d.name)) continue
+      out.push(toWire(d))
+      seen.add(d.name)
+    }
     for (const t of this.extern?.listLoaded() ?? []) {
       if (seen.has(t.name) || this.disabled.has(t.name)) continue
       out.push({
@@ -313,6 +338,8 @@ export class RunToolSurface {
   detailFor(name: string): ToolDefinition | null {
     const builtin = this.registry.get(name)?.definition
     if (builtin) return builtin
+    const local = this.locals.get(name)
+    if (local) return local
     const ext = this.extern?.listLoaded().find((t) => t.name === name)
     return ext ? (ext as unknown as ToolDefinition) : null
   }

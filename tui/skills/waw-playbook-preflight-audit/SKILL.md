@@ -8,6 +8,8 @@ description: 规划前审计链路：动手/建计划前只读扫目标范围的
 进入条件：用户说「先扫一遍再改」「审计这个模块的漏洞与缺口」「这次改造有什么坑」「改之前帮我 review 一下这块」，或者你在 locate 阶段发现目标区域风险不明、影响面查不清，需要先采集证据再建计划。
 产出是一份**只读**审计报告，不是代码改动；报告是下一份计划的输入。计划形状：`feature/standard`（纯只读可 `quick`），第一个 locate todo 写清「扫哪个范围、完成证据是什么」。
 
+要 **0 上下文 / 0 干扰** 地跑完整轮审计，用内置工作流模板 `preflight-audit`（第十一节）：不在主对话里做，由独立上下文里的编排 Agent 动态下发子 Agent，完成后只唤醒一条摘要。
+
 ## 一、定范围与档位
 
 先把「扫哪里」钉死，再开扫；范围写不清就先 `misc::ask_human` 问一次。
@@ -125,3 +127,23 @@ description: 规划前审计链路：动手/建计划前只读扫目标范围的
 - 审已有 diff / 上线前验收 → `waw-playbook-verify-release`。
 - 多模块并行清扫 → `waw-playbook-orchestrate`（用 `cmd::subagent` 分块）。
 - 需要先建项目地图 → `waw-playbook-onboard`。
+- 要在主对话之外独立跑整轮审计 → 内置工作流模板 `preflight-audit`（第十一节）。
+
+## 十一、独立运行形态（内置工作流模板 `preflight-audit`）
+
+要在**主对话之外**跑完整轮审计（0 上下文、0 干扰），用内置工作流模板 `preflight-audit`，不要在对话里逐条派子代理：
+
+1. 取图：`workflow::get_template { templateId: "preflight-audit" }`（先 `tool::search { q: "workflow" }` → `tool::load` 加载 `workflow::*`）。
+2. 改范围：把节点 `1`（`InputText`，`_meta.title: 审计范围`）的 `text` 换成这次要扫的范围，其余节点不动。
+3. 启动：`workflow::run { templateId: "preflight-audit" }`（或传改后的整图 `prompt`）。返回的是提交快照 `status: queued`，执行在宿主后台继续。
+4. 查结果：`workflow::get_run`（`runId` 省略 = 本会话最新）看终态与 `outputs.report` / `outputs.result`；完成后宿主唤醒本会话一条摘要（报告路径 + 计数 + 覆盖披露 + Top 风险），报告正文不回流。
+
+图很小：`InputText(scope)` → `DynamicAgents`（编排 Agent + 运行内工具 `agent::dispatch`）→ `Output(report)` / `Output(result)` → `JsonGet(ok)` → `Assert`（失败显式置 failed）。运行中派发多少子 Agent 由编排 Agent 按本方法书决定：
+
+- 并发 3、下发总数 24、层级 2（子 Agent 还能再下一层）；超限返回错误与原因，不静默丢弃。
+- `task` / `tasks` 可带 `dependsOn`（只能指向已提交的节点或本批排在前面的节点）：用它一次把「采集 → 每条候选的三个复核视角」串成 DAG，不必自己 wait 后再派；依赖失败则下游节点记为 `skipped` 并写明原因。
+- 子 Agent 默认禁用写工具；编排 Agent 保留 `fs::write_file`，只用来写 `.waw/audits/<YYYYMMDD-HHmmss>/AUDIT-REPORT.md`。
+- 每个动态子 Agent 是节点内的**子进度行**（`role: 'dynamic'`），出现在工作流进度与桌面任务面板里。
+- 编排 Agent 的 system 只点名本方法书的小节与三个视角名（REACHABILITY / IMPACT / DEFENSES），不抄步骤：方法改了书就够，模板不用跟着改。
+
+手工在主对话里跑（单点、小范围，或宿主没有 workflow 插件时）仍按第一至十节；两种形态产出同一份报告、同一套验收证据（第八节）。

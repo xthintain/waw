@@ -12,7 +12,7 @@ export type DesignRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'c
 export interface DesignRunSubProgress {
   id: string
   label?: string
-  role?: 'unit' | 'integration'
+  role?: 'unit' | 'integration' | 'dynamic'
   status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
   attempts?: number
   startedAt?: string

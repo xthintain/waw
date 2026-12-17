@@ -1018,7 +1018,7 @@ export type TuiWorkflowNodeProgress = {
   /** Set for rows a node reports about its own work (AgentDag units). */
   parentId?: string
   label?: string
-  role?: 'unit' | 'integration'
+  role?: 'unit' | 'integration' | 'dynamic'
   attempts?: number
 }
 

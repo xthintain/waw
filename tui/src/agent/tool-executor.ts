@@ -16,7 +16,7 @@ import { matchShellGlob } from './shell-policy.js'
 import { getParallelBridge, isWriteTool } from './parallel-bridge.js'
 import { resolvePathAgainstRoots } from './tools/resolve-path.js'
 import { nearToolNames, resolveToolName, unknownToolText } from './tool-name-match.js'
-import type { CallToolResult, ToolContext, ToolDefinition } from './types.js'
+import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from './types.js'
 import type { ToolRegistry } from './tool-registry.js'
 import type { RunToolSurface } from './tool-surface.js'
 
@@ -112,6 +112,9 @@ export class ToolExecutor {
   /** How to measure a file that lives on the conversation's remote host, if any. */
   private remoteLineCounter: RemoteLineCounter | null = null
 
+  /** Handlers for tools THIS run injected (never in the shared registry). */
+  private localTools: Map<string, ToolHandler> | null = null
+
   constructor(
     private readonly registry: ToolRegistry,
     private readonly surface: RunToolSurface,
@@ -158,6 +161,17 @@ export class ToolExecutor {
       if (this.toolCall.has(entry.id)) continue
       this.toolCall.insert(entry)
     }
+  }
+
+  /**
+   * Bind handlers for the tools the surface advertises as LOCAL to this run.
+   *
+   * A nested run (a DynamicAgents child) may carry a tool the conversation never
+   * sees. Its name resolves HERE, ahead of the registry, because the registry is
+   * process-wide and putting the tool there is exactly the leak this avoids.
+   */
+  setLocalTools(handlers: Map<string, ToolHandler> | null): void {
+    this.localTools = handlers
   }
 
   async call(
@@ -236,6 +250,20 @@ export class ToolExecutor {
             },
           ],
         }
+      }
+    }
+    // A run-local tool is offered only by this run's surface, so it is resolved
+    // before the shared registry — after the disabled / on-demand / blacklist
+    // gates, which still apply to it.
+    const local = this.localTools?.get(runName)
+    if (local) {
+      try {
+        return await raceWithAbort(local(args, ctx), ctx.signal, (): CallToolResult => ({
+          content: [{ type: 'text' as const, text: `${runName} aborted` }],
+          isError: true,
+        }))
+      } catch (err) {
+        return toolFailure(runName, err)
       }
     }
     // The parallel write gate: a child's claim is checked here, and the

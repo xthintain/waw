@@ -631,6 +631,58 @@ specs/<NNN>-<slug>/
 - **开关**：`/modules` 关掉 `design-tree` 即隐藏工具、turn-start 注入与
   副栏「执行树」页签的数据来源；已有树文件保留。
 
+## 工作流（`workflow::*` 与内置模板）
+
+工作流是一张 ComfyUI API 格式的图（`prompt`: `nodeId → { class_type, inputs, _meta? }`），
+由 `tui/src/plugins/workflow/` 执行：`runs.ts` 管 run 生命周期（提交快照 `queued` → 后台执行 → 终态，
+唤醒会话/报告截断 `WAKE_REPORT_MAX`），`execute-graph.ts` 按拓扑序跑节点，`kinds.ts` 注册节点类型，
+`templates.ts` 管模板（内置模板不落盘，编辑才写 shadow JSON）。工具面 `workflow::*`（`tools.ts`）
+按需广告：先 `tool::search` → `tool::load`。方法书是 `tui/skills/waw-workflow/SKILL.md`。
+
+### 内置模板
+
+| id                | 形状                                                                                      | 触发                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `explore`         | 定位 → 追踪 → 综合，只读调查代码（结论带 `file:line`）                                    | 手动 / `workflow::explore`（默认唤醒）                  |
+| `explore-quick`   | 定位 → 综合                                                                               | 手动 / `workflow::explore { depth: quick }`             |
+| `preflight-audit` | `InputText(scope)` → `DynamicAgents` → `Output(report/result)` → `JsonGet(ok)` → `Assert` | 手动 `workflow::run { templateId }`（`notify: wake`）   |
+| 设计并行模板      | 每个 feature 一个只读 `Agent` → `Output`                                                  | `trigger: design-tree`，只能由执行树启动，手动 run 被拒 |
+
+`preflight-audit` 是「规划前审计」的独立运行形态：主对话不参与，编排 Agent 在隔离子 turn 里按技能书
+`waw-playbook-preflight-audit` 跑三条审计轴（逻辑缺口 / 漏洞 / 契约漂移）与三视角复核
+（REACHABILITY / IMPACT / DEFENSES，≥2/3 票进确认清单），报告写 `.waw/audits/<YYYYMMDD-HHmmss>/AUDIT-REPORT.md`。
+完成后唤醒一条**摘要**（报告路径 + 计数 + 覆盖披露 + Top 风险 ≤1500 字符），报告正文不回流；
+失败唤醒带原因；取消不唤醒（`runs.ts` 的 `auditWakeMessage` 按 `templateId` 分支）。
+
+### `DynamicAgents` 节点与运行内工具 `agent::dispatch`
+
+外层图仍是启动前校验的静态图（入口 → 编排节点 → 输出/断言），**节点内部动态**：编排 Agent 在运行中
+用运行内工具 `agent::dispatch` 下发子 Agent，派发多少、派给谁由它自己决定（`dynamic-agents/execute.ts`）。
+
+- 参数：`action`（`dispatch` 默认 / `wait` 可带 `ids` / `status`）、`task` / `tasks`（`prompt` 必填，
+  `id?` `title?` `system?` `dependsOn?`）、`timeoutMs`。超并发 / 总数 / 层级上限返回 `isError` 与非空原因，不静默丢弃。
+- 依赖：`dependsOn` 是必须先完成的节点 id，只能指向已提交的节点或**本批排在前面的节点**——这一条规则让
+  自依赖与成环不可表达（违反时整批拒绝、不创建任何节点）。被依赖的节点未完成时本节点停在 `blocked`；
+  依赖完成才进 `queued`，依赖失败/跳过则本节点结算为 `skipped` 并写明「依赖节点失败：<id>」。
+- 上限：`max_concurrent`（默认 3）、`max_nodes`（默认 24）、`max_depth`（默认 2，子 Agent 可再下一层）、
+  `wait_timeout_sec`（默认 600）。
+- 只读默认：子 Agent 默认带 `DEFAULT_SUBAGENT_DENY_TOOLS`（写工具全禁）；编排 Agent 保留 `fs::write_file`
+  （写报告），其余编排工具按 `ORCHESTRATOR_DENY_TOOLS` 禁。节点 `deny_tools` 非空时替换子 Agent 那份默认表。
+- 输出三槽：`result`（JSON，含 `orchestration.text` 与 `counts`）、`report`（STRING）、`message`（STRING）。
+- 进度：每个动态子 Agent 是一条**子进度行**（`SubProgressRow`，`role: 'dynamic'`），经
+  `reportSubProgress` 上报；桌面「任务与汇报」面板的 `TasksPanel.tsx` 已能渲染。
+
+**运行内工具注入（实例私有，不动进程共享 `ToolRegistry`）**：
+
+1. `RunToolSurface.addLocal(def)`（`tui/src/agent/tool-surface.ts`）：存进该次 run 私有的 `locals` 表，
+   `toOpenAiTools()` 在 registry 之后追加、`detailFor()` 能查到；**不经过 on-demand 门禁**（这是本次运行
+   显式授予的能力，不是包），仍受 `disabled` 与 gate 约束。
+2. `ToolExecutor.setLocalTools(map)`（`tui/src/agent/tool-executor.ts`）：`route()` 在 `isDisabled` / on-demand /
+   黑名单检查之后、registry 解析之前命中 local handler，仍走 `raceWithAbort` 与 `toolFailure`。
+3. `BundledNestedInput.extraTools`（`tui/src/plugin/bundled.ts`）：`composition.ts` 组装 nested 时把 local
+   handlers 交给 `nestedExecutor.setLocalTools`。因此 `agent::dispatch` 只出现在该节点派发的 child 上下文，
+   主对话与并发 run 看不到，child 结束即随对象失效；`agent::dispatch` 不在 `DESKTOP_TOOL_NAMES`、不进工具目录快照。
+
 ## 远端 agent（TUI host 作为控制面）
 
 web 平台的远端 agent 逆连 `ws://…/remote-agent`；TUI 的 host 是普通 HTTP 服务，所以同一套

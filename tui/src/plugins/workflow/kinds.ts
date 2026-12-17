@@ -19,6 +19,7 @@ import type { CallToolResult } from '../../plugin/bundled.js'
 import type { IoType, WorkflowNodeDefinition } from './types.js'
 import type { NodeExecContext } from './exec-context.js'
 import { executeAgentDag } from './agent-dag/execute.js'
+import { executeDynamicAgents } from './dynamic-agents/execute.js'
 
 export type { NodeExecContext }
 
@@ -209,6 +210,37 @@ const AgentDagNode = defineNode({
     output_tooltips: ['结构化结果（ok / units / integration）', '逐单元报告', '失败原因'],
   },
   execute: (inputs, ctx) => executeAgentDag(inputs, ctx),
+})
+
+const DynamicAgentsNode = defineNode({
+  def: {
+    class_type: 'DynamicAgents',
+    display_name: 'Dynamic Agents',
+    category: 'agent',
+    description:
+      '编排 Agent 在运行中下发新的隔离子 Agent（agent::dispatch 只在本节点派发的上下文里可见）；并发、总数与层级有上限，子 Agent 默认只读。',
+    search_aliases: ['dynamic', 'dispatch', 'orchestrator', 'subagents'],
+    input_types: {
+      required: { prompt: ['STRING', { multiline: true }] },
+      optional: {
+        system: ['STRING', { multiline: true }],
+        model_id: ['STRING'],
+        max_concurrent: ['INT', { default: 3, tooltip: '同时运行的动态子 Agent 上限（1-6）' }],
+        max_nodes: ['INT', { default: 24, tooltip: '本次运行可下发的动态节点总数上限' }],
+        max_depth: ['INT', { default: 2, tooltip: '最大层级：编排器为第 0 层' }],
+        deny_tools: ['JSON', { default: [], tooltip: '子 Agent 禁用工具（空前缀=默认只读列表）' }],
+        wait_timeout_sec: ['INT', { default: 600, tooltip: 'agent::dispatch wait 的单次上限' }],
+      },
+    },
+    return_types: ['JSON', 'STRING', 'STRING'],
+    return_names: ['result', 'report', 'message'],
+    output_tooltips: [
+      '结构化结果（ok / orchestration / nodes / counts）',
+      '逐节点报告 + 编排结论',
+      '失败原因',
+    ],
+  },
+  execute: (inputs, ctx) => executeDynamicAgents(inputs, ctx),
 })
 
 const ToolNode = defineNode({
@@ -417,6 +449,7 @@ export const ALL_NODE_KINDS: readonly NodeKind[] = [
   InputBoolean,
   AgentNode,
   AgentDagNode,
+  DynamicAgentsNode,
   ToolNode,
   OutputNode,
   TextCombine,

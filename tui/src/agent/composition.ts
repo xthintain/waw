@@ -40,7 +40,13 @@ import { buildTransport } from '../plugin-hub/transports.js'
 import { sdkTransports } from '../plugin-hub/sdk-transports.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { PluginServer, ServerStatus } from '../plugin-hub/types.js'
-import type { CompactionArchiveSaver, OpenAiTool, RunParams, StreamBlock } from './types.js'
+import type {
+  CompactionArchiveSaver,
+  OpenAiTool,
+  RunParams,
+  StreamBlock,
+  ToolHandler,
+} from './types.js'
 import type { FileEditLedger } from './file-edit-ledger.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { AgentEvent } from '../feed/events.js'
@@ -660,6 +666,20 @@ export function createComposition(
           if (matchesToolPattern(def.name, input.denyTools)) nested.disable(def.name)
         }
       }
+      // Tools granted to THIS child alone (a workflow node's dispatch tool). They
+      // live on the child's own surface + executor, so the conversation and any
+      // concurrent run never see them, and they vanish with the child.
+      const localHandlers = new Map<string, ToolHandler>()
+      for (const tool of input.extraTools ?? []) {
+        if (input.denyTools && matchesToolPattern(tool.definition.name, input.denyTools)) continue
+        nested.addLocal(tool.definition)
+        localHandlers.set(tool.definition.name, (args, ctx) =>
+          tool.handler(args, {
+            signal: ctx.signal,
+            ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+          }),
+        )
+      }
       const nestedExecutor = new ToolExecutor(
         registry,
         nested,
@@ -674,6 +694,7 @@ export function createComposition(
       // A subagent in the same remote conversation writes on the same host;
       // its ledger must be able to measure those files too.
       nestedExecutor.setRemoteLineCounter(remoteLineCounter)
+      if (localHandlers.size > 0) nestedExecutor.setLocalTools(localHandlers)
       const basePrompt = buildSystemPrompt({
         workspaceRoot,
         shell: resolveShellTarget(),

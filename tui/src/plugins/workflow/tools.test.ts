@@ -387,4 +387,32 @@ describe('workflow tools', () => {
     expect(limited.runs).toHaveLength(1)
     expect(limited.runs[0]!.id).toBe(second.id)
   })
+
+  it('discovers and runs the built-in preflight-audit template, filling its scope slot', async () => {
+    const listed = json(await h.call('workflow::list_templates', {}, 's1')) as {
+      id: string
+      builtin: boolean
+    }[]
+    const audit = listed.find((t) => t.id === 'preflight-audit')
+    expect(audit?.builtin).toBe(true)
+
+    // No trigger: a manual run is allowed (unlike the design-tree template).
+    const summary = json(
+      await h.call('workflow::run', { templateId: 'preflight-audit' }, 's3'),
+    ) as { id: string; templateId?: string }
+    expect(summary.templateId).toBe('preflight-audit')
+    await settled(h, summary.id)
+    const run = h.runs.get(summary.id)
+    expect(run?.status).toBe('completed')
+    expect(run?.outputs?.result).toBeTruthy()
+    expect(h.bindings.get('s3')).toBe('preflight-audit')
+
+    // The scope is node 1 (InputText): fill_run replaces it without a whole graph.
+    const filled = json(
+      await h.call('workflow::fill_run', { fills: { '1.text': '只审计 tui/src/agent' } }, 's3'),
+    ) as { id: string; availableSlots: string[] }
+    expect(filled.availableSlots).toEqual(['1.text'])
+    await settled(h, filled.id)
+    expect(h.runs.get(filled.id)?.status).toBe('completed')
+  })
 })

@@ -110,6 +110,23 @@ export interface BundledWakeResult {
 /** Start (or queue into) a run. Installed by the feed, which owns the run slot. */
 export type BundledWake = (task: string, opts?: BundledWakeOptions) => BundledWakeResult
 
+/**
+ * A tool that exists only inside ONE child run.
+ *
+ * A workflow node may hand a dispatched child a capability the conversation
+ * never sees (DynamicAgents injects `agent::dispatch`). It cannot go into the
+ * shared registry: registering it there would advertise it to every session and
+ * every concurrent run. The host therefore puts it on the child's own surface
+ * and executor, where it disappears with the child.
+ */
+export interface BundledNestedLocalTool {
+  definition: ToolDefinition
+  handler: (
+    args: Record<string, unknown>,
+    ctx: { signal: AbortSignal; sessionId?: string },
+  ) => Promise<CallToolResult>
+}
+
 /** One isolated child run, as `cmd::subagent` asks for it. */
 export interface BundledNestedInput {
   prompt: string
@@ -134,6 +151,13 @@ export interface BundledNestedInput {
    * a design run, a scheduler or another subagent.
    */
   denyTools?: string[]
+  /**
+   * Tools offered to THIS child and nobody else.
+   *
+   * Added to the child's own surface + executor, so they are invisible to the
+   * conversation and to concurrent runs and are gone when the child ends.
+   */
+  extraTools?: BundledNestedLocalTool[]
 }
 
 export interface BundledNestedResult {
