@@ -20,6 +20,8 @@ type Bridge = {
   ): string[]
   resolveControlMasterDir(platform: string, home: string): string
   multiplexArgs(platform: string, home: string): string[]
+  isValidSshHost(host: unknown): boolean
+  sshTargetArgs(host: string, ...rest: string[]): string[]
 }
 
 const load = async (): Promise<Bridge> => (await import('./remote-bridge.mjs' as string)) as Bridge
@@ -112,5 +114,43 @@ describe('ssh multiplexing', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+/**
+ * Host validation and argv shape: a destination that starts with `-` would be
+ * parsed by ssh as an option, and `--` ends option parsing before the host.
+ */
+describe('ssh host validation and argv', () => {
+  it('accepts host/user/IPv6 forms and rejects option-like or malformed hosts', async () => {
+    const { isValidSshHost } = await load()
+    for (const host of ['edge', 'user@example.com', 'example.com:2222', '[::1]', '2001:db8::1']) {
+      expect(isValidSshHost(host), host).toBe(true)
+    }
+    for (const host of [
+      '',
+      ' host',
+      'host ',
+      'host\nother',
+      'host\rother',
+      '-oProxyCommand=id',
+      'host;id',
+      'user@host name',
+      'host$(id)',
+      null,
+      42,
+    ]) {
+      expect(isValidSshHost(host), String(host)).toBe(false)
+    }
+  })
+
+  it('puts `--` before the host and keeps remote args after it', async () => {
+    const { sshTargetArgs } = await load()
+    const args = sshTargetArgs('user@example.com', 'printf', 'ok')
+    const dashDash = args.indexOf('--')
+    expect(dashDash).toBeGreaterThan(-1)
+    expect(args.slice(dashDash)).toEqual(['--', 'user@example.com', 'printf', 'ok'])
+    expect(() => sshTargetArgs('-oProxyCommand=id')).toThrow(/invalid ssh host/)
+    expect(() => sshTargetArgs('host with space')).toThrow(/invalid ssh host/)
   })
 })

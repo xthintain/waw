@@ -4,6 +4,7 @@ import { coreApi } from './api-core.js'
 import { runApi } from './api-run.js'
 import { sessionApi } from './api-session.js'
 import { llmApi } from './api-llm.js'
+import { normalizeBaseUrl } from './llm-endpoint.js'
 import { pluginsApi } from './api-plugins.js'
 import { builtinSkillsApi } from './api-builtin-skills.js'
 import type { AgentEvent, ContextStats } from './events.js'
@@ -50,7 +51,12 @@ import { resolveLlm, type LlmProvider } from '../agent/llm.js'
 import { configureGuidanceStore } from '../agent/tool-guidance-store.js'
 import { readProviders } from '../config/provider-choices.js'
 import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
-import type { BdyNetdiskPort, HostRestartPort, TreePort } from '../agent/desktop-ports/types.js'
+import type {
+  BdyNetdiskPort,
+  DocumentPort,
+  HostRestartPort,
+  TreePort,
+} from '../agent/desktop-ports/types.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import { ensureBuiltinSkillBooks } from '../plugin-hub/skill-book/seed.js'
@@ -75,6 +81,8 @@ export function kernelFeed(
     nativeTools?: NativeToolPort
     /** The host's engineering-tree view; forwarded to the composition. */
     tree?: TreePort
+    /** The host's document kernel view; forwarded to the composition. */
+    document?: DocumentPort
     /** The host's self-restart control; forwarded to the composition. */
     hostRestart?: HostRestartPort
     /** Archive lookup from the host's meta cache (see `DesktopToolPorts`). */
@@ -88,6 +96,19 @@ export function kernelFeed(
   } = {},
 ): Feed {
   const cfg = config ?? loadConfig()
+  if (!config) {
+    // `loadConfig` falls back to a legacy flat apiKey when the active catalogue
+    // row has none. That key belonged to the old endpoint, so a keyless active
+    // row must not inherit it (an explicit env key remains the user's override).
+    const block = readLlmFileBlock(cfg.configDir)
+    if (Array.isArray(block.providers) && block.providers.length > 0) {
+      const list = readProviders(block)
+      const active = list.providers.find((p) => p.id === list.active)
+      if (active && !active.apiKey && !process.env.WAW_LLM_API_KEY?.trim()) {
+        cfg.llm.apiKey = undefined
+      }
+    }
+  }
   /** The injected provider, honoured wherever a run would resolve one. */
   const fixedLlm = opts.llm
   // The user's edits to built-in tool notes live beside the config, and must be
@@ -639,6 +660,7 @@ export function kernelFeed(
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
     ...(opts.nativeTools ? { nativeTools: opts.nativeTools } : {}),
     ...(opts.tree ? { tree: opts.tree } : {}),
+    ...(opts.document ? { document: opts.document } : {}),
     ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
     ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),
     // The status is passed through VERBATIM — no translating `idle` into `boot`.
@@ -715,14 +737,16 @@ export function kernelFeed(
     const llm = { ...cfg.llm }
     if (wantedModel) llm.model = wantedModel
     if (rowId) {
-      const row = readProviders(readLlmFileBlock(cfg.configDir)).providers.find(
-        (p) => p.id === rowId,
-      )
+      const list = readProviders(readLlmFileBlock(cfg.configDir))
+      const row = list.providers.find((p) => p.id === rowId)
       if (row) {
         if (row.model) llm.model = row.model
         if (row.baseUrl) llm.baseUrl = row.baseUrl
         llm.wireFormat = row.wireFormat
+        // A keyless row must not inherit the active provider's key: the key is
+        // bound to the endpoint it was configured for.
         if (row.apiKey) llm.apiKey = row.apiKey
+        else llm.apiKey = ''
       } else if (!wantedModel) {
         // A `modelId` that names no catalogue row is the model name itself. The
         // web agent's ids ARE hub entries, but a caller may reasonably send the
@@ -732,7 +756,13 @@ export function kernelFeed(
     }
     // Last, so a caller that names its own endpoint wins over whatever row the
     // process happened to be pointed at (see RunOptions.baseUrl).
-    if (opts.baseUrl) llm.baseUrl = opts.baseUrl
+    if (opts.baseUrl) {
+      const changed = normalizeBaseUrl(opts.baseUrl) !== normalizeBaseUrl(llm.baseUrl ?? '')
+      llm.baseUrl = opts.baseUrl
+      // The stored key belongs to the configured endpoint; a different
+      // endpoint must supply its own key explicitly.
+      if (changed && opts.apiKey === undefined) llm.apiKey = ''
+    }
     if (opts.apiKey !== undefined) llm.apiKey = opts.apiKey
     if (opts.wireFormat) llm.wireFormat = opts.wireFormat
     if (opts.reasoningDialect) {

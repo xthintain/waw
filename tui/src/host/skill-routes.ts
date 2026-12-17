@@ -22,9 +22,15 @@ export async function handleSkillRoutes(
   res: ServerResponse,
   url: URL,
   deps: HostDeps,
+  opts: { loopback?: boolean } = {},
 ): Promise<boolean> {
   const feed = deps.session.feed
   const path = url.pathname.replace(/\/+$/, '') || '/'
+  if (!path.startsWith('/plugin-market/')) return false
+  if (opts.loopback === false) {
+    sendJson(res, 403, { ok: false, message: 'loopback only' })
+    return true
+  }
 
   if (req.method === 'GET' && path === '/plugin-market/search') {
     if (!feed.pluginMarketSearch) {

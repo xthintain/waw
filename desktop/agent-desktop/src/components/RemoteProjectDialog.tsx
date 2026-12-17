@@ -31,7 +31,7 @@ function hostLine(host: SshConfigHost): string {
  */
 export function RemoteProjectDialog() {
   const { dispatch } = useDesktop()
-  const { discover, passphrase, refresh } = useSshRemote()
+  const { discover, passphrase, hasPassphrase, refresh } = useSshRemote()
   const hosts = discover?.hosts ?? []
   const [step, setStep] = useState<Step>('host')
   const [query, setQuery] = useState('')
@@ -326,7 +326,7 @@ export function RemoteProjectDialog() {
               type="password"
               autoComplete="off"
               value={secret}
-              placeholder="未设置"
+              placeholder={hasPassphrase ? '已保存（留空则保留）' : '未设置'}
               onChange={(event) => {
                 setSecret(event.target.value)
                 setSshPassphrase(event.target.value)

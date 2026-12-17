@@ -104,7 +104,20 @@ import {
   resumeRestartWake,
 } from './host-restart.js'
 import { EventHub, type HostFrame } from './event-hub.js'
-import { BodyTooLargeError, applyCors, isAllowedOrigin, readJson, sendJson } from './http-io.js'
+import {
+  BodyTooLargeError,
+  applyCors,
+  configuredHostToken,
+  isAllowedHost,
+  isAllowedOrigin,
+  isCrossSiteRequest,
+  isHostTokenAuthorized,
+  isLoopbackRequest,
+  isNonLoopbackBind,
+  readJson,
+  sendJson,
+} from './http-io.js'
+import { HOST_PROTOCOL, HOST_SERVICE } from './host-identity.js'
 import { handleRemoteRoutes } from './remote-routes.js'
 import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
 import { handlePlanRoutes } from './plan-routes.js'
@@ -369,20 +382,38 @@ void loadRemoteBridge()
 // contained per project, so it never delays the port coming up.
 void timeline.recoverPending().catch(() => undefined)
 
-/** A request from this machine: the only peer the control plane admits untokened. */
+/**
+ * A trusted control-plane peer: loopback, or a remote request authenticated by
+ * the configured `WAW_HOST_TOKEN`. The central gate has already refused every
+ * unauthorized request before a route sees this value.
+ */
 function isLoopback(req: IncomingMessage): boolean {
-  const address = req.socket.remoteAddress ?? ''
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+  if (isLoopbackRequest(req)) return true
+  const token = configuredHostToken()
+  if (!token) return false
+  try {
+    const url = new URL(req.url || '/', `http://${HOST}:${PORT}`)
+    return isHostTokenAuthorized(req, url, token)
+  } catch {
+    return false
+  }
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url || '/', `http://${HOST}:${PORT}`)
   const path = url.pathname.replace(/\/+$/, '') || '/'
 
-  // Applied to every answer, including the refusal: the caller needs to be able
-  // to read why it was refused.
-  applyCors(req, res)
-  if (!isAllowedOrigin(req.headers.origin)) {
+  // Applied to every answer: CORS only echoes an origin from the whitelist.
+  applyCors(req, res, { port: PORT })
+  if (isCrossSiteRequest(req)) {
+    sendJson(res, 403, { ok: false, message: 'cross-site request not allowed' })
+    return
+  }
+  if (!isAllowedHost(req.headers.host, { bind: HOST })) {
+    sendJson(res, 403, { ok: false, message: 'host not allowed' })
+    return
+  }
+  if (!isAllowedOrigin(req.headers.origin, { port: PORT })) {
     sendJson(res, 403, { ok: false, message: 'origin not allowed' })
     return
   }
@@ -390,6 +421,43 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === 'OPTIONS') {
     res.writeHead(204)
     res.end()
+    return
+  }
+
+  // `/health` is the shell's liveness probe: answer it with the minimum identity
+  // payload before the token gate, before any business route, and before
+  // `session.ready` (a slow plugin boot must not hide readiness).
+  if (req.method === 'GET' && path === '/health') {
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        ready: true,
+        instance: INSTANCE,
+        service: HOST_SERVICE,
+        protocol: HOST_PROTOCOL,
+        pid: process.pid,
+      },
+      { Connection: 'close' },
+    )
+    return
+  }
+
+  // Unified control-plane auth: an optional shared token gates every route,
+  // and a widened (non-loopback) bind without a token accepts only loopback
+  // peers. Refusals are explicit so the caller can tell why.
+  const hostToken = configuredHostToken()
+  if (hostToken) {
+    if (!isHostTokenAuthorized(req, url, hostToken)) {
+      sendJson(res, 403, { ok: false, message: 'host token required' })
+      return
+    }
+  } else if (isNonLoopbackBind(HOST) && !isLoopbackRequest(req)) {
+    sendJson(res, 403, {
+      ok: false,
+      message: 'non-loopback access requires WAW_HOST_TOKEN',
+    })
     return
   }
 
@@ -427,7 +495,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     writeFrame,
     loadRemoteBridge,
   }
-  if (await handleAssetRoutes(req, res, url, deps)) return
+  if (await handleAssetRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
   if (await handlePluginRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
   // ---- tool guidance (settings → 工具与权限) -----------------------------
   // The note is model-facing text; polishing it with the default model is the
@@ -480,7 +548,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   ) {
     return
   }
-  if (await handleSkillRoutes(req, res, url, deps)) return
+  if (await handleSkillRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
   if (
     await handleGithubDiscoverRoutes(req, res, url, {
       configDir,
@@ -489,7 +557,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   ) {
     return
   }
-  if (await handleWorkspaceRoutes(req, res, url, deps)) return
+  if (await handleWorkspaceRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
   if (
     await handleRemoteStatusRoutes(req, res, url, {
       loadRemoteBridge,
@@ -501,8 +569,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   ) {
     return
   }
-  if (await handleParallelRoutes(req, res, url, deps)) return
-  if (await handleRunRoutes(req, res, url, deps)) return
+  if (await handleParallelRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
+  if (await handleRunRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
 
   // ---- background tasks -------------------------------------------------
   // The registry is the bundled `tasks` module's api; with the module off the
@@ -598,6 +666,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       api: () => feed.moduleApi<WorkflowModuleApi>('workflow'),
       currentSessionId: () => feed.currentSessionId?.() ?? undefined,
       enabled: () => feed.isModuleEnabled?.('workflow') !== false,
+      loopback: isLoopback(req),
     })
   ) {
     return

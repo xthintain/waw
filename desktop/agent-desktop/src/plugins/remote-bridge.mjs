@@ -208,6 +208,38 @@ function sshBaseArgs() {
   return args
 }
 
+/**
+ * A destination safe to hand to ssh/scp: no leading `-` (would be parsed as an
+ * option), no whitespace/control characters, and only host/user/IPv6 charset.
+ */
+function hasControlCharacters(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+export function isValidSshHost(host) {
+  if (typeof host !== 'string') return false
+  if (/\s/.test(host) || hasControlCharacters(host)) return false
+  if (!host || host.startsWith('-')) return false
+  return /^[A-Za-z0-9._@:[\]]+$/.test(host)
+}
+
+function requireSshHost(host) {
+  const value = typeof host === 'string' ? host : ''
+  if (!value || value !== value.trim() || !isValidSshHost(value)) {
+    throw new Error('invalid ssh host')
+  }
+  return value
+}
+
+/** ssh argv with `--` before the destination so a host can never look like a flag. */
+export function sshTargetArgs(host, ...rest) {
+  return [...sshBaseArgs(), '--', requireSshHost(host), ...rest]
+}
+
 function scpBaseArgs() {
   const args = [...multiplexArgs()]
   if (sshPassphrase) {
@@ -242,7 +274,10 @@ function sha8(path) {
 /** Node's own platform/arch, spelled the way Go's GOOS/GOARCH are. */
 const NODE_OS = { linux: 'linux', darwin: 'darwin', win32: 'windows' }
 const NODE_ARCH = { x64: 'amd64', arm64: 'arm64', ia32: '386', arm: 'arm' }
-const localTarget = { osName: NODE_OS[process.platform] ?? process.platform, arch: NODE_ARCH[process.arch] ?? process.arch }
+const localTarget = {
+  osName: NODE_OS[process.platform] ?? process.platform,
+  arch: NODE_ARCH[process.arch] ?? process.arch,
+}
 
 /**
  * Candidate file names for a remote target, most specific first.
@@ -358,11 +393,12 @@ async function probePosixHost(sshHost) {
     : '"$home/.waw/bin/waw-remote-agent"'
   const out = (
     await run('ssh', [
-      ...sshBaseArgs(),
-      sshHost,
-      remoteSh(
-        `home=$(printf %s "$HOME"); bin=${binExpr}; if test -x "$bin"; then st=installed; else st=missing; fi;` +
-          ` printf '%s${marker}%s${marker}%s${marker}%s\\n' "$home" "$st" "$(uname -s)" "$(uname -m)"`,
+      ...sshTargetArgs(
+        sshHost,
+        remoteSh(
+          `home=$(printf %s "$HOME"); bin=${binExpr}; if test -x "$bin"; then st=installed; else st=missing; fi;` +
+            ` printf '%s${marker}%s${marker}%s${marker}%s\\n' "$home" "$st" "$(uname -s)" "$(uname -m)"`,
+        ),
       ),
     ])
   ).trim()
@@ -407,11 +443,11 @@ async function probeWindowsHost(sshHost) {
   let psExe = 'powershell'
   let out
   try {
-    out = await run('ssh', [...sshBaseArgs(), sshHost, psScript(script, psExe)])
+    out = await run('ssh', [...sshTargetArgs(sshHost, psScript(script, psExe))])
   } catch (err) {
     psExe = 'pwsh'
     try {
-      out = await run('ssh', [...sshBaseArgs(), sshHost, psScript(script, psExe)])
+      out = await run('ssh', [...sshTargetArgs(sshHost, psScript(script, psExe))])
     } catch {
       throw err
     }
@@ -425,7 +461,8 @@ async function probeWindowsHost(sshHost) {
   const installed = parsed.bins.includes(name)
   // A host that answered the probe but enumerated nothing still has the drive
   // its HOME lives on; never leave the browser with an empty drive list.
-  const drives = parsed.drives.length > 0 ? parsed.drives : normalizeDrives([`${home.slice(0, 2)}/`])
+  const drives =
+    parsed.drives.length > 0 ? parsed.drives : normalizeDrives([`${home.slice(0, 2)}/`])
   return {
     home,
     remoteBin: joinRemotePath(home, `.waw/bin/${name}`),
@@ -447,22 +484,23 @@ async function probeWindowsHost(sshHost) {
  * specified.") does the PowerShell probe run.
  */
 async function resolveHostInstall(sshHost) {
-  const cached = hostCache.get(sshHost)
+  const host = requireSshHost(sshHost)
+  const cached = hostCache.get(host)
   if (cached) return { ...cached }
   const forced = process.env.WAW_REMOTE_OS?.trim().toLowerCase()
   if (forced === 'windows') {
-    const info = await probeWindowsHost(sshHost)
-    hostCache.set(sshHost, info)
+    const info = await probeWindowsHost(host)
+    hostCache.set(host, info)
     return info
   }
   try {
-    const info = await probePosixHost(sshHost)
-    hostCache.set(sshHost, info)
+    const info = await probePosixHost(host)
+    hostCache.set(host, info)
     return info
   } catch (err) {
     if (forced === 'posix') throw err
-    const info = await probeWindowsHost(sshHost)
-    hostCache.set(sshHost, info)
+    const info = await probeWindowsHost(host)
+    hostCache.set(host, info)
     return info
   }
 }
@@ -474,21 +512,18 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
     const fileName = remoteBin.slice(remoteBin.lastIndexOf('/') + 1)
     const remoteTmp = `${remoteDir}/${fileName}.tmp`
     try {
-      await run('ssh', [
-        ...sshBaseArgs(),
-        sshHost,
-        psScript(psMkdir(psPath(remoteDir)), psExe),
-      ])
+      await run('ssh', [...sshTargetArgs(sshHost, psScript(psMkdir(psPath(remoteDir)), psExe))])
       // scp resolves a relative target against the login user's home on both
       // OpenSSH builds; an absolute drive path is not portable there.
       await run('scp', [...scpBaseArgs(), localBin, `${sshHost}:.waw/bin/${fileName}.tmp`])
       await run('ssh', [
-        ...sshBaseArgs(),
-        sshHost,
-        psScript(
-          `Move-Item -LiteralPath ${psQuote(psPath(remoteTmp))} ` +
-            `-Destination ${psQuote(psPath(remoteBin))} -Force`,
-          psExe,
+        ...sshTargetArgs(
+          sshHost,
+          psScript(
+            `Move-Item -LiteralPath ${psQuote(psPath(remoteTmp))} ` +
+              `-Destination ${psQuote(psPath(remoteBin))} -Force`,
+            psExe,
+          ),
         ),
       ])
     } catch {
@@ -505,13 +540,14 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
   // truncate (ETXTBSY). Rename replaces the path while the old inode keeps serving.
   const remoteTmp = `${remoteBin}.new`
   try {
-    await run('ssh', [...sshBaseArgs(), sshHost, remoteSh(`mkdir -p ${shQuote(remoteDir)}`)])
+    await run('ssh', [...sshTargetArgs(sshHost, remoteSh(`mkdir -p ${shQuote(remoteDir)}`))])
     await run('scp', [...scpBaseArgs(), localBin, `${sshHost}:${remoteTmp}`])
     await run('ssh', [
-      ...sshBaseArgs(),
-      sshHost,
-      remoteSh(
-        `chmod +x ${shQuote(remoteTmp)} && mv -f ${shQuote(remoteTmp)} ${shQuote(remoteBin)}`,
+      ...sshTargetArgs(
+        sshHost,
+        remoteSh(
+          `chmod +x ${shQuote(remoteTmp)} && mv -f ${shQuote(remoteTmp)} ${shQuote(remoteBin)}`,
+        ),
       ),
     ])
   } catch {
@@ -559,23 +595,25 @@ export async function ensureRemoteTool(sshHost, localPath, name) {
     const remotePath = `${remoteDir}/${name}`
     const localSize = statSync(localPath).size
     const out = await run('ssh', [
-      ...sshBaseArgs(),
-      host,
-      remoteSh(
-        `if test -x ${shQuote(remotePath)}; then wc -c < ${shQuote(remotePath)}; else echo missing; fi`,
+      ...sshTargetArgs(
+        host,
+        remoteSh(
+          `if test -x ${shQuote(remotePath)}; then wc -c < ${shQuote(remotePath)}; else echo missing; fi`,
+        ),
       ),
     ])
     const lastLine = out.trim().split('\n').pop()?.trim() ?? ''
     const remoteSize = /^\d+$/.test(lastLine) ? Number(lastLine) : -1
     if (remoteSize !== localSize) {
       const remoteTmp = `${remotePath}.new`
-      await run('ssh', [...sshBaseArgs(), host, remoteSh(`mkdir -p ${shQuote(remoteDir)}`)])
+      await run('ssh', [...sshTargetArgs(host, remoteSh(`mkdir -p ${shQuote(remoteDir)}`))])
       await run('scp', [...scpBaseArgs(), localPath, `${host}:${remoteTmp}`])
       await run('ssh', [
-        ...sshBaseArgs(),
-        host,
-        remoteSh(
-          `chmod +x ${shQuote(remoteTmp)} && mv -f ${shQuote(remoteTmp)} ${shQuote(remotePath)}`,
+        ...sshTargetArgs(
+          host,
+          remoteSh(
+            `chmod +x ${shQuote(remoteTmp)} && mv -f ${shQuote(remoteTmp)} ${shQuote(remotePath)}`,
+          ),
         ),
       ])
     }
@@ -671,11 +709,10 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
       .filter((drive) => !sameRemotePath(drive, workspace, 'windows'))
       .map((drive) => ` --root ${psQuote(drive)}`)
       .join('')
-    const remoteCmd =
-      `& ${psQuote(remoteBin)} --workspace ${psQuote(workspace)} --token ${psQuote(token)}${extraRoots}`
+    const remoteCmd = `& ${psQuote(remoteBin)} --workspace ${psQuote(workspace)} --token ${psQuote(token)}${extraRoots}`
     return spawn(
       'ssh',
-      [...sshBaseArgs(), sshHost, powershellCommand(`${PS_PRELUDE}${remoteCmd}\n`, info.psExe)],
+      [...sshTargetArgs(sshHost, powershellCommand(`${PS_PRELUDE}${remoteCmd}\n`, info.psExe))],
       {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
@@ -684,7 +721,7 @@ async function spawnAgent(sshHost, workspace, token, { forceInstall = false } = 
     )
   }
   const remoteCmd = `${shQuote(remoteBin)} --workspace ${shQuote(workspace)} --token ${shQuote(token)}`
-  return spawn('ssh', [...sshBaseArgs(), sshHost, remoteSh(remoteCmd)], {
+  return spawn('ssh', [...sshTargetArgs(sshHost, remoteSh(remoteCmd))], {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     env: sshChildEnv(),
@@ -773,7 +810,7 @@ async function openRemoteAgent(target, opts = {}) {
     recordShellCapabilities(sshHost, ping.result)
     const ver = Number(ping.result?.protocolVersion ?? 0)
     const cachedOs = hostCache.get(sshHost)?.os
-    const reportedOs = ping.result?.os === 'windows' ? 'windows' : cachedOs ?? 'posix'
+    const reportedOs = ping.result?.os === 'windows' ? 'windows' : (cachedOs ?? 'posix')
     const required = reportedOs === 'windows' ? REQUIRED_PROTOCOL_VERSION : POSIX_PROTOCOL_VERSION
     if (sshHost !== 'local' && ver < required && !opts.forceInstall) {
       dropRemoteAgent(conn)

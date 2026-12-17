@@ -46,6 +46,8 @@ export interface WorkflowRouteDeps {
    * just switched off.
    */
   enabled?: () => boolean
+  /** Explicit loopback auth result; false refuses every workflow route. */
+  loopback?: boolean
 }
 
 /** A graph is small JSON; anything past this is not a prompt. */
@@ -120,6 +122,10 @@ export async function handleWorkflowRoutes(
 ): Promise<boolean> {
   const path = url.pathname.replace(/\/+$/, '')
   if (!path.startsWith('/workflow')) return false
+  if (deps.loopback === false) {
+    sendJson(res, 403, { ok: false, message: 'loopback only' })
+    return true
+  }
 
   // ---- GET /workflow/templates ------------------------------------------
   if (path === '/workflow/templates' && req.method === 'GET') {

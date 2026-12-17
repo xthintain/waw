@@ -15,7 +15,7 @@ import { remoteHomeDir } from '../../shell/ssh-discover'
  * Creating a project lives in RemoteProjectDialog (toolbar「远程」).
  */
 export function SshRemotePanel() {
-  const { profile, passphrase, discover, refresh } = useSshRemote()
+  const { profile, passphrase, hasPassphrase, discover, refresh } = useSshRemote()
   const [draft, setDraft] = useState<SshRemoteProfile>(profile)
   const [secret, setSecret] = useState(passphrase)
   const [query, setQuery] = useState('')
@@ -73,7 +73,7 @@ export function SshRemotePanel() {
   function onSecretChange(value: string) {
     setSecret(value)
     setSshPassphrase(value)
-    setNote(value ? '口令已自动保存' : '口令已清除')
+    setNote(value ? '口令已自动保存' : hasPassphrase ? '口令已保留' : '口令未设置')
   }
 
   async function testHost(host: SshConfigHost) {
@@ -242,7 +242,7 @@ export function SshRemotePanel() {
           type="password"
           autoComplete="off"
           value={secret}
-          placeholder="未设置"
+          placeholder={hasPassphrase ? '已保存（留空则保留）' : '未设置'}
           aria-label="口令"
           onChange={(event) => onSecretChange(event.target.value)}
         />

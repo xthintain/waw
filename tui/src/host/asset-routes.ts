@@ -32,10 +32,15 @@ export async function handleAssetRoutes(
   res: ServerResponse,
   url: URL,
   deps: HostDeps,
+  opts: { loopback?: boolean } = {},
 ): Promise<boolean> {
   const { session, hub, sseClients, INSTANCE, configDir, writeSse, writeFrame } = deps
   const path = url.pathname.replace(/\/+$/, '') || '/'
   const feed = session.feed
+  if (opts.loopback === false && !(req.method === 'GET' && path === '/health')) {
+    sendJson(res, 403, { ok: false, message: 'loopback only' })
+    return true
+  }
   if (req.method === 'GET' && path === '/health') {
     sendJson(
       res,

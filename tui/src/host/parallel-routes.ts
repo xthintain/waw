@@ -43,9 +43,14 @@ export async function handleParallelRoutes(
   res: ServerResponse,
   url: URL,
   deps: HostDeps,
+  opts: { loopback?: boolean } = {},
 ): Promise<boolean> {
   const path = url.pathname.replace(/\/+$/, '') || '/'
   if (!path.startsWith('/parallel')) return false
+  if (opts.loopback === false) {
+    sendJson(res, 403, { ok: false, message: 'loopback only' })
+    return true
+  }
   const feed = deps.session.feed
 
   if (req.method === 'POST' && path === '/parallel') {
@@ -67,6 +72,14 @@ export async function handleParallelRoutes(
     const prompt = typeof body.prompt === 'string' ? body.prompt : ''
     if (!parentId || !prompt.trim()) {
       sendJson(res, 400, { ok: false, message: 'parentId and prompt are required' })
+      return true
+    }
+    if (
+      typeof body.baseUrl === 'string' &&
+      body.baseUrl.trim() &&
+      !(typeof body.apiKey === 'string' && body.apiKey.trim())
+    ) {
+      sendJson(res, 400, { ok: false, message: 'apiKey required when overriding baseUrl' })
       return true
     }
     const result = (await feed.parallelCreate?.(parentId, prompt, {

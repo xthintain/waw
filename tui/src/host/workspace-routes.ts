@@ -1,7 +1,7 @@
 import { type IncomingMessage, type ServerResponse } from 'node:http'
 import { mkdir, stat } from 'node:fs/promises'
 
-import { readJson, sendJson } from './http-io.js'
+import { hasControlCharacters, readJson, sendJson } from './http-io.js'
 import { resolveLocalLocation } from './workspace-path.js'
 
 import {
@@ -35,12 +35,31 @@ import {
 import { hydrateBridgePassphrase } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
 
+/**
+ * A destination handed to the SSH bridge. Reject option injection (a leading
+ * `-` would become an ssh flag), whitespace/control characters, and anything
+ * outside the hostname/user/IPv6 charset.
+ */
+function parseRemoteHost(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  if (hasControlCharacters(value) || /\s/.test(value)) return null
+  const host = value.trim()
+  if (!host || host.startsWith('-')) return null
+  if (!/^[A-Za-z0-9._@:[\]]+$/.test(host)) return null
+  return host
+}
+
 export async function handleWorkspaceRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
   deps: HostDeps,
+  opts: { loopback?: boolean } = {},
 ): Promise<boolean> {
+  if (opts.loopback === false) {
+    sendJson(res, 403, { ok: false, message: 'loopback only' })
+    return true
+  }
   const { session, configDir, loadRemoteBridge } = deps
   const path = url.pathname.replace(/\/+$/, '') || '/'
   const feed = session.feed
@@ -150,10 +169,12 @@ export async function handleWorkspaceRoutes(
     try {
       const row = getSshProfile(configDir)
       void hydrateBridgePassphrase(configDir)
+      // Never return the unlock secret itself: the desktop only needs to know
+      // whether one is stored (so a blank field can leave it alone).
       sendJson(res, 200, {
         ok: true,
         profile: row?.profile ?? null,
-        passphrase: row?.passphrase ?? '',
+        hasPassphrase: Boolean(row?.passphrase),
         updatedAt: row?.updatedAt ?? 0,
         hosts: listSshHosts(configDir),
       })
@@ -172,9 +193,15 @@ export async function handleWorkspaceRoutes(
       passphrase?: string
     }
     try {
+      // A blank passphrase means "leave the stored secret alone": desktop
+      // auto-save sends the form state even when it never hydrated the secret.
+      const nextPassphrase =
+        typeof body.passphrase === 'string' && body.passphrase.trim().length > 0
+          ? body.passphrase
+          : undefined
       const row = upsertSshProfile(configDir, {
         profile: body.profile,
-        passphrase: body.passphrase,
+        ...(nextPassphrase !== undefined ? { passphrase: nextPassphrase } : {}),
       })
       const bridge = await loadRemoteBridge()
       bridge.setSshPassphrase?.(row.passphrase)
@@ -194,9 +221,15 @@ export async function handleWorkspaceRoutes(
   }
 
   // Push unlock secret to bridge and always persist (desktop auto-saves).
+  // A blank value keeps the stored secret: new windows never have the plaintext
+  // (GET /ssh/settings returns only hasPassphrase).
   if (req.method === 'POST' && path === '/ssh/passphrase') {
     const body = (await readJson(req)) as { passphrase?: string }
     const value = typeof body.passphrase === 'string' ? body.passphrase : ''
+    if (value.trim().length === 0) {
+      sendJson(res, 200, { ok: true })
+      return true
+    }
     try {
       upsertSshProfile(configDir, { passphrase: value })
       const bridge = await loadRemoteBridge()
@@ -213,9 +246,9 @@ export async function handleWorkspaceRoutes(
 
   if (req.method === 'POST' && path === '/remote/home') {
     const body = (await readJson(req)) as { host?: string; passphrase?: string }
-    const host = typeof body.host === 'string' ? body.host.trim() : ''
+    const host = parseRemoteHost(body.host)
     if (!host) {
-      sendJson(res, 400, { ok: false, message: 'host required' })
+      sendJson(res, 400, { ok: false, message: 'invalid host' })
       return true
     }
     try {
@@ -240,9 +273,9 @@ export async function handleWorkspaceRoutes(
     // Windows keeps each drive as its own root; a browser that only knows `C:/`
     // cannot even list `D:/`. POSIX hosts answer with an empty list.
     const body = (await readJson(req)) as { host?: string; passphrase?: string }
-    const host = typeof body.host === 'string' ? body.host.trim() : ''
+    const host = parseRemoteHost(body.host)
     if (!host) {
-      sendJson(res, 400, { ok: false, message: 'host required' })
+      sendJson(res, 400, { ok: false, message: 'invalid host' })
       return true
     }
     try {
@@ -264,12 +297,12 @@ export async function handleWorkspaceRoutes(
 
   if (req.method === 'POST' && path === '/remote/list-dir') {
     const body = (await readJson(req)) as { host?: string; path?: string; passphrase?: string }
-    const host = typeof body.host === 'string' ? body.host.trim() : ''
     // An empty path means "wherever browsing starts on that host": the bridge
     // picks `/` or `C:/` from the remote OS it probed.
     const dir = typeof body.path === 'string' ? body.path.trim() : ''
+    const host = parseRemoteHost(body.host)
     if (!host) {
-      sendJson(res, 400, { ok: false, message: 'host required' })
+      sendJson(res, 400, { ok: false, message: 'invalid host' })
       return true
     }
     try {

@@ -24,12 +24,26 @@ function isWireFormat(value: string | undefined): value is LlmWireFormat {
   return value === 'openai_chat' || value === 'openai_responses' || value === 'anthropic_messages'
 }
 
+/** A caller-chosen endpoint must come with a freshly supplied key; never reuse
+ * the host's stored key for an arbitrary baseUrl. */
+function baseUrlNeedsApiKey(body: { baseUrl?: unknown; apiKey?: unknown }): boolean {
+  const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
+  if (!baseUrl) return false
+  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+  return !apiKey
+}
+
 export async function handleRunRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
   deps: HostDeps,
+  opts: { loopback?: boolean } = {},
 ): Promise<boolean> {
+  if (opts.loopback === false) {
+    sendJson(res, 403, { ok: false, message: 'loopback only' })
+    return true
+  }
   const { session, configDir } = deps
   const path = url.pathname.replace(/\/+$/, '') || '/'
   const feed = session.feed
@@ -125,6 +139,10 @@ export async function handleRunRoutes(
     const prompt = (body.prompt ?? '').trim()
     if (!prompt) {
       sendJson(res, 400, { ok: false, message: 'prompt required' })
+      return true
+    }
+    if (baseUrlNeedsApiKey(body)) {
+      sendJson(res, 400, { ok: false, message: 'apiKey required when overriding baseUrl' })
       return true
     }
     const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
@@ -408,6 +426,10 @@ export async function handleRunRoutes(
       reasoningEffort?: string
       reasoningDialect?: string
     }
+    if (baseUrlNeedsApiKey(body)) {
+      sendJson(res, 400, { ok: false, message: 'apiKey required when overriding baseUrl' })
+      return true
+    }
     const sessionId =
       typeof body.sessionId === 'string' && body.sessionId.trim()
         ? body.sessionId.trim()
@@ -485,20 +507,23 @@ export async function handleRunRoutes(
     }
     const authStrategy = (body.authStrategy as LlmAuthStrategy | undefined) ?? 'bearer'
     const wireFormat = (body.wireFormat as LlmWireFormat | undefined) ?? 'openai_chat'
+    // Use ONLY the key explicitly submitted with this request: the stored key
+    // belongs to the configured endpoint, never to a caller-supplied one.
+    const probeKey = typeof body.apiKey === 'string' ? body.apiKey : undefined
     let result = await probeRemoteModels({
       baseUrl,
-      apiKey: body.apiKey,
+      apiKey: probeKey,
       wireFormat,
       authStrategy,
     })
     // cc-switch :15721 answers GET /v1/models with {"models":[]} unless the
     // request carries anthropic-version + x-api-key. Retry the other header
     // style when a key was given and the first list is empty.
-    if (result.ok && result.models.length === 0 && (body.apiKey ?? '').trim()) {
+    if (result.ok && result.models.length === 0 && (probeKey ?? '').trim()) {
       const alternate: LlmAuthStrategy = authStrategy === 'anthropic' ? 'bearer' : 'anthropic'
       const second = await probeRemoteModels({
         baseUrl,
-        apiKey: body.apiKey,
+        apiKey: probeKey,
         wireFormat,
         authStrategy: alternate,
       })

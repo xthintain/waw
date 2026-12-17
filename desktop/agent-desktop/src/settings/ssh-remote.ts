@@ -46,6 +46,7 @@ let hydratePromise: Promise<void> | null = null
 let persistTimer: ReturnType<typeof setTimeout> | null = null
 let profile: SshRemoteProfile = readLocalProfile()
 let passphrase = readLocalPassphrase()
+let remoteHasPassphrase = false
 
 function emit() {
   for (const fn of listeners) fn()
@@ -107,9 +108,10 @@ function schedulePersist() {
 /** Immediate write of profile + passphrase to meta.sqlite via tui-host. */
 export async function flushSshSettings(): Promise<boolean> {
   writeLocalCache(profile, passphrase)
+  // Omit a blank passphrase so the host keeps whatever secret it already has.
   const ok = await persistSshSettings({
     profile: { ...profile },
-    passphrase,
+    ...(passphrase.trim() ? { passphrase } : {}),
   })
   return ok
 }
@@ -143,11 +145,16 @@ export function patchSshRemoteProfile(patch: Partial<SshRemoteProfile>): SshRemo
 
 export function setSshPassphrase(value: string): void {
   passphrase = value
+  if (value.trim()) remoteHasPassphrase = true
   writeLocalCache(profile, passphrase)
   // Unlock bridge immediately; DB write is debounced with profile.
   void syncSshPassphrase(value)
   schedulePersist()
   emit()
+}
+
+export function hasStoredSshPassphrase(): boolean {
+  return remoteHasPassphrase
 }
 
 /** Pull durable settings from meta.sqlite (source of truth once host is up). */
@@ -162,9 +169,9 @@ export function ensureSshHydrated(): Promise<void> {
       }
       profile = { ...DEFAULT_SSH_PROFILE, ...rest }
     }
-    if (typeof remote.passphrase === 'string') {
-      passphrase = remote.passphrase
-    }
+    // The host no longer returns the secret; only whether one is stored. Keep
+    // this session's local value (if any) and never blank it from the host.
+    remoteHasPassphrase = remote.hasPassphrase
     writeLocalCache(profile, passphrase)
     if (passphrase) void syncSshPassphrase(passphrase)
     emit()
@@ -240,6 +247,7 @@ export function applyHostToProfile(target: SshRemoteProfile, host: SshConfigHost
 export function useSshRemote(): {
   profile: SshRemoteProfile
   passphrase: string
+  hasPassphrase: boolean
   discover: SshDiscoverResult | null
   patch: (patch: Partial<SshRemoteProfile>) => void
   setPassphrase: (value: string) => void
@@ -248,6 +256,7 @@ export function useSshRemote(): {
   const [snap, setSnap] = useState({
     profile,
     passphrase,
+    hasPassphrase: remoteHasPassphrase,
     discover: discoverCache,
   })
   useEffect(() => {
@@ -256,6 +265,7 @@ export function useSshRemote(): {
       setSnap({
         profile: getSshRemoteProfile(),
         passphrase: getSshPassphrase(),
+        hasPassphrase: hasStoredSshPassphrase(),
         discover: getSshDiscoverCache(),
       }),
     )
@@ -263,6 +273,7 @@ export function useSshRemote(): {
   return {
     profile: snap.profile,
     passphrase: snap.passphrase,
+    hasPassphrase: snap.hasPassphrase,
     discover: snap.discover,
     patch: patchSshRemoteProfile,
     setPassphrase: setSshPassphrase,

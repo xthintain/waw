@@ -1,6 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from 'node:http'
 
-import { cors, readJson, sendJson } from './http-io.js'
+import { cors, hasControlCharacters, readJson, sendJson } from './http-io.js'
 
 import type { HostDeps } from './host-deps.js'
 import { PLUGIN_API_CONTRACT } from '../plugin/api.js'
@@ -129,11 +129,23 @@ export async function handlePluginRoutes(
       sendJson(res, 400, { ok: false, reason: 'transport must be stdio|http|sse' })
       return true
     }
-    const command = (body.command ?? '').trim()
+    const rawCommand = typeof body.command === 'string' ? body.command : ''
+    const command = rawCommand.trim()
     const urlValue = (body.url ?? '').trim()
-    if (transport === 'stdio' && !command) {
-      sendJson(res, 400, { ok: false, reason: 'command required for a stdio server' })
-      return true
+    if (transport === 'stdio') {
+      if (!command) {
+        sendJson(res, 400, { ok: false, reason: 'command required for a stdio server' })
+        return true
+      }
+      // The command is spawned without a shell, so control characters (above
+      // all newlines) are never a legitimate executable path.
+      if (hasControlCharacters(rawCommand)) {
+        sendJson(res, 400, {
+          ok: false,
+          reason: 'command must not contain control characters or newlines',
+        })
+        return true
+      }
     }
     if (transport !== 'stdio') {
       let parsed: URL

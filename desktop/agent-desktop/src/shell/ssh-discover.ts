@@ -58,6 +58,9 @@ function hostBase(): string {
 
 /** Push key passphrase into tui-host (persists to meta.sqlite + unlocks ASKPASS). */
 export async function syncSshPassphrase(passphrase: string): Promise<boolean> {
+  // Blank input must never overwrite a stored secret: the host no longer returns
+  // it, so a new window's empty field does not mean "clear it".
+  if (!passphrase.trim()) return true
   try {
     const res = await fetch(`${hostBase()}/ssh/passphrase`, {
       method: 'POST',
@@ -75,12 +78,13 @@ export async function syncSshPassphrase(passphrase: string): Promise<boolean> {
 
 export type SshSettingsPayload = {
   profile: Record<string, unknown> | null
-  passphrase: string
+  /** Whether meta.sqlite holds a passphrase; the secret itself is never returned. */
+  hasPassphrase: boolean
   hosts: SshKnownHost[]
   updatedAt: number
 }
 
-/** Load SSH profile + passphrase + known hosts from tui-host meta.sqlite. */
+/** Load SSH profile + known hosts from tui-host meta.sqlite. */
 export async function fetchSshSettings(): Promise<SshSettingsPayload | null> {
   try {
     const res = await fetch(`${hostBase()}/ssh/settings`)
@@ -89,7 +93,7 @@ export async function fetchSshSettings(): Promise<SshSettingsPayload | null> {
     if (!data || data.ok === false) return null
     return {
       profile: (data.profile as Record<string, unknown> | null) ?? null,
-      passphrase: typeof data.passphrase === 'string' ? data.passphrase : '',
+      hasPassphrase: data.hasPassphrase === true,
       hosts: Array.isArray(data.hosts) ? (data.hosts as SshKnownHost[]) : [],
       updatedAt: Number(data.updatedAt) || 0,
     }
