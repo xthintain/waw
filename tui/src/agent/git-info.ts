@@ -18,12 +18,29 @@ export interface GitInfo {
   dirty?: number
 }
 
+/**
+ * Config overrides prepended to every git invocation.
+ *
+ * A workspace is untrusted input: its `.git/config` can name commands git runs
+ * automatically (`core.fsmonitor`, hooks via `core.hooksPath`, `diff.external`).
+ * `-c` overrides the repository config for this child process only, without
+ * modifying the user's repository. `/dev/null` works on Git for Windows too.
+ */
+const SAFE_GIT_CONFIG_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'diff.external=false',
+]
+
 /** One short, quiet git call. Any failure is an absent value, not an error. */
 function git(root: string, args: string[], timeoutMs = 3000): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
       'git',
-      args,
+      [...SAFE_GIT_CONFIG_ARGS, ...args],
       // `-C` rather than `cwd`: the root may be a path the shell would need to
       // quote, and execFile already passes an argv array.
       { cwd: root, timeout: timeoutMs, windowsHide: true, encoding: 'utf8' },

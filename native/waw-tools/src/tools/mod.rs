@@ -13,6 +13,7 @@ pub mod llm;
 pub mod memory;
 pub mod misc;
 pub mod patch_text;
+pub mod path_fence;
 pub mod plan;
 pub mod result;
 pub mod sandbox;

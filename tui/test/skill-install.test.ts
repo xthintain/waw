@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installSkill } from '../src/plugin-hub/skill-book/install.js'
+import { installSkill, slugify } from '../src/plugin-hub/skill-book/install.js'
 import type { PluginServer } from '../src/plugin-hub/types.js'
 import { buildZip, type ZipFixtureEntry } from './helpers/zip-fixture.js'
 
@@ -182,6 +182,42 @@ describe('installSkill — ClawHub', () => {
     await expect(installSkill(deps(), { source: 'clawhub', ref: 'awspace/pdf' })).rejects.toThrow(
       'SKILL.md',
     )
+  })
+})
+
+describe('installSkill — unsafe archive paths and slugs', () => {
+  it('refuses Win32 alias segments, reserved devices, colons and backslash traversal', async () => {
+    for (const bad of [
+      '.. /evil.md',
+      'foo./evil.md',
+      'foo /evil.md',
+      'nested/NUL',
+      'CON.txt',
+      'a:b',
+      '..\\evil.md',
+    ]) {
+      stubFetch(() =>
+        zip([
+          { path: 'SKILL.md', content: SKILL_MD },
+          { path: bad, content: 'x' },
+        ]),
+      )
+      await expect(
+        installSkill(deps(), { source: 'clawhub', ref: 'clawhub:awspace/pdf' }),
+        bad,
+      ).rejects.toThrow()
+      expect(existsSync(join(skillsDir, 'pdf'))).toBe(false)
+      expect(existsSync(join(skillsDir, '.incoming'))).toBe(false)
+    }
+  })
+
+  it('slugify never leaves a trailing dot after truncation and rejects device names', () => {
+    const truncated = slugify(`${'a'.repeat(59)}.tail`)
+    expect(truncated).toBe('a'.repeat(59))
+    expect(truncated).not.toMatch(/[.]$/)
+    expect(slugify('CON')).toBe('')
+    expect(slugify('NUL.txt')).toBe('')
+    expect(slugify('normal-name')).toBe('normal-name')
   })
 })
 

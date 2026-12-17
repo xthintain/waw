@@ -5,8 +5,17 @@
  * failed download or a hostile archive never leaves a half-written book the
  * model would read. Nothing here executes anything the archive contains.
  */
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { readZip, type ZipEntry } from './zip-archive.js'
 import { parseClawhubRef, parseGithubRef } from './refs.js'
@@ -14,6 +23,7 @@ import { downloadGithubZip } from './github.js'
 import { downloadClawhubZip, fetchClawhubMeta, selectBook } from './clawhub.js'
 import { parseSkillFrontmatterText } from './frontmatter.js'
 import { BUILTIN_SKILL_ID_SET } from './builtin.js'
+import { isReservedWindowsDeviceName, validateRelativeSegments } from './path-safety.js'
 import { SKILL_FILES_MAX } from './types.js'
 import type { SkillInstallRequest, SkillInstallResult, SkillSource } from './types.js'
 import type { PluginServer } from '../types.js'
@@ -207,6 +217,9 @@ function bookAt(entries: ZipEntry[], root: string): Book {
   return { root, files, skillMd: skillEntry.data.toString('utf8') }
 }
 
+const MAX_BOOK_ENTRIES = 2000
+const MAX_BOOK_BYTES = 50 * 1024 * 1024
+
 function writeBook(
   entries: ZipEntry[],
   root: string,
@@ -214,23 +227,59 @@ function writeBook(
   id: string,
   target: string,
 ): void {
+  if (entries.length > MAX_BOOK_ENTRIES) {
+    throw new Error(`压缩包条目过多（${entries.length} > ${MAX_BOOK_ENTRIES}）`)
+  }
   const incomingRoot = join(skillsDir, '.incoming')
   // A unique staging dir per attempt: a killed install must never make the next
   // one collide with its leftovers.
   const staging = join(incomingRoot, `${id}-${randomUUID().slice(0, 8)}`)
   const prefix = root ? `${root}/` : ''
   let committed = false
+  let writtenBytes = 0
   try {
     mkdirSync(staging, { recursive: true })
+    const canonicalStaging = realpathSync(staging)
     for (const entry of entries) {
       if (entry.isDir || !entry.path.startsWith(prefix)) continue
       const relative = prefix ? entry.path.slice(prefix.length) : entry.path
-      if (!relative || relative.split('/').includes('..')) continue
-      const dest = resolve(staging, ...relative.split('/'))
-      if (dest !== staging && !dest.startsWith(`${staging}${sep}`)) {
+      if (!relative) continue
+      const segments = relative.split('/')
+      const unsafe = validateRelativeSegments(segments)
+      if (unsafe) throw new Error(`压缩包包含不安全的路径段（${unsafe}）：${entry.path}`)
+      writtenBytes += entry.data.length
+      if (writtenBytes > MAX_BOOK_BYTES) throw new Error('压缩包解压后体积超过上限')
+      const dest = resolve(staging, ...segments)
+      if (dest === staging || !dest.startsWith(`${staging}${sep}`)) {
         throw new Error(`压缩包路径越界：${entry.path}`)
       }
       mkdirSync(dirname(dest), { recursive: true })
+      // Second check on the canonical destination: staging may itself sit under
+      // a symlink (e.g. a linked config dir), and no entry may escape it or
+      // land on a pre-existing symlink.
+      const canonicalParent = realpathSync(dirname(dest))
+      if (
+        canonicalParent !== canonicalStaging &&
+        !canonicalParent.startsWith(`${canonicalStaging}${sep}`)
+      ) {
+        throw new Error(`压缩包路径越界：${entry.path}`)
+      }
+      const canonicalDest = join(canonicalParent, basename(dest))
+      if (
+        canonicalDest === canonicalStaging ||
+        !canonicalDest.startsWith(`${canonicalStaging}${sep}`)
+      ) {
+        throw new Error(`压缩包路径越界：${entry.path}`)
+      }
+      let destStat: ReturnType<typeof lstatSync> | null = null
+      try {
+        destStat = lstatSync(dest)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      }
+      if (destStat?.isSymbolicLink()) {
+        throw new Error(`压缩包目标不能是符号链接：${entry.path}`)
+      }
       writeFileSync(dest, entry.data)
     }
     mkdirSync(skillsDir, { recursive: true })
@@ -261,10 +310,19 @@ function slugOf(ref: string): string {
 
 /** A file-system-safe, readable id. Collisions are refused by the caller. */
 export function slugify(name: string): string {
-  return name
+  // Strip trailing dots/hyphens BOTH before and after the length cut: slicing
+  // after the strip can leave a trailing dot, which Win32 aliases to the
+  // dotless directory name (C428).
+  let slug = name
     .normalize('NFKD')
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^[-.]+|[-.]+$/g, '')
     .slice(0, 60)
+    .replace(/^[-.]+|[-.]+$/g, '')
+  if (!slug || slug === '.' || slug === '..') return ''
+  if (/[ .:]$/.test(slug) || slug.includes(':')) return ''
+  if (isReservedWindowsDeviceName(slug)) return ''
+  slug = slug.replace(/[-.]+$/, '')
+  return slug
 }

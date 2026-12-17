@@ -2,6 +2,7 @@
 // Rejects encrypted entries, symlinks, path traversal and ZIP64; entry count,
 // per-entry size and total size are bounded both before and after inflating.
 import { inflateRawSync } from 'node:zlib'
+import { hasControlChars, unsafeArchiveSegmentReason } from './path-safety.js'
 
 export interface ZipLimits {
   /** Maximum number of entries. */
@@ -115,12 +116,21 @@ function findEocd(buf: Buffer): number {
 }
 
 function normalizeEntryPath(raw: string): string | null {
+  if (hasControlChars(raw)) {
+    throw new Error(`压缩包条目名包含控制字符：${JSON.stringify(raw)}`)
+  }
   const unified = raw.replace(/\\/g, '/')
   if (unified.startsWith('/') || /^[A-Za-z]:/.test(unified)) {
     throw new Error(`压缩包包含绝对路径：${raw}`)
   }
-  const parts = unified.split('/').filter((part) => part !== '' && part !== '.')
-  if (parts.includes('..')) throw new Error(`压缩包包含路径穿越：${raw}`)
+  const parts: string[] = []
+  for (const part of unified.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') throw new Error(`压缩包包含路径穿越：${raw}`)
+    const reason = unsafeArchiveSegmentReason(part)
+    if (reason) throw new Error(`压缩包包含不安全的路径段（${reason}）：${raw}`)
+    parts.push(part)
+  }
   return parts.length > 0 ? parts.join('/') : null
 }
 

@@ -11,6 +11,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renameWithRetry } from '../local/atomic-rename.js'
+import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
+
+const SAFE_STATE_DIR = /^[a-zA-Z0-9._-]+$/
+const WIN_RESERVED_DEVICE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/
 
 /**
  * Session ids are UUIDs; fall back to 'current' when a handler is invoked
@@ -20,9 +24,25 @@ export function sessionKey(id?: string): string {
   return id && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : 'current'
 }
 
+/** The state directory name must be one safe segment (no traversal/Win32 alias). */
+function assertSafeStateDir(dir: string): void {
+  const unsafe =
+    !dir ||
+    dir === '.' ||
+    dir === '..' ||
+    !SAFE_STATE_DIR.test(dir) ||
+    dir.endsWith('.') ||
+    WIN_RESERVED_DEVICE.test(dir.split('.')[0]!.toUpperCase())
+  if (unsafe) throw new Error(`非法的会话状态目录：${dir}`)
+}
+
 /** `.waw/<dir>/<sessionKey>.json` — the one file a session's state lives in. */
 export function sessionFilePath(workspaceRoot: string, dir: string, id?: string): string {
-  return join(workspaceRoot, '.waw', dir, `${sessionKey(id)}.json`)
+  assertSafeStateDir(dir)
+  const relativePath = `.waw/${dir}/${sessionKey(id)}.json`
+  const fenced = resolvePathAgainstRoots(workspaceRoot, relativePath)
+  if (!fenced.ok) throw new Error(`非法的会话状态路径：${fenced.reason}`)
+  return fenced.path
 }
 
 /**

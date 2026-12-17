@@ -1,6 +1,7 @@
 /** apply_patch 入参规范化：协议过转义 + Codex/git 两种补丁识别。TUI-local copy (must not import agent-service). */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, normalize, relative, resolve } from 'node:path'
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { resolvePathAgainstRoots } from './resolve-path.js'
 import { decodeTextFile, encodeTextFile, type DecodedTextFile } from './text-file-encoding.js'
 
 export function looksLikeCodexPatch(text: string): boolean {
@@ -35,20 +36,32 @@ export function unescapePatchEscapes(raw: string): string {
 }
 
 function assertInsideRoot(root: string, rel: string): string {
-  const cleaned = rel.replace(/^[\\/]+/, '').replace(/^\.[\\/]/, '')
-  if (isAbsolute(cleaned) || cleaned.split(/[/\\]/).includes('..')) {
+  const cleaned = rel.replace(/^\.[\\/]/, '')
+  if (
+    !cleaned ||
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('\\') ||
+    /^[a-zA-Z]:/.test(cleaned)
+  ) {
     throw new Error(`patch path escapes workspace: ${rel}`)
   }
-  const abs = resolve(root, normalize(cleaned))
-  const base = resolve(root)
-  // Compare via `relative` rather than a hardcoded '/' prefix: on Windows
-  // `resolve()` returns backslash paths, so `abs.startsWith(base + '/')` would
-  // reject every legitimate child.
-  const relToBase = relative(base, abs)
-  if (relToBase.startsWith('..') || isAbsolute(relToBase)) {
-    throw new Error(`patch path escapes workspace: ${rel}`)
+  const fenced = resolvePathAgainstRoots(root, cleaned)
+  if (!fenced.ok) throw new Error(`patch path escapes workspace: ${rel}`)
+  return fenced.path
+}
+
+/** A patch write must not land through a symlink at the final path. */
+function assertNotSymlink(abs: string, label: string): void {
+  let stat
+  try {
+    stat = lstatSync(abs)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw err
   }
-  return abs
+  if (stat.isSymbolicLink()) {
+    throw new Error(`patch path escapes workspace: ${label}`)
+  }
 }
 
 /**
@@ -156,10 +169,12 @@ export function applyCodexPatch(root: string, text: string): string[] {
         .map((l) => l.slice(1))
         .join('\n')
       mkdirSync(dirname(abs), { recursive: true })
+      assertNotSymlink(abs, op.path)
       writeFileSync(abs, content.endsWith('\n') ? content : `${content}\n`, 'utf8')
       done.push(`added ${op.path}`)
       continue
     }
+    assertNotSymlink(abs, op.path)
     const file = readTextForPatch(abs, op.path)
     let content = file.text
     const hunks: string[][] = []
@@ -178,6 +193,7 @@ export function applyCodexPatch(root: string, text: string): string[] {
       if (h.every((l) => !l.trim())) continue
       content = applyHunk(content, h)
     }
+    assertNotSymlink(abs, op.path)
     writeFileSync(abs, encodeTextFile(content, file.encoding))
     done.push(`updated ${op.path}`)
   }

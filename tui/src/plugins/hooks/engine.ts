@@ -285,19 +285,27 @@ export function extractWrittenPath(
     const p = String(args.path ?? '').trim()
     if (p) return stripShellQuotes(p)
   }
-  // 2) apply_patch：从 patch 文本第一个文件头提取
+  // 2) apply_patch：优先解析真正的操作头（Codex *** Add/Update/Delete File）
+  // 与 diff --git，最后才回退到 unified diff 的 +++ 行。新增内容行也可能以
+  // `+++ ` 开头，先匹配内容行会被伪造路径带出工作区。
   if (toolName === 'cmd::apply_patch' || toolName === 'fs::apply_patch') {
     const patch = String(args.patch ?? args.diff ?? '')
+    const m3 = patch.match(/^\*\*\*\s+(?:Add|Update|Delete) File:\s+(.+)$/m)
+    if (m3 && m3[1]) return stripShellQuotes(m3[1].trim())
+    const m2 = patch.match(/^diff\s+--git\s+a\/[^\s]+\s+b\/([^\s]+)/m)
+    if (m2 && m2[1]) return stripShellQuotes(m2[1])
+    const paired = patch.match(/^---\s+[^\n]+\n\+\+\+\s+([^\s\t]+)/m)
+    if (paired && paired[1]) {
+      const raw = stripShellQuotes(paired[1])
+      // 去掉统一 diff 的 b/ 前缀，得到相对工作区根的路径
+      return raw.startsWith('b/') ? raw.slice(2) : raw
+    }
     const m = patch.match(/^\+\+\+\s+([^\s\t]+)/m)
     if (m && m[1]) {
       const raw = stripShellQuotes(m[1])
       // 去掉统一 diff 的 b/ 前缀，得到相对工作区根的路径
       return raw.startsWith('b/') ? raw.slice(2) : raw
     }
-    const m2 = patch.match(/^diff\s+--git\s+a\/[^\s]+\s+b\/([^\s]+)/m)
-    if (m2 && m2[1]) return stripShellQuotes(m2[1])
-    const m3 = patch.match(/^\*\*\*\s+(?:Add|Update|Delete) File:\s+(.+)$/m)
-    if (m3 && m3[1]) return stripShellQuotes(m3[1].trim())
     return null
   }
   // 3) shell::exec：命令文本中重定向写入的目标文件
@@ -354,11 +362,14 @@ function resolveTargetFile(
   void ctx
   const raw = extractWrittenPath(toolName, args, root)
   if (!raw) return null
-  if (isAbsolute(raw)) {
-    return roots.some((r) => raw.startsWith(r.endsWith('/') ? r : `${r}/`)) ? raw : null
+  // Both relative and absolute spellings go through the same fence: it
+  // normalizes `..`/`.` and resolves symlinks, so `<root>/../secret.ts` and
+  // `<root>-evil/x.ts` no longer pass a raw string prefix check.
+  for (const candidateRoot of roots.length > 0 ? roots : [root]) {
+    const resolved = resolvePathAgainstRoots(candidateRoot, raw)
+    if (resolved.ok) return resolved.path
   }
-  const resolved = resolvePathAgainstRoots(root, raw)
-  return resolved.ok ? resolved.path : null
+  return null
 }
 
 function skipOutcome(prefix: string, summary: string): HookRunOutcome {

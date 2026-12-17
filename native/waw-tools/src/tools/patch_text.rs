@@ -7,10 +7,12 @@
 
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::fs::resolve_against_root;
+use super::path_fence::reject_symlink_target;
 use super::text_encoding::{decode_text_file, encode_text_file};
 
 fn any_line(text: &str, predicate: impl Fn(&str) -> bool) -> bool {
@@ -150,54 +152,25 @@ pub fn sanitize_apply_patch_args(args: &Value) -> Value {
     Value::Object(record)
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::RootDir | Component::Prefix(_) => out.push(component.as_os_str()),
-            Component::Normal(part) => out.push(part),
-        }
-    }
-    if out.as_os_str().is_empty() {
-        out.push(".");
-    }
-    out
-}
-
-fn absolute(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        normalize_lexical(path)
-    } else {
-        normalize_lexical(
-            &std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(path),
-        )
-    }
-}
-
 fn assert_inside_root(root: &str, rel: &str) -> Result<PathBuf, String> {
-    let mut cleaned = rel.trim_start_matches(['\\', '/']);
+    let mut cleaned = rel;
     if let Some(rest) = cleaned.strip_prefix("./") {
         cleaned = rest;
     } else if let Some(rest) = cleaned.strip_prefix(".\\") {
         cleaned = rest;
     }
-    let absolute_path = Path::new(cleaned).is_absolute();
-    let has_parent = cleaned.split(['/', '\\']).any(|part| part == "..");
-    if absolute_path || has_parent {
+    let bytes = cleaned.as_bytes();
+    let drive_spelling = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if cleaned.is_empty()
+        || cleaned.starts_with('/')
+        || cleaned.starts_with('\\')
+        || drive_spelling
+        || Path::new(cleaned).is_absolute()
+    {
         return Err(format!("patch path escapes workspace: {rel}"));
     }
-    let base = absolute(Path::new(root));
-    let target = normalize_lexical(&base.join(cleaned));
-    if target != base && !target.starts_with(&base) {
-        return Err(format!("patch path escapes workspace: {rel}"));
-    }
-    Ok(target)
+    resolve_against_root(Path::new(root), cleaned)
+        .map_err(|_| format!("patch path escapes workspace: {rel}"))
 }
 
 fn node_open_error(path: &Path, err: &io::Error) -> String {
@@ -366,10 +339,14 @@ pub fn apply_codex_patch(root: &str, text: &str) -> Result<Vec<String>, String> 
             if let Some(parent) = abs.parent() {
                 fs::create_dir_all(parent).map_err(|err| node_open_error(parent, &err))?;
             }
+            reject_symlink_target(&abs)
+                .map_err(|_| format!("patch path escapes workspace: {}", op.path))?;
             fs::write(&abs, content).map_err(|err| node_open_error(&abs, &err))?;
             done.push(format!("added {}", op.path));
             continue;
         }
+        reject_symlink_target(&abs)
+            .map_err(|_| format!("patch path escapes workspace: {}", op.path))?;
         let file = read_text_for_patch(&abs, &op.path)?;
         let mut content = file.text;
         let mut hunks: Vec<Vec<String>> = Vec::new();
@@ -395,6 +372,8 @@ pub fn apply_codex_patch(root: &str, text: &str) -> Result<Vec<String>, String> 
             }
             content = apply_hunk(&content, &hunk)?;
         }
+        reject_symlink_target(&abs)
+            .map_err(|_| format!("patch path escapes workspace: {}", op.path))?;
         fs::write(&abs, encode_text_file(&content, file.encoding))
             .map_err(|err| node_open_error(&abs, &err))?;
         done.push(format!("updated {}", op.path));
@@ -466,6 +445,42 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("patch path escapes workspace"));
+        // Win32 alias segments and absolute paths are refused too.
+        for bad in [".. /outside", "foo./outside", "NUL", "/etc/passwd"] {
+            let err = apply_codex_patch(
+                &root_str,
+                &format!("*** Begin Patch\n*** Add File: {bad}\n+x\n*** End Patch"),
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("patch path escapes workspace"),
+                "unexpected error for {bad:?}: {err}"
+            );
+        }
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_write_through_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root("symlink");
+        let outside = temp_root("symlink-outside");
+        fs::write(outside.join("target.txt"), "before").unwrap();
+        symlink(outside.join("target.txt"), root.join("link.txt")).unwrap();
+        let root_str = root.to_string_lossy().to_string();
+        let err = apply_codex_patch(
+            &root_str,
+            "*** Begin Patch\n*** Add File: link.txt\n+after\n*** End Patch",
+        )
+        .unwrap_err();
+        assert!(err.contains("patch path escapes workspace"));
+        assert_eq!(
+            fs::read_to_string(outside.join("target.txt")).unwrap(),
+            "before"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

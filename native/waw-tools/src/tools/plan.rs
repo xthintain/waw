@@ -197,10 +197,8 @@ fn summary(plan: Option<&Value>) -> Value {
 }
 
 fn read_plan(workspace: &Path, session: Option<&str>) -> Option<Value> {
-    let file = workspace
-        .join(".waw")
-        .join("plans")
-        .join(format!("{}.json", session_key(session)));
+    let relative = format!(".waw/plans/{}.json", session_key(session));
+    let file = super::fs::resolve_against_root(workspace, &relative).ok()?;
     let text = fs::read_to_string(file).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     if str_of(&value, "status") == Some("cleared") {
@@ -243,5 +241,27 @@ mod tests {
     #[test]
     fn cleared_plans_are_null() {
         assert_eq!(summary(None), json!({ "plan": null }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_plan_file_symlinked_outside_the_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("waw-plan-root-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("waw-plan-outside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(root.join(".waw/plans")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("s1.json");
+        fs::write(&secret, r#"{"id":"p1","status":"active","todos":[]}"#).unwrap();
+        symlink(&secret, root.join(".waw/plans/s1.json")).unwrap();
+        let result = get(&json!({ "__sessionId": "s1" }), &root);
+        let body = serde_json::to_value(&result).unwrap();
+        let text = body["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text, "{\n  \"plan\": null\n}");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

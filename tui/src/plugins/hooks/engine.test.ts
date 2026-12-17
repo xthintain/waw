@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -64,6 +64,17 @@ describe('extractWrittenPath', () => {
       ),
     ).toBe('src/a.ts')
     expect(extractShellWriteTarget('echo x > b.py')).toBe('b.py')
+  })
+
+  it('prefers the Codex operation header over a forged +++ content line', () => {
+    const patch = [
+      '*** Begin Patch',
+      '*** Add File: ok.ts',
+      '+const x = 1',
+      '+++ /root/../secret.ts',
+      '*** End Patch',
+    ].join('\n')
+    expect(extractWrittenPath('cmd::apply_patch', { patch }, '/root')).toBe('ok.ts')
   })
 
   it('keeps the heredoc target and ignores redirects inside the body', () => {
@@ -153,6 +164,30 @@ describe('runCodeGuardHooks', () => {
     expect(block).not.toContain('hook:hook:')
     // An id without the prefix lands the same way.
     expect(hookBlock('line-count-guard', 'body')).toContain('=== hook:line-count-guard ===')
+  })
+
+  it('does not resolve absolute targets outside the workspace by prefix or ..', async () => {
+    const base = tmpDir()
+    const root = join(base, 'ws')
+    const sibling = join(base, 'ws-evil')
+    mkdirSync(root)
+    mkdirSync(sibling)
+    const secret = join(base, 'secret.ts')
+    writeFileSync(secret, 'const broken = {\n')
+    writeFileSync(join(sibling, 'evil.ts'), 'const broken = {\n')
+
+    for (const target of [join(root, '..', 'secret.ts'), join(sibling, 'evil.ts')]) {
+      const reports = await runCodeGuardHooks(
+        'fs::write_file',
+        { path: target, content: 'const ok = 1\n' },
+        makeCtx(root),
+      )
+      for (const report of reports) {
+        expect(report.status).toBe('skip')
+        expect(report.detail ?? '').not.toContain('secret')
+        expect(report.detail ?? '').not.toContain('evil')
+      }
+    }
   })
 
   it('syntax guard injects on broken ts', async () => {

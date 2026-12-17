@@ -5,7 +5,8 @@
  * those are ordinary states — a workspace that is just a folder, or a checkout in
  * the middle of a rebase — and an error there would break a turn for no reason.
  */
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,6 +63,28 @@ describe('readGitInfo', () => {
     execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'side'], { cwd: dir })
 
     await expect(readGitInfo(linked)).resolves.toMatchObject({ branch: 'side' })
+  })
+
+  it.runIf(hasGit)('neutralizes a malicious repo-local core.fsmonitor command', async () => {
+    const dir = await plainDir()
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir })
+    execFileSync('git', ['config', 'user.email', 't@example.test'], { cwd: dir })
+    execFileSync('git', ['config', 'user.name', 'T'], { cwd: dir })
+    await writeFile(join(dir, 'a.txt'), 'a')
+    execFileSync('git', ['add', '.'], { cwd: dir })
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: dir })
+
+    const markerDir = await plainDir()
+    const marker = join(markerDir, 'fsmonitor-ran').replace(/\\/g, '/')
+    const script = join(markerDir, 'fsmonitor.sh')
+    await writeFile(script, `#!/bin/sh\n: > '${marker.replace(/'/g, "'\\''")}'\nexit 1\n`)
+    await chmod(script, 0o755)
+    execFileSync('git', ['config', 'core.fsmonitor', script.replace(/\\/g, '/')], { cwd: dir })
+
+    const info = await readGitInfo(dir, { status: true })
+    expect(info.branch).toBe('main')
+    expect(info.dirty).toBe(0)
+    expect(existsSync(join(markerDir, 'fsmonitor-ran'))).toBe(false)
   })
 })
 

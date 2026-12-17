@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { CallToolResult } from '../src/agent/types.js'
-import { WawTools } from '../src/host/native-tools/waw-tools.js'
+import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
+
+const binary = resolveWawToolsBinary()
 
 const FIXTURE = `#!/usr/bin/env node
 import fs from 'node:fs'
@@ -48,24 +50,6 @@ let dir: string
 let tools: WawTools | null = null
 const previous = process.env.BDY_CORE_BIN
 
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'waw-native-bdy-tool-'))
-  const bin = join(dir, 'fake-bdy-core.mjs')
-  await writeFile(bin, FIXTURE, 'utf8')
-  await chmod(bin, 0o755)
-  process.env.BDY_CORE_BIN = bin
-  process.env.REQUEST_LOG = join(dir, 'requests.log')
-  tools = new WawTools()
-})
-
-afterEach(() => {
-  tools?.close()
-  tools = null
-  if (previous === undefined) delete process.env.BDY_CORE_BIN
-  else process.env.BDY_CORE_BIN = previous
-  delete process.env.REQUEST_LOG
-})
-
 function json(result: CallToolResult): Record<string, unknown> {
   const block = result.content[0]
   if (!block || block.type !== 'text') throw new Error('expected text result')
@@ -80,7 +64,28 @@ async function call(name: string, args: Record<string, unknown>): Promise<CallTo
   })
 }
 
-describe('native bdy tools', () => {
+// Like the other native parity suites, skip when the sidecar binary is not
+// built (clean checkout). `bdy::*` is POSIX-only (WawTools.supports()), and the
+// fixture is a `.mjs` script spawned directly by Rust, so skip on win32 too.
+describe.skipIf(!binary || process.platform === 'win32')('native bdy tools', () => {
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'waw-native-bdy-tool-'))
+    const bin = join(dir, 'fake-bdy-core.mjs')
+    await writeFile(bin, FIXTURE, 'utf8')
+    await chmod(bin, 0o755)
+    process.env.BDY_CORE_BIN = bin
+    process.env.REQUEST_LOG = join(dir, 'requests.log')
+    tools = new WawTools(binary)
+  })
+
+  afterEach(() => {
+    tools?.close()
+    tools = null
+    if (previous === undefined) delete process.env.BDY_CORE_BIN
+    else process.env.BDY_CORE_BIN = previous
+    delete process.env.REQUEST_LOG
+  })
+
   it('keeps ls/seach/mkdir/rm/cp/mv parameter shapes', async () => {
     const ls = await call('bdy::ls', { path: '/x', space: 'home' })
     expect(json(ls)).toMatchObject({

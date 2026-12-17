@@ -32,6 +32,38 @@ describe('resolveRemotePath', () => {
   })
 })
 
+describe('resolveRemotePath — Windows', () => {
+  const roots = remoteRoots('C:/Users/alice/ws')
+
+  it('resolves ordinary relative and absolute paths inside the binding', () => {
+    expect(resolveRemotePath(roots, 'src/app.ts')).toEqual({
+      ok: true,
+      path: 'C:/Users/alice/ws/src/app.ts',
+    })
+    expect(resolveRemotePath(roots, 'C:/Users/alice/ws/sub')).toEqual({
+      ok: true,
+      path: 'C:/Users/alice/ws/sub',
+    })
+  })
+
+  it('refuses Win32 alias segments, reserved devices, ADS colons and drive-relative paths', () => {
+    for (const bad of [
+      '.. /.. /Users/Public',
+      '.. .',
+      'sub/.. /escape',
+      'foo.',
+      'foo ',
+      'NUL',
+      'nested/CON.txt',
+      'a:b',
+      'C:relative',
+      'C:/Users/alice/ws-evil/x',
+    ]) {
+      expect(resolveRemotePath(roots, bad).ok, bad).toBe(false)
+    }
+  })
+})
+
 describe('isRemoteRoot', () => {
   it('recognises the binding itself, with or without a trailing slash', () => {
     expect(isRemoteRoot(['/data/ws'], '/data/ws')).toBe(true)

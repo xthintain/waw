@@ -5,19 +5,24 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+use super::path_fence::{
+    canonicalize_best_effort, reject_symlink_target, validate_target_segments, within_root,
+};
 use super::result::{arg_string, ToolResult};
 
 /// Resolve `target` inside `root`, rejecting any escape.
 ///
-/// This is a lexical mirror of `tui/src/agent/tools/resolve-path.ts`: `resolve`
-/// normalises `.`/`..`, absolute paths inside the root are allowed, and a
-/// Windows drive/UNC spelling is rejected on a non-Windows host instead of
-/// being silently joined into the root. It is deliberately NOT a realpath
-/// check — the TS tool follow symlinks, and changing that would change the
-/// tool's meaning.
+/// Mirrors `tui/src/agent/tools/resolve-path.ts`: `resolve` normalises
+/// `.`/`..`, absolute paths inside the root are allowed, Win32 alias segments
+/// (`.. `, `foo.`, reserved devices, ADS colons) and drive-relative forms are
+/// rejected, and both root and target (or their nearest existing ancestor) are
+/// canonicalized so a symlink/junction cannot escape the workspace root.
 pub fn resolve_against_root(root: &Path, target: &str) -> Result<PathBuf, String> {
     #[cfg(not(windows))]
     if looks_like_windows_absolute(target) {
+        return Err(format!("path escapes workspace root: {target}"));
+    }
+    if validate_target_segments(target).is_err() {
         return Err(format!("path escapes workspace root: {target}"));
     }
 
@@ -39,7 +44,14 @@ pub fn resolve_against_root(root: &Path, target: &str) -> Result<PathBuf, String
     };
     let abs = normalize(&joined);
 
-    if !within(&base, &abs) {
+    if !within_root(&base, &abs) {
+        return Err(format!("path escapes workspace root: {}", abs.display()));
+    }
+    let canonical_base = canonicalize_best_effort(&base)
+        .map_err(|_| format!("path escapes workspace root: {}", abs.display()))?;
+    let canonical_abs = canonicalize_best_effort(&abs)
+        .map_err(|_| format!("path escapes workspace root: {}", abs.display()))?;
+    if !within_root(&canonical_base, &canonical_abs) {
         return Err(format!("path escapes workspace root: {}", abs.display()));
     }
     Ok(abs)
@@ -63,47 +75,6 @@ fn normalize(path: &Path) -> PathBuf {
         out.push(".");
     }
     out
-}
-
-fn within(root: &Path, target: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        // Windows paths compare case-insensitively. Do it component-wise so a
-        // sibling whose name merely starts with the root's name cannot pass.
-        let mut root_parts = root.components();
-        let mut target_parts = target.components();
-        loop {
-            match (root_parts.next(), target_parts.next()) {
-                (None, _) => return true,
-                (Some(_), None) => return false,
-                (Some(a), Some(b)) => {
-                    let a = a.as_os_str().to_string_lossy().to_lowercase();
-                    let b = b.as_os_str().to_string_lossy().to_lowercase();
-                    if a != b {
-                        return false;
-                    }
-                }
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        target == root || target.starts_with(root)
-    }
-}
-
-fn looks_like_windows_absolute(target: &str) -> bool {
-    let bytes = target.as_bytes();
-    let drive = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/');
-    let unc = bytes.len() >= 3
-        && (bytes[0] == b'\\' || bytes[0] == b'/')
-        && (bytes[1] == b'\\' || bytes[1] == b'/')
-        && bytes[2] != b'\\'
-        && bytes[2] != b'/';
-    drive || unc
 }
 
 fn iso_time(time: SystemTime) -> String {
@@ -278,6 +249,11 @@ pub fn write_file(args: &Value, workspace_root: &Path) -> ToolResult {
         .get("mkdir")
         .map(|v| v != &Value::Bool(false))
         .unwrap_or(true);
+    if let Err(reason) = reject_symlink_target(&resolved) {
+        return ToolResult::json_error(
+            &json!({ "error": reason, "path": resolved.to_string_lossy() }),
+        );
+    }
     if mkdir {
         if let Some(parent) = resolved.parent() {
             if let Err(err) = fs::create_dir_all(parent) {
@@ -453,6 +429,13 @@ pub fn move_path(args: &Value, workspace_root: &Path) -> ToolResult {
         Ok(path) => path,
         Err(reason) => return ToolResult::json_error(&json!({ "error": reason })),
     };
+    if let Err(reason) = reject_symlink_target(&dst) {
+        return ToolResult::json_error(&json!({
+            "error": reason,
+            "from": src.to_string_lossy(),
+            "to": dst.to_string_lossy(),
+        }));
+    }
     if let Some(parent) = dst.parent() {
         if let Err(err) = fs::create_dir_all(parent) {
             return ToolResult::json_error(&json!({
@@ -522,6 +505,75 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[test]
+    fn rejects_win32_alias_segments() {
+        let root = temp_root("alias");
+        for bad in [
+            "sub/.. /.. /Windows/win.ini",
+            ".. /escape",
+            ". /file",
+            "foo./bar",
+            "foo /bar",
+            "NUL",
+            "nested/CON.txt",
+            "COM1.log",
+            "a:b",
+            "C:relative",
+            "file\0name",
+        ] {
+            assert!(
+                resolve_against_root(&root, bad).is_err(),
+                "expected alias path to be rejected: {bad:?}"
+            );
+        }
+        assert!(resolve_against_root(&root, "normal.name").is_ok());
+        assert!(resolve_against_root(&root, "dir/file.txt").is_ok());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_escape_on_read_write_and_final_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root("symlink-root");
+        let outside = temp_root("symlink-outside");
+        fs::write(outside.join("secret.txt"), "secret").unwrap();
+
+        // Directory symlink pointing outside the root.
+        symlink(&outside, root.join("out")).unwrap();
+        assert!(resolve_against_root(&root, "out/secret.txt").is_err());
+        assert!(resolve_against_root(&root, "out/new.txt").is_err());
+        let written = write_file(
+            &serde_json::json!({ "path": "out/new.txt", "content": "x" }),
+            &root,
+        );
+        assert!(written.is_error == Some(true));
+        assert!(!outside.join("new.txt").exists());
+
+        // File symlink pointing outside.
+        symlink(outside.join("secret.txt"), root.join("leak.txt")).unwrap();
+        assert!(resolve_against_root(&root, "leak.txt").is_err());
+
+        // Symlink pointing inside the root resolves safely, but writing through
+        // an existing final symlink is still refused.
+        fs::write(root.join("inside.txt"), "before").unwrap();
+        symlink(root.join("inside.txt"), root.join("alias.txt")).unwrap();
+        assert!(resolve_against_root(&root, "alias.txt").is_ok());
+        let write_alias = write_file(
+            &serde_json::json!({ "path": "alias.txt", "content": "after" }),
+            &root,
+        );
+        assert!(write_alias.is_error == Some(true));
+        assert_eq!(
+            fs::read_to_string(root.join("inside.txt")).unwrap(),
+            "before"
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&outside).unwrap();
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn rejects_windows_spelling_on_unix() {
@@ -587,7 +639,8 @@ mod tests {
             &root,
         );
         let body = serde_json::to_value(&ranged).unwrap();
-        let parsed: Value = serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
+        let parsed: Value =
+            serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(parsed["content"], "2: two\n3: three\n4: four");
         assert_eq!(parsed["totalLines"], 5);
         assert_eq!(parsed["startLine"], 2);
@@ -598,7 +651,8 @@ mod tests {
             &root,
         );
         let body = serde_json::to_value(&plain).unwrap();
-        let parsed: Value = serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
+        let parsed: Value =
+            serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(parsed["content"], "two\nthree");
 
         let capped = slice_read_file_payload(
