@@ -112,27 +112,36 @@ func preserveHook(hookPath string, data []byte) error {
 	}
 }
 
+// shellSingleQuote renders s as a POSIX shell single-quoted literal. Every
+// embedded single quote is closed, escaped with a backslash and re-opened so
+// no character in s (including $(), backticks, spaces and newlines) is
+// interpreted by the shell. NUL cannot appear in an operating-system path and
+// is stripped defensively.
+func shellSingleQuote(s string) string {
+	s = strings.ReplaceAll(s, "\x00", "")
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func postCommitHook(r Repo) string {
-	// Git for Windows runs hooks under Git Bash. A backslash path survives the
-	// quoted `%q` assignment but not the following pathname expansion, so the
-	// `"$hook".bdynd-original*` loop silently matches nothing. Slash paths
-	// (C:/…) are understood by Git Bash and by POSIX hosts alike.
+	// Git for Windows runs hooks under Git Bash. Slash paths (C:/…) are
+	// understood by Git Bash and by POSIX hosts alike. Paths are single-quoted
+	// literals: Go %q double quotes would still expand $() and backticks.
 	hookPath := filepath.ToSlash(filepath.Join(r.Root, ".git", "hooks", "post-commit"))
 	return fmt.Sprintf(`#!/bin/sh
 # bdynd git event hook: runs the user's own hooks first, then records this
 # commit; never blocks a Git commit.
-hook=%q
+hook=%s
 for f in "$hook".bdynd-original*; do
   if [ -x "$f" ]; then "$f" "$@" || true; fi
 done
-meta_dir=%q
+meta_dir=%s
 mkdir -p "$meta_dir" || exit 0
 sha=$(git rev-parse HEAD 2>/dev/null) || exit 0
 parent=$(git rev-list --parents -n 1 HEAD 2>/dev/null | cut -d' ' -f2-)
 branch=$(git branch --show-current 2>/dev/null || true)
 now=$(date +%%s000 2>/dev/null || true)
-printf '%%s\t%%s\t%%s\t%%s\n' "$sha" "$parent" "$branch" "$now" >> %q
-`, hookPath, filepath.ToSlash(r.Dir), filepath.ToSlash(r.GitEventsPath()))
+printf '%%s\t%%s\t%%s\t%%s\n' "$sha" "$parent" "$branch" "$now" >> %s
+`, shellSingleQuote(hookPath), shellSingleQuote(filepath.ToSlash(r.Dir)), shellSingleQuote(filepath.ToSlash(r.GitEventsPath())))
 }
 
 func branchHook(r Repo) string {
@@ -140,14 +149,14 @@ func branchHook(r Repo) string {
 	return fmt.Sprintf(`#!/bin/sh
 # bdynd git branch hook: runs the user's own hooks first, then records newly
 # created local branches; never blocks Git.
-hook=%q
+hook=%s
 tmp=$(mktemp 2>/dev/null) || tmp=
 if [ -n "$tmp" ]; then cat > "$tmp"; fi
 for f in "$hook".bdynd-original*; do
   if [ -x "$f" ]; then "$f" "$@" < "${tmp:-/dev/null}" || true; fi
 done
 [ "$1" = "committed" ] || { [ -n "$tmp" ] && rm -f "$tmp"; exit 0; }
-meta_dir=%q
+meta_dir=%s
 mkdir -p "$meta_dir" || { [ -n "$tmp" ] && rm -f "$tmp"; exit 0; }
 now=$(date +%%s000 2>/dev/null || true)
 while IFS=' ' read -r old new ref; do
@@ -157,11 +166,11 @@ while IFS=' ' read -r old new ref; do
   case "$new" in *[!0]*) ;; *) continue ;; esac
   branch=${ref#refs/heads/}
   [ -n "$branch" ] || continue
-  printf '%%s\t%%s\t%%s\n' "$branch" "$new" "$now" >> %q
+  printf '%%s\t%%s\t%%s\n' "$branch" "$new" "$now" >> %s
 done < "${tmp:-/dev/null}"
 [ -n "$tmp" ] && rm -f "$tmp"
 exit 0
-`, hookPath, filepath.ToSlash(r.Dir), filepath.ToSlash(r.GitBranchesPath()))
+`, shellSingleQuote(hookPath), shellSingleQuote(filepath.ToSlash(r.Dir)), shellSingleQuote(filepath.ToSlash(r.GitBranchesPath())))
 }
 
 // excludeBdyndFromGit keeps bdynd's local index, event queue, and timeline
@@ -266,12 +275,24 @@ func readGitCommitEventLinesFrom(r Repo, offset int64) ([]gitCommitEventLine, in
 
 func parseGitCommitEventLine(line string) (GitCommitEvent, bool) {
 	parts := strings.Split(line, "\t")
-	if len(parts) != 4 || strings.TrimSpace(parts[0]) == "" {
+	if len(parts) != 4 {
 		return GitCommitEvent{}, false
+	}
+	sha := strings.TrimSpace(parts[0])
+	if !validGitSHA(sha) {
+		return GitCommitEvent{}, false
+	}
+	if parts[0] != sha {
+		parts[0] = sha
+	}
+	for _, parent := range strings.Fields(parts[1]) {
+		if !validGitSHA(parent) {
+			return GitCommitEvent{}, false
+		}
 	}
 	var ms int64
 	_, _ = fmt.Sscan(parts[3], &ms)
-	return GitCommitEvent{SHA: parts[0], ParentSHA: parts[1], Branch: parts[2], TimeMs: ms}, true
+	return GitCommitEvent{SHA: sha, ParentSHA: parts[1], Branch: parts[2], TimeMs: ms}, true
 }
 
 // readGitEventsOffset returns the stored offset; a missing or corrupt file

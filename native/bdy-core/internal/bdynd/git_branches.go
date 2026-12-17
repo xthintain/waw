@@ -49,7 +49,7 @@ func ReadGitBranchEvents(r Repo) ([]GitBranchEvent, error) {
 		}
 		branch := strings.TrimSpace(parts[0])
 		sha := strings.TrimSpace(parts[1])
-		if branch == "" || sha == "" {
+		if branch == "" || !validGitSHA(sha) {
 			continue
 		}
 		var ms int64
@@ -100,10 +100,10 @@ func PendingGitBranchEvents(r Repo, store *timeline.Store) ([]GitBranchEvent, er
 // commit. Git creates refs/heads/<default> from all zeros then, which is a root
 // commit, not a fork: the timeline root node already represents it.
 func (r Repo) branchEventIsInitialCommit(ev GitBranchEvent) bool {
-	if ev.Branch != r.Config.DefaultBranch {
+	if ev.Branch != r.Config.DefaultBranch || !validGitSHA(ev.SHA) {
 		return false
 	}
-	listing, err := gitOutput(r.Root, "rev-list", "--parents", "-n", "1", ev.SHA)
+	listing, err := gitOutput(r.Root, "rev-list", "--parents", "-n", "1", ev.SHA, "--")
 	if err != nil {
 		return false
 	}
@@ -237,6 +237,9 @@ func resolveForkParent(r Repo, store *timeline.Store, base string) *timeline.Nod
 }
 
 func gitParentSHA(root, sha string) string {
+	if !validGitSHA(sha) {
+		return ""
+	}
 	parent, err := gitOutput(root, "rev-parse", sha+"^")
 	if err != nil {
 		return ""

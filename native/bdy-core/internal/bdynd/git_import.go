@@ -83,7 +83,7 @@ func ImportLocalGitHistory(ctx context.Context, r Repo, store *timeline.Store) (
 	bySHA := map[string]*gitRev{}
 	order := make([]string, 0)
 	for _, tip := range tips {
-		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--topo-order", "--reverse", tip.Name)
+		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--topo-order", "--reverse", "refs/heads/"+tip.Name, "--")
 		if err != nil {
 			return 0, fmt.Errorf("rev-list %s: %w", tip.Name, err)
 		}
@@ -168,7 +168,7 @@ func SyncGitHistory(ctx context.Context, r Repo, store *timeline.Store) (int, er
 	bySHA := map[string]*gitRev{}
 	order := make([]string, 0)
 	for _, tip := range tips {
-		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--topo-order", "--reverse", tip.Name)
+		listing, err := gitOutput(r.Root, "rev-list", "--parents", "--topo-order", "--reverse", "refs/heads/"+tip.Name, "--")
 		if err != nil {
 			return 0, fmt.Errorf("rev-list %s: %w", tip.Name, err)
 		}
@@ -275,7 +275,11 @@ func fillGitCommitMeta(root string, bySHA map[string]*gitRev, shas []string) err
 			end = len(shas)
 		}
 		args := []string{"log", "--no-walk=unsorted", "--format=%H%x1f%an%x1f%ct%x1f%s"}
-		args = append(args, shas[start:end]...)
+		for _, sha := range shas[start:end] {
+			if validGitSHA(sha) {
+				args = append(args, sha)
+			}
+		}
 		out, err := gitOutput(root, args...)
 		if err != nil {
 			return err
@@ -334,7 +338,10 @@ func MaterializeTimelineRootManifests(ctx context.Context, r Repo, store *timeli
 }
 
 func gitCommitMeta(root, sha string) (author, subject string, unix int64, err error) {
-	out, err := gitOutput(root, "show", "-s", "--format=%an%x09%s%x09%ct", sha)
+	if !validGitSHA(sha) {
+		return "", "", 0, fmt.Errorf("invalid git sha %q", sha)
+	}
+	out, err := gitOutput(root, "show", "-s", "--format=%an%x09%s%x09%ct", sha, "--")
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -366,6 +373,9 @@ func ImportGitCommitsAfter(ctx context.Context, r Repo, store *timeline.Store, s
 	if sinceSHA == "" {
 		return 0, nil, fmt.Errorf("anchor commit has no git sha")
 	}
+	if !validGitSHA(sinceSHA) {
+		return 0, nil, fmt.Errorf("invalid anchor git sha %q", sinceSHA)
+	}
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		ref = GitCurrentBranch(r.Root)
@@ -373,7 +383,10 @@ func ImportGitCommitsAfter(ctx context.Context, r Repo, store *timeline.Store, s
 	if ref == "" {
 		ref = DefaultBranch
 	}
-	listing, err := gitOutput(r.Root, "rev-list", "--parents", "--reverse", "--topo-order", sinceSHA+".."+ref)
+	if strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, "\x00\n\r") {
+		return 0, nil, fmt.Errorf("invalid git ref %q", ref)
+	}
+	listing, err := gitOutput(r.Root, "rev-list", "--parents", "--reverse", "--topo-order", sinceSHA+".."+ref, "--")
 	if err != nil {
 		return 0, nil, fmt.Errorf("rev-list %s..%s: %w", sinceSHA, ref, err)
 	}

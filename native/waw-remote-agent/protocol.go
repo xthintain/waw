@@ -131,15 +131,15 @@ type frameWriter interface {
 type agent struct {
 	workspace string
 	/** 允许访问的根目录集合（第一个是默认工作区）。 */
-	roots     []string
+	roots []string
 	/** 本机可用的 shell：POSIX 只有 bash/sh；Windows 有 PowerShell + 可选 Git Bash（见 shell.go）。 */
-	shells    shellSet
-	token     string
-	agentID   string
-	mu        sync.Mutex
-	cancels   map[string]context.CancelFunc
-	outMu     sync.Mutex
-	writer    frameWriter
+	shells  shellSet
+	token   string
+	agentID string
+	mu      sync.Mutex
+	cancels map[string]context.CancelFunc
+	outMu   sync.Mutex
+	writer  frameWriter
 
 	/** Background jobs (job_start family). Guarded by jobMu. */
 	jobMu    sync.Mutex
@@ -497,14 +497,14 @@ func (a *agent) handleRemove(req request) {
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 		return
 	}
-	// EVERY configured root is off limits, not just --workspace: `--root /data/ws2`
-	// is a place this agent may work IN, and a recursive remove of the root itself
-	// would wipe the whole tree the operator meant to expose (both sides resolved,
-	// so "rm ." and a symlink to the root are refused too).
+	// EVERY configured root is off limits, not just --workspace, and so is any
+	// ancestor directory that contains a configured root (for example removing
+	// a parent root while a nested --root lives inside it). Both sides are
+	// resolved, so "rm .", a symlink to a root and nested roots are refused too.
 	real := realPath(path)
 	for _, root := range a.roots {
-		if real == realPath(root) {
-			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cannot remove root"})
+		if containsOrEquals(real, realPath(root)) {
+			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cannot remove root or its ancestor"})
 			return
 		}
 	}
@@ -558,7 +558,7 @@ func normalizeRoots(workspace string, extra []string) []string {
 // insideRoot：cand 等于 root 或位于其下。
 //
 // 用 filepath.Rel 而不是 "root + 分隔符" 前缀比较：前缀法在 Windows 盘符根
-//（C:\）上会拼出双分隔符，把该根下的所有路径都当成越界；Rel 还会把卷不同的
+// （C:\）上会拼出双分隔符，把该根下的所有路径都当成越界；Rel 还会把卷不同的
 // 路径判为错误（越界），这正是我们要的。
 func insideRoot(cand, root string) bool {
 	rel, err := filepath.Rel(root, cand)
@@ -566,6 +566,23 @@ func insideRoot(cand, root string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
+}
+
+// containsOrEquals reports whether candidate is target itself or an ancestor
+// directory of target. Both paths must already be absolute/cleaned (or
+// resolved); comparison folds case on Windows.
+func containsOrEquals(candidate, target string) bool {
+	cand := filepath.Clean(candidate)
+	tgt := filepath.Clean(target)
+	if runtime.GOOS == "windows" {
+		cand = strings.ToLower(cand)
+		tgt = strings.ToLower(tgt)
+	}
+	rel, err := filepath.Rel(cand, tgt)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel))
 }
 
 // realPath 解析符号链接，但对「尚不存在的路径」保留其已存在的祖先。

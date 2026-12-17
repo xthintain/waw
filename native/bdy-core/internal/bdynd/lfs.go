@@ -114,19 +114,70 @@ func StoreLFSFile(r Repo, path string) (LFSPointer, error) {
 		return LFSPointer{}, err
 	}
 	p := LFSPointer{OID: oidPrefixSHA256 + hex.EncodeToString(h.Sum(nil)), Size: n}
-	dest := LFSObjectPath(r, p.OID)
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	hash, err := oidHash(p.OID)
+	if err != nil {
 		return LFSPointer{}, err
+	}
+	dest := filepath.Join(r.Dir, "lfs", "objects", "sha256", hash[:2], hash)
+	rel, err := filepath.Rel(r.Root, dest)
+	if err != nil {
+		return LFSPointer{}, err
+	}
+	if err := EnsureNoSymlinkComponents(r.Root, rel); err != nil {
+		return LFSPointer{}, err
+	}
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return LFSPointer{}, err
+	}
+	if err := EnsureNoSymlinkComponents(r.Root, rel); err != nil {
+		return LFSPointer{}, err
+	}
+	if info, statErr := os.Lstat(dest); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return LFSPointer{}, fmt.Errorf("refusing to overwrite symbolic link %q", rel)
+		}
+		if info.IsDir() {
+			return LFSPointer{}, fmt.Errorf("lfs object path %q is a directory", rel)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return LFSPointer{}, statErr
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return LFSPointer{}, err
 	}
-	out, err := os.Create(dest)
+	tmp, err := os.CreateTemp(dir, ".lfs-*")
 	if err != nil {
 		return LFSPointer{}, err
 	}
-	defer out.Close()
-	if _, err := io.Copy(out, f); err != nil {
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	verify := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, verify), f); err != nil {
+		cleanup()
+		return LFSPointer{}, err
+	}
+	if oidPrefixSHA256+hex.EncodeToString(verify.Sum(nil)) != p.OID {
+		cleanup()
+		return LFSPointer{}, fmt.Errorf("lfs source changed while storing %q", rel)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		cleanup()
+		return LFSPointer{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return LFSPointer{}, err
+	}
+	if err := EnsureNoSymlinkComponents(r.Root, rel); err != nil {
+		_ = os.Remove(tmpName)
+		return LFSPointer{}, err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		_ = os.Remove(tmpName)
 		return LFSPointer{}, err
 	}
 	return p, nil

@@ -594,7 +594,7 @@ func mergeText(ours, base, theirs []byte) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	cmd := exec.Command("git", "merge-file", "-p", "--diff3", oursPath, basePath, theirsPath)
+	cmd := bdynd.GitCommand("", "merge-file", "-p", "--diff3", oursPath, basePath, theirsPath)
 	stdout, err := cmd.Output()
 	if err == nil {
 		return stdout, 0, nil
@@ -625,7 +625,7 @@ func lineStats(before, after []byte) (additions, deletions int) {
 	if err := os.WriteFile(afterPath, after, 0o644); err != nil {
 		return estimateLineStats(before, after)
 	}
-	cmd := exec.Command("git", "diff", "--no-index", "--numstat", "--", beforePath, afterPath)
+	cmd := bdynd.GitCommand("", "diff", "--no-index", "--numstat", "--", beforePath, afterPath)
 	out, err := cmd.Output()
 	if err != nil && len(out) == 0 {
 		return estimateLineStats(before, after)
@@ -952,17 +952,31 @@ func writeMergedManifest(store *timeline.Store, base bdynd.SnapshotManifest, fil
 
 func validateManifestPaths(manifest bdynd.SnapshotManifest) error {
 	for _, entry := range manifest.Files {
-		clean := filepath.ToSlash(filepath.Clean(entry.Path))
-		if entry.Path == "" || filepath.IsAbs(entry.Path) || clean == ".." || strings.HasPrefix(clean, "../") {
-			return fmt.Errorf("合并结果包含不安全的路径 %q", entry.Path)
+		if _, err := bdynd.ValidateRestorePathForHost(entry.Path, bdynd.IgnoreMatcher{}); err != nil {
+			return fmt.Errorf("合并结果包含不安全的路径 %q: %w", entry.Path, err)
 		}
 	}
 	return nil
 }
 
 func writeMergeMarkers(r bdynd.Repo, files []mergedFile) error {
-	for _, file := range files {
-		path := filepath.Join(r.Root, filepath.FromSlash(file.Path))
+	ignore, err := bdynd.LoadIgnore(r)
+	if err != nil {
+		return err
+	}
+	validated := make([]mergedFile, len(files))
+	for i, file := range files {
+		clean, err := bdynd.ValidateRestorePathForHost(file.Path, ignore)
+		if err != nil {
+			return fmt.Errorf("合并结果包含不安全的路径 %q: %w", file.Path, err)
+		}
+		file.Path = clean
+		validated[i] = file
+	}
+	for _, file := range validated {
+		if err := bdynd.EnsureNoSymlinkComponents(r.Root, file.Path); err != nil {
+			return err
+		}
 		if file.Conflict != "" {
 			// Binary and delete/modify conflicts have no text layout to merge.
 			// Keep the ours-side file exactly as it is: deleting it would lose
@@ -973,7 +987,7 @@ func writeMergeMarkers(r bdynd.Repo, files []mergedFile) error {
 		} else if file.Entry == nil {
 			// Only a resolved deletion removes the file (one side deleted it
 			// while the other left the base unchanged). Conflicts never do.
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			if err := bdynd.RemoveFileNoFollow(r.Root, file.Path); err != nil {
 				return err
 			}
 			continue
@@ -983,10 +997,7 @@ func writeMergeMarkers(r bdynd.Repo, files []mergedFile) error {
 			// matches the ours manifest, so there is nothing to write.
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, file.Data, os.FileMode(file.Entry.Mode)&0o777); err != nil {
+		if err := bdynd.WriteFileNoFollow(r.Root, file.Path, file.Data, os.FileMode(file.Entry.Mode)&0o777); err != nil {
 			return err
 		}
 	}

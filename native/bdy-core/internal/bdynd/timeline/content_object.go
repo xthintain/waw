@@ -13,14 +13,16 @@ import (
 func (s *Store) WriteContentObject(payload []byte, blockID string) (ObjectRef, error) {
 	sum := HashBytes(payload)
 	oid := "sha256:" + sum
+	if err := ValidateObjectID(oid); err != nil {
+		return ObjectRef{}, err
+	}
 	path := s.Layout.ObjectPath(oid)
 	// Content-addressed objects are immutable: skip redundant disk rewrites when
-	// the exact object already exists on disk with matching length.
-	if info, err := os.Stat(path); err != nil || info.IsDir() || info.Size() != int64(len(payload)) {
-		if err := os.MkdirAll(s.Layout.ObjectsDir(), 0o755); err != nil {
-			return ObjectRef{}, err
-		}
-		if err := os.WriteFile(path, payload, 0o644); err != nil {
+	// the exact object already exists as a regular file with matching length.
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() == int64(len(payload)) && ensureNoSymlinkComponents(s.Layout.Root, path) == nil {
+		// already stored
+	} else {
+		if err := writeObjectFileAtomic(s.Layout, path, payload, 0o644); err != nil {
 			return ObjectRef{}, err
 		}
 	}
@@ -36,17 +38,33 @@ func (s *Store) WriteContentObject(payload []byte, blockID string) (ObjectRef, e
 // LocalObjectPath returns the existing local path for a content object, if any.
 // It prefers the encoded name and falls back to the raw `sha256:<hex>` name
 // written before LocalFileName existed, best-effort renaming that file to the
-// encoded name. It returns "" when no local object exists.
+// encoded name. Invalid object ids and symlinked paths return "".
 func (s *Store) LocalObjectPath(oid string) string {
+	if ValidateObjectID(oid) != nil {
+		return ""
+	}
 	path := s.Layout.ObjectPath(oid)
-	if _, err := os.Stat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return ""
+		}
+		if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
+			return ""
+		}
 		return path
 	}
 	legacy := s.Layout.LegacyObjectPath(oid)
-	if legacy == path {
+	if legacy == path || filepath.Dir(legacy) != s.Layout.ObjectsDir() {
 		return ""
 	}
-	if _, err := os.Stat(legacy); err != nil {
+	info, err := os.Lstat(legacy)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return ""
+	}
+	if err := ensureNoSymlinkComponents(s.Layout.Root, legacy); err != nil {
+		return ""
+	}
+	if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
 		return ""
 	}
 	if err := os.Rename(legacy, path); err != nil {
@@ -64,14 +82,18 @@ func (s *Store) LocalObjectPath(oid string) string {
 // their raw `sha256:<hex>` id; that file is still readable and, once verified,
 // is migrated to the encoded name so the legacy layout drains naturally.
 func (s *Store) ReadContentObject(oid string) ([]byte, error) {
+	if err := ValidateObjectID(oid); err != nil {
+		return nil, err
+	}
 	path := s.Layout.ObjectPath(oid)
-	data, err := os.ReadFile(path)
+	data, err := readObjectFileNoFollow(s.Layout, path)
 	legacyPath := ""
 	if os.IsNotExist(err) {
-		legacyPath = s.Layout.LegacyObjectPath(oid)
-		if legacyPath != path {
-			if legacy, legacyErr := os.ReadFile(legacyPath); legacyErr == nil {
-				data, err = legacy, nil
+		legacy := s.Layout.LegacyObjectPath(oid)
+		if legacy != path && filepath.Dir(legacy) == s.Layout.ObjectsDir() {
+			if legacyData, legacyErr := readObjectFileNoFollow(s.Layout, legacy); legacyErr == nil {
+				data, err = legacyData, nil
+				legacyPath = legacy
 			}
 		}
 	}
@@ -84,7 +106,11 @@ func (s *Store) ReadContentObject(oid string) ([]byte, error) {
 	if legacyPath != "" {
 		// Best-effort: the verified payload was already read, so a failed
 		// rename only means the next read falls back to the legacy name again.
-		_ = os.Rename(legacyPath, path)
+		if ensureNoSymlinkComponents(s.Layout.Root, path) == nil {
+			if info, statErr := os.Lstat(path); os.IsNotExist(statErr) || (statErr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0) {
+				_ = os.Rename(legacyPath, path)
+			}
+		}
 	}
 	return data, nil
 }
@@ -93,6 +119,9 @@ func (s *Store) ReadContentObject(oid string) ([]byte, error) {
 // downloads it from the configured remote, verifies it, then publishes it
 // atomically. Corrupt remote data never replaces a valid local object.
 func (s *Store) EnsureContentObject(ctx context.Context, oid string) ([]byte, error) {
+	if err := ValidateObjectID(oid); err != nil {
+		return nil, err
+	}
 	data, err := s.ReadContentObject(oid)
 	if err == nil {
 		return data, nil
@@ -104,10 +133,38 @@ func (s *Store) EnsureContentObject(ctx context.Context, oid string) ([]byte, er
 		return nil, fmt.Errorf("content object %s is not local and no remote transfer is configured", oid)
 	}
 	path := s.Layout.ObjectPath(oid)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
 		return nil, err
 	}
-	tmp := path + ".bdy-download"
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
+		return nil, err
+	}
+	if info, statErr := os.Lstat(path); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("refusing to overwrite symbolic link %q", path)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("object path %q is a directory", path)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return nil, statErr
+	}
+	tmpFile, err := os.CreateTemp(dir, ".bdy-download-*")
+	if err != nil {
+		return nil, err
+	}
+	tmp := tmpFile.Name()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return nil, err
+	}
+	if err := os.Remove(tmp); err != nil {
+		return nil, err
+	}
 	defer os.Remove(tmp)
 	if err := s.Transfer.DownloadFile(ctx, s.Remote.ObjectPath(oid), tmp); err != nil {
 		return nil, err
@@ -118,6 +175,9 @@ func (s *Store) EnsureContentObject(ctx context.Context, oid string) ([]byte, er
 	}
 	if ConversationObjectID(data) != oid {
 		return nil, fmt.Errorf("downloaded content object %s hash mismatch", oid)
+	}
+	if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
+		return nil, err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return nil, err

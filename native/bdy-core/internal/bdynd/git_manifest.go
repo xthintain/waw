@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -28,6 +27,9 @@ type gitTreeBlob struct {
 func CaptureGitCommitManifest(ctx context.Context, r Repo, store *timeline.Store, sha string) (timeline.ObjectRef, []timeline.ObjectRef, error) {
 	if store == nil || sha == "" {
 		return timeline.ObjectRef{}, nil, fmt.Errorf("timeline store and git sha are required")
+	}
+	if !validGitSHA(sha) {
+		return timeline.ObjectRef{}, nil, fmt.Errorf("invalid git sha %q", sha)
 	}
 	ignore, err := LoadIgnore(r)
 	if err != nil {
@@ -109,7 +111,7 @@ func storeGitBlobsBatch(ctx context.Context, root string, store *timeline.Store,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch")
+	cmd := GitCommandContext(ctx, root, "cat-file", "--batch")
 	cmd.Dir = root
 	var input bytes.Buffer
 	for _, oid := range blobOIDs {
@@ -178,9 +180,7 @@ func storeGitBlobsBatch(ctx context.Context, root string, store *timeline.Store,
 }
 
 func gitBytes(root string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = root
-	return cmd.Output()
+	return GitCommand(root, args...).Output()
 }
 
 func parseGitMode(raw string) (uint32, error) {

@@ -2,6 +2,7 @@ package bdynd
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -16,20 +17,38 @@ func CheckoutTree(r Repo, treeOID string) error {
 		return err
 	}
 	current, _ := LoadIndex(r)
+	validatedEntries := make([]IndexEntry, 0, len(entries))
 	next := map[string]IndexEntry{}
 	for _, entry := range entries {
-		next[entry.Path] = entry
+		clean, err := ValidateRestorePathForHost(entry.Path, ignore)
+		if err != nil {
+			return fmt.Errorf("unsafe tree entry %q: %w", entry.Path, err)
+		}
+		entry.Path = clean
+		validatedEntries = append(validatedEntries, entry)
+		next[clean] = entry
 	}
+	validatedCurrent := make([]IndexEntry, 0, len(current.Entries))
 	for _, entry := range sortedIndexEntries(current) {
+		clean, err := ValidateRestorePathForHost(entry.Path, ignore)
+		if err != nil {
+			return fmt.Errorf("unsafe index entry %q: %w", entry.Path, err)
+		}
+		entry.Path = clean
+		validatedCurrent = append(validatedCurrent, entry)
+	}
+	for _, entry := range validatedCurrent {
 		if _, ok := next[entry.Path]; ok {
 			continue
 		}
 		if ignore.Ignored(entry.Path, false) {
 			continue
 		}
-		_ = os.Remove(filepath.Join(r.Root, entry.Path))
+		if err := RemoveFileNoFollow(r.Root, entry.Path); err != nil {
+			return err
+		}
 	}
-	for _, entry := range entries {
+	for _, entry := range validatedEntries {
 		if entry.Kind != KindBlob {
 			continue
 		}
@@ -40,14 +59,14 @@ func CheckoutTree(r Repo, treeOID string) error {
 		if err != nil {
 			return err
 		}
-		dest := filepath.Join(r.Root, entry.Path)
+		if err := EnsureNoSymlinkComponents(r.Root, entry.Path); err != nil {
+			return err
+		}
+		dest := filepath.Join(r.Root, filepath.FromSlash(entry.Path))
 		if prev, err := os.ReadFile(dest); err == nil && bytes.Equal(prev, data) {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(dest, data, 0o644); err != nil {
+		if err := WriteFileNoFollow(r.Root, entry.Path, data, 0o644); err != nil {
 			return err
 		}
 	}

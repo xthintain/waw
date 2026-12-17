@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"baiduyunStorage/internal/bdynd/timeline"
 )
@@ -46,26 +48,154 @@ type restoreJournal struct {
 
 func (r Repo) restoreJournalPath() string { return filepath.Join(r.Dir, restoreJournalFileName) }
 
+func (r Repo) restoreJournalRelPath() string { return DirName + "/" + restoreJournalFileName }
+
+func (r Repo) readRestoreJournalFile() ([]byte, error) {
+	return ReadFileNoFollow(r.Root, r.restoreJournalRelPath())
+}
+
+func parseRestoreJournal(r Repo, data []byte) (restoreJournal, error) {
+	var journal restoreJournal
+	if err := json.Unmarshal(data, &journal); err != nil {
+		return restoreJournal{}, fmt.Errorf("read restore journal: %w", err)
+	}
+	return validateRestoreJournal(r, journal)
+}
+
+func quarantineRestoreJournal(r Repo, cause error) error {
+	path := r.restoreJournalPath()
+	dest := path + ".invalid"
+	_ = os.Remove(dest)
+	if err := os.Rename(path, dest); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("%w (quarantine failed: %v)", cause, err)
+	}
+	return fmt.Errorf("%w; invalid journal quarantined", cause)
+}
+
+func sameCleanPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
+// validateRestoreTempDir confines a journaled staging/backup directory to a
+// freshly created sibling of the project root with the expected prefix. The
+// directory itself must not be a symbolic link.
+func validateRestoreTempDir(r Repo, raw, prefix string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("empty temporary directory")
+	}
+	var candidate string
+	if !filepath.IsAbs(raw) {
+		// Accept .bdynd/<prefixed-name> relative journals (both historical
+		// schemas) but resolve them strictly below the repository metadata
+		// directory so a forged journal cannot point anywhere else.
+		clean, err := normalizeRestoreRelPath(runtime.GOOS, raw)
+		if err != nil {
+			return "", fmt.Errorf("must be an absolute path or inside %s: %w", DirName, err)
+		}
+		parts := strings.Split(clean, "/")
+		if len(parts) != 2 || parts[0] != DirName {
+			return "", fmt.Errorf("must be directly inside %s", DirName)
+		}
+		base := parts[1]
+		if !strings.HasPrefix(base, prefix) || len(base) == len(prefix) {
+			return "", fmt.Errorf("unexpected temporary directory prefix %q", base)
+		}
+		if err := EnsureNoSymlinkComponents(r.Root, clean); err != nil {
+			return "", err
+		}
+		candidate = filepath.Join(r.Root, filepath.FromSlash(clean))
+	} else {
+		clean := filepath.Clean(raw)
+		if !sameCleanPath(clean, raw) {
+			return "", fmt.Errorf("path is not clean")
+		}
+		rootParent := filepath.Dir(filepath.Clean(r.Root))
+		if !sameCleanPath(filepath.Dir(clean), rootParent) {
+			return "", fmt.Errorf("must be a sibling of the project root")
+		}
+		if sameCleanPath(clean, filepath.Clean(r.Root)) {
+			return "", fmt.Errorf("must not be the project root")
+		}
+		base := filepath.Base(clean)
+		if !strings.HasPrefix(base, prefix) || len(base) == len(prefix) {
+			return "", fmt.Errorf("unexpected temporary directory prefix %q", base)
+		}
+		candidate = clean
+	}
+	info, err := os.Lstat(candidate)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return candidate, nil
+		}
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("must not be a symbolic link")
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("must be a directory")
+	}
+	return candidate, nil
+}
+
+func validateRestoreJournal(r Repo, journal restoreJournal) (restoreJournal, error) {
+	switch journal.Phase {
+	case RestorePhasePrepared, RestorePhaseApplied, RestorePhaseCommitted:
+	default:
+		return restoreJournal{}, fmt.Errorf("invalid restore journal phase %q", journal.Phase)
+	}
+	stage, err := validateRestoreTempDir(r, journal.Stage, ".bdynd-restore-stage-")
+	if err != nil {
+		return restoreJournal{}, fmt.Errorf("invalid restore journal stage: %w", err)
+	}
+	journal.Stage = stage
+	if journal.Backup != "" {
+		backup, err := validateRestoreTempDir(r, journal.Backup, ".bdynd-restore-backup-")
+		if err != nil {
+			return restoreJournal{}, fmt.Errorf("invalid restore journal backup: %w", err)
+		}
+		journal.Backup = backup
+	}
+	moved := make([]string, 0, len(journal.Moved))
+	for _, rel := range journal.Moved {
+		clean, err := ValidateRestorePathForHost(rel, IgnoreMatcher{})
+		if err != nil {
+			return restoreJournal{}, fmt.Errorf("invalid restore journal moved path %q: %w", rel, err)
+		}
+		moved = append(moved, clean)
+	}
+	journal.Moved = moved
+	applied := make([]string, 0, len(journal.Applied))
+	for _, rel := range journal.Applied {
+		clean, err := ValidateRestorePathForHost(rel, IgnoreMatcher{})
+		if err != nil {
+			return restoreJournal{}, fmt.Errorf("invalid restore journal applied path %q: %w", rel, err)
+		}
+		applied = append(applied, clean)
+	}
+	journal.Applied = applied
+	return journal, nil
+}
+
 // PendingWorkingTreeRestorePhase reports the durable state of an interrupted
 // restore. Missing journal is RestorePhaseNone.
 func PendingWorkingTreeRestorePhase(r Repo) (string, error) {
-	data, err := os.ReadFile(r.restoreJournalPath())
+	data, err := r.readRestoreJournalFile()
 	if os.IsNotExist(err) {
 		return RestorePhaseNone, nil
 	}
 	if err != nil {
 		return RestorePhaseNone, err
 	}
-	var journal restoreJournal
-	if err := json.Unmarshal(data, &journal); err != nil {
-		return RestorePhaseNone, fmt.Errorf("read restore journal: %w", err)
+	journal, err := parseRestoreJournal(r, data)
+	if err != nil {
+		return RestorePhaseNone, quarantineRestoreJournal(r, err)
 	}
-	switch journal.Phase {
-	case RestorePhasePrepared, RestorePhaseApplied, RestorePhaseCommitted:
-		return journal.Phase, nil
-	default:
-		return RestorePhaseNone, fmt.Errorf("invalid restore journal phase %q", journal.Phase)
-	}
+	return journal.Phase, nil
 }
 
 // RecoverPendingWorkingTreeRestore rolls an unfinished native restore back to
@@ -73,16 +203,16 @@ func PendingWorkingTreeRestorePhase(r Repo) (string, error) {
 // its agent-side saga must decide to finalize it, not silently undo already
 // committed files/refs.
 func RecoverPendingWorkingTreeRestore(r Repo) error {
-	data, err := os.ReadFile(r.restoreJournalPath())
+	data, err := r.readRestoreJournalFile()
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var journal restoreJournal
-	if err := json.Unmarshal(data, &journal); err != nil {
-		return fmt.Errorf("read restore journal: %w", err)
+	journal, err := parseRestoreJournal(r, data)
+	if err != nil {
+		return quarantineRestoreJournal(r, err)
 	}
 	if journal.Phase == RestorePhaseCommitted {
 		return nil
@@ -97,16 +227,16 @@ func RecoverPendingWorkingTreeRestore(r Repo) error {
 // FinalizeCommittedWorkingTreeRestore removes the durable files for a restore
 // whose file/ref commit already succeeded. It rejects noncommitted journals.
 func FinalizeCommittedWorkingTreeRestore(r Repo) error {
-	data, err := os.ReadFile(r.restoreJournalPath())
+	data, err := r.readRestoreJournalFile()
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var journal restoreJournal
-	if err := json.Unmarshal(data, &journal); err != nil {
-		return fmt.Errorf("read restore journal: %w", err)
+	journal, err := parseRestoreJournal(r, data)
+	if err != nil {
+		return quarantineRestoreJournal(r, err)
 	}
 	if journal.Phase != RestorePhaseCommitted {
 		return fmt.Errorf("cannot finalize restore journal in phase %q", journal.Phase)
@@ -114,8 +244,10 @@ func FinalizeCommittedWorkingTreeRestore(r Repo) error {
 	if err := os.RemoveAll(journal.Stage); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(journal.Backup); err != nil {
-		return err
+	if journal.Backup != "" {
+		if err := os.RemoveAll(journal.Backup); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(r.restoreJournalPath()); err != nil && !os.IsNotExist(err) {
 		return err
@@ -146,6 +278,17 @@ func PrepareWorkingTreeManifestRestore(ctx context.Context, r Repo, store *timel
 	manifest, err := ReadSnapshotManifest(store, manifestOID)
 	if err != nil {
 		return nil, err
+	}
+	ignore, err := LoadIgnore(r)
+	if err != nil {
+		return nil, err
+	}
+	for i := range manifest.Files {
+		clean, err := ValidateRestorePathForHost(manifest.Files[i].Path, ignore)
+		if err != nil {
+			return nil, fmt.Errorf("unsafe restore path %q: %w", manifest.Files[i].Path, err)
+		}
+		manifest.Files[i].Path = clean
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(r.Root), ".bdynd-restore-stage-")
 	if err != nil {
@@ -194,6 +337,13 @@ func (tx *WorkingTreeRestoreTransaction) Apply() error {
 	if err != nil {
 		return err
 	}
+	for i := range tx.manifest.Files {
+		clean, err := ValidateRestorePathForHost(tx.manifest.Files[i].Path, ignore)
+		if err != nil {
+			return fmt.Errorf("unsafe restore path %q: %w", tx.manifest.Files[i].Path, err)
+		}
+		tx.manifest.Files[i].Path = clean
+	}
 	current, err := snapshotRegularFiles(tx.repo.Root, ignore)
 	if err != nil {
 		return err
@@ -234,8 +384,16 @@ func (tx *WorkingTreeRestoreTransaction) Apply() error {
 				return err
 			}
 		}
+		if err := EnsureNoSymlinkComponents(tx.repo.Root, entry.Path); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
 		dest := filepath.Join(tx.repo.Root, filepath.FromSlash(entry.Path))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err := EnsureNoSymlinkComponents(tx.repo.Root, entry.Path); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -279,21 +437,65 @@ func (tx *WorkingTreeRestoreTransaction) Rollback() error {
 	if tx == nil || tx.closed {
 		return nil
 	}
+	phase := tx.phase
+	if phase == "" {
+		phase = RestorePhasePrepared
+	}
+	journal, err := validateRestoreJournal(tx.repo, restoreJournal{
+		Phase: phase, Stage: tx.stage, Backup: tx.backup, Moved: tx.moved, Applied: tx.applied,
+	})
+	if err != nil {
+		return fmt.Errorf("refuse to roll back unsafe restore journal: %w", err)
+	}
+	tx.stage, tx.backup = journal.Stage, journal.Backup
+	tx.moved, tx.applied = journal.Moved, journal.Applied
 	var firstErr error
 	for i := len(tx.applied) - 1; i >= 0; i-- {
-		if err := os.Remove(filepath.Join(tx.repo.Root, filepath.FromSlash(tx.applied[i]))); err != nil && !os.IsNotExist(err) && firstErr == nil {
+		rel := tx.applied[i]
+		if err := EnsureNoSymlinkComponents(tx.repo.Root, rel); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err := os.Remove(filepath.Join(tx.repo.Root, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) && firstErr == nil {
 			firstErr = err
 		}
 	}
 	for i := len(tx.moved) - 1; i >= 0; i-- {
 		rel := tx.moved[i]
+		if err := EnsureNoSymlinkComponents(tx.repo.Root, rel); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if tx.backup == "" {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("restore journal has moved paths but no backup directory")
+			}
+			continue
+		}
+		if err := EnsureNoSymlinkComponents(tx.backup, rel); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		dest := filepath.Join(tx.repo.Root, filepath.FromSlash(rel))
 		backupPath := filepath.Join(tx.backup, filepath.FromSlash(rel))
-		if _, err := os.Stat(backupPath); os.IsNotExist(err) {
+		info, err := os.Lstat(backupPath)
+		if os.IsNotExist(err) {
 			continue
 		} else if err != nil {
 			if firstErr == nil {
 				firstErr = err
+			}
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("refusing non-regular restore backup %q", rel)
 			}
 			continue
 		}
@@ -303,6 +505,12 @@ func (tx *WorkingTreeRestoreTransaction) Rollback() error {
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil && firstErr == nil {
 			firstErr = err
 		}
+		if err := EnsureNoSymlinkComponents(tx.repo.Root, rel); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if err := os.Rename(backupPath, dest); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -311,8 +519,10 @@ func (tx *WorkingTreeRestoreTransaction) Rollback() error {
 	if err := os.RemoveAll(tx.stage); err != nil && firstErr == nil {
 		firstErr = err
 	}
-	if err := os.RemoveAll(tx.backup); err != nil && firstErr == nil {
-		firstErr = err
+	if tx.backup != "" {
+		if err := os.RemoveAll(tx.backup); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	if err := os.Remove(tx.repo.restoreJournalPath()); err != nil && !os.IsNotExist(err) && firstErr == nil {
 		firstErr = err
@@ -344,6 +554,12 @@ func (tx *WorkingTreeRestoreTransaction) Abort() error {
 	if tx.phase == RestorePhaseApplied || tx.backup != "" {
 		return tx.Rollback()
 	}
+	if tx.stage != "" {
+		if _, err := validateRestoreTempDir(tx.repo, tx.stage, ".bdynd-restore-stage-"); err != nil {
+			tx.closed = true
+			return err
+		}
+	}
 	tx.closed = true
 	stageErr := os.RemoveAll(tx.stage)
 	journalErr := os.Remove(tx.repo.restoreJournalPath())
@@ -362,10 +578,5 @@ func (tx *WorkingTreeRestoreTransaction) saveJournal() error {
 	if err != nil {
 		return err
 	}
-	path := tx.repo.restoreJournalPath()
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return WriteFileNoFollow(tx.repo.Root, tx.repo.restoreJournalRelPath(), append(data, '\n'), 0o600)
 }

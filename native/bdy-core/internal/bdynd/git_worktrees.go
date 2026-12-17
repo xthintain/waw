@@ -98,6 +98,9 @@ func EnsureBranchWorktrees(r Repo) error {
 			continue
 		}
 		path := filepath.Join(worktreesDir(r), safeWorktreeName(tip.Name))
+		if strings.HasPrefix(tip.Name, "-") {
+			return fmt.Errorf("unsafe git branch name %q", tip.Name)
+		}
 		if err := gitRun(r.Root, "worktree", "add", path, tip.Name); err != nil {
 			return err
 		}
@@ -112,6 +115,9 @@ func EnsureBranchWorktrees(r Repo) error {
 func ResolveGitWorktree(r Repo, sha, branch string) (string, error) {
 	if sha == "" {
 		return "", fmt.Errorf("git sha is required")
+	}
+	if !validGitSHA(sha) {
+		return "", fmt.Errorf("invalid git sha %q", sha)
 	}
 	existing, err := listGitWorktrees(r.Root)
 	if err != nil {

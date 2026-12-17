@@ -18,13 +18,25 @@ func WriteBlob(r Repo, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(path); err == nil {
+	if info, statErr := os.Lstat(path); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to overwrite symbolic link %q", rel)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("object path %q is a directory", rel)
+		}
 		return oid, nil
+	} else if !os.IsNotExist(statErr) {
+		return "", statErr
 	}
-	return oid, os.WriteFile(path, data, 0o644)
+	if err := WriteFileNoFollow(r.Root, rel, data, 0o644); err != nil {
+		return "", err
+	}
+	return oid, nil
 }
 
 func ReadBlob(r Repo, oid string) ([]byte, error) {
@@ -32,7 +44,11 @@ func ReadBlob(r Repo, oid string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
+		return nil, err
+	}
+	return ReadFileNoFollow(r.Root, rel)
 }
 
 func WriteTree(r Repo, entries []IndexEntry) (string, error) {
@@ -45,10 +61,14 @@ func WriteTree(r Repo, entries []IndexEntry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
 		return "", err
 	}
-	return oid, os.WriteFile(path, data, 0o644)
+	if err := WriteFileNoFollow(r.Root, rel, data, 0o644); err != nil {
+		return "", err
+	}
+	return oid, nil
 }
 
 func ReadTree(r Repo, oid string) ([]IndexEntry, error) {
@@ -56,7 +76,11 @@ func ReadTree(r Repo, oid string) ([]IndexEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := ReadFileNoFollow(r.Root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +97,11 @@ func WriteCommitObject(r Repo, c CommitObject) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return WriteFileNoFollow(r.Root, rel, data, 0o644)
 }
 
 func ReadCommit(r Repo, oid string) (CommitObject, error) {
@@ -84,7 +109,11 @@ func ReadCommit(r Repo, oid string) (CommitObject, error) {
 	if err != nil {
 		return CommitObject{}, err
 	}
-	data, err := os.ReadFile(path)
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
+		return CommitObject{}, err
+	}
+	data, err := ReadFileNoFollow(r.Root, rel)
 	if err != nil {
 		return CommitObject{}, err
 	}
@@ -117,6 +146,9 @@ func oidHash(oid string) (string, error) {
 	}
 	hash := strings.TrimPrefix(oid, oidPrefixSHA256)
 	if len(hash) != sha256.Size*2 {
+		return "", fmt.Errorf("invalid sha256 oid %q", oid)
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
 		return "", fmt.Errorf("invalid sha256 oid %q", oid)
 	}
 	return hash, nil

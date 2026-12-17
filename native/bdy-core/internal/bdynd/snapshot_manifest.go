@@ -113,10 +113,13 @@ func ReadSnapshotManifest(store *timeline.Store, oid string) (SnapshotManifest, 
 		return SnapshotManifest{}, fmt.Errorf("unsupported snapshot manifest version %d", manifest.Version)
 	}
 	seen := make(map[string]struct{}, len(manifest.Files))
-	for _, entry := range manifest.Files {
-		if err := validateSnapshotPath(runtime.GOOS, entry.Path); err != nil {
+	for i := range manifest.Files {
+		entry := &manifest.Files[i]
+		clean, err := ValidateRestorePath(runtime.GOOS, entry.Path, IgnoreMatcher{})
+		if err != nil {
 			return SnapshotManifest{}, fmt.Errorf("unsafe snapshot path %q: %w", entry.Path, err)
 		}
+		entry.Path = clean
 		if entry.OID == "" || entry.SHA256 == "" || entry.Size < 0 {
 			return SnapshotManifest{}, fmt.Errorf("invalid snapshot entry %q", entry.Path)
 		}
@@ -148,6 +151,17 @@ func RestoreWorkingTreeManifest(ctx context.Context, r Repo, store *timeline.Sto
 	if err != nil {
 		return err
 	}
+	ignore, err := LoadIgnore(r)
+	if err != nil {
+		return err
+	}
+	for i := range manifest.Files {
+		clean, err := ValidateRestorePathForHost(manifest.Files[i].Path, ignore)
+		if err != nil {
+			return fmt.Errorf("unsafe restore path %q: %w", manifest.Files[i].Path, err)
+		}
+		manifest.Files[i].Path = clean
+	}
 	stage, err := os.MkdirTemp(filepath.Dir(r.Root), ".bdynd-restore-stage-")
 	if err != nil {
 		return err
@@ -172,10 +186,6 @@ func RestoreWorkingTreeManifest(ctx context.Context, r Repo, store *timeline.Sto
 		}
 		wanted[entry.Path] = entry
 	}
-	ignore, err := LoadIgnore(r)
-	if err != nil {
-		return err
-	}
 	current, err := snapshotRegularFiles(r.Root, ignore)
 	if err != nil {
 		return err
@@ -189,12 +199,18 @@ func RestoreWorkingTreeManifest(ctx context.Context, r Repo, store *timeline.Sto
 	applied := make([]string, 0, len(manifest.Files))
 	rollback := func() {
 		for i := len(applied) - 1; i >= 0; i-- {
-			_ = os.Remove(filepath.Join(r.Root, filepath.FromSlash(applied[i])))
+			_ = RemoveFileNoFollow(r.Root, applied[i])
 		}
 		for i := len(moved) - 1; i >= 0; i-- {
 			rel := moved[i]
+			if EnsureNoSymlinkComponents(r.Root, rel) != nil {
+				continue
+			}
 			_ = os.Remove(filepath.Join(r.Root, filepath.FromSlash(rel)))
 			_ = os.MkdirAll(filepath.Dir(filepath.Join(r.Root, filepath.FromSlash(rel))), 0o755)
+			if EnsureNoSymlinkComponents(r.Root, rel) != nil {
+				continue
+			}
 			_ = os.Rename(filepath.Join(backup, filepath.FromSlash(rel)), filepath.Join(r.Root, filepath.FromSlash(rel)))
 		}
 	}
@@ -216,8 +232,16 @@ func RestoreWorkingTreeManifest(ctx context.Context, r Repo, store *timeline.Sto
 			}
 			moved = append(moved, entry.Path)
 		}
+		if err := EnsureNoSymlinkComponents(r.Root, entry.Path); err != nil {
+			rollback()
+			return err
+		}
 		dest := filepath.Join(r.Root, filepath.FromSlash(entry.Path))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			rollback()
+			return err
+		}
+		if err := EnsureNoSymlinkComponents(r.Root, entry.Path); err != nil {
 			rollback()
 			return err
 		}
@@ -243,6 +267,11 @@ func safeSnapshotPath(path string) bool {
 func validateSnapshotPath(goos, path string) error {
 	if path == "" {
 		return errors.New("empty path")
+	}
+	for _, r := range path {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return errors.New("contains a control character")
+		}
 	}
 	slash := strings.ReplaceAll(path, "\\", "/")
 	if strings.HasPrefix(slash, "/") || filepath.IsAbs(filepath.FromSlash(slash)) {
@@ -320,8 +349,16 @@ func snapshotRegularFiles(root string, ignore IgnoreMatcher) (map[string]struct{
 }
 
 func moveToBackup(root, backup, rel string) error {
+	if err := EnsureNoSymlinkComponents(root, rel); err != nil {
+		return err
+	}
 	src := filepath.Join(root, filepath.FromSlash(rel))
 	dst := filepath.Join(backup, filepath.FromSlash(rel))
+	if info, err := os.Lstat(src); err != nil {
+		return err
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to back up symbolic link %q", rel)
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}

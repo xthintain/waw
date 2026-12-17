@@ -68,7 +68,10 @@ func ConsumeGitCommitEvents(ctx context.Context, r Repo, store *timeline.Store) 
 func gitTimelineNodeID(sha string) string { return "git:" + sha }
 
 func gitCommitAuthorAndSubject(root, sha string) (author, subject string, err error) {
-	out, err := gitOutput(root, "show", "-s", "--format=%an%x09%s", sha)
+	if !validGitSHA(sha) {
+		return "", "", fmt.Errorf("invalid git sha %q", sha)
+	}
+	out, err := gitOutput(root, "show", "-s", "--format=%an%x09%s", sha, "--")
 	if err != nil {
 		return "", "", err
 	}
