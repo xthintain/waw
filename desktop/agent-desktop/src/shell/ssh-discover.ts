@@ -1,4 +1,4 @@
-import { resolveTuiHostBase } from '../agent/tui-host-transport'
+import { getTuiHostBase, hostAuthHeaders } from '../agent/tui-host-transport'
 import { isTauriRuntime } from './isTauri'
 import type { FsEntry } from './fs'
 
@@ -53,7 +53,13 @@ const DEMO: SshDiscoverResult = {
 }
 
 function hostBase(): string {
-  return resolveTuiHostBase()
+  // Configured host base (`configureTuiHost` may move it off 5191); never a
+  // hardcoded loopback port. Auth headers target the shell-managed host token.
+  return getTuiHostBase()
+}
+
+function postHeaders(): Record<string, string> {
+  return { 'content-type': 'application/json', ...hostAuthHeaders() }
 }
 
 /** Push key passphrase into tui-host (persists to meta.sqlite + unlocks ASKPASS). */
@@ -64,7 +70,7 @@ export async function syncSshPassphrase(passphrase: string): Promise<boolean> {
   try {
     const res = await fetch(`${hostBase()}/ssh/passphrase`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: postHeaders(),
       body: JSON.stringify({ passphrase }),
     })
     if (!res.ok) return false
@@ -87,7 +93,11 @@ export type SshSettingsPayload = {
 /** Load SSH profile + known hosts from tui-host meta.sqlite. */
 export async function fetchSshSettings(): Promise<SshSettingsPayload | null> {
   try {
-    const res = await fetch(`${hostBase()}/ssh/settings`)
+    const res = await fetch(`${hostBase()}/ssh/settings`, {
+      method: 'GET',
+      headers: hostAuthHeaders(),
+      cache: 'no-store',
+    })
     if (!res.ok) return null
     const data = (await res.json()) as Partial<SshSettingsPayload> & { ok?: boolean }
     if (!data || data.ok === false) return null
@@ -110,7 +120,7 @@ export async function persistSshSettings(input: {
   try {
     const res = await fetch(`${hostBase()}/ssh/settings`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: postHeaders(),
       body: JSON.stringify(input),
     })
     if (!res.ok) return false
@@ -125,7 +135,7 @@ export async function persistSshSettings(input: {
 export async function remoteHomeDir(host: string, passphrase?: string): Promise<string> {
   const res = await fetch(`${hostBase()}/remote/home`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: postHeaders(),
     body: JSON.stringify({
       host,
       ...(passphrase !== undefined ? { passphrase } : {}),
@@ -150,7 +160,7 @@ export type RemoteDrive = { name: string; path: string }
 export async function remoteDrives(host: string, passphrase?: string): Promise<RemoteDrive[]> {
   const res = await fetch(`${hostBase()}/remote/drives`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: postHeaders(),
     body: JSON.stringify({
       host,
       ...(passphrase !== undefined ? { passphrase } : {}),
@@ -175,7 +185,7 @@ export async function listRemoteDirectory(
 ): Promise<FsEntry[]> {
   const res = await fetch(`${hostBase()}/remote/list-dir`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: postHeaders(),
     body: JSON.stringify({
       host,
       path,
@@ -195,7 +205,11 @@ export async function listRemoteDirectory(
 
 async function discoverViaTuiHost(): Promise<SshDiscoverResult | null> {
   try {
-    const res = await fetch(`${hostBase()}/ssh/discover`, { method: 'GET' })
+    const res = await fetch(`${hostBase()}/ssh/discover`, {
+      method: 'GET',
+      headers: hostAuthHeaders(),
+      cache: 'no-store',
+    })
     if (!res.ok) return null
     const data = (await res.json()) as Partial<SshDiscoverResult> & { ok?: boolean }
     if (!data || data.ok === false || !Array.isArray(data.hosts) || !Array.isArray(data.keys)) {

@@ -132,8 +132,9 @@ describe('parseLineCount', () => {
 type CodeModule = {
   buildRemoteCodeCommand(
     call: { name: string; args?: Record<string, unknown> },
-    opts?: { flavor?: 'posix' | 'windows'; codemapBin?: string },
+    opts?: { flavor?: 'posix' | 'windows'; codemapBin?: string; workspaceRoot?: string },
   ): string
+  resolveRemoteCodePath(workspaceRoot: string, path: string, flavor?: 'posix' | 'windows'): string
 }
 
 async function codeModule(): Promise<CodeModule> {
@@ -189,5 +190,47 @@ describe('remote code command injection hardening (SEC-017)', () => {
         { flavor: 'posix' },
       ),
     ).toThrow(/NUL/)
+  })
+})
+
+describe('remote code path confinement (SEC-147)', () => {
+  it('resolves relative paths against the workspace root and rejects escapes', async () => {
+    const mod = await codeModule()
+    expect(mod.resolveRemoteCodePath('/srv/ws', 'src/app.ts', 'posix')).toBe('/srv/ws/src/app.ts')
+    expect(mod.resolveRemoteCodePath('/srv/ws', '.', 'posix')).toBe('/srv/ws')
+    expect(() => mod.resolveRemoteCodePath('/srv/ws', '../secret', 'posix')).toThrow(/escapes/)
+    expect(() => mod.resolveRemoteCodePath('/srv/ws', 'a/../../secret', 'posix')).toThrow(/escapes/)
+    expect(() => mod.resolveRemoteCodePath('/srv/ws', '/etc/passwd', 'posix')).toThrow(/escapes/)
+    expect(mod.resolveRemoteCodePath('C:/ws', 'src/app.ts', 'windows')).toBe('C:/ws/src/app.ts')
+    expect(() => mod.resolveRemoteCodePath('C:/ws', '../other', 'windows')).toThrow(/escapes/)
+    expect(() => mod.resolveRemoteCodePath('C:/ws', 'D:/other/file.ts', 'windows')).toThrow(
+      /escapes/,
+    )
+  })
+
+  it('applies confinement to code::map and code::syntax commands', async () => {
+    const mod = await codeModule()
+    const syntax = mod.buildRemoteCodeCommand(
+      { name: 'code::syntax', args: { path: 'src/a.js' } },
+      { flavor: 'posix', workspaceRoot: '/srv/ws' },
+    )
+    expect(syntax).toContain("'/srv/ws/src/a.js'")
+    const map = mod.buildRemoteCodeCommand(
+      { name: 'code::map', args: { mode: 'structure', path: 'src' } },
+      { flavor: 'posix', codemapBin: 'codemap', workspaceRoot: '/srv/ws' },
+    )
+    expect(map).toContain("'/srv/ws/src'")
+    expect(() =>
+      mod.buildRemoteCodeCommand(
+        { name: 'code::syntax', args: { path: '../../etc/passwd' } },
+        { flavor: 'posix', workspaceRoot: '/srv/ws' },
+      ),
+    ).toThrow(/escapes/)
+    expect(() =>
+      mod.buildRemoteCodeCommand(
+        { name: 'code::map', args: { mode: 'deps', path: '../outside' } },
+        { flavor: 'posix', codemapBin: 'codemap', workspaceRoot: '/srv/ws' },
+      ),
+    ).toThrow(/escapes/)
   })
 })

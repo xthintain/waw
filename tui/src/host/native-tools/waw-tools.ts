@@ -14,6 +14,8 @@ import { wawExtrasDir } from '../desktop-plugins.js'
 
 const MAX_FRAME = 16 << 20
 const DEFAULT_TIMEOUT_MS = 60_000
+/** F35: bounded wait for the sidecar to acknowledge `shutdown` and exit. */
+export const WAW_TOOLS_SHUTDOWN_TIMEOUT_MS = 1_500
 
 type RpcResponse = {
   id: string
@@ -294,12 +296,14 @@ export class WawTools {
   }
 
   close(): void {
-    this.rpc?.close()
+    const rpc = this.rpc
+    const child = this.child
     this.rpc = null
-    if (this.child) {
-      this.child.kill()
-      this.child = null
-    }
+    this.child = null
+    if (!rpc && !child) return
+    // Kick off the graceful shutdown synchronously (the RPC frame is written
+    // before the first await), without blocking the caller's shutdown path.
+    void shutdownWawToolsSidecar(rpc, child).catch(() => {})
   }
 
   private ensure(): WawToolsRpc {
@@ -330,6 +334,106 @@ export class WawTools {
     this.rpc = new WawToolsRpc(child.stdin, child.stdout, token)
     return this.rpc
   }
+}
+
+export type WawToolsShutdownOutcome = 'exited' | 'killed' | 'acked'
+
+type ShutdownRpc = {
+  call(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>
+  close(): void
+}
+
+type ShutdownChild = {
+  kill(signal?: NodeJS.Signals | number): unknown
+  readonly killed?: boolean
+  readonly exitCode?: number | null
+  once?(event: 'exit', listener: (...args: unknown[]) => void): unknown
+  off?(event: 'exit', listener: (...args: unknown[]) => void): unknown
+  removeListener?(event: 'exit', listener: (...args: unknown[]) => void): unknown
+}
+
+function forceKillChild(child: ShutdownChild | null): void {
+  if (!child || child.killed || child.exitCode != null) return
+  try {
+    child.kill('SIGKILL')
+  } catch {
+    /* already gone */
+  }
+}
+
+/**
+ * F35: ask `native/waw-tools` to shut down cleanly (it terminates all managed
+ * background shell jobs and acks), wait for the child to exit, and force-kill
+ * only if the short deadline expires. The shutdown frame is written
+ * synchronously before the returned promise settles.
+ */
+export function shutdownWawToolsSidecar(
+  rpc: ShutdownRpc | null,
+  child: ShutdownChild | null,
+  timeoutMs = WAW_TOOLS_SHUTDOWN_TIMEOUT_MS,
+): Promise<WawToolsShutdownOutcome> {
+  return new Promise((resolve) => {
+    let settled = false
+    const timer: { id?: NodeJS.Timeout } = {}
+    const detach = (): void => {
+      if (!child) return
+      if (typeof child.off === 'function') child.off('exit', onExit)
+      else if (typeof child.removeListener === 'function') child.removeListener('exit', onExit)
+    }
+    function onExit(): void {
+      finish('exited')
+    }
+    function finish(outcome: WawToolsShutdownOutcome): void {
+      if (settled) return
+      settled = true
+      if (timer.id) clearTimeout(timer.id)
+      detach()
+      rpc?.close()
+      if (outcome === 'killed') forceKillChild(child)
+      resolve(outcome)
+    }
+
+    if (!rpc) {
+      finish(child ? 'killed' : 'acked')
+      return
+    }
+    if (!child) {
+      let pending: Promise<unknown>
+      try {
+        pending = rpc.call('shutdown', {}, timeoutMs)
+      } catch {
+        finish('acked')
+        return
+      }
+      pending.then(
+        () => finish('acked'),
+        () => finish('acked'),
+      )
+      return
+    }
+    if (child.exitCode != null) {
+      finish('exited')
+      return
+    }
+    child.once?.('exit', onExit)
+    timer.id = setTimeout(() => finish('killed'), timeoutMs)
+    let pending: Promise<unknown>
+    try {
+      pending = rpc.call('shutdown', {}, timeoutMs)
+    } catch {
+      finish('killed')
+      return
+    }
+    pending.then(
+      () => {
+        // Ack received. Keep waiting for the child's own exit until the deadline;
+        // the timer force-kills it if it lingers.
+      },
+      () => {
+        if (!settled) finish('killed')
+      },
+    )
+  })
 }
 
 function asCallToolResult(name: string, value: unknown): CallToolResult {

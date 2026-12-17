@@ -140,6 +140,14 @@ describe('remote-os', () => {
     expect(os.psQuote("C:/it's")).toBe(`'C:/it''s'`)
   })
 
+  it('keeps PowerShell smart quotes from terminating a single-quoted literal (SEC-134)', async () => {
+    const os = await load()
+    const quoted = os.psQuote('C:/ws/it\u2019s; $(id) `whoami`')
+    expect(quoted).toContain('[char]0x2019')
+    expect(quoted).not.toContain('\u2019')
+    expect(() => os.psQuote('bad\u0000path')).toThrow(/NUL/)
+  })
+
   it('carries a script through cmd.exe as base64 UTF-16LE', async () => {
     const os = await load()
     const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8\nWrite-Output '中文$x'"

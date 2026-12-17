@@ -37,20 +37,74 @@ const TAG_CUT =
   /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button|foreignobject)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi
 const TAG_VOID =
   /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button)\b[^>]*\/?>/gi
-const ON_ATTR = /\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi
-const JS_URL = /\b(href|src|xlink:href)\s*=\s*(['"]?)\s*javascript:/gi
+const ON_ATTR = /[\s/]on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
+const URL_ATTR = /(\b(?:href|src|xlink:href))\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi
 const CSS_BAD = /@import|expression\s*\(|url\s*\(|-moz-binding|behavior\s*:/gi
+// `</style` inside CSS text closes the surrounding <style> element and lets
+// model CSS inject markup/script (the CSP allows inline scripts in the frame).
+const CSS_STYLE_CLOSE = /<\/style/gi
+
+function decodeAttrEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => {
+      try {
+        return String.fromCodePoint(parseInt(hex, 16))
+      } catch {
+        return ''
+      }
+    })
+    .replace(/&#(\d+);?/g, (_, dec: string) => {
+      try {
+        return String.fromCodePoint(Number(dec))
+      } catch {
+        return ''
+      }
+    })
+}
+
+function isUnsafeUrlValue(rawValue: string): boolean {
+  const compact = decodeAttrEntities(rawValue)
+    // eslint-disable-next-line no-control-regex -- rejecting control bytes IS the point
+    .replace(/[\u0000- ]+/g, '')
+    .toLowerCase()
+  return /^(javascript|vbscript):/.test(compact)
+}
+
+function stripUnsafeUrlAttrs(html: string): string {
+  return html.replace(
+    URL_ATTR,
+    (match, _attr: string, _value: string, dq?: string, sq?: string, bare?: string) => {
+      const value = dq ?? sq ?? bare ?? ''
+      if (isUnsafeUrlValue(value)) return ''
+      return match
+    },
+  )
+}
 
 export function sanitizePresentHtml(raw: string): string {
-  return raw
-    .replace(TAG_CUT, '')
-    .replace(TAG_VOID, '')
-    .replace(ON_ATTR, '')
-    .replace(JS_URL, '$1=$2')
+  let current = String(raw ?? '')
+  // SEC-110: a single pass lets nested tags rebuild a dangerous tag
+  // (`<scr<script>ipt>`). Repeat to a fixed point; if a pathological input
+  // still changes at the cap, escape the remaining angle brackets.
+  for (let pass = 0; pass < 1000; pass += 1) {
+    const next = stripUnsafeUrlAttrs(
+      current.replace(TAG_CUT, '').replace(TAG_VOID, '').replace(ON_ATTR, ''),
+    )
+    if (next === current) return next
+    current = next
+  }
+  return current.replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 export function sanitizePresentCss(raw: string): string {
-  return raw.replace(CSS_BAD, '/*stripped*/')
+  return (
+    String(raw ?? '')
+      .replace(CSS_STYLE_CLOSE, '/*stripped*/')
+      // A raw `<` can only matter to the surrounding HTML tokenizer; CSS never
+      // needs it, and escaping it keeps markup payloads from being reconstructed.
+      .replace(/</g, '\\3c ')
+      .replace(CSS_BAD, '/*stripped*/')
+  )
 }
 
 export function escapeHtml(s: string): string {

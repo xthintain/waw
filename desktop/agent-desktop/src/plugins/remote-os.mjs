@@ -236,9 +236,17 @@ export function remoteLocation(host, root) {
   return dir.startsWith('/') ? `ssh://${name}${dir}` : `ssh://${name}/${dir}`
 }
 
-/** PowerShell single-quote. Doubling `'` is the language's own escape. */
+/**
+ * PowerShell single-quote, safe against smart-quote delimiter injection.
+ *
+ * PowerShell treats the Unicode smart quotes as quote delimiters, so a literal
+ * produced by only doubling `'` can be terminated by a smart quote inside the
+ * value and inject script text. Delegate to `psShellQuote`, which emits those
+ * characters as `[char]0xXXXX` concatenations (and rejects NUL). Plain values
+ * keep the simple `'…'` spelling.
+ */
 export function psQuote(value) {
-  return `'${String(value ?? '').replace(/'/g, "''")}'`
+  return psShellQuote(value)
 }
 
 const PWSH_SMART_QUOTES = /[‘’‚‛“”„‟]/

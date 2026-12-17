@@ -11,9 +11,12 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getPendingHitl, subscribeHitl } from '../agent/hitl-store'
 import { getSelectedParallel, parallelSnapshot, subscribeParallel } from '../agent/parallel-store'
 import { getTaskPanelVersion, subscribeTaskPanel, taskPanelOpen } from '../agent/task-panel-store'
 import { getTreeVersion, nodeTreeUi, subscribeTree } from '../agent/tree-store'
+import { getDialogRequest, subscribeDialogRequests } from '../lib/dialog-request'
+import { browserOccluded } from './browser-occlusion'
 import { UiSlot } from '../plugin/UiSlot'
 import { isTauriRuntime } from '../shell/isTauri'
 import { Icon } from '../components/ui/Icon'
@@ -42,6 +45,12 @@ export function BrowserPane({ location }: { location: BrowserPlacement }) {
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
   useSyncExternalStore(subscribeParallel, parallelSnapshot, parallelSnapshot)
   useSyncExternalStore(subscribeTaskPanel, getTaskPanelVersion, getTaskPanelVersion)
+  const pendingHitl = useSyncExternalStore(subscribeHitl, getPendingHitl, getPendingHitl)
+  const dialogRequest = useSyncExternalStore(
+    subscribeDialogRequests,
+    getDialogRequest,
+    getDialogRequest,
+  )
   const { state } = useDesktop()
   const snapshot = browserSnapshot()
   const tauri = isTauriRuntime()
@@ -61,12 +70,17 @@ export function BrowserPane({ location }: { location: BrowserPlacement }) {
     Boolean(treeUi.projectId) &&
     state.projects.some((project) => project.id === treeUi.projectId) &&
     treeUi.layout === 'full'
-  const occluded =
-    state.dialog !== null ||
-    state.palette ||
-    fullTree ||
-    getSelectedParallel() !== null ||
-    taskPanelOpen()
+  const occluded = browserOccluded({
+    dialog: state.dialog !== null,
+    palette: state.palette,
+    fullTree,
+    parallel: getSelectedParallel() !== null,
+    taskPanel: taskPanelOpen(),
+    // Native child paints above DOM: hide it for approvals, ask_human,
+    // ui::present galleries and app confirm/prompt dialogs too (SEC-107).
+    pendingHitl: pendingHitl !== null,
+    dialogRequest: dialogRequest !== null,
+  })
   occludedRef.current = occluded
 
   // The bar follows the page unless the user is typing in it.

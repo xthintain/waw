@@ -6,6 +6,7 @@ import rehypeSanitize from 'rehype-sanitize'
 import { isMermaidFence } from '../lib/mermaid-render'
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown'
 import { MermaidBlock } from './MermaidBlock'
+import { openMarkdownLink, safeMarkdownHref } from './markdown-links'
 
 const LONG_TEXT_THRESHOLD = 2500
 const LONG_PREVIEW_LEN = 1800
@@ -90,6 +91,34 @@ export const MarkdownBody = memo(function MarkdownBody({
               : undefined
             if (isMermaidFence(childClass)) return <>{children}</>
             return <pre>{children}</pre>
+          },
+          // SEC-109: only http/https/mailto links survive, and a click is
+          // always intercepted so the main Tauri webview never navigates away.
+          a({ href, children, node: _node, ...props }) {
+            const safe = safeMarkdownHref(href)
+            if (!safe) {
+              return <span className="md-link-blocked">{children}</span>
+            }
+            return (
+              <a
+                {...props}
+                href={safe}
+                title={safe}
+                rel="noopener noreferrer nofollow"
+                onClick={(event) => {
+                  event.preventDefault()
+                  openMarkdownLink(safe)
+                }}
+                onAuxClick={(event) => {
+                  event.preventDefault()
+                }}
+                onMouseDown={(event) => {
+                  if (event.button === 1) event.preventDefault()
+                }}
+              >
+                {children}
+              </a>
+            )
           },
         }}
       >

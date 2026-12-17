@@ -26,6 +26,21 @@ fn token_from_args() -> String {
     String::new()
 }
 
+/// Handle the `shutdown` control frame: validate the token BEFORE stopping
+/// background jobs, then acknowledge and signal the loop to exit.
+fn handle_shutdown(
+    runtime: &Runtime,
+    expected_token: &str,
+    request: protocol::Request,
+) -> (Response, bool) {
+    let id = request.id;
+    if !expected_token.is_empty() && request.token != expected_token {
+        return (Response::error(id, "invalid token"), false);
+    }
+    runtime.shutdown();
+    (Response::ok(id, serde_json::json!({ "ok": true })), true)
+}
+
 fn main() -> ExitCode {
     let expected_token = token_from_args();
     let runtime = Runtime::new();
@@ -53,17 +68,14 @@ fn main() -> ExitCode {
                 break;
             }
         };
-        let id = request.id.clone();
         let method = request.method.clone();
         if method == "shutdown" {
-            runtime.shutdown();
-            let response = if expected_token.is_empty() || request.token == expected_token {
-                Response::ok(id, serde_json::json!({ "ok": true }))
-            } else {
-                Response::error(id, "invalid token")
-            };
+            let (response, should_exit) = handle_shutdown(&runtime, &expected_token, request);
             let _ = tx.send(response);
-            break;
+            if should_exit {
+                break;
+            }
+            continue;
         }
         let runtime = runtime.clone();
         let tx = tx.clone();
@@ -81,4 +93,50 @@ fn main() -> ExitCode {
     thread::sleep(std::time::Duration::from_millis(100));
     drop(writer);
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::Request;
+    use serde_json::json;
+
+    fn shutdown_request(token: &str) -> Request {
+        Request {
+            id: "shutdown-1".to_string(),
+            method: "shutdown".to_string(),
+            token: token.to_string(),
+            params: json!({}),
+        }
+    }
+
+    #[test]
+    fn shutdown_rejects_a_bad_token_without_exiting() {
+        let runtime = Runtime::new();
+        let (response, should_exit) =
+            handle_shutdown(&runtime, "secret", shutdown_request("wrong"));
+        assert!(!should_exit);
+        assert!(!response.ok);
+        assert_eq!(response.error.as_deref(), Some("invalid token"));
+        assert_eq!(response.id, "shutdown-1");
+    }
+
+    #[test]
+    fn shutdown_acks_and_exits_with_the_matching_token() {
+        let runtime = Runtime::new();
+        let (response, should_exit) =
+            handle_shutdown(&runtime, "secret", shutdown_request("secret"));
+        assert!(should_exit);
+        assert!(response.ok);
+        assert_eq!(response.id, "shutdown-1");
+        assert_eq!(response.result, Some(json!({ "ok": true })));
+    }
+
+    #[test]
+    fn shutdown_accepts_an_empty_configured_token() {
+        let runtime = Runtime::new();
+        let (response, should_exit) = handle_shutdown(&runtime, "", shutdown_request(""));
+        assert!(should_exit);
+        assert!(response.ok);
+    }
 }

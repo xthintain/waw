@@ -27,6 +27,42 @@ describe('present sandbox', () => {
     expect(css).not.toContain('url(')
   })
 
+  it('neutralises </style breakouts in model css (SEC-089)', () => {
+    for (const payload of [
+      '</style><script>alert(1)</script>',
+      '</STYLE ><img src=x onerror=alert(1)>',
+      '</StYlE><script>parent.postMessage("x","*")</script>',
+    ]) {
+      const css = sanitizePresentCss(payload)
+      expect(css.toLowerCase()).not.toContain('</style')
+      const doc = buildPresentSrcdoc({
+        mode: 'pick_one',
+        layout: 'grid',
+        items: [{ id: 'i1', kind: 'text', text: 'x' }],
+        css: payload,
+      })
+      // Only the two legitimate closing tags (default + model style) remain.
+      expect((doc.match(/<\/style>/gi) ?? []).length).toBe(2)
+      expect(doc).not.toContain('<img src=x onerror=alert(1)>')
+    }
+  })
+
+  it('rejects nested tag reconstruction and entity-obfuscated javascript URLs (SEC-110)', () => {
+    const nested = sanitizePresentHtml(
+      '<scr<script>ipt>alert(1)</scr</script>ipt><div o<script></script>nclick=alert(2)>x</div>',
+    )
+    expect(nested.toLowerCase()).not.toContain('<script')
+    expect(nested.toLowerCase()).not.toContain('onclick')
+    const urls = sanitizePresentHtml(
+      '<a href="javascript:alert(1)">a</a><a href="java&#115;cript:alert(2)">b</a><a href="JaVaScRiPt:alert(3)">c</a>',
+    )
+    expect(urls.toLowerCase()).not.toContain('javascript')
+    expect(urls.toLowerCase()).not.toContain('java&#115;cript')
+    expect(sanitizePresentHtml('<a href="https://example.com">ok</a>')).toContain(
+      'href="https://example.com"',
+    )
+  })
+
   it('embeds default cards with stable ids and the requested layout', () => {
     const doc = buildPresentSrcdoc({
       mode: 'pick_many',

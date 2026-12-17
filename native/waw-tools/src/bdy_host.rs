@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,8 +34,11 @@ struct ChildState {
     next_id: AtomicU64,
 }
 
+type Spawner = dyn Fn(&str) -> Result<ChildState, String> + Send + Sync;
+
 pub struct BdyHost {
     state: Mutex<Option<ChildState>>,
+    spawner: Arc<Spawner>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,8 +56,18 @@ pub struct BdyRpcParams {
 
 impl BdyHost {
     pub fn new() -> Self {
+        Self::with_spawner(spawn)
+    }
+
+    /// Test seam: inject the child launcher so lifecycle tests can use a
+    /// cross-platform stub (Node script) without building bdy-core.
+    fn with_spawner<F>(spawner: F) -> Self
+    where
+        F: Fn(&str) -> Result<ChildState, String> + Send + Sync + 'static,
+    {
         Self {
             state: Mutex::new(None),
+            spawner: Arc::new(spawner),
         }
     }
 
@@ -68,7 +81,7 @@ impl BdyHost {
     ) -> Result<Value, String> {
         let mut guard = self.state.lock().map_err(|_| "bdy host poisoned")?;
         if guard.is_none() {
-            *guard = Some(spawn(config_dir)?);
+            *guard = Some((self.spawner)(config_dir)?);
         }
         let child = guard
             .as_mut()
@@ -110,7 +123,9 @@ impl BdyHost {
                     return Err(format!("__bdy_timeout__:{timeout_ms}"));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    *guard = None;
+                    // The child closed stdout (crash or exit); reap it so the
+                    // next call starts a fresh process instead of a zombie.
+                    stop_child(guard.take());
                     return Err("bdy-core stdout ended".to_string());
                 }
             }
@@ -128,17 +143,34 @@ impl BdyHost {
     }
 }
 
+impl Drop for BdyHost {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 fn spawn(config_dir: &str) -> Result<ChildState, String> {
     let binary = resolve_binary().ok_or_else(|| {
         "bdy-core 未构建，先跑 pnpm build:bdy-core（或设置 BDY_CORE_BIN）".to_string()
     })?;
+    spawn_command(Command::new(&binary), config_dir)
+}
+
+fn spawn_command(mut command: Command, config_dir: &str) -> Result<ChildState, String> {
     let config_home = Path::new(config_dir).join("bdy");
     std::fs::create_dir_all(&config_home).map_err(|err| err.to_string())?;
-    let mut child = Command::new(&binary)
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("BDY_CONFIG_HOME", &config_home)
+        .env("BDY_CONFIG_HOME", &config_home);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: the stub/tests must never flash a console popup.
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
         .spawn()
         .map_err(|err| format!("bdy-core 启动失败：{err}"))?;
     let stdin = child
@@ -284,4 +316,230 @@ fn bdy_candidates() -> Vec<PathBuf> {
         );
     }
     candidates
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT_TEMP: AtomicU32 = AtomicU32::new(1);
+
+    /// Cross-platform fake `bdy-core`: a Node script speaking the 4-byte
+    /// big-endian length-prefixed JSON frame protocol on stdin/stdout.
+    const FAKE_SCRIPT: &str = r#"
+let buf = Buffer.alloc(0)
+function send(frame) {
+  const body = Buffer.from(JSON.stringify(frame), 'utf8')
+  const header = Buffer.alloc(4)
+  header.writeUInt32BE(body.length, 0)
+  process.stdout.write(Buffer.concat([header, body]))
+}
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk])
+  for (;;) {
+    if (buf.length < 4) return
+    const size = buf.readUInt32BE(0)
+    if (size <= 0 || size > 16 * 1024 * 1024) return
+    if (buf.length < 4 + size) return
+    const body = buf.subarray(4, 4 + size)
+    buf = buf.subarray(4 + size)
+    let request
+    try { request = JSON.parse(body.toString('utf8')) } catch { continue }
+    if (request.method === 'hang') continue
+    if (request.method === 'crash') process.exit(0)
+    if (request.method === 'error') { send({ id: request.id, ok: false, error: 'boom' }); continue }
+    send({
+      id: request.id,
+      ok: true,
+      result: {
+        pid: process.pid,
+        method: request.method,
+        token: request.token,
+        configHome: process.env.BDY_CONFIG_HOME || null,
+      },
+    })
+  }
+})
+process.stdin.on('end', () => process.exit(0))
+"#;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "waw-bdy-host-{}-{}-{}",
+            std::process::id(),
+            tag,
+            NEXT_TEMP.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp root");
+        dir
+    }
+
+    fn node_bin() -> String {
+        std::env::var("WAW_NODE_BIN")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "node".to_string())
+    }
+
+    fn fake_script(root: &Path) -> PathBuf {
+        let script = root.join("fake_bdy.mjs");
+        fs::write(&script, FAKE_SCRIPT).expect("write fake bdy-core");
+        script
+    }
+
+    fn fake_host(script: PathBuf) -> BdyHost {
+        BdyHost::with_spawner(move |config_dir| {
+            let mut command = Command::new(node_bin());
+            command.arg(&script);
+            spawn_command(command, config_dir)
+        })
+    }
+
+    fn pid_of(value: &Value) -> u64 {
+        value
+            .get("pid")
+            .and_then(Value::as_u64)
+            .expect("fake result carries process pid")
+    }
+
+    #[test]
+    fn spawns_round_trips_frames_and_reports_business_errors() {
+        let root = temp_root("roundtrip");
+        let host = fake_host(fake_script(&root));
+        let config_dir = root.join("config");
+        let config_str = config_dir.to_str().expect("utf8 config dir");
+
+        let ping = host
+            .call(config_str, "ping", Some(json!({ "n": 1 })), 5_000, false)
+            .expect("ping result");
+        assert_eq!(ping["method"], json!("ping"));
+        assert_eq!(ping["token"], json!(TOKEN));
+        assert!(pid_of(&ping) > 0);
+        let home = ping["configHome"].as_str().expect("configHome");
+        assert!(home.ends_with("bdy"), "configHome={home}");
+        assert!(config_dir.join("bdy").is_dir());
+
+        let again = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("second ping");
+        assert_eq!(pid_of(&again), pid_of(&ping), "a live child is reused");
+
+        let err = host
+            .call(config_str, "error", None, 5_000, false)
+            .expect_err("business error frame");
+        assert_eq!(err, "boom");
+
+        drop(host);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timeout_without_recycle_keeps_same_child() {
+        let root = temp_root("timeout-keep");
+        let host = fake_host(fake_script(&root));
+        let config_dir = root.join("config");
+        let config_str = config_dir.to_str().expect("utf8 config dir");
+
+        let before = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("initial ping");
+        let timeout = host
+            .call(config_str, "hang", None, 120, false)
+            .expect_err("hung call times out");
+        assert_eq!(timeout, "__bdy_timeout__:120");
+        let after = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("second ping");
+        assert_eq!(
+            pid_of(&after),
+            pid_of(&before),
+            "recycle=false keeps the child"
+        );
+
+        drop(host);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timeout_with_recycle_kills_and_restarts_the_child() {
+        let root = temp_root("timeout-recycle");
+        let host = fake_host(fake_script(&root));
+        let config_dir = root.join("config");
+        let config_str = config_dir.to_str().expect("utf8 config dir");
+
+        let before = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("initial ping");
+        let timeout = host
+            .call(config_str, "hang", None, 120, true)
+            .expect_err("hung call times out");
+        assert_eq!(timeout, "__bdy_timeout__:120");
+        let after = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("restarted ping");
+        assert_ne!(
+            pid_of(&after),
+            pid_of(&before),
+            "recycle=true replaces the child"
+        );
+
+        drop(host);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stdout_end_is_reported_and_the_next_call_restarts() {
+        let root = temp_root("crash");
+        let host = fake_host(fake_script(&root));
+        let config_dir = root.join("config");
+        let config_str = config_dir.to_str().expect("utf8 config dir");
+
+        let before = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("initial ping");
+        let err = host
+            .call(config_str, "crash", None, 5_000, false)
+            .expect_err("crashing child ends stdout");
+        assert_eq!(err, "bdy-core stdout ended");
+        let after = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("restarted ping");
+        assert_ne!(
+            pid_of(&after),
+            pid_of(&before),
+            "a crashed child is respawned"
+        );
+
+        drop(host);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stop_terminates_the_child_and_spawn_failures_are_returned() {
+        let root = temp_root("stop");
+        let host = fake_host(fake_script(&root));
+        let config_dir = root.join("config");
+        let config_str = config_dir.to_str().expect("utf8 config dir");
+
+        let before = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("initial ping");
+        host.stop();
+        host.stop();
+        let after = host
+            .call(config_str, "ping", None, 5_000, false)
+            .expect("ping after stop");
+        assert_ne!(pid_of(&after), pid_of(&before));
+        drop(host);
+        let _ = fs::remove_dir_all(&root);
+
+        let failing = BdyHost::with_spawner(|_| Err("simulated spawn failure".to_string()));
+        let err = failing
+            .call("/tmp/unused", "ping", None, 5_000, false)
+            .expect_err("spawn failure surfaces");
+        assert_eq!(err, "simulated spawn failure");
+    }
 }

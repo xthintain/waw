@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -22,6 +31,9 @@ type Bridge = {
   multiplexArgs(platform: string, home: string): string[]
   isValidSshHost(host: unknown): boolean
   sshTargetArgs(host: string, ...rest: string[]): string[]
+  scpTargetArgs(host: string, ...rest: string[]): string[]
+  askpassScriptBody(platform?: string): string
+  createAskpassScript(platform?: string): { dir: string; path: string }
 }
 
 const load = async (): Promise<Bridge> => (await import('./remote-bridge.mjs' as string)) as Bridge
@@ -88,12 +100,17 @@ describe('remote agent binary names', () => {
 describe('ssh multiplexing', () => {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'u'
 
-  it('moves the control socket to /tmp only when the macOS path cannot fit', async () => {
+  it('moves the control socket to a private random /tmp dir when the macOS path cannot fit', async () => {
     const { resolveControlMasterDir } = await load()
     // A long account name is what used to fail every ssh call: ~/.waw/ssh-cm/
     // <40-char hash> leaves no room for OpenSSH's own suffix under 104 bytes.
+    // The fallback must not be a predictable shared name another local user
+    // could pre-create to hijack the socket.
     const longHome = '/Users/avery.very.long.account.name.here'
-    expect(resolveControlMasterDir('darwin', longHome)).toBe(`/tmp/waw-cm-${uid}`)
+    const dir = resolveControlMasterDir('darwin', longHome)
+    expect(dir).toMatch(new RegExp(`^/tmp/waw-cm-${uid}-[0-9a-f]{16}$`))
+    expect(dir).not.toBe(`/tmp/waw-cm-${uid}`)
+    expect(resolveControlMasterDir('darwin', longHome)).toBe(dir)
     // A short home still fits, and Linux is not capped at all — stay put.
     expect(resolveControlMasterDir('darwin', '/home/u')).toBe(join('/home/u', '.waw', 'ssh-cm'))
     expect(resolveControlMasterDir('linux', longHome)).toBe(join(longHome, '.waw', 'ssh-cm'))
@@ -152,6 +169,45 @@ describe('ssh host validation and argv', () => {
     expect(args.slice(dashDash)).toEqual(['--', 'user@example.com', 'printf', 'ok'])
     expect(() => sshTargetArgs('-oProxyCommand=id')).toThrow(/invalid ssh host/)
     expect(() => sshTargetArgs('host with space')).toThrow(/invalid ssh host/)
+  })
+
+  it('puts `--` before scp hosts and validates the destination (SEC-034)', async () => {
+    const { scpTargetArgs } = await load()
+    const args = scpTargetArgs('user@example.com', '/local/bin', 'user@example.com:/tmp/x')
+    const dashDash = args.indexOf('--')
+    expect(dashDash).toBeGreaterThan(-1)
+    expect(args.slice(dashDash)).toEqual([
+      '--',
+      'user@example.com',
+      '/local/bin',
+      'user@example.com:/tmp/x',
+    ])
+    expect(() => scpTargetArgs('-oProxyCommand=id', '/local', 'x')).toThrow(/invalid ssh host/)
+    expect(() => scpTargetArgs('host;id', '/local', 'x')).toThrow(/invalid ssh host/)
+  })
+
+  it('never interpolates the passphrase into the askpass script and keeps it private', async () => {
+    const { askpassScriptBody, createAskpassScript } = await load()
+    const winScript = askpassScriptBody('win32')
+    expect(winScript).not.toContain('%WAW_SSH_ASKPASS_PASS%')
+    expect(winScript).toContain('process.env.WAW_SSH_ASKPASS_PASS')
+    const shScript = askpassScriptBody('linux')
+    expect(shScript).toContain('$WAW_SSH_ASKPASS_PASS')
+    expect(shScript).not.toContain('%WAW_SSH_ASKPASS_PASS%')
+
+    const script = createAskpassScript('linux')
+    try {
+      expect(script.dir.startsWith(tmpdir())).toBe(true)
+      expect(script.dir.split(/[\\/]/).pop()).toMatch(/^waw-askpass-/)
+      expect(existsSync(script.path)).toBe(true)
+      expect(readFileSync(script.path, 'utf8')).toBe(shScript)
+      if (process.platform !== 'win32') {
+        expect(statSync(script.dir).mode & 0o777).toBe(0o700)
+        expect(statSync(script.path).mode & 0o777).toBe(0o700)
+      }
+    } finally {
+      rmSync(script.dir, { recursive: true, force: true })
+    }
   })
 })
 

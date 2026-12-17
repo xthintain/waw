@@ -16,6 +16,7 @@ import {
   psQuote,
   psShellQuote,
   remoteFlavorOf,
+  remotePathInside,
   toForwardSlashes,
 } from './remote-os.mjs'
 import {
@@ -69,6 +70,54 @@ export function resolveRemoteCwd(wsRoot, cwd) {
   if (raw.startsWith('/')) return raw.replace(/\/+$/, '') || '/'
   const base = root === '/' ? '' : root
   return `${base}/${raw.replace(/^\.\//, '')}`.replace(/\/+$/, '') || '/'
+}
+
+/** Collapse `.` / `..` segments lexically so a traversal cannot hide in a path. */
+function canonicalRemotePath(value, flavor) {
+  const normalized = normalizeRemoteRoot(value)
+  if (flavor === 'windows') {
+    const drive = normalized.slice(0, 2)
+    const parts = []
+    for (const segment of normalized.slice(2).split('/')) {
+      if (!segment || segment === '.') continue
+      if (segment === '..') {
+        if (parts.length > 0) parts.pop()
+        continue
+      }
+      parts.push(segment)
+    }
+    return `${drive}/${parts.join('/')}`
+  }
+  const parts = []
+  for (const segment of normalized.split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') {
+      if (parts.length > 0) parts.pop()
+      continue
+    }
+    parts.push(segment)
+  }
+  return `/${parts.join('/')}`
+}
+
+/**
+ * SEC-147: resolve a model-supplied path for `code::map` / `code::syntax` and
+ * require it to stay inside the bound remote workspace root. Relative paths
+ * resolve against the root; `..` segments are collapsed and escapes rejected.
+ */
+export function resolveRemoteCodePath(workspaceRoot, path, flavor = remoteFlavorOf(workspaceRoot)) {
+  const raw = String(path ?? '')
+  if (raw.includes('\0')) throw new Error('path contains NUL')
+  if (!isAbsoluteRemoteRoot(workspaceRoot) && normalizeRemoteRoot(workspaceRoot) !== '/') {
+    throw new Error('remote workspace root is not absolute')
+  }
+  const root = canonicalRemotePath(workspaceRoot, flavor)
+  const resolved = resolveRemoteCwd(root, raw)
+  const canonical = canonicalRemotePath(resolved, flavor)
+  if (!remotePathInside(root, canonical, flavor)) {
+    throw new Error('path escapes the bound remote workspace root')
+  }
+  return canonical
 }
 
 /** Above this a file is not a source edit's line delta; reading it would stall a turn. */
@@ -270,16 +319,22 @@ function localCodemapBinary() {
  */
 export function buildRemoteCodeCommand(call, opts = {}) {
   const flavor = opts.flavor === 'windows' ? 'windows' : 'posix'
+  const workspaceRoot = opts.workspaceRoot
   const requireText = (value, label) => {
     const text = String(value ?? '')
     if (text.includes('\0')) throw new Error(`${label} contains NUL`)
     return text
   }
+  const resolvePath = (value, fallback) => {
+    const raw = requireText(value ?? fallback, 'path')
+    if (workspaceRoot != null) return resolveRemoteCodePath(workspaceRoot, raw || fallback, flavor)
+    return raw
+  }
   if (call.name === 'code::map') {
     if (flavor === 'windows') throw new Error('code::map is not supported on Windows remotes')
     const bin = requireText(opts.codemapBin ?? 'codemap', 'codemap binary')
     const mode = String(call.args?.mode ?? 'structure')
-    const path = requireText(call.args?.path ?? '.', 'path')
+    const path = resolvePath(call.args?.path, '.')
     const qBin = posixShellQuote(bin)
     const qPath = posixShellQuote(path)
     if (mode === 'deps') {
@@ -294,8 +349,10 @@ export function buildRemoteCodeCommand(call, opts = {}) {
     }
     return `${qBin} --exclude node_modules,dist,.git -- ${qPath}`
   }
-  const path = requireText(call.args?.path ?? '', 'path')
-  if (!path) throw new Error('path required')
+  const rawPath = requireText(call.args?.path ?? '', 'path')
+  if (!rawPath) throw new Error('path required')
+  const path =
+    workspaceRoot != null ? resolveRemoteCodePath(workspaceRoot, rawPath, flavor) : rawPath
   const language = String(call.args?.language ?? '').toLowerCase()
   const typescript =
     language === 'ts' || language === 'typescript' || path.endsWith('.ts') || path.endsWith('.tsx')
@@ -339,6 +396,7 @@ async function remoteCode(ws, call) {
       command = buildRemoteCodeCommand(call, {
         flavor: remoteFlavorOf(ws.root),
         codemapBin: bin,
+        workspaceRoot: ws.root,
       })
     } catch (err) {
       return {
@@ -353,7 +411,10 @@ async function remoteCode(ws, call) {
     }
   } else {
     try {
-      command = buildRemoteCodeCommand(call, { flavor: remoteFlavorOf(ws.root) })
+      command = buildRemoteCodeCommand(call, {
+        flavor: remoteFlavorOf(ws.root),
+        workspaceRoot: ws.root,
+      })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (message === 'path required') {

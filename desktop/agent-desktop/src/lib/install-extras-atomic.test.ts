@@ -9,8 +9,19 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it } from 'vitest'
-import { replaceExtrasDir } from '../../scripts/install-extras.mjs'
+
+// Load through Node's native ESM loader: Vite's SSR transform leaves a
+// `#!` shebang after its import preamble when the script has CRLF line endings
+// on Windows, which is a parser error even though the script runs fine.
+const { replaceExtrasDir } = createRequire(import.meta.url)('../../scripts/install-extras.mjs') as {
+  replaceExtrasDir: (
+    extrasDir: string,
+    stagingDir: string,
+    options?: { fs?: unknown; pid?: number; stamp?: number },
+  ) => { hadExisting: boolean; backupDir: string }
+}
 
 const roots: string[] = []
 

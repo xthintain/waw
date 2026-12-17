@@ -7,7 +7,18 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -94,11 +105,36 @@ const toolInflight = new Map()
  * there (the uid keeps two accounts on one machine apart). Linux has no such
  * limit; Windows never asks for a control socket at all.
  */
+let darwinFallbackDir = ''
+
+/**
+ * Create (if needed) and verify a directory we are willing to put SSH secrets /
+ * control sockets in: it must be a real directory (not a symlink), owned by
+ * this user when the platform exposes uid, and private (0700). A predictable
+ * shared `/tmp/waw-cm-<uid>` could be pre-created by another local user to
+ * hijack the control socket or the askpass script.
+ */
+function ensurePrivateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const st = lstatSync(dir)
+  if (!st.isDirectory()) throw new Error(`refusing non-directory temp path: ${dir}`)
+  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+    throw new Error(`refusing temp directory owned by another user: ${dir}`)
+  }
+  if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) chmodSync(dir, 0o700)
+  return dir
+}
+
 export function resolveControlMasterDir(platform = process.platform, home = homedir()) {
   const preferred = join(home || tmpdir(), '.waw', 'ssh-cm')
   if (platform === 'darwin' && join(preferred, 'x'.repeat(40)).length > 84) {
-    const uid = typeof process.getuid === 'function' ? process.getuid() : 'u'
-    return `/tmp/waw-cm-${uid}`
+    if (!darwinFallbackDir) {
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 'u'
+      // Random per process and created 0700 by ensurePrivateDir: no other local
+      // account can predict/pre-create it.
+      darwinFallbackDir = `/tmp/waw-cm-${uid}-${randomBytes(8).toString('hex')}`
+    }
+    return darwinFallbackDir
   }
   return preferred
 }
@@ -131,26 +167,47 @@ function remoteSh(script) {
   return `/bin/sh -c ${shQuote(script)}`
 }
 
-function ensureAskpassScript(platform = process.platform, home = homedir()) {
-  const dir = resolveControlMasterDir(platform, home)
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-  } catch {
-    /* */
-  }
-  // Prints WAW_SSH_ASKPASS_PASS — set only for the ssh/scp child env, not process-wide.
-  // Windows' OpenSSH never runs a `#!/bin/sh` script: it needs a .cmd (or an
-  // executable) to read the passphrase back.
+/**
+ * Fixed askpass script content. The passphrase is ONLY read from the child's
+ * environment at execution time — never interpolated into the script text, so
+ * cmd/PowerShell metacharacters (`%VAR%`, `&`, `|`, `;`) in a passphrase cannot
+ * execute anything.
+ */
+export function askpassScriptBody(platform = process.platform) {
   if (platform === 'win32') {
-    const cmdPath = join(dir, 'askpass.cmd')
-    writeFileSync(cmdPath, '@echo off\r\necho %WAW_SSH_ASKPASS_PASS%\r\n', { mode: 0o700 })
-    return cmdPath
+    const node = process.execPath.replace(/%/g, '%%')
+    return (
+      '@echo off\r\n' +
+      `"${node}" -e "process.stdout.write(String(process.env.WAW_SSH_ASKPASS_PASS||'') + '\\r\\n')"\r\n`
+    )
   }
-  const shPath = join(dir, 'askpass.sh')
-  writeFileSync(shPath, '#!/bin/sh\nprintf \'%s\\n\' "$WAW_SSH_ASKPASS_PASS"\n', {
-    mode: 0o700,
+  return '#!/bin/sh\nprintf \'%s\\n\' "$WAW_SSH_ASKPASS_PASS"\n'
+}
+
+/** Write an askpass script into a fresh, private (0700) temp directory. */
+export function createAskpassScript(platform = process.platform) {
+  const dir = mkdtempSync(join(tmpdir(), 'waw-askpass-'))
+  const scriptPath = join(dir, platform === 'win32' ? 'askpass.cmd' : 'askpass.sh')
+  writeFileSync(scriptPath, askpassScriptBody(platform), { mode: 0o700, flag: 'wx' })
+  return { dir, path: scriptPath }
+}
+
+let askpassCache = null
+
+function ensureAskpassScript(platform = process.platform) {
+  if (askpassCache && askpassCache.platform === platform && existsSync(askpassCache.path)) {
+    return askpassCache.path
+  }
+  const created = createAskpassScript(platform)
+  askpassCache = { platform, ...created }
+  process.once('exit', () => {
+    try {
+      rmSync(created.dir, { recursive: true, force: true })
+    } catch {
+      /* */
+    }
   })
-  return shPath
+  return created.path
 }
 
 /** Env for ssh/scp: when passphrase is set, force askpass (BatchMode would ignore it). */
@@ -174,11 +231,7 @@ function sshChildEnv() {
 export function multiplexArgs(platform = process.platform, home = homedir()) {
   if (platform === 'win32') return ['-o', 'ConnectTimeout=15']
   const cmDir = resolveControlMasterDir(platform, home)
-  try {
-    mkdirSync(cmDir, { recursive: true, mode: 0o700 })
-  } catch {
-    /* */
-  }
+  ensurePrivateDir(cmDir)
   return [
     '-o',
     'ConnectTimeout=15',
@@ -241,6 +294,11 @@ function requireSshHost(host) {
 /** ssh argv with `--` before the destination so a host can never look like a flag. */
 export function sshTargetArgs(host, ...rest) {
   return [...sshBaseArgs(), '--', requireSshHost(host), ...rest]
+}
+
+/** scp argv with validated host and `--` ending option parsing before operands. */
+export function scpTargetArgs(host, ...rest) {
+  return [...scpBaseArgs(), '--', requireSshHost(host), ...rest]
 }
 
 function scpBaseArgs() {
@@ -580,7 +638,7 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
       await run('ssh', [...sshTargetArgs(sshHost, psScript(psMkdir(psPath(remoteDir)), psExe))])
       // scp resolves a relative target against the login user's home on both
       // OpenSSH builds; an absolute drive path is not portable there.
-      await run('scp', [...scpBaseArgs(), localBin, `${sshHost}:.waw/bin/${fileName}.tmp`])
+      await run('scp', scpTargetArgs(sshHost, localBin, `${sshHost}:.waw/bin/${fileName}.tmp`))
       await run('ssh', [
         ...sshTargetArgs(
           sshHost,
@@ -606,7 +664,7 @@ async function uploadRemoteBinary(sshHost, localBin, info) {
   const remoteTmp = `${remoteBin}.new`
   try {
     await run('ssh', [...sshTargetArgs(sshHost, remoteSh(`mkdir -p ${shQuote(remoteDir)}`))])
-    await run('scp', [...scpBaseArgs(), localBin, `${sshHost}:${remoteTmp}`])
+    await run('scp', scpTargetArgs(sshHost, localBin, `${sshHost}:${remoteTmp}`))
     await run('ssh', [
       ...sshTargetArgs(
         sshHost,
@@ -672,7 +730,7 @@ export async function ensureRemoteTool(sshHost, localPath, name) {
     if (remoteSize !== localSize) {
       const remoteTmp = `${remotePath}.new`
       await run('ssh', [...sshTargetArgs(host, remoteSh(`mkdir -p ${shQuote(remoteDir)}`))])
-      await run('scp', [...scpBaseArgs(), localPath, `${host}:${remoteTmp}`])
+      await run('scp', scpTargetArgs(host, localPath, `${host}:${remoteTmp}`))
       await run('ssh', [
         ...sshTargetArgs(
           host,
