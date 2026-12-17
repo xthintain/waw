@@ -39,6 +39,333 @@ fn curl_binary() -> &'static str {
     }
 }
 
+fn allow_private_fetch() -> bool {
+    env::var("WAW_ALLOW_PRIVATE_FETCH")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
+
+fn parse_ipv4_part(part: &str) -> Option<u64> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        return u64::from_str_radix(hex, 16).ok();
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        if !part.chars().all(|c| matches!(c, '0'..='7')) {
+            return None;
+        }
+        return u64::from_str_radix(&part[1..], 8).ok();
+    }
+    if !part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
+fn parse_loose_ipv4(host: &str) -> Option<[u8; 4]> {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut parsed = Vec::with_capacity(parts.len());
+    for part in &parts {
+        parsed.push(parse_ipv4_part(part)?);
+    }
+    let mut value: u64 = 0;
+    let n = parsed.len();
+    for (i, part) in parsed.iter().enumerate() {
+        if i < n - 1 {
+            if *part > 255 {
+                return None;
+            }
+            value = value * 256 + *part;
+        } else {
+            let bits = 8 * (5 - n);
+            let limit = 1u64 << bits;
+            if *part >= limit {
+                return None;
+            }
+            value = value * limit + *part;
+        }
+    }
+    let value = value as u32;
+    Some([
+        ((value >> 24) & 0xff) as u8,
+        ((value >> 16) & 0xff) as u8,
+        ((value >> 8) & 0xff) as u8,
+        (value & 0xff) as u8,
+    ])
+}
+
+fn parse_strict_ipv4(text: &str) -> Option<[u8; 4]> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let mut out = [0u8; 4];
+    for (i, part) in parts.iter().enumerate() {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let value: u32 = part.parse().ok()?;
+        if value > 255 {
+            return None;
+        }
+        out[i] = value as u8;
+    }
+    Some(out)
+}
+
+fn parse_ipv6_groups(text: &str) -> Option<Vec<u16>> {
+    let parse_list = |part: &str, allow_ipv4: bool| -> Option<Vec<u16>> {
+        if part.is_empty() {
+            return Some(Vec::new());
+        }
+        let items: Vec<&str> = part.split(':').collect();
+        let mut out = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if i == items.len() - 1 && allow_ipv4 && item.contains('.') {
+                let v4 = parse_strict_ipv4(item)?;
+                out.push(((v4[0] as u16) << 8) | v4[1] as u16);
+                out.push(((v4[2] as u16) << 8) | v4[3] as u16);
+                continue;
+            }
+            if item.is_empty() || item.len() > 4 || !item.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            out.push(u16::from_str_radix(item, 16).ok()?);
+        }
+        Some(out)
+    };
+    let halves: Vec<&str> = text.split("::").collect();
+    if halves.len() > 2 {
+        return None;
+    }
+    if halves.len() == 2 {
+        let left = parse_list(halves[0], false)?;
+        let right = parse_list(halves[1], true)?;
+        if left.len() + right.len() > 8 {
+            return None;
+        }
+        let zeros = 8 - left.len() - right.len();
+        let mut out = left;
+        out.extend(std::iter::repeat(0).take(zeros));
+        out.extend(right);
+        return Some(out);
+    }
+    let all = parse_list(text, true)?;
+    if all.len() != 8 {
+        return None;
+    }
+    Some(all)
+}
+
+fn parse_ipv6_bytes(text: &str) -> Option<[u8; 16]> {
+    let groups = parse_ipv6_groups(text)?;
+    let mut out = [0u8; 16];
+    for (i, group) in groups.iter().enumerate() {
+        out[i * 2] = (group >> 8) as u8;
+        out[i * 2 + 1] = (group & 0xff) as u8;
+    }
+    Some(out)
+}
+
+fn is_private_ipv4(octets: [u8; 4]) -> bool {
+    let [a, b, c, _] = octets;
+    a == 0
+        || a == 10
+        || a == 127
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b == 18 || b == 19))
+        || a >= 224
+}
+
+fn is_private_ipv6(bytes: [u8; 16]) -> bool {
+    let all_zero = |start: usize, end: usize| bytes[start..end].iter().all(|v| *v == 0);
+    if all_zero(0, 16) {
+        return true;
+    }
+    if all_zero(0, 15) && bytes[15] == 1 {
+        return true;
+    }
+    if (bytes[0] & 0xfe) == 0xfc {
+        return true;
+    }
+    if bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80 {
+        return true;
+    }
+    if bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0xc0 {
+        return true;
+    }
+    if bytes[0] == 0xff {
+        return true;
+    }
+    let tail = [bytes[12], bytes[13], bytes[14], bytes[15]];
+    if all_zero(0, 10) && bytes[10] == 0xff && bytes[11] == 0xff {
+        return is_private_ipv4(tail);
+    }
+    if bytes[0] == 0x00
+        && bytes[1] == 0x64
+        && bytes[2] == 0xff
+        && bytes[3] == 0x9b
+        && all_zero(4, 12)
+    {
+        return is_private_ipv4(tail);
+    }
+    if all_zero(0, 12) && tail.iter().any(|v| *v != 0) {
+        return is_private_ipv4(tail);
+    }
+    false
+}
+
+fn is_private_host(hostname: &str) -> bool {
+    let mut host = hostname.trim().to_lowercase();
+    if host.starts_with('[') && host.ends_with(']') {
+        host = host[1..host.len() - 1].to_string();
+    }
+    if let Some(zone) = host.find('%') {
+        host.truncate(zone);
+    }
+    while host.ends_with('.') {
+        host.pop();
+    }
+    if host.is_empty() {
+        return true;
+    }
+    let lower = host.to_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower == "metadata"
+        || lower == "metadata.google.internal"
+        || lower == "metadata.goog"
+        || lower == "instance-data"
+        || lower.ends_with(".internal")
+        || lower.ends_with(".local")
+    {
+        return true;
+    }
+    if lower.contains(':') {
+        return match parse_ipv6_bytes(&lower) {
+            Some(bytes) => is_private_ipv6(bytes),
+            None => true,
+        };
+    }
+    if let Some(v4) = parse_loose_ipv4(&lower) {
+        return is_private_ipv4(v4);
+    }
+    if lower.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return true;
+    }
+    false
+}
+
+fn parse_http_url(raw: &str) -> Result<(String, String), &'static str> {
+    let colon = match raw.find(':') {
+        Some(index) => index,
+        None => return Err("fetch rejected: invalid URL"),
+    };
+    let scheme_raw = &raw[..colon];
+    if scheme_raw.is_empty() {
+        return Err("fetch rejected: invalid URL");
+    }
+    let mut chars = scheme_raw.chars();
+    let first = chars.next().unwrap_or('\0');
+    if !first.is_ascii_alphabetic()
+        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return Err("fetch rejected: invalid URL");
+    }
+    let scheme = scheme_raw.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("fetch rejected: only http and https URLs are allowed");
+    }
+    let rest = &raw[colon + 1..];
+    let rest = rest
+        .strip_prefix("//")
+        .ok_or("fetch rejected: invalid URL")?;
+    let authority_end = rest
+        .find(|c| matches!(c, '/' | '?' | '#'))
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+    {
+        return Err("fetch rejected: invalid URL");
+    }
+    let hostport = match authority.rfind('@') {
+        Some(index) => &authority[index + 1..],
+        None => authority,
+    };
+    let host = if let Some(stripped) = hostport.strip_prefix('[') {
+        let close = stripped.find(']').ok_or("fetch rejected: invalid URL")?;
+        let host = &stripped[..close];
+        let after = &stripped[close + 1..];
+        if !after.is_empty() {
+            let port = after
+                .strip_prefix(':')
+                .ok_or("fetch rejected: invalid URL")?;
+            if port.is_empty()
+                || !port.chars().all(|c| c.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return Err("fetch rejected: invalid URL");
+            }
+        }
+        host
+    } else {
+        let host = if let Some(index) = hostport.rfind(':') {
+            let host = &hostport[..index];
+            let port = &hostport[index + 1..];
+            if host.contains(':')
+                || port.is_empty()
+                || !port.chars().all(|c| c.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return Err("fetch rejected: invalid URL");
+            }
+            host
+        } else {
+            hostport
+        };
+        host
+    };
+    if host.is_empty()
+        || host.contains('%')
+        || !host.chars().all(|c| c.is_ascii_graphic())
+        || host
+            .chars()
+            .any(|c| matches!(c, '[' | ']' | '@' | '/' | '?' | '#'))
+    {
+        return Err("fetch rejected: invalid URL");
+    }
+    Ok((scheme, host.to_ascii_lowercase()))
+}
+
+fn validate_fetch_url(raw: &str, allow_private: bool) -> Result<(), &'static str> {
+    if raw.starts_with('-') {
+        return Err("fetch rejected: URL must not start with '-'");
+    }
+    if raw.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}') {
+        return Err("fetch rejected: invalid URL");
+    }
+    let (_scheme, host) = parse_http_url(raw)?;
+    if !allow_private && is_private_host(&host) {
+        return Err("fetch rejected: private or loopback host is not allowed");
+    }
+    Ok(())
+}
+
 fn status_and_body(raw: &str) -> (String, &str) {
     match raw.rfind(STATUS_MARK) {
         Some(at) => (
@@ -68,8 +395,11 @@ pub fn fetch(args: &Value, workspace_root: &Path) -> ToolResult {
     if url.is_empty() {
         return ToolResult::error("url is required");
     }
+    if let Err(message) = validate_fetch_url(&url, allow_private_fetch()) {
+        return ToolResult::error(message);
+    }
     let command = format!(
-        "{} -sS -L --max-time 30 -w '\\n{}%{{http_code}}' {}",
+        "{} -sS -L --max-time 30 --proto =http,https --proto-redir =http,https -w '\\n{}%{{http_code}}' -- {}",
         curl_binary(),
         STATUS_MARK,
         quote_for_platform(&url)
@@ -236,6 +566,88 @@ mod tests {
     #[test]
     fn requires_a_url() {
         let result = fetch(&json!({}), Path::new("."));
+        assert_eq!(result.is_error, Some(true));
+    }
+
+    #[test]
+    fn rejects_unsafe_fetch_urls() {
+        assert_eq!(
+            validate_fetch_url("-o/tmp/x", false),
+            Err("fetch rejected: URL must not start with '-'")
+        );
+        assert_eq!(
+            validate_fetch_url("not a url", false),
+            Err("fetch rejected: invalid URL")
+        );
+        for url in [
+            "file:///etc/passwd",
+            "ftp://example.com/a",
+            "gopher://example.com/",
+        ] {
+            assert_eq!(
+                validate_fetch_url(url, false),
+                Err("fetch rejected: only http and https URLs are allowed"),
+                "{url}"
+            );
+        }
+        for url in [
+            "http://localhost/",
+            "http://foo.localhost/",
+            "http://127.0.0.1/",
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://0x7f.1/",
+            "http://0.0.0.0/",
+            "http://10.0.0.1/",
+            "http://172.16.0.1/",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/",
+            "http://[::1]/",
+            "http://[::]/",
+            "http://[fc00::1]/",
+            "http://[fd12:3456::1]/",
+            "http://[fe80::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:192.168.0.1]/",
+            "http://metadata.google.internal/",
+            "http://printer.local/",
+            "http://api.internal/",
+        ] {
+            assert_eq!(
+                validate_fetch_url(url, false),
+                Err("fetch rejected: private or loopback host is not allowed"),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_public_and_explicitly_private_fetch_urls() {
+        for url in [
+            "https://example.com/a?b=c",
+            "http://8.8.8.8/",
+            "http://172.32.0.1/",
+            "http://172.15.0.1/",
+            "http://[2606:4700:4700::1111]/",
+            "http://[::ffff:8.8.8.8]/",
+        ] {
+            assert_eq!(validate_fetch_url(url, false), Ok(()), "{url}");
+        }
+        assert_eq!(validate_fetch_url("http://127.0.0.1:8888/", true), Ok(()));
+        assert_eq!(validate_fetch_url("http://localhost/", true), Ok(()));
+        assert!(!is_private_host("example.com"));
+        assert!(is_private_host("127.0.0.1"));
+        assert!(is_private_host("[::1]"));
+    }
+
+    #[test]
+    fn fetch_returns_validation_errors_without_running_curl() {
+        let result = fetch(&json!({ "url": "http://127.0.0.1/" }), Path::new("."));
+        assert_eq!(result.is_error, Some(true));
+        let result = fetch(&json!({ "url": "file:///etc/passwd" }), Path::new("."));
         assert_eq!(result.is_error, Some(true));
     }
 

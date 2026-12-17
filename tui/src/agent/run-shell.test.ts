@@ -249,6 +249,34 @@ describe('shellQuote', () => {
     expect(shellQuote("a'b", 'pwsh')).toBe(`'a''b'`)
     expect(shellQuote("a'b", 'posix')).toBe(`'a'\\''b'`)
   })
+
+  it('emits Unicode smart quotes as character expressions in pwsh', () => {
+    expect(shellQuote('‘', 'pwsh')).toBe('([char]0x2018)')
+    expect(shellQuote('a’b', 'pwsh')).toBe("('a' + [char]0x2019 + 'b')")
+    expect(shellQuote('a‚b', 'pwsh')).toBe("('a' + [char]0x201A + 'b')")
+    expect(shellQuote('a‛b', 'pwsh')).toBe("('a' + [char]0x201B + 'b')")
+    expect(shellQuote('a“b', 'pwsh')).toBe("('a' + [char]0x201C + 'b')")
+    expect(shellQuote('a”b', 'pwsh')).toBe("('a' + [char]0x201D + 'b')")
+    expect(shellQuote('a„b', 'pwsh')).toBe("('a' + [char]0x201E + 'b')")
+    expect(shellQuote('a‟b', 'pwsh')).toBe("('a' + [char]0x201F + 'b')")
+    expect(shellQuote("a'’b", 'pwsh')).toBe("('a''' + [char]0x2019 + 'b')")
+  })
+
+  it.runIf(process.platform === 'win32')(
+    'pwsh treats a smart-quote payload as a literal value, never as a command',
+    async () => {
+      const payload = '‘; echo PWNED'
+      const quoted = shellQuote(payload, 'pwsh')
+      const r = await runShell({
+        command: `Write-Output ${quoted}`,
+        timeoutMs: 15_000,
+      })
+      expect(r.exitCode).toBe(0)
+      expect(r.stdout).toContain(payload)
+      expect(r.stdout.split(/\r?\n/).map((line) => line.trim())).not.toContain('PWNED')
+    },
+    20_000,
+  )
 })
 
 describe('curlBinary', () => {

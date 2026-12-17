@@ -1,7 +1,7 @@
-import { mkdtemp, mkdir, readFile, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { mkdtemp, mkdir, readFile, realpath, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join, parse } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../config/index.js'
 import { PRESENT_RULE, REPORT_RULE } from '../../system-prompt.js'
 import { createComposition } from '../../composition.js'
@@ -12,6 +12,10 @@ function text(res: CallToolResult): string {
   const first = res.content[0]
   return first && first.type === 'text' ? first.text : ''
 }
+
+afterEach(() => {
+  clearSessionWorkspaces()
+})
 
 function json(res: CallToolResult): Record<string, unknown> {
   return JSON.parse(text(res)) as Record<string, unknown>
@@ -382,33 +386,63 @@ describe('desktop tool contracts match web-agent', () => {
     expect(afterClear.isError).toBe(true)
   })
 
-  it('workspace::switch redirects fs tools to the new root', async () => {
+  it('workspace::switch requires confirmation and redirects fs tools after approval', async () => {
     const { c, ctx, dir } = await setup()
     await mkdir(join(dir, 'next'), { recursive: true })
-    expect(json(await c.executor.call('workspace::switch', { path: 'next' }, ctx))).toMatchObject({
-      ok: true,
-      workspaceRoot: join(dir, 'next'),
+    const canonical = await realpath(join(dir, 'next'))
+    const asked = await c.executor.call('workspace::switch', { path: 'next' }, ctx)
+    expect(asked.isError).toBeFalsy()
+    const payload = json(asked)
+    expect(payload).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'workspace::switch',
     })
+    expect(String(payload.prompt)).toContain(canonical)
+    // Not switched yet: a write still lands in the previous root.
+    await c.executor.call('fs::write_file', { path: 'before.txt', content: 'old' }, ctx)
+    await expect(readFile(join(dir, 'before.txt'), 'utf8')).resolves.toBe('old')
+
+    const approved = { ...ctx, confirmApproved: true }
+    expect(
+      json(await c.executor.call('workspace::switch', { path: 'next' }, approved)),
+    ).toMatchObject({ ok: true, workspaceRoot: canonical })
     expect(
       json(await c.executor.call('fs::write_file', { path: 'x.txt', content: 'x' }, ctx)),
-    ).toMatchObject({ path: join(dir, 'next', 'x.txt') })
+    ).toMatchObject({ path: join(canonical, 'x.txt') })
     // The old root must not receive the file.
     await expect(readFile(join(dir, 'x.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('workspace::switch rejects home and filesystem root even when approved', async () => {
+    const { c, ctx, dir } = await setup()
+    const approved = { ...ctx, confirmApproved: true }
+    const home = await c.executor.call('workspace::switch', { path: homedir() }, approved)
+    expect(home.isError).toBe(true)
+    expect(text(home)).toContain('refusing to switch workspace')
+    const root = await c.executor.call('workspace::switch', { path: parse(dir).root }, approved)
+    expect(root.isError).toBe(true)
+    expect(text(root)).toContain('filesystem root')
+    // The workspace root must not have moved.
+    const written = json(
+      await c.executor.call('fs::write_file', { path: 'stays.txt', content: 'ok' }, ctx),
+    )
+    expect(written).toMatchObject({ path: join(dir, 'stays.txt') })
   })
 
   it('workspace::switch moves only the conversation that asked', async () => {
     const { c, ctx, dir } = await setup()
     await mkdir(join(dir, 'next'), { recursive: true })
-    const a = { ...ctx, sessionId: 'conv-a' }
+    const canonical = await realpath(join(dir, 'next'))
+    const a = { ...ctx, sessionId: 'conv-a', confirmApproved: true }
     const b = { ...ctx, sessionId: 'conv-b' }
     try {
       const switched = json(await c.executor.call('workspace::switch', { path: 'next' }, a))
-      expect(switched).toMatchObject({ ok: true, workspaceRoot: join(dir, 'next') })
+      expect(switched).toMatchObject({ ok: true, workspaceRoot: canonical })
 
       // Both conversations write the same relative name; only A is redirected.
       await c.executor.call('fs::write_file', { path: 'x.txt', content: 'a' }, a)
       await c.executor.call('fs::write_file', { path: 'x.txt', content: 'b' }, b)
-      expect(await readFile(join(dir, 'next', 'x.txt'), 'utf8')).toBe('a')
+      expect(await readFile(join(canonical, 'x.txt'), 'utf8')).toBe('a')
       expect(await readFile(join(dir, 'x.txt'), 'utf8')).toBe('b')
     } finally {
       clearSessionWorkspaces()
@@ -435,7 +469,7 @@ describe('desktop tool contracts match web-agent', () => {
   it('workspace::switch refuses a remotely bound conversation instead of lying', async () => {
     const { c, ctx, dir } = await setup()
     await mkdir(join(dir, 'next'), { recursive: true })
-    const remoteCtx = { ...ctx, sessionId: 'remote-session' }
+    const remoteCtx = { ...ctx, sessionId: 'remote-session', confirmApproved: true }
     setSessionWorkspace(remoteCtx.sessionId, { kind: 'remote', sshHost: 'host', root: '/srv/app' })
     try {
       const res = await c.executor.call('workspace::switch', { path: 'next' }, remoteCtx)

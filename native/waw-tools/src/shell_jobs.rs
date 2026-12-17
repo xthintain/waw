@@ -432,6 +432,11 @@ mod tests {
             .unwrap();
         registry.shutdown_all();
         let poll = wait_settled(&registry, &started.id);
+        // Unix reports a signal death as `None`; Windows TerminateProcess (via
+        // taskkill) surfaces a non-zero code instead of null.
+        #[cfg(unix)]
         assert_eq!(poll.exit_code, None);
+        #[cfg(windows)]
+        assert_ne!(poll.exit_code, Some(0));
     }
 }

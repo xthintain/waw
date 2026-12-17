@@ -167,10 +167,47 @@ pub fn resolve_target() -> ShellTarget {
 
 pub fn shell_quote(value: &str, flavor: Flavor) -> String {
     if flavor == Flavor::Pwsh {
-        format!("'{}'", value.replace('\'', "''"))
+        if !value.chars().any(is_smart_quote) {
+            return format!("'{}'", value.replace('\'', "''"));
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut run = String::new();
+        let flush = |run: &mut String, parts: &mut Vec<String>| {
+            if !run.is_empty() {
+                parts.push(format!("'{}'", run.replace('\'', "''")));
+                run.clear();
+            }
+        };
+        for ch in value.chars() {
+            if is_smart_quote(ch) {
+                flush(&mut run, &mut parts);
+                parts.push(format!("[char]0x{:04X}", ch as u32));
+            } else {
+                run.push(ch);
+            }
+        }
+        flush(&mut run, &mut parts);
+        if parts.is_empty() {
+            return "('')".into();
+        }
+        format!("({})", parts.join(" + "))
     } else {
         format!("'{}'", value.replace('\'', "'\\''"))
     }
+}
+
+fn is_smart_quote(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2018}'
+            | '\u{2019}'
+            | '\u{201A}'
+            | '\u{201B}'
+            | '\u{201C}'
+            | '\u{201D}'
+            | '\u{201E}'
+            | '\u{201F}'
+    )
 }
 
 fn encode_pwsh_command(command: &str) -> String {
@@ -570,6 +607,45 @@ mod tests {
     fn quotes_for_both_flavors() {
         assert_eq!(shell_quote("a'b", Flavor::Posix), "'a'\\''b'");
         assert_eq!(shell_quote("a'b", Flavor::Pwsh), "'a''b'");
+    }
+
+    #[test]
+    fn quotes_pwsh_unicode_smart_quotes_as_char_expressions() {
+        assert_eq!(shell_quote("\u{2018}", Flavor::Pwsh), "([char]0x2018)");
+        assert_eq!(
+            shell_quote("a\u{2019}b", Flavor::Pwsh),
+            "('a' + [char]0x2019 + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a\u{201A}b", Flavor::Pwsh),
+            "('a' + [char]0x201A + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a\u{201B}b", Flavor::Pwsh),
+            "('a' + [char]0x201B + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a\u{201C}b", Flavor::Pwsh),
+            "('a' + [char]0x201C + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a\u{201D}b", Flavor::Pwsh),
+            "('a' + [char]0x201D + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a\u{201E}b", Flavor::Pwsh),
+            "('a' + [char]0x201E + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a\u{201F}b", Flavor::Pwsh),
+            "('a' + [char]0x201F + 'b')"
+        );
+        assert_eq!(
+            shell_quote("a'\u{2019}b", Flavor::Pwsh),
+            "('a''' + [char]0x2019 + 'b')"
+        );
+        // Smart quotes are ordinary characters to a POSIX shell.
+        assert_eq!(shell_quote("a\u{2019}b", Flavor::Posix), "'a\u{2019}b'");
     }
 
     #[test]

@@ -96,26 +96,30 @@ async function expectParity(args: Record<string, unknown>, signal?: AbortSignal)
 }
 
 describe.skipIf(!binary)('web::fetch parity', () => {
-  it('returns status and a truncated body', async () => {
+  // `fakeCurl` shadows bare `curl` on PATH. Windows invokes `curl.exe`
+  // explicitly, which PATH cannot shadow, so those cases would hit the network.
+  const canShadowCurl = process.platform !== 'win32'
+
+  it.runIf(canShadowCurl)('returns status and a truncated body', async () => {
     fakeCurl('curl', '#!/bin/sh\nprintf "hello body\\n"\nprintf "\\n__HTTP_STATUS__:200"\n')
     restartClient()
     await expectParity({ url: 'https://example.com/a?b=c' })
     await expectParity({ url: 'https://example.com/a b' })
   })
 
-  it('truncates to 2000 characters, not bytes', async () => {
+  it.runIf(canShadowCurl)('truncates to 2000 characters, not bytes', async () => {
     fakeCurl('curl', "#!/bin/sh\nyes '中' | head -c 12000\nprintf '\\n__HTTP_STATUS__:200'\n")
     restartClient()
     await expectParity({ url: 'https://example.com/cjk' })
   })
 
-  it('reports a missing marker as status 0', async () => {
+  it.runIf(canShadowCurl)('reports a missing marker as status 0', async () => {
     fakeCurl('curl', '#!/bin/sh\nprintf "body only\\n"\n')
     restartClient()
     await expectParity({ url: 'https://example.com/no-status' })
   })
 
-  it('reports a non-zero curl with its stderr', async () => {
+  it.runIf(canShadowCurl)('reports a non-zero curl with its stderr', async () => {
     fakeCurl('curl', '#!/bin/sh\necho out\necho err >&2\nexit 7\n')
     restartClient()
     await expectParity({ url: 'https://example.com/fail' })
@@ -125,7 +129,33 @@ describe.skipIf(!binary)('web::fetch parity', () => {
     await expectParity({})
   })
 
-  it('turns an abort into the same timeout result', async () => {
+  it('rejects unsafe URLs identically before running curl', async () => {
+    for (const url of [
+      '   ',
+      '-o/tmp/x',
+      '--config /tmp/cfg',
+      'not a url',
+      'file:///etc/passwd',
+      'ftp://example.com/a',
+      'http://localhost/',
+      'http://127.0.0.1/',
+      'http://2130706433/',
+      'http://0x7f.1/',
+      'http://10.0.0.1/',
+      'http://172.16.0.1/',
+      'http://192.168.1.1/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://[::1]/',
+      'http://[fc00::1]/',
+      'http://[fe80::1]/',
+      'http://[::ffff:127.0.0.1]/',
+      'http://metadata.google.internal/',
+    ]) {
+      await expectParity({ url })
+    }
+  })
+
+  it.runIf(canShadowCurl)('turns an abort into the same timeout result', async () => {
     fakeCurl('curl', '#!/bin/sh\nsleep 5\necho late\n')
     restartClient()
     const controller = new AbortController()

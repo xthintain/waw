@@ -1,12 +1,116 @@
-import { readFile, stat } from 'node:fs/promises'
-import { basename, isAbsolute, resolve } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { getRemoteWorkspace, localWorkspace, setSessionWorkspace } from '../../session-workspace.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import { callOcr } from '../../ocr/ocr-client.js'
 import { loadOcrSettings } from '../../ocr/ocr-settings.js'
+import { toolConfirmRequiredResult } from '../../approval.js'
 import { jsonResult, textResult } from '../_result.js'
+
+function compareKey(path: string): string {
+  const value = resolve(path)
+  return process.platform === 'win32' ? value.toLowerCase() : value
+}
+
+function isSamePath(a: string, b: string): boolean {
+  return compareKey(a) === compareKey(b)
+}
+
+/** Is `child` equal to or inside `parent`? Both are resolved absolute paths. */
+function isSameOrInside(parent: string, child: string): boolean {
+  const rel = relative(compareKey(parent), compareKey(child))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+const POSIX_SUBTREE_BLOCKED = [
+  '/etc',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/boot',
+  '/dev',
+  '/proc',
+  '/sys',
+  '/lib',
+  '/lib32',
+  '/lib64',
+  '/root',
+  '/run',
+  '/System',
+  '/Library',
+]
+const POSIX_EXACT_BLOCKED = ['/', '/home', '/Users', '/var', '/opt', '/srv', '/tmp']
+
+function windowsBlockedDirs(): { subtrees: string[]; exact: string[] } {
+  const env = process.env
+  const subtrees = new Set<string>()
+  for (const dir of [
+    env.SystemRoot,
+    env.windir,
+    'C:\\Windows',
+    env.ProgramFiles,
+    env['ProgramFiles(x86)'],
+    env.ProgramData,
+    'C:\\Program Files',
+    'C:\\Program Files (x86)',
+    'C:\\ProgramData',
+  ]) {
+    if (dir && dir.trim()) subtrees.add(resolve(dir.trim()))
+  }
+  const exact = new Set<string>(['C:\\Users'])
+  const home = resolve(homedir())
+  exact.add(home)
+  const parent = resolve(home, '..')
+  if (!isSamePath(parent, home)) exact.add(parent)
+  return { subtrees: [...subtrees], exact: [...exact] }
+}
+
+/** Why a directory is too broad to bind as a conversation workspace, or null when allowed. */
+function unsafeWorkspaceReason(canonical: string): string | null {
+  const parsed = parse(canonical)
+  if (isSamePath(canonical, parsed.root))
+    return 'refusing to switch workspace: target is the filesystem root'
+  const home = resolve(homedir())
+  if (isSamePath(canonical, home) || isSameOrInside(canonical, home)) {
+    return 'refusing to switch workspace: target is the user home directory or one of its parents'
+  }
+  if (process.platform === 'win32') {
+    const blocked = windowsBlockedDirs()
+    for (const dir of blocked.subtrees) {
+      if (isSameOrInside(dir, canonical)) {
+        return `refusing to switch workspace: target is inside a system directory (${dir})`
+      }
+    }
+    for (const dir of blocked.exact) {
+      if (isSamePath(dir, canonical)) {
+        return 'refusing to switch workspace: target is a system directory'
+      }
+    }
+    return null
+  }
+  for (const dir of POSIX_SUBTREE_BLOCKED) {
+    if (isSameOrInside(dir, canonical)) {
+      return `refusing to switch workspace: target is inside a system directory (${dir})`
+    }
+  }
+  for (const dir of POSIX_EXACT_BLOCKED) {
+    if (isSamePath(dir, canonical)) {
+      return `refusing to switch workspace: target is a system directory (${dir})`
+    }
+  }
+  return null
+}
+
+export function workspaceSwitchConfirmPrompt(canonical: string): string {
+  return (
+    `Switch this conversation's workspace root to:\n${canonical}\n\n` +
+    'File and shell tools in this conversation will operate in that directory from the ' +
+    'next call on. Confirm this is the intended project directory.'
+  )
+}
 
 function mimeOf(path: string): string {
   const ext = path.split('.').pop()?.toLowerCase() ?? 'png'
@@ -72,12 +176,21 @@ export function registerDesktopWorkspaceTools(
         return textResult('workspaceId requires multi-workspace mode (WAW_MULTI_WORKSPACE)', true)
       }
       const current = ports.rootFor(ctx.sessionId)
-      const next = isAbsolute(pathRaw) ? resolve(pathRaw) : resolve(current, pathRaw)
+      let next = isAbsolute(pathRaw) ? resolve(pathRaw) : resolve(current, pathRaw)
       try {
         const st = await stat(next)
         if (!st.isDirectory()) return textResult(`not a directory: ${next}`, true)
+        // Symlinks are resolved BEFORE the checks and before the confirmation, so
+        // a link pointing at `/etc` (or the home directory) is judged by what it
+        // actually reaches and the user sees the real path they approve.
+        next = await realpath(next)
       } catch {
         return textResult(`directory not found: ${next}`, true)
+      }
+      const refused = unsafeWorkspaceReason(next)
+      if (refused) return textResult(refused, true)
+      if (!ctx.confirmApproved) {
+        return toolConfirmRequiredResult('workspace::switch', workspaceSwitchConfirmPrompt(next))
       }
       // Filed against THIS conversation, like a project binding from the
       // sidebar: switching one chat's root must not move another chat's tools.

@@ -18,6 +18,7 @@
  */
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { BdyNetdiskPort, BdyNetdiskTransfer, BdySpace } from '../../desktop-ports/types.js'
+import { toolConfirmRequiredResult } from '../../approval.js'
 import { jsonResult, textResult } from '../_result.js'
 
 const SPACE = {
@@ -143,6 +144,66 @@ function transferArgs(args: Record<string, unknown>): BdyNetdiskTransfer {
   }
 }
 
+const CMD_SPACE_ROOT = '/apps/baiduyunStorage'
+
+function normalizeCloudPath(raw: string, space: BdySpace | undefined): string | null {
+  const normalizedSpace = space === 'home' ? 'home' : 'cmd'
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === '.') return normalizedSpace === 'home' ? '/' : CMD_SPACE_ROOT
+  let path = trimmed.replace(/\\/g, '/')
+  const trailing = path.endsWith('/')
+  if (!path.startsWith('/')) {
+    path = normalizedSpace === 'home' ? `/${path}` : `${CMD_SPACE_ROOT}/${path}`
+  }
+  const parts: string[] = []
+  for (const segment of path.split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') {
+      parts.pop()
+      continue
+    }
+    parts.push(segment)
+  }
+  let cleaned = `/${parts.join('/')}`
+  if (trailing && cleaned !== '/') cleaned += '/'
+  if (
+    normalizedSpace === 'cmd' &&
+    cleaned !== CMD_SPACE_ROOT &&
+    !cleaned.startsWith(`${CMD_SPACE_ROOT}/`)
+  ) {
+    return null
+  }
+  return cleaned
+}
+
+/** Mirror bdy-core's splitDest so the tool layer can check for an existing target. */
+function destinationOf(input: BdyNetdiskTransfer): { dir: string; name: string } | null {
+  const src = normalizeCloudPath(input.from, input.space)
+  const dest = normalizeCloudPath(input.to, input.space)
+  if (!src || !dest) return null
+  const srcName = src.replace(/\/+$/, '').split('/').pop() ?? ''
+  if (dest.endsWith('/')) {
+    const dir = dest.replace(/\/+$/, '') || '/'
+    return srcName ? { dir, name: srcName } : null
+  }
+  const slash = dest.lastIndexOf('/')
+  const dir = slash <= 0 ? '/' : dest.slice(0, slash)
+  const name = dest.slice(slash + 1)
+  return name ? { dir, name } : null
+}
+
+function explicitOverwrite(args: Record<string, unknown>): boolean {
+  if (args.overwrite === true || args.force === true) return true
+  const ondup = String(args.ondup ?? args.onDup ?? '')
+    .trim()
+    .toLowerCase()
+  return ondup === 'overwrite' || ondup === 'force'
+}
+
+function normalizeSpaceLabel(space: BdySpace | undefined): string {
+  return space === 'home' ? 'home' : 'cmd'
+}
+
 export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdiskPort): void {
   /** The reason a call cannot run, or undefined when the port is ready. */
   const unavailable = (name: string): string | undefined => {
@@ -174,7 +235,7 @@ export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdisk
         scope: 'host',
         category: 'bdy',
       },
-      async (args) => {
+      async (args, ctx) => {
         const blocked = unavailable(def.name)
         if (blocked) return textResult(blocked, true)
         const port = bdy!
@@ -216,6 +277,15 @@ export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdisk
                 : []
               const path = String(args.path ?? '').trim()
               if (paths.length === 0 && !path) return textResult('path or paths is required', true)
+              const allPaths = [...(path ? [path] : []), ...paths]
+              const spaceLabel = normalizeSpaceLabel(space)
+              if (!ctx.confirmApproved) {
+                return toolConfirmRequiredResult(
+                  'bdy::rm',
+                  `Permanently delete ${allPaths.length} item(s) from Baidu Netdisk space "${spaceLabel}"?\n\n` +
+                    allPaths.map((item) => `- ${item}`).join('\n'),
+                )
+              }
               const result = await port.rm({
                 ...(path ? { path } : {}),
                 ...(paths.length ? { paths } : {}),
@@ -223,15 +293,48 @@ export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdisk
               })
               return jsonResult(result)
             }
-            case 'bdy::cp': {
-              const input = transferArgs(args)
-              if (!input.from || !input.to) return textResult('from and to are required', true)
-              return jsonResult(await port.cp(input))
-            }
+            case 'bdy::cp':
             case 'bdy::mv': {
               const input = transferArgs(args)
               if (!input.from || !input.to) return textResult('from and to are required', true)
-              return jsonResult(await port.mv(input))
+              const spaceLabel = normalizeSpaceLabel(space)
+              const dest = destinationOf(input)
+              let conflict = false
+              if (dest) {
+                try {
+                  const listing = await port.ls({
+                    path: dest.dir,
+                    ...(space ? { space } : {}),
+                  })
+                  conflict = listing.entries.some(
+                    (entry) =>
+                      entry.name === dest.name || entry.path === `${dest.dir}/${dest.name}`,
+                  )
+                } catch {
+                  // The destination check is best-effort; the transfer itself still reports errors.
+                }
+              }
+              const overwrite = explicitOverwrite(args)
+              const risky = space === 'home' || overwrite || conflict
+              if (risky && !ctx.confirmApproved) {
+                const reasons = [
+                  ...(space === 'home' ? ['space is home (the whole drive)'] : []),
+                  ...(overwrite ? ['overwrite requested'] : []),
+                  ...(conflict && dest
+                    ? [`destination already exists: ${dest.dir.replace(/\/$/, '')}/${dest.name}`]
+                    : []),
+                ]
+                const operation = def.name === 'bdy::cp' ? 'Copy' : 'Move'
+                const prompt =
+                  `${operation} in Baidu Netdisk space "${spaceLabel}"?\n` +
+                  `from: ${input.from}\nto: ${input.to}\n` +
+                  (dest ? `destination: ${dest.dir.replace(/\/$/, '')}/${dest.name}\n` : '') +
+                  `Note: ${reasons.join('; ')}. An existing destination can be overwritten.`
+                return toolConfirmRequiredResult(def.name, prompt)
+              }
+              return jsonResult(
+                def.name === 'bdy::cp' ? await port.cp(input) : await port.mv(input),
+              )
             }
           }
         } catch (err) {

@@ -2,6 +2,7 @@ import type { ToolRegistry } from '../../tool-registry.js'
 import { curlBinary, runShell, shellQuote } from '../../run-shell.js'
 import { jsonResult, textResult } from '../_result.js'
 import { resolveDesktopRoot, type DesktopRoot } from './root.js'
+import { allowPrivateFetchFromEnv, validateFetchUrl } from './web-url.js'
 
 const BODY_LIMIT = 2000
 const STATUS_MARK = '__HTTP_STATUS__:'
@@ -28,9 +29,13 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoo
       category: 'web',
     },
     async (args, ctx) => {
-      const url = String(args.url ?? '').trim()
-      if (!url) return textResult('url is required', true)
-      const command = `${curlBinary()} -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
+      const rawUrl = String(args.url ?? '').trim()
+      if (!rawUrl) return textResult('url is required', true)
+      const check = validateFetchUrl(rawUrl, allowPrivateFetchFromEnv())
+      if (!check.ok) return textResult(check.error, true)
+      const command =
+        `${curlBinary()} -sS -L --max-time 30 --proto =http,https --proto-redir =http,https ` +
+        `-w '\n${STATUS_MARK}%{http_code}' -- ${shellQuote(check.url)}`
       const result = await runShell({
         command,
         cwd: resolveDesktopRoot(root, ctx.sessionId),

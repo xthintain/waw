@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToolRegistry } from '../src/agent/tool-registry.js'
 import type { DesktopToolPorts } from '../src/agent/desktop-ports/types.js'
+import type { ToolContext } from '../src/agent/types.js'
 import { registerDesktopPluginTools } from '../src/agent/tools/desktop/plugin.js'
 import { registerDesktopSkillTools } from '../src/agent/tools/desktop/skill.js'
 import type { PluginServer, ServerStatus } from '../src/plugin-hub/types.js'
@@ -100,10 +101,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function run(name: string, args: Record<string, unknown>) {
+async function run(
+  name: string,
+  args: Record<string, unknown>,
+  opts: { confirmApproved?: boolean } = { confirmApproved: true },
+) {
   const tool = registry.get(name)
   if (!tool) throw new Error(`tool not registered: ${name}`)
-  const result = await tool.handler(args)
+  const ctx: ToolContext = {
+    requestId: 'test',
+    signal: new AbortController().signal,
+    workspaceRoot: skillsDir,
+    ...(opts.confirmApproved ? { confirmApproved: true } : {}),
+  }
+  const result = await tool.handler(args, ctx)
   const text = result.content.map((c) => c.text).join('')
   return { result, text, json: result.isError ? undefined : (JSON.parse(text) as unknown) }
 }
@@ -161,6 +172,32 @@ describe('plugin::install routing', () => {
     expect(result.isError).toBe(true)
     expect(text).toContain('plugin::install ref=<package>')
   })
+
+  it('requires confirmation before installing an npm plugin or a skill book', async () => {
+    const fetchSpy = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const npm = await run('plugin::install', { ref: 'browser-use-mcp', version: '1.2.3' }, {})
+    expect(npm.json).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'plugin::install',
+    })
+    expect(npm.text).toContain('browser-use-mcp@1.2.3')
+    expect(npm.text).toContain('npx')
+    expect(hub.h.servers).toEqual([])
+    expect(hub.h.live.size).toBe(0)
+
+    const skill = await run('plugin::install', { ref: 'acme/pdf' }, {})
+    expect(skill.json).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'plugin::install',
+    })
+    const skillPrompt = String((skill.json as { prompt?: string }).prompt)
+    expect(skillPrompt).toContain('acme/pdf')
+    expect(skillPrompt).toContain(skillsDir)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(hub.h.servers).toEqual([])
+  })
 })
 
 describe('plugin::search market sources', () => {
@@ -202,6 +239,39 @@ describe('plugin::search market sources', () => {
         stars: 42,
       }),
     )
+  })
+
+  it('requires confirmation before loading an existing or npm plugin', async () => {
+    hub.h.servers.push({
+      id: 'existing',
+      name: 'existing',
+      transport: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+      origin: 'import',
+    })
+    const byId = await run('plugin::search', { q: 'existing', loadId: 'existing' }, {})
+    expect(byId.json).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'plugin::search',
+    })
+    expect(byId.text).toContain('node')
+    expect(byId.text).toContain('server.js')
+    expect(hub.h.live.size).toBe(0)
+
+    const byRef = await run('plugin::search', { q: 'pkg', loadRef: 'browser-use-mcp' }, {})
+    expect(byRef.json).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'plugin::search',
+    })
+    expect(byRef.text).toContain('npx')
+    expect(byRef.text).toContain('browser-use-mcp')
+    expect(hub.h.servers.map((s) => s.id)).toEqual(['existing'])
+    expect(hub.h.live.size).toBe(0)
+
+    const approved = await run('plugin::search', { q: 'pkg', loadRef: 'browser-use-mcp' })
+    expect((approved.json as { loaded: { id: string } }).loaded.id).toBe('browser-use-mcp')
+    expect(hub.h.live.has('browser-use-mcp')).toBe(true)
   })
 })
 
@@ -276,5 +346,55 @@ describe('plugin::list / plugin::uninstall / skill::read', () => {
     const unknown = await run('skill::read', { id: 'ghost' })
     expect(unknown.result.isError).toBe(true)
     expect(unknown.text).toContain('unknown skill')
+  })
+})
+
+describe('plugin::import confirmation and validation', () => {
+  const config = JSON.stringify({
+    mcpServers: {
+      demo: { command: 'node', args: ['server.js'], env: { TOKEN: 'x' } },
+    },
+  })
+
+  it('shows the imported command and asks before registering it', async () => {
+    const asked = await run('plugin::import', { content: config }, {})
+    expect(asked.json).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'plugin::import',
+    })
+    expect(asked.text).toContain('demo')
+    expect(asked.text).toContain('node')
+    expect(asked.text).toContain('server.js')
+    expect(hub.h.servers).toEqual([])
+
+    const approved = await run('plugin::import', { content: config })
+    expect(approved.json).toMatchObject({ ok: true, imported: ['demo'] })
+    expect(hub.h.servers[0]).toMatchObject({ id: 'demo', command: 'node', args: ['server.js'] })
+  })
+
+  it('skips stdio servers with missing or control-character commands', async () => {
+    const bad = JSON.stringify({
+      mcpServers: {
+        missing: { args: [] },
+        newline: { command: 'node\ncalc.exe', args: [] },
+        ctrlArg: { command: 'node', args: ['a\u0000b'] },
+        good: { command: 'node', args: ['ok.js'] },
+      },
+    })
+    const asked = await run('plugin::import', { content: bad }, {})
+    expect(asked.text).toContain('good')
+    expect(asked.text).not.toContain('calc.exe')
+    expect(asked.text).not.toContain('missing')
+    expect(asked.text).not.toContain('ctrlArg')
+
+    const approved = await run('plugin::import', { content: bad })
+    const json = approved.json as {
+      imported: string[]
+      skipped: Array<{ id: string; reason: string }>
+    }
+    expect(json.imported).toEqual(['good'])
+    expect(json.skipped.map((s) => s.id)).toEqual(['missing', 'newline', 'ctrlArg'])
+    expect(json.skipped.find((s) => s.id === 'newline')?.reason).toContain('control characters')
+    expect(hub.h.servers.map((s) => s.id)).toEqual(['good'])
   })
 })

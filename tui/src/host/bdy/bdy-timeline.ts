@@ -19,6 +19,7 @@ import {
   parseConversation,
 } from './bdy-conversation.js'
 import { resolveTreeRoot } from './bdy-paths.js'
+import { repairPrompt } from './bdy-repair-prompt.js'
 import {
   readBackup,
   readSaga,
@@ -171,36 +172,6 @@ function messageOf(error: unknown): string {
 function shortRef(id: string): string {
   const tail = id.includes(':') ? id.slice(id.lastIndexOf(':') + 1) : id
   return tail.slice(0, 8) || 'fork'
-}
-
-/**
- * The repair prompt. Deliberately assembled from typed fields only, never from
- * free text a client supplied: the model must not be told to do anything this
- * function does not say, and the run approves its own tool calls.
- */
-function repairPrompt(
-  root: string,
-  input: { stage: string; message: string; nodeCount?: number },
-): string {
-  const stage = input.stage.trim().slice(0, 40) || 'unknown'
-  const message = input.message.trim().slice(0, 800) || '（无错误信息）'
-  return [
-    `工程树初始化在第 ${stage} 步失败了，请先只读诊断，再修复到「重新执行初始化可以成功」。`,
-    '',
-    `项目根：${root}`,
-    `失败阶段：${stage}`,
-    `错误：${message}`,
-    `已有时间线节点：${input.nodeCount ?? 0}`,
-    '',
-    '约束（必须遵守）：',
-    '- 只允许读写这个项目根目录内的文件。',
-    '- 禁止 `git reset --hard`、`git clean -fd`、`rm -rf`，禁止删除 `.bdynd/` 或用户文件。',
-    '- 需要替换任何文件前，先把原文件备份到 `.bdynd/repair-backup/<时间戳>/`。',
-    '- 不要 commit、不要切换分支、不要创建时间线快照；初始化由宿主重新执行。',
-    '- 无法安全修复时说明原因并停止，不要冒险。',
-    '',
-    '完成后用一两句话说明原因和做了什么。',
-  ].join('\n')
 }
 
 function kindOf(node: BdyNode): 'native' | 'git' {
@@ -415,11 +386,12 @@ export class TimelineService {
   }
 
   /**
-   * Start the unattended repair run for a failed bootstrap.
+   * Start the repair run for a failed bootstrap.
    *
-   * The prompt is composed HERE, from the stage and message the desktop
-   * reported — a client cannot hand the model arbitrary instructions — and the
-   * run is the only one started with `autoApproveTools`.
+   * The prompt is composed HERE, from whitelisted typed fields and fenced
+   * diagnostic text — a client cannot hand the model arbitrary instructions —
+   * and the run is NOT auto-approved: any destructive/shell/plugin tool still
+   * goes through the normal HITL confirmation.
    */
   async repairProject(input: {
     location: string
@@ -444,7 +416,6 @@ export class TimelineService {
     }
     feed.run(repairPrompt(root, input), {
       sessionId,
-      autoApproveTools: true,
       displayPrompt: REPAIR_TITLE,
     })
     return { root, sessionId, started: true }

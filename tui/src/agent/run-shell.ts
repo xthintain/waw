@@ -143,15 +143,42 @@ export function isWatchCommand(command: string, flavor: ShellFlavor = 'posix'): 
 
 const isWin = process.platform === 'win32'
 
+const PWSH_SMART_QUOTES = /[‘’‚‛“”„‟]/
+
 /**
  * Quote one argument for the target shell.
  *
  * One character differs (`'` → `''` in pwsh, `'` → `'\''` in POSIX) but it is the
  * character that decides whether an argument survives, so it is asked of the target
  * rather than of the platform the process happens to run on.
+ *
+ * PowerShell also treats the Unicode smart quotes as quote delimiters (and rewrites
+ * them). Inside a single-quoted literal a smart single quote ends the string, so any
+ * such character is emitted as `[char]0xXXXX` and concatenated in an expression —
+ * no quoting ambiguity and no normalization of the value.
  */
 export function shellQuote(value: string, flavor: ShellFlavor = isWin ? 'pwsh' : 'posix'): string {
-  if (flavor === 'pwsh') return `'${value.replace(/'/g, `''`)}'`
+  if (flavor === 'pwsh') {
+    if (!PWSH_SMART_QUOTES.test(value)) return `'${value.replace(/'/g, `''`)}'`
+    const parts: string[] = []
+    let run = ''
+    const flush = (): void => {
+      if (!run) return
+      parts.push(`'${run.replace(/'/g, `''`)}'`)
+      run = ''
+    }
+    for (const ch of value) {
+      if (PWSH_SMART_QUOTES.test(ch)) {
+        flush()
+        const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')
+        parts.push(`[char]0x${hex}`)
+      } else {
+        run += ch
+      }
+    }
+    flush()
+    return `(${parts.length === 0 ? "''" : parts.join(' + ')})`
+  }
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 

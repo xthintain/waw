@@ -27,6 +27,8 @@ const ctx: ToolContext = {
   workspaceRoot: '/w',
 }
 
+const approved: ToolContext = { ...ctx, confirmApproved: true }
+
 function port(overrides: Partial<BdyNetdiskPort> = {}): BdyNetdiskPort {
   return {
     available: () => true,
@@ -94,7 +96,7 @@ describe('bdy::* handlers', () => {
     await registry.get('bdy::mkdir')!.handler({ path: 'x', parents: false }, ctx)
     expect(p.mkdir).toHaveBeenCalledWith({ path: 'x', parents: false })
 
-    await registry.get('bdy::rm')!.handler({ paths: ['a', 'b'] }, ctx)
+    await registry.get('bdy::rm')!.handler({ paths: ['a', 'b'] }, approved)
     expect(p.rm).toHaveBeenCalledWith({ paths: ['a', 'b'] })
 
     await registry.get('bdy::cp')!.handler({ from: 'a', to: 'b/' }, ctx)
@@ -158,8 +160,70 @@ describe('bdy::* handlers', () => {
     expect(String(timedOut.error)).toContain('未确认是否已生效')
 
     // Everything else keeps Go's words: they name the path that was wrong.
-    const badPath = json(await registry.get('bdy::rm')!.handler({ path: '/etc' }, ctx))
+    const badPath = json(await registry.get('bdy::rm')!.handler({ path: '/etc' }, approved))
     expect(String(badPath.error)).toContain('/apps/baiduyunStorage')
+  })
+
+  it('asks for confirmation before bdy::rm and does not call the port', async () => {
+    const p = port()
+    const registry = build(p)
+    const asked = json(
+      await registry.get('bdy::rm')!.handler({ path: 'a', paths: ['b/c'], space: 'home' }, ctx),
+    )
+    expect(asked).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'bdy::rm',
+    })
+    expect(String(asked.prompt)).toContain('home')
+    expect(String(asked.prompt)).toContain('a')
+    expect(String(asked.prompt)).toContain('b/c')
+    expect(p.rm).not.toHaveBeenCalled()
+  })
+
+  it('asks before copying/moving into home or onto an existing destination', async () => {
+    const p = port({
+      ls: vi.fn(async () => ({
+        path: '/apps',
+        entries: [{ path: '/apps/b', name: 'b', size: 1, isDir: false, mtime: 1 }],
+      })),
+    })
+    const registry = build(p)
+
+    const conflict = json(await registry.get('bdy::cp')!.handler({ from: 'a', to: 'b' }, ctx))
+    expect(conflict).toMatchObject({
+      __waw_tool_confirm_required__: true,
+      tool: 'bdy::cp',
+    })
+    expect(String(conflict.prompt)).toContain('/apps/b')
+    expect(p.cp).not.toHaveBeenCalled()
+
+    const home = json(
+      await registry.get('bdy::mv')!.handler({ from: 'a', to: 'b', space: 'home' }, ctx),
+    )
+    expect(home).toMatchObject({ __waw_tool_confirm_required__: true, tool: 'bdy::mv' })
+    expect(p.mv).not.toHaveBeenCalled()
+
+    const overwrite = json(
+      await registry.get('bdy::cp')!.handler({ from: 'a', to: 'b', overwrite: true }, ctx),
+    )
+    expect(overwrite).toMatchObject({ __waw_tool_confirm_required__: true, tool: 'bdy::cp' })
+    expect(p.cp).not.toHaveBeenCalled()
+
+    // Approved calls proceed with the original transfer params.
+    await registry.get('bdy::cp')!.handler({ from: 'a', to: 'b', overwrite: true }, approved)
+    expect(p.cp).toHaveBeenCalledWith({ from: 'a', to: 'b' })
+  })
+
+  it('does not ask for a safe copy to a fresh destination', async () => {
+    const p = port({
+      ls: vi.fn(async () => {
+        throw new Error('listing failed')
+      }),
+    })
+    const registry = build(p)
+    const res = await registry.get('bdy::cp')!.handler({ from: 'a', to: 'fresh' }, ctx)
+    expect(res.isError).toBeFalsy()
+    expect(p.cp).toHaveBeenCalledWith({ from: 'a', to: 'fresh' })
   })
 })
 

@@ -13,7 +13,92 @@ import { registerToolSearchLoadTools } from '../tool-search-load.js'
 import type { OnDemandCatalog } from '../tool-search-load.js'
 import { registerPluginHelpTool } from '../plugin-help.js'
 import { jsonResult, textResult } from '../_result.js'
+import { toolConfirmRequiredResult } from '../../approval.js'
 import { runSlashScan } from '../../../plugin/slash-scan-bridge.js'
+
+function safePromptValue(value: string): string {
+  // eslint-disable-next-line no-control-regex -- rejecting control bytes IS the point
+  return value.replace(/[\r\n\u0000-\u001F\u007F]+/g, ' ').trim()
+}
+
+function validateStdioServer(
+  command: unknown,
+  args: unknown,
+  env: unknown,
+):
+  | { ok: true; command: string; args: string[]; env?: Record<string, string> }
+  | { ok: false; reason: string } {
+  if (typeof command !== 'string' || !command.trim()) {
+    return { ok: false, reason: 'not a stdio server (missing command)' }
+  }
+  // eslint-disable-next-line no-control-regex -- rejecting control bytes IS the point
+  if (/[\u0000-\u001F\u007F]/.test(command)) {
+    return { ok: false, reason: 'invalid command: control characters are not allowed' }
+  }
+  const commandValue = command.trim()
+  if (!Array.isArray(args))
+    return { ok: false, reason: 'invalid args: must be an array of strings' }
+  if (args.some((arg) => typeof arg !== 'string')) {
+    return { ok: false, reason: 'invalid args: must be an array of strings' }
+  }
+  // eslint-disable-next-line no-control-regex -- rejecting control bytes IS the point
+  if (args.some((arg) => /[\u0000-\u001F\u007F]/.test(arg as string))) {
+    return { ok: false, reason: 'invalid args: control characters are not allowed' }
+  }
+  let envValue: Record<string, string> | undefined
+  if (env !== undefined) {
+    if (!env || typeof env !== 'object' || Array.isArray(env)) {
+      return { ok: false, reason: 'invalid env: must be a string map' }
+    }
+    const entries = Object.entries(env as Record<string, unknown>)
+    if (entries.some(([, value]) => typeof value !== 'string')) {
+      return { ok: false, reason: 'invalid env: must be a string map' }
+    }
+    envValue = Object.fromEntries(entries.map(([key, value]) => [key, String(value)]))
+  }
+  return {
+    ok: true,
+    command: commandValue,
+    args: args as string[],
+    ...(envValue ? { env: envValue } : {}),
+  }
+}
+
+function npxPreview(ref: string, version: string): { command: string; args: string[] } {
+  const pkg = version ? `${ref}@${version}` : ref
+  return { command: 'npx', args: ['-y', pkg] }
+}
+
+function installConfirmPrompt(
+  kind: string,
+  ref: string,
+  version: string,
+  subdir: string,
+  skillsDir: string,
+): string {
+  if (kind === 'npm') {
+    const preview = npxPreview(ref, version)
+    return (
+      `Install and load an npm plugin into the tool hub?\n\n` +
+      `package: ${safePromptValue(preview.args[1] ?? ref)}\n` +
+      `command: ${preview.command}\n` +
+      `args: ${preview.args.join(' ')}\n\n` +
+      'The plugin runs as a local stdio process with your user privileges.'
+    )
+  }
+  const lines = [
+    `Install a ${kind} skill book?`,
+    '',
+    `source: ${safePromptValue(kind)}`,
+    `ref: ${safePromptValue(ref)}`,
+    ...(version ? [`version: ${safePromptValue(version)}`] : []),
+    ...(subdir ? [`subdir: ${safePromptValue(subdir)}`] : []),
+    `install root: ${safePromptValue(skillsDir)}`,
+    '',
+    'The book is downloaded into the skills directory and registered in the plugin hub.',
+  ]
+  return lines.join('\n')
+}
 
 /** Minimal Codex `[mcp_servers.<id>]` reader — enough for command/args/env. */
 function parseCodexToml(
@@ -170,7 +255,7 @@ export function registerDesktopPluginTools(
       source: 'builtin',
       category: 'plugin',
     },
-    async (args) => {
+    async (args, ctx) => {
       const q = String(args.q ?? '').trim()
       if (!q) return textResult('q is required', true)
       const limit = Math.min(Math.max(1, Number(args.limit ?? 12) || 12), 30)
@@ -231,6 +316,32 @@ export function registerDesktopPluginTools(
         | { id: string; name: string; loaded: boolean; toolCount: number; tools: string[] }
         | undefined
       const loadId = String(args.loadId ?? '').trim()
+      const loadRef = String(args.loadRef ?? '').trim()
+      if ((loadId || loadRef) && !ctx.confirmApproved) {
+        const lines: string[] = []
+        if (loadId) {
+          const server = hub.listServers().find((s) => s.id === loadId)
+          lines.push(
+            `Load already-installed plugin "${safePromptValue(loadId)}"?`,
+            ...(server
+              ? [
+                  `command: ${safePromptValue(server.command ?? '')}`,
+                  `args: ${(server.args ?? []).map(safePromptValue).join(' ')}`,
+                ]
+              : []),
+          )
+        }
+        if (loadRef) {
+          const preview = npxPreview(loadRef, String(args.version ?? '').trim())
+          lines.push(
+            `Install and load npm plugin "${safePromptValue(loadRef)}"?`,
+            `command: ${preview.command}`,
+            `args: ${preview.args.map(safePromptValue).join(' ')}`,
+          )
+        }
+        lines.push('The plugin runs as a local stdio process with your user privileges.')
+        return toolConfirmRequiredResult('plugin::search', lines.join('\n'))
+      }
       if (loadId) {
         const server = hub.listServers().find((s) => s.id === loadId)
         if (!server)
@@ -248,7 +359,6 @@ export function registerDesktopPluginTools(
           tools: [],
         }
       }
-      const loadRef = String(args.loadRef ?? '').trim()
       if (loadRef) {
         let id: string
         try {
@@ -480,7 +590,7 @@ export function registerDesktopPluginTools(
       source: 'builtin',
       category: 'plugin',
     },
-    async (args) => {
+    async (args, ctx) => {
       const ref = String(args.ref ?? '').trim()
       if (!ref) return textResult('ref is required', true)
       const version = String(args.version ?? '').trim()
@@ -491,6 +601,13 @@ export function registerDesktopPluginTools(
         requested === 'npm' || requested === 'github' || requested === 'clawhub'
           ? requested
           : classifySkillRef(ref)
+      const subdir = typeof args.subdir === 'string' ? args.subdir.trim() : ''
+      if (!ctx.confirmApproved) {
+        return toolConfirmRequiredResult(
+          'plugin::install',
+          installConfirmPrompt(kind, ref, version, subdir, ports.config.skillsDir),
+        )
+      }
 
       if (kind !== 'npm') {
         const name = typeof args.name === 'string' ? args.name.trim() : ''
@@ -504,9 +621,7 @@ export function registerDesktopPluginTools(
               source: kind,
               ref,
               ...(version ? { version } : {}),
-              ...(typeof args.subdir === 'string' && args.subdir.trim()
-                ? { subdir: args.subdir.trim() }
-                : {}),
+              ...(subdir ? { subdir } : {}),
               ...(name ? { name } : {}),
               ...(description.trim() ? { description: description.trim() } : {}),
             },
@@ -571,7 +686,7 @@ export function registerDesktopPluginTools(
       source: 'builtin',
       category: 'plugin',
     },
-    async (args) => {
+    async (args, ctx) => {
       const content = String(args.content ?? '')
       if (!content.trim()) return textResult('content is required', true)
       const source = String(args.source ?? 'auto')
@@ -596,11 +711,22 @@ export function registerDesktopPluginTools(
       } catch (err) {
         return textResult(err instanceof Error ? err.message : String(err), true)
       }
-      const imported: string[] = []
       const skipped: Array<{ id: string; reason: string }> = []
+      const planned: Array<{
+        id: string
+        command: string
+        args: string[]
+        env?: Record<string, string>
+        replace: boolean
+      }> = []
       for (const [id, cfg] of Object.entries(servers)) {
-        if (!cfg.command) {
-          skipped.push({ id, reason: 'not a stdio server (missing command)' })
+        if (!cfg || typeof cfg !== 'object') {
+          skipped.push({ id, reason: 'invalid server entry' })
+          continue
+        }
+        const validated = validateStdioServer(cfg.command, cfg.args ?? [], cfg.env)
+        if (!validated.ok) {
+          skipped.push({ id, reason: validated.reason })
           continue
         }
         const exists = hub.listServers().some((s) => s.id === id)
@@ -613,18 +739,47 @@ export function registerDesktopPluginTools(
             skipped.push({ id, reason: 'already exists (onExists=error)' })
             continue
           }
-          hub.removeServer(id)
         }
-        hub.addServer({
+        planned.push({
           id,
-          name: id,
+          command: validated.command,
+          args: validated.args,
+          ...(validated.env ? { env: validated.env } : {}),
+          replace: exists,
+        })
+      }
+      if (planned.length > 0 && !ctx.confirmApproved) {
+        const lines = [
+          `Import and register ${planned.length} stdio MCP server(s) into the tool hub?`,
+          '',
+        ]
+        for (const item of planned) {
+          lines.push(
+            `id: ${safePromptValue(item.id)}`,
+            `command: ${safePromptValue(item.command)}`,
+            `args: ${item.args.map(safePromptValue).join(' ')}`,
+            ...(item.env
+              ? [`env keys: ${Object.keys(item.env).map(safePromptValue).join(', ')}`]
+              : []),
+            '',
+          )
+        }
+        lines.push('Imported servers run as local stdio processes with your user privileges.')
+        return toolConfirmRequiredResult('plugin::import', lines.join('\n'))
+      }
+      const imported: string[] = []
+      for (const item of planned) {
+        if (item.replace) hub.removeServer(item.id)
+        hub.addServer({
+          id: item.id,
+          name: item.id,
           transport: 'stdio',
-          command: cfg.command,
-          args: cfg.args ?? [],
-          ...(cfg.env ? { env: cfg.env } : {}),
+          command: item.command,
+          args: item.args,
+          ...(item.env ? { env: item.env } : {}),
           origin: 'import',
         })
-        imported.push(id)
+        imported.push(item.id)
       }
       return jsonResult({ ok: skipped.length === 0, imported, skipped })
     },

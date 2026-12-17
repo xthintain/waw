@@ -202,6 +202,113 @@ describe('builtin destructive rules — the spellings a whole-line glob cannot n
   })
 })
 
+describe('builtin destructive rules — wrapper, escape and encoded-command bypasses', () => {
+  const posixPrefixBypasses = [
+    'env FOO=1 rm -rf /tmp/x',
+    'env -i FOO=1 rm -rf /tmp/x',
+    'env -u HOME rm -rf /tmp/x',
+    'env -S "rm -rf /tmp/x"',
+    'env -S"rm -rf /tmp/x"',
+    'env --split-string="rm -rf /tmp/x"',
+    'env --split-string "rm -rf /tmp/x"',
+    'FOO=1 rm -rf /tmp/x',
+    '(rm -rf /tmp/x)',
+    'sudo -u root rm -rf /tmp/x',
+    'sudo -E rm -rf /tmp/x',
+    'doas rm -rf /tmp/x',
+    'command rm -rf /tmp/x',
+    'nohup rm -rf /tmp/x',
+    'time rm -rf /tmp/x',
+    'nice -n 5 rm -rf /tmp/x',
+    'nice -5 rm -rf /tmp/x',
+    'exec rm -rf /tmp/x',
+    'timeout 5 rm -rf /tmp/x',
+    'setsid rm -rf /tmp/x',
+    'stdbuf -oL rm -rf /tmp/x',
+    'env bash -c "rm -rf /tmp/x"',
+    'sudo bash -lc "rm -rf /tmp/x"',
+    'nohup sh -c "rm -rf /tmp/x"',
+  ]
+  it.each(posixPrefixBypasses)('sees through prefix/wrapper: %s', (command) => {
+    expect(matchBuiltinDestructiveRule(command, 'posix')?.rule).toBe('builtin:recursive-remove')
+  })
+
+  it.each([
+    'env FOO=1 del /s /q C:\\tmp\\*',
+    'FOO=1 del /s /q C:\\tmp\\*',
+    '(del /s /q C:\\tmp\\*)',
+    '@(Remove-Item -Recurse C:\\tmp)',
+    'del /s/q C:\\tmp\\*',
+    'rd /s/q C:\\tmp',
+    'sudo -u admin Remove-Item -Recurse C:\\tmp',
+    'command del /s /q C:\\tmp\\*',
+    'nohup cmd /c "del /s /q C:\\tmp\\*"',
+    'time pwsh -NoProfile -Command "Remove-Item -Recurse C:\\tmp"',
+    'nice -n 5 rd /s C:\\tmp',
+    'exec Format-Volume -DriveLetter D',
+  ])('sees through prefix/wrapper on Windows: %s', (command) => {
+    expect(matchBuiltinDestructiveRule(command, 'win32')).not.toBeNull()
+  })
+
+  it.each([
+    // An escaped quote must not open a quote state that swallows the `;`.
+    'echo \\" ; del /s /q *',
+    'echo `" ; del /s /q *',
+    // `\"` inside a double-quoted string does not end it.
+    'echo "a\\"b" && del /s /q *',
+    // PowerShell backtick-escaped quote inside double quotes does not end it.
+    'echo "a`"b" ; del /s /q *',
+  ])('does not hide a command behind an escaped quote: %s', (command) => {
+    expect(matchBuiltinDestructiveRule(command, 'win32')?.rule).toBe('builtin:recursive-remove')
+  })
+
+  it('checks command substitutions and pipelines', () => {
+    for (const command of [
+      'echo ok | rm -rf /tmp/x',
+      'echo $(rm -rf /tmp/x)',
+      'echo `rm -rf /tmp/x`',
+      'echo "$(rm -rf /tmp/x)"',
+    ]) {
+      expect(matchBuiltinDestructiveRule(command, 'posix')?.rule, command).toBe(
+        'builtin:recursive-remove',
+      )
+    }
+    expect(
+      matchBuiltinDestructiveRule('Write-Output $(Remove-Item -Recurse C:\\tmp)', 'win32')?.rule,
+    ).toBe('builtin:recursive-remove')
+  })
+
+  it('decodes PowerShell -EncodedCommand and its abbreviations', () => {
+    const encoded = Buffer.from('Remove-Item -Recurse C:\\tmp', 'utf16le').toString('base64')
+    for (const command of [
+      `pwsh -EncodedCommand ${encoded}`,
+      `pwsh -NoProfile -ENC ${encoded}`,
+      `pwsh -e ${encoded}`,
+      `pwsh -ec ${encoded}`,
+      `powershell -encodedcommand:${encoded}`,
+      `pwsh -Command "Write-Output hi"; pwsh -EncodedCommand ${encoded}`,
+    ]) {
+      expect(matchBuiltinDestructiveRule(command, 'win32')?.rule, command).toBe(
+        'builtin:recursive-remove',
+      )
+    }
+    const benign = Buffer.from('Write-Output hi', 'utf16le').toString('base64')
+    expect(matchBuiltinDestructiveRule(`pwsh -e ${benign}`, 'win32')).toBeNull()
+  })
+
+  it('requires approval when an encoded command cannot be decoded', () => {
+    for (const command of [
+      'pwsh -EncodedCommand not-base64!!',
+      'pwsh -EncodedCommand',
+      'powershell -enc aGVsbG8',
+      'pwsh -e',
+    ]) {
+      const hit = matchBuiltinDestructiveRule(command, 'win32')
+      expect(hit?.rule, command).toBe('builtin:encoded-command')
+    }
+  })
+})
+
 describe('isShellApprovalRequiredPayload', () => {
   it('recognises the marker payload', () => {
     const p = {

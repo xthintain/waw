@@ -1,9 +1,13 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
-import { runShell } from '../../run-shell.js'
+import { runShell, shellQuote } from '../../run-shell.js'
 import { jsonResult, textResult } from '../_result.js'
 
 const isWin = process.platform === 'win32'
+const MAX_SCRIPT_CHARS = 100_000
 
 export function registerDesktopBrowserUiLlmTools(
   registry: ToolRegistry,
@@ -40,39 +44,57 @@ export function registerDesktopBrowserUiLlmTools(
       if (!script && !url) return textResult('script or url is required', true)
       const prelude = url ? `new_tab(${JSON.stringify(url)})\nwait_for_load()\n` : ''
       const body = `${prelude}${script}\n`
+      if (body.length > MAX_SCRIPT_CHARS) {
+        return textResult(
+          `browser_use script too large (${body.length} > ${MAX_SCRIPT_CHARS} characters)`,
+          true,
+        )
+      }
       const cmd = process.env.BROWSER_USE_COMMAND?.trim() || 'browser-use'
       const timeoutMs =
         typeof args.timeoutMs === 'number'
           ? args.timeoutMs
           : Number(process.env.BROWSER_USE_TIMEOUT_MS ?? 120_000)
-      const command = isWin
-        ? `$__browser_use_script = @'\n${body}'@\n$__browser_use_script | & ${cmd}`
-        : `${cmd} <<'PY'\n${body}PY`
-      const result = await runShell({
-        command,
-        cwd: ports.rootFor(ctx.sessionId),
-        timeoutMs,
-        signal: ctx.signal,
-        maxOutputBytes: 65_536,
-      })
-      const payload = {
-        exitCode: result.exitCode,
-        timedOut: result.timedOut,
-        truncated: result.truncated,
-        stdout: result.stdout,
-        stderr: result.stderr,
+      // The script never appears on the command line: it is written to a fresh
+      // temp directory and fed to the CLI as a file (stdin redirection), so a
+      // heredoc / here-string delimiter in the model's script cannot end the
+      // construct and run host shell commands.
+      const dir = await mkdtemp(join(tmpdir(), 'waw-browser-use-'))
+      const scriptPath = join(dir, 'script.py')
+      try {
+        await writeFile(scriptPath, body, { encoding: 'utf8', mode: 0o600 })
+        const quotedPath = shellQuote(scriptPath, isWin ? 'pwsh' : 'posix')
+        const command = isWin
+          ? `Get-Content -Raw -LiteralPath ${quotedPath} | & ${cmd}`
+          : `${cmd} < ${quotedPath}`
+        const result = await runShell({
+          command,
+          cwd: ports.rootFor(ctx.sessionId),
+          timeoutMs,
+          signal: ctx.signal,
+          maxOutputBytes: 65_536,
+        })
+        const payload = {
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          truncated: result.truncated,
+          stdout: result.stdout,
+          stderr: result.stderr,
+        }
+        if (/command not found|not found/i.test(result.stderr)) {
+          return jsonResult(
+            {
+              ...payload,
+              hint: '安装 browser-use 或设置 BROWSER_USE_COMMAND；也可先用 install_plugin 安装 browser-use-mcp',
+            },
+            true,
+          )
+        }
+        const isError = result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)
+        return jsonResult(payload, isError)
+      } finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined)
       }
-      if (/command not found|not found/i.test(result.stderr)) {
-        return jsonResult(
-          {
-            ...payload,
-            hint: '安装 browser-use 或设置 BROWSER_USE_COMMAND；也可先用 install_plugin 安装 browser-use-mcp',
-          },
-          true,
-        )
-      }
-      const isError = result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)
-      return jsonResult(payload, isError)
     },
   )
 
