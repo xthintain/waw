@@ -134,10 +134,20 @@ export function registerDesktopBuiltinTools(
       }
       if (name !== 'skill::read') return undefined
       const id = String(args.id ?? '').trim()
-      const server = ports.plugins.listServers().find((s) => s.id === id)
-      const status = ports.plugins.status().find((s) => s.id === id)
+      const statuses = ports.plugins.status()
+      const servers = ports.plugins.listServers()
+      const server = servers.find((s) => s.id === id)
+      const status = statuses.find((s) => s.id === id)
+      const available = servers
+        .filter((s) => s.transport === 'file')
+        .filter((s) => {
+          const st = statuses.find((x) => x.id === s.id)
+          return !st || st.enabled !== false
+        })
+        .map((s) => s.id)
       return {
         skillsDir: ports.config.skillsDir,
+        available,
         skill:
           server && server.transport === 'file'
             ? {

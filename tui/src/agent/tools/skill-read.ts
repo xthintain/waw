@@ -57,10 +57,7 @@ export function createSkillReadHandler(deps: SkillReadDeps): ToolHandler {
     if (!id) return textResult('id is required', true)
     const server = deps.hub.listServers().find((s) => s.id === id)
     if (!server || server.transport !== 'file') {
-      return textResult(
-        `unknown skill: ${id} — see installed skills in /plugins (or plugin::list in the desktop surface)`,
-        true,
-      )
+      return textResult(unknownSkillMessage(id, availableSkillIds(deps)), true)
     }
     const status = deps.hub.status().find((s) => s.id === id)
     if (status && !status.enabled) {
@@ -90,6 +87,29 @@ export function createSkillReadHandler(deps: SkillReadDeps): ToolHandler {
       )
     }
   }
+}
+
+/** Enabled file-backed skill ids, in the hub's own order. */
+function availableSkillIds(deps: SkillReadDeps): string[] {
+  const statuses = deps.hub.status()
+  return deps.hub
+    .listServers()
+    .filter((s) => s.transport === 'file')
+    .filter((s) => {
+      const status = statuses.find((x) => x.id === s.id)
+      return !status || status.enabled !== false
+    })
+    .map((s) => s.id)
+}
+
+/**
+ * Shared wording with `native/waw-tools/src/tools/skill.rs`: keep the base
+ * sentence identical and append the available ids only when there are any.
+ */
+function unknownSkillMessage(id: string, available: string[]): string {
+  const base = `unknown skill: ${id} — see installed skills in /plugins (or plugin::list in the desktop surface)`
+  if (available.length === 0) return base
+  return `${base}（可用 skill id：${available.join(', ')}）`
 }
 
 export function registerSkillReadTool(

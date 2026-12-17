@@ -125,12 +125,31 @@ function readBookFile(bookDir: string, segments: string[]): SkillTextResult {
   }
 }
 
+/** Most books the prompt index will list. The shipped 33 fit comfortably. */
+export const SKILL_INDEX_MAX_BOOKS = 60
+
+/** Character budget for the whole `## Installed skills` section. */
+export const SKILL_INDEX_MAX_CHARS = 12_000
+
+/**
+ * Core guide books that must never be squeezed out of the index, in order.
+ * They are the entry points the system prompt names by hand.
+ */
+export const SKILL_INDEX_CORE_IDS = ['waw-tools', 'waw-workflow', 'waw-plugins'] as const
+
+const CORE_RANK = new Map<string, number>(SKILL_INDEX_CORE_IDS.map((id, i) => [id, i]))
+
 /**
  * The `## Installed skills` prompt section.
  *
  * Only an index: names, ids and one-line descriptions. Bodies stay behind
  * `skill::read`, so a dozen installed books cost a dozen lines of prompt instead
  * of a dozen documents. Disabled books are omitted — they are parked.
+ *
+ * ORDER: core guide books first, then user-installed books, then the rest of
+ * the built-ins in manifest order. A full built-in set (33 books) plus a
+ * handful of user books fits inside the budget; if a user installs more than
+ * the cap, the guides and their own books are the ones that stay visible.
  */
 export function formatSkillPromptSection(statuses: ServerStatus[]): string {
   const books = statuses.filter((s) => s.skill && s.enabled !== false)
@@ -140,11 +159,20 @@ export function formatSkillPromptSection(statuses: ServerStatus[]): string {
     '## Installed skills',
     'These are skill books, not tools: read one with skill::read { id } and follow it. Do not call them.',
   ]
-  // Reserve room for the "N more installed" tail so the section stays under 4k.
-  const budget = 4_000 - lines.join('\n').length - 80
+  const ordered = books
+    .map((book, index) => ({
+      book,
+      index,
+      rank: indexRank(book),
+    }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.book)
+
+  // Reserve room for the "N more installed" tail so the section stays under budget.
+  const budget = SKILL_INDEX_MAX_CHARS - lines.join('\n').length - 80
   let used = 0
   let shown = 0
-  for (const book of books.slice(0, 25)) {
+  for (const book of ordered.slice(0, SKILL_INDEX_MAX_BOOKS)) {
     const description = book.skill?.description?.trim()
     const source = book.skill?.source ?? 'github'
     const line = `- ${book.name} (id: ${book.id})${description ? ` — ${oneLine(description)}` : ''} [${source}]`
@@ -159,6 +187,13 @@ export function formatSkillPromptSection(statuses: ServerStatus[]): string {
   if (hidden > 0)
     lines.push(`- …另有 ${hidden} 个已安装 skill 未列出，可用 skill::read 按 id 读取。`)
   return lines.join('\n')
+}
+
+/** 0..2 core guides, 3 user-installed, 4 remaining built-ins. */
+function indexRank(book: ServerStatus): number {
+  const core = CORE_RANK.get(book.id)
+  if (core !== undefined) return core
+  return book.skill?.source === 'builtin' ? 4 : 3
 }
 
 function clampChars(value: number | undefined): number {

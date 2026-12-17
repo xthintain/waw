@@ -164,31 +164,29 @@ describe('ensureBuiltinSkillBooks', () => {
     expect(res.skipped).toEqual([...BUILTIN_SKILL_IDS])
   })
 
-  it('lists the shipped books in manifest order for the prompt index', () => {
+  it('lists every shipped book in manifest order for the prompt index', () => {
     if (!sourceDir) throw new Error('the repo must ship tui/skills')
     const { skillsDir, storePath } = fresh()
     ensureBuiltinSkillBooks({ skillsDir, storePath, sourceDir })
     const section = formatSkillPromptSection(statusFromStore(new PluginStore(storePath)))
-    // The index caps at 25 books. Playbooks are appended last on purpose, so
-    // every handbook (the 20 that existed before them) stays visible.
-    const indexed = BUILTIN_SKILL_IDS.slice(0, 25)
-    for (const id of indexed) expect(section, id).toContain(`id: ${id}`)
-    const listed = indexed.map((id) =>
+    // The index budget covers the whole shipped set: every builtin book must be
+    // discoverable, including the task-chain playbooks.
+    expect(BUILTIN_SKILL_IDS.length).toBeGreaterThanOrEqual(33)
+    expect(BUILTIN_SKILL_IDS).toContain('waw-workflow')
+    for (const id of BUILTIN_SKILL_IDS) expect(section, id).toContain(`id: ${id}`)
+    const listed = BUILTIN_SKILL_IDS.map((id) =>
       section.split('\n').findIndex((l) => l.includes(`id: ${id}`)),
     )
     expect([...listed].sort((a, b) => a - b)).toEqual(listed)
     expect(section).toContain('[builtin]')
-    // The playbooks are read by id from the router, not discovered via the index.
-    const hidden = BUILTIN_SKILL_IDS.slice(25)
-    expect(hidden.length).toBeGreaterThan(0)
-    for (const id of hidden) expect(section, id).not.toContain(`id: ${id}`)
-    expect(section).toContain(`另有 ${hidden.length} 个已安装 skill 未列出`)
+    expect(section).not.toContain('未列出')
   })
 
-  it('ships the nine task-chain playbooks with a name and description', () => {
+  it('ships the core guides and the nine task-chain playbooks with a description', () => {
     if (!sourceDir) throw new Error('the repo must ship tui/skills')
     const books = readBuiltinBooks(sourceDir)
     const ids = books.map((b) => b.id)
+    expect(ids.slice(0, 3)).toEqual(['waw-tools', 'waw-workflow', 'waw-plugins'])
     expect(ids.slice(-9)).toEqual([
       'waw-playbook-onboard',
       'waw-playbook-diagnose',
@@ -207,6 +205,9 @@ describe('ensureBuiltinSkillBooks', () => {
       expect(book.text).toContain('## ')
       expect(book.text.length).toBeGreaterThan(1_000)
     }
+    const workflow = books.find((b) => b.id === 'waw-workflow')!
+    expect(workflow.description).toBeTruthy()
+    expect(workflow.text).toContain('workflow::patch_template')
   })
 })
 

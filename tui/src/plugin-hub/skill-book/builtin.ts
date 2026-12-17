@@ -17,17 +17,17 @@ import { SKILL_EDIT_DIR, SKILL_FILE_MAX_BYTES } from './read.js'
 import { SKILL_FILES_MAX } from './types.js'
 
 /**
- * Manifest order IS the prompt-index order, so the two guide books come before
- * the stage books: a stage book squeezed past the 25-book cap would be invisible
- * exactly when the model is told to read it.
+ * Manifest order IS the prompt-index order, so the core guide books come first
+ * and the stage books follow: the index shows every shipped book (no 25-book
+ * cap), while this order still decides which one a tight prompt budget keeps.
  *
- * The `waw-playbook-*` chain books go LAST on purpose. The index lists 25 books
- * (`skill-book/read.ts`), so appending keeps all 20 handbooks visible; the
- * playbooks are read by id from the system prompt's chain router rather than
- * discovered through the index.
+ * The `waw-playbook-*` chain books go LAST on purpose. The index lists them
+ * too now (the budget was raised past 33 books), but the playbooks are also
+ * read by id from the system prompt's chain router.
  */
 export const BUILTIN_SKILL_IDS = [
   'waw-tools',
+  'waw-workflow',
   'waw-plugins',
   'waw-github-discover',
   'waw-priority-test',
@@ -73,7 +73,7 @@ export const BUILTIN_SKILL_ID_SET: ReadonlySet<string> = new Set(BUILTIN_SKILL_I
  * source tree, and the version is not bumped between edits, so a version-keyed
  * marker would never refresh a book the user already has on disk.
  */
-export const BUILTIN_SKILLS_VERSION = 14
+export const BUILTIN_SKILLS_VERSION = 15
 
 /** One shipped book, already read and parsed. */
 export interface BuiltinBook {

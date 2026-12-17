@@ -199,7 +199,8 @@ export const STAGE_METHOD_RULES = [
   '- must-complete 全部完成不等于计划结束：必须调用 cmd::plan::update 且 status="done" 显式收尾；不要只在正文里宣布完成，留下 active 计划会继续驱动对话。发现遗漏就用 cmd::plan::update_todo 改回 pending/in_progress。',
   '- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时用 misc::ask_human 提问，并给出 2–6 个具体可选项（label + description）；界面固定追加「Other / 自定义」。不要绕路、不要静默停止。',
   '- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 misc::ask_human 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 skipped 并停止。不要自行判定不可能。',
-  '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins；GitHub 搜索插件/MCP/Skill/项目见 waw-github-discover。',
+  '- 工具与插件的查找见 waw-tools；工作流图、模板编排与运行见 waw-workflow（workflow::* 默认按需，先 tool::search 再 tool::load）；写/装插件、技能书及 WAW 内置工具改造见 waw-plugins；GitHub 搜索插件/MCP/Skill/项目见 waw-github-discover。',
+  '- 使用不熟悉的工具、创建/修改工具或插件、编排/创建工作流、或编写技能书之前，必须先 skill::read 加载对应技能书（waw-tools / waw-workflow / waw-plugins）并按需调用 tool::search / plugin::help；禁止在未读相关 Skill/契约前用 shell::exec 或翻项目源码来猜测工具用法。',
   '- 改代码或新建模块的测试顺序见 waw-priority-test：先测改动面本身，长测试到复现修复即止，最后再做综合稳定性审查。',
   '- 若本轮没有 cmd::plan::* 工具（模块被关），按同样的强度判断推进：需要追踪就分步完成并在总结说明，不需要就直接做完。',
 ]
@@ -378,7 +379,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     // The tool list itself is the `tools[]` array on every request — pasting the
     // names here too (the surface has ~80) was paying for them twice and
     // going stale whenever a module was switched off.
-    '工具见 tools[]；每一项描述末尾的「用法：」是该工具自己的使用规范（何时该用、何时不该用、要注意什么），调用前照它执行，不要只看名字猜用途。不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load（加载结果同样带「用法：」）；插件契约 plugin::help；技能书 skill::read。',
+    '工具见 tools[]；每一项描述末尾的「用法：」是该工具自己的使用规范（何时该用、何时不该用、要注意什么），调用前照它执行，不要只看名字猜用途。不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load（加载结果同样带「用法：」）；插件契约 plugin::help；技能书 skill::read。使用不熟悉的工具、创建/修改工具或插件、编排/创建工作流、编写技能书前，必须先 skill::read（waw-tools / waw-workflow / waw-plugins）并按需 tool::search / plugin::help，不要用 shell::exec 翻项目源码猜用法。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
     ...(gitLine(ctx.git) ? [gitLine(ctx.git)!] : []),

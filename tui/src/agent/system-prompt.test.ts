@@ -290,6 +290,22 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('skill::read')
   })
 
+  it('requires reading the matching skill before guessing tool or workflow usage', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    // The three guide books are named together so the model knows which one to open.
+    expect(p).toContain('waw-tools')
+    expect(p).toContain('waw-workflow')
+    expect(p).toContain('waw-plugins')
+    // Trigger rule, not a vague pointer: unfamiliar tools, authoring tools/plugins,
+    // workflow graphs and skill books all start with skill::read.
+    expect(p).toContain('使用不熟悉的工具、创建/修改工具或插件、编排/创建工作流')
+    expect(p).toContain('必须先 skill::read')
+    expect(p).toContain('禁止在未读相关 Skill/契约前用 shell::exec 或翻项目源码')
+    // Workflow tools are on-demand and their guide is reachable from the stage rules.
+    expect(p).toContain('workflow::* 默认按需')
+    expect(p).toContain('tool::search')
+  })
+
   it('requires the three-part end note and forbids mid-run body text', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('对话输出规范')

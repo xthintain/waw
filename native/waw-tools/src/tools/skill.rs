@@ -21,6 +21,10 @@ struct SkillHost {
     skills_dir: String,
     #[serde(default)]
     skill: Option<SkillMeta>,
+    /// Enabled file-backed skill ids, already filtered by the host. Only used
+    /// to make an unknown-id error actionable.
+    #[serde(default)]
+    available: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,16 +44,10 @@ pub fn read(args: &Value, host: Option<&Value>) -> ToolResult {
     }
     let parsed: SkillHost = match host.and_then(|value| serde_json::from_value(value.clone()).ok()) {
         Some(host) => host,
-        None => {
-            return ToolResult::error(format!(
-                "unknown skill: {id} — see installed skills in /plugins (or plugin::list in the desktop surface)"
-            ))
-        }
+        None => return ToolResult::error(unknown_skill_message(&id, &[])),
     };
     let Some(skill) = parsed.skill else {
-        return ToolResult::error(format!(
-            "unknown skill: {id} — see installed skills in /plugins (or plugin::list in the desktop surface)"
-        ));
+        return ToolResult::error(unknown_skill_message(&id, &parsed.available));
     };
     if skill.enabled == Some(false) {
         return ToolResult::error(format!(
@@ -130,6 +128,16 @@ pub fn read(args: &Value, host: Option<&Value>) -> ToolResult {
         "truncated": truncated,
         "files": files,
     }))
+}
+
+fn unknown_skill_message(id: &str, available: &[String]) -> String {
+    let base = format!(
+        "unknown skill: {id} — see installed skills in /plugins (or plugin::list in the desktop surface)"
+    );
+    if available.is_empty() {
+        return base;
+    }
+    format!("{base}（可用 skill id：{}）", available.join(", "))
 }
 
 struct Source {

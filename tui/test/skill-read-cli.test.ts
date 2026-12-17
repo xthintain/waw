@@ -58,6 +58,12 @@ describe('skill::read in CLI mode', () => {
     const res = await c.executor.call('skill::read', { id: 'waw-stage-locate' }, ctx)
     expect(res.isError).toBeFalsy()
     expect(text(res)).toContain('# 阶段一：定位')
+
+    // A typo'd id is actionable: the error names the available book ids.
+    const unknown = await c.executor.call('skill::read', { id: 'waw-workflo' }, ctx)
+    expect(unknown.isError).toBe(true)
+    expect(text(unknown)).toContain('可用 skill id')
+    expect(text(unknown)).toContain('waw-workflow')
   })
 
   it('refuses an unknown book id with a readable error', async () => {

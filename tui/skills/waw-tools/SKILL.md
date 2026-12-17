@@ -5,11 +5,15 @@ description: 工具怎么找、怎么选、怎么调用不踩坑——内置工�
 
 # 工具与插件的查找与使用
 
-## 三者分工
+## 四类来源，先分清
 
-- **内置工具**：本次请求的 `tools[]` 里已经带上完整 schema，直接 function-call。不要对内置工具用 `tool::search` / `tool::load`。
-- **外部工具**（插件 / MCP 提供）：必须 `tool::search` 拿到简报 → `tool::load` 加载 schema → 才能调用。少一步就会「工具不存在」。
-- **技能书**（skill book）：不是工具，是知识。用 `skill::read { id }` 读正文，然后照它做；它不会被调用，也不会返回数据。
+1. **常驻内置工具**：本次请求的 `tools[]` 里已经带上完整 schema（描述末尾带「用法：」），直接 function-call。已经出现在 `tools[]` 里的工具**不要**再对它调 `tool::search` / `tool::load`。
+2. **按需内置扩展包**（`workflow::*`、`spec::*`、`plugin::*`、`code::*`、`github::*`、`bdy::*`、`sandbox::*`、`cmd::scheduler`、`host::restart`、`llm::list_models` 等）：默认**不在** `tools[]` 中，必须先 `tool::search { q }` 拿到简报 → `tool::load` 加载 schema → 才能调用。少一步就会「工具不存在」。
+3. **外部插件 / MCP 工具**（`*.plugin.mjs` 注册的工具、MCP server 带来的工具）：同样必须 `tool::search` → `tool::load`，加载后与常驻工具一样直接调用。
+4. **技能书**（skill book）：不是工具，是知识。系统提示词末尾 `## Installed skills` 只是索引；用 `skill::read { id }` 读正文（书内其他文件用 `skill::read { id, file }`），然后照它做；它不会被调用，也不会返回数据。
+
+> [!IMPORTANT]
+> 需要了解工具、工作流、插件用法或接入方式时，先读对应技能书（`waw-tools` / `waw-plugins` / `waw-workflow`），或调 `tool::search` / `plugin::help`；**不要去仓库源码里翻实现来猜用法**。
 
 ## 内置工具怎么选
 
@@ -51,7 +55,7 @@ description: 工具怎么找、怎么选、怎么调用不踩坑——内置工�
 
 ## 插件生态入口
 
-这些工具只在 `tools[]` 里出现时才可用（CLI 精简模式不提供）：
+这些工具属于按需内置扩展包（`plugin::help` 除外，它是常驻入口）：先在 `tool::search { q: "plugin" }` 里找到并用 `tool::load` 加载，之后才可用（CLI 精简模式不提供）。
 
 | 工具                | 用途                                                     |
 | ------------------- | -------------------------------------------------------- |
@@ -60,7 +64,7 @@ description: 工具怎么找、怎么选、怎么调用不踩坑——内置工�
 | `plugin::install`   | 安装：`owner/repo[@ref]`、`clawhub:owner/slug`、npm 包名 |
 | `plugin::uninstall` | 卸载（内置技能书不能卸载，只能停用）                     |
 | `plugin::reload`    | 重载插件                                                 |
-| `plugin::help`      | 插件接入契约与最小骨架（写插件前必读）                   |
+| `plugin::help`      | 插件接入契约与最小骨架（常驻；写插件前必读）             |
 
 装完插件后，它带来的工具仍要走 `tool::search` → `tool::load`，不会自动出现。
 
@@ -68,4 +72,5 @@ description: 工具怎么找、怎么选、怎么调用不踩坑——内置工�
 
 - 系统提示词末尾的 `## Installed skills` 是索引：名称、id、一句话说明。
 - 只在需要时读当前要用的那一本：`skill::read { id }`；书内还有别的文件时用 `skill::read { id, file }`。
+- 入门三本：`waw-tools`（工具查找与调用纪律）、`waw-plugins`（插件/技能书/内置工具改造落点）、`waw-workflow`（工作流图、模板与运行）。
 - 读完按书里的步骤做，不要把它当成一个能返回结果的工具。
