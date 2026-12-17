@@ -110,24 +110,32 @@ func attachWorkerToJob(pid int) {
 }
 
 type agentProcess struct {
-	PID int
-	Exe string
-	Cmd string
+	PID       int
+	ParentPID int
+	Exe       string
+	Cmd       string
 }
 
-// killStrayRemoteAgents reaps leftover workers of this binary. Without /proc,
-// the process list comes from CIM and is filtered by executable path and
-// command line, so a concurrent daemon (which must stay resident) is skipped.
-func killStrayRemoteAgents(self string) {
-	for _, pid := range strayProcessIDs(self, os.Getpid(), listAgentProcesses) {
+// killStrayRemoteAgents reaps leftover worker children of THIS daemon
+// (ParentProcessId == parentPID). Without /proc, the process list comes from
+// CIM and is filtered by parent, executable path and command line, so other
+// sessions, unrelated standalone agents and concurrent daemons are untouched.
+func killStrayRemoteAgents(self string, parentPID int) {
+	if parentPID <= 0 {
+		return
+	}
+	for _, pid := range strayProcessIDs(self, os.Getpid(), parentPID, listAgentProcesses) {
 		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
 	}
 }
 
-func strayProcessIDs(self string, selfPID int, list func(string) []agentProcess) []int {
+func strayProcessIDs(self string, selfPID, parentPID int, list func(string) []agentProcess) []int {
 	var out []int
 	for _, proc := range list(self) {
 		if proc.PID <= 0 || proc.PID == selfPID {
+			continue
+		}
+		if parentPID <= 0 || proc.ParentPID != parentPID {
 			continue
 		}
 		if !sameExecutable(self, proc.Exe) {
@@ -156,7 +164,7 @@ func powerShellCommand(script string) *exec.Cmd {
 
 func listAgentProcesses(string) []agentProcess {
 	script := `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { "$($_.ProcessId)` +
-		"\t" + `$($_.ExecutablePath)` + "\t" + `$($_.CommandLine)" }`
+		"\t" + `$($_.ParentProcessId)` + "\t" + `$($_.ExecutablePath)` + "\t" + `$($_.CommandLine)" }`
 	out, err := powerShellCommand(script).Output()
 	if err != nil {
 		return nil
@@ -169,17 +177,18 @@ func parseAgentProcesses(output string) []agentProcess {
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		parts := strings.SplitN(scanner.Text(), "\t", 3)
-		if len(parts) < 2 {
+		parts := strings.SplitN(scanner.Text(), "\t", 4)
+		if len(parts) < 3 {
 			continue
 		}
 		pid, err := strconv.Atoi(strings.TrimSpace(parts[0]))
 		if err != nil {
 			continue
 		}
-		proc := agentProcess{PID: pid, Exe: strings.TrimSpace(parts[1])}
-		if len(parts) == 3 {
-			proc.Cmd = strings.TrimSpace(parts[2])
+		ppid, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+		proc := agentProcess{PID: pid, ParentPID: ppid, Exe: strings.TrimSpace(parts[2])}
+		if len(parts) == 4 {
+			proc.Cmd = strings.TrimSpace(parts[3])
 		}
 		out = append(out, proc)
 	}

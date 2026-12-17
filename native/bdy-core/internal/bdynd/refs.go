@@ -46,8 +46,10 @@ func ResolveRef(r Repo, name string) (string, error) {
 		"refs/remotes/" + name,
 	}
 	for _, candidate := range candidates {
-		path := filepath.Join(r.Dir, candidate)
-		data, err := os.ReadFile(path)
+		if err := validateHeadRefPath(candidate); err != nil {
+			continue
+		}
+		data, err := readRepoMetadata(r, candidate)
 		if err == nil {
 			return strings.TrimSpace(string(data)), nil
 		}
@@ -82,12 +84,35 @@ func resolveHeadAncestor(r Repo, rawDepth string) (string, error) {
 	return oid, nil
 }
 
+// validateHeadRefPath restricts HEAD/ref targets to refs/... with clean
+// non-traversing segments. HEAD is plain text on disk, so an attacker with
+// workspace write access could otherwise point it at ../config.json and make
+// UpdateHead overwrite arbitrary files.
+func validateHeadRefPath(ref string) error {
+	if ref == "" || strings.ContainsRune(ref, 0) || strings.Contains(ref, "\\") || strings.HasPrefix(ref, "/") || filepath.IsAbs(ref) || filepath.VolumeName(ref) != "" {
+		return fmt.Errorf("invalid ref %q", ref)
+	}
+	for _, r := range ref {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid ref %q", ref)
+		}
+	}
+	if !strings.HasPrefix(ref, "refs/") {
+		return fmt.Errorf("invalid ref %q: must live under refs/", ref)
+	}
+	for _, segment := range strings.Split(ref, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("invalid ref %q", ref)
+		}
+	}
+	return nil
+}
+
 func UpdateRef(r Repo, ref, oid string) error {
-	path := filepath.Join(r.Dir, ref)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := validateHeadRefPath(ref); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(strings.TrimSpace(oid)+"\n"), 0o644)
+	return writeRepoMetadata(r, ref, []byte(strings.TrimSpace(oid)+"\n"), 0o644)
 }
 
 func CreateBranch(r Repo, name, oid string) error {
@@ -128,7 +153,7 @@ func ListBranches(r Repo) ([]Branch, error) {
 			continue
 		}
 		name := item.Name()
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := readRepoMetadata(r, "refs/heads/"+name)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +187,7 @@ func Switch(r Repo, branch string) error {
 			return err
 		}
 	}
-	return os.WriteFile(r.HeadPath(), []byte("ref: refs/heads/"+branch+"\n"), 0o644)
+	return writeRepoMetadata(r, "HEAD", []byte("ref: refs/heads/"+branch+"\n"), 0o644)
 }
 
 func Checkout(r Repo, ref string) error {
@@ -200,7 +225,7 @@ func DeleteTag(r Repo, name string) error {
 
 func validateRefName(name string) error {
 	name = strings.TrimSpace(name)
-	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, " \t\n\r\\") || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "..") || strings.ContainsAny(name, " \t\n\r\\") || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
 		return fmt.Errorf("invalid ref name %q", name)
 	}
 	return nil

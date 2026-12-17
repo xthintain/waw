@@ -78,6 +78,24 @@ func resolveCloudPath(space, raw string) (string, error) {
 	return p, nil
 }
 
+// resolveDeletableCloudPath refuses destructive targets that resolve to the
+// home root, the app sandbox root, or an empty/"." argument: previously an
+// empty or "." path mapped to AppRoot and wiped the entire app directory.
+func resolveDeletableCloudPath(space, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "." || trimmed == "/" || trimmed == "\\" {
+		return "", fmt.Errorf("refusing to delete root or empty path")
+	}
+	rp, err := resolveCloudPath(space, raw)
+	if err != nil {
+		return "", err
+	}
+	if rp == "/" || rp == timeline.AppRoot {
+		return "", fmt.Errorf("refusing to delete root path %q", rp)
+	}
+	return rp, nil
+}
+
 func splitDest(src, dest string) (destDir, newName string) {
 	if strings.HasSuffix(dest, "/") {
 		d := path.Clean(strings.TrimRight(dest, "/"))
@@ -201,7 +219,7 @@ func (c *core) netdiskCmd(ctx context.Context, method string, raw json.RawMessag
 		}
 		resolved := make([]string, 0, len(paths))
 		for _, rawPath := range paths {
-			rp, err := resolveCloudPath(space, rawPath)
+			rp, err := resolveDeletableCloudPath(space, rawPath)
 			if err != nil {
 				return nil, err
 			}

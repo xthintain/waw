@@ -137,23 +137,37 @@ func (c Client) DownloadWithProgress(ctx context.Context, dlink, dest string, pr
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlink+sep+"access_token="+url.QueryEscape(c.Config.AccessToken), nil)
 	if err != nil {
-		return err
+		return sanitizeTransportError("baidu download request build failed", err)
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return err
+		return sanitizeTransportError("baidu download request failed", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("download http status %d", resp.StatusCode)
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := dest + ".bdy-download"
-	f, err := os.Create(tmp)
+	// Random temp name in the destination directory: a predictable
+	// "<dest>.bdy-download" lets an attacker plant a symlink and redirect the
+	// download wherever they like.
+	f, err := os.CreateTemp(dir, ".bdy-download-*")
 	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
 		return err
 	}
 	body := io.Reader(resp.Body)
@@ -163,14 +177,16 @@ func (c Client) DownloadWithProgress(ctx context.Context, dlink, dest string, pr
 	_, copyErr := io.Copy(f, body)
 	closeErr := f.Close()
 	if copyErr != nil {
-		_ = os.Remove(tmp)
 		return copyErr
 	}
 	if closeErr != nil {
-		_ = os.Remove(tmp)
 		return closeErr
 	}
-	return os.Rename(tmp, dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 type progressReader struct {

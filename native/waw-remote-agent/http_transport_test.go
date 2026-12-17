@@ -270,3 +270,90 @@ func TestNewHTTPTransportRejectsWebSocketURL(t *testing.T) {
 		t.Fatal("a non-URL should be refused")
 	}
 }
+
+func TestHTTPTransportFlushWaitsUntilReplyIsPosted(t *testing.T) {
+	release := make(chan struct{})
+	posted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/remote/agents/register":
+			writeJSON(w, map[string]interface{}{"ok": true})
+		case "/remote/agents/reply":
+			<-release
+			posted <- struct{}{}
+			writeJSON(w, map[string]interface{}{"ok": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tr, err := newHTTPTransport(srv.URL, "tok-a", "pod-a", "/srv/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.register(); err != nil {
+		t.Fatal(err)
+	}
+	tr.start()
+	defer tr.close()
+
+	if err := tr.WriteFrame([]byte(`{"id":"r1","ok":true}`)); err != nil {
+		t.Fatalf("WriteFrame: %v", err)
+	}
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- tr.Flush(2 * time.Second) }()
+
+	select {
+	case err := <-flushDone:
+		t.Fatalf("Flush returned %v before the reply was posted", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-flushDone:
+		if err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Flush did not complete after reply was released")
+	}
+	select {
+	case <-posted:
+	default:
+		t.Fatal("Flush returned before reply handler ran")
+	}
+}
+
+func TestHTTPTransportFlushTimesOutWhenHubBlocks(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/remote/agents/register":
+			writeJSON(w, map[string]interface{}{"ok": true})
+		case "/remote/agents/reply":
+			<-release
+			writeJSON(w, map[string]interface{}{"ok": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	tr, err := newHTTPTransport(srv.URL, "tok-a", "pod-a", "/srv/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.register(); err != nil {
+		t.Fatal(err)
+	}
+	tr.start()
+	defer tr.close()
+	if err := tr.WriteFrame([]byte(`{"id":"r1","ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Flush(100 * time.Millisecond); err == nil {
+		t.Fatal("Flush should time out while reply is blocked")
+	}
+}

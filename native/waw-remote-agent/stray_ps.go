@@ -5,15 +5,16 @@ import (
 	"strings"
 )
 
-// findStrayPIDsFromPS parses `ps -axo pid=,command=` output (macOS/BSD format:
-// "PID COMMAND…", one process per line) and returns the PIDs that run the same
-// executable as self without `--daemon`.
+// findStrayPIDsFromPS parses `ps -axo pid=,ppid=,command=` output (macOS/BSD
+// format: "PID PPID COMMAND…", one process per line) and returns the PIDs that
+// run the same executable as self, are direct children of parentPID, and are
+// not themselves `--daemon` instances.
 //
 // The command column is free text that ps does not quote, and an installed path
 // may contain spaces ("Application Support"), so matching tries the known
 // spellings of the path as an exact prefix and only then compares the real path
 // of the first word.
-func findStrayPIDsFromPS(psOutput, self string, selfPID int) []int {
+func findStrayPIDsFromPS(psOutput, self string, selfPID, parentPID int) []int {
 	if strings.TrimSpace(self) == "" {
 		return nil
 	}
@@ -32,7 +33,16 @@ func findStrayPIDsFromPS(psOutput, self string, selfPID int) []int {
 		if err != nil || pid <= 0 || pid == selfPID {
 			continue
 		}
-		cmdLine := strings.TrimSpace(trimmed[sep+1:])
+		restLine := strings.TrimSpace(trimmed[sep+1:])
+		ppidSep := strings.IndexAny(restLine, " \t")
+		if ppidSep <= 0 {
+			continue
+		}
+		ppid, err := strconv.Atoi(restLine[:ppidSep])
+		if err != nil || parentPID <= 0 || ppid != parentPID {
+			continue
+		}
+		cmdLine := strings.TrimSpace(restLine[ppidSep+1:])
 		if cmdLine == "" {
 			continue
 		}

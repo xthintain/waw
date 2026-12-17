@@ -38,7 +38,7 @@ func (c *core) syncLocalTimeline(ctx context.Context, r bdynd.Repo, store *timel
 	}
 	if out.Git {
 		if err := bdynd.InstallGitHooks(r.Root, r); err != nil {
-			out.HookError = err.Error()
+			out.HookError = sanitizeErrorText(err.Error())
 		}
 		if _, err := bdynd.SyncGitHistory(ctx, r, store); err != nil {
 			return out, err

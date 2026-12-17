@@ -8,12 +8,41 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
 	"baiduyunStorage/internal/config"
 )
 
 const DefaultBaseURL = "https://openapi.baidu.com"
+
+var (
+	oauthURLPattern       = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
+	oauthSecretPattern    = regexp.MustCompile(`(?i)\b(client[_-]?secret|refresh[_-]?token|access[_-]?token|secret|token)\b["']?\s*[:=]\s*["']?[^\s,;&"'}]+`)
+	oauthControlRuneCheck = regexp.MustCompile(`[\x00-\x1f\x7f]`)
+)
+
+// sanitizeOAuthError strips the request URL and credential query parameters
+// (client_secret / refresh_token) that net/http attaches to *url.Error.
+func sanitizeOAuthError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%s: %w", op, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w", op, context.DeadlineExceeded)
+	}
+	msg := oauthControlRuneCheck.ReplaceAllString(strings.TrimSpace(err.Error()), "")
+	msg = oauthSecretPattern.ReplaceAllString(msg, "$1=[REDACTED]")
+	msg = oauthURLPattern.ReplaceAllString(msg, "[URL_REDACTED]")
+	if out := []rune(msg); len(out) > 160 {
+		msg = string(out[:160]) + "…"
+	}
+	return fmt.Errorf("%s: %s", op, msg)
+}
 
 type OAuth struct {
 	BaseURL string
@@ -138,7 +167,7 @@ func (o OAuth) getJSON(ctx context.Context, path string, q url.Values, out any) 
 	u := base + path + "?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return err
+		return sanitizeOAuthError("oauth request build failed", err)
 	}
 	req.Header.Set("User-Agent", "pan.baidu.com")
 	c := o.HTTP
@@ -147,7 +176,7 @@ func (o OAuth) getJSON(ctx context.Context, path string, q url.Values, out any) 
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return err
+		return sanitizeOAuthError("oauth request failed", err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)

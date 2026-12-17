@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -128,6 +129,13 @@ type frameWriter interface {
 	WriteFrame(payload []byte) error
 }
 
+// frameFlusher is implemented by transports that send replies asynchronously.
+// A handler that is about to exit the process (shutdown) must wait for queued
+// responses to reach the wire instead of killing the sender goroutine.
+type frameFlusher interface {
+	Flush(timeout time.Duration) error
+}
+
 type agent struct {
 	workspace string
 	/** 允许访问的根目录集合（第一个是默认工作区）。 */
@@ -140,6 +148,7 @@ type agent struct {
 	cancels map[string]context.CancelFunc
 	outMu   sync.Mutex
 	writer  frameWriter
+	exit    func(int)
 
 	/** Background jobs (job_start family). Guarded by jobMu. */
 	jobMu    sync.Mutex
@@ -177,6 +186,7 @@ func newAgent(workspace, token, agentID string, writer frameWriter, roots ...str
 		agentID:   agentID,
 		cancels:   make(map[string]context.CancelFunc),
 		writer:    writer,
+		exit:      os.Exit,
 		jobs:      make(map[string]*job),
 		jobLimit:  64,
 	}
@@ -306,7 +316,10 @@ func (a *agent) handle(req request) {
 	case "shutdown":
 		a.killAllJobs()
 		_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"bye": "ok"}})
-		os.Exit(0)
+		if flusher, ok := a.writer.(frameFlusher); ok {
+			_ = flusher.Flush(2 * time.Second)
+		}
+		a.exit(0)
 	default:
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "unknown method"})
 	}
@@ -378,8 +391,8 @@ func (a *agent) handleExec(req request) {
 		}
 	}
 	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]interface{}{
-		"stdout":   truncate(stdout),
-		"stderr":   truncate(errOut),
+		"stdout":   stdout,
+		"stderr":   errOut,
 		"exitCode": exit,
 	}})
 }
@@ -395,12 +408,29 @@ func (a *agent) handleRead(req request) {
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 		return
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	if info.IsDir() {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "path is a directory"})
+		return
+	}
+	if info.Size() > maxFrameBytes {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: fmt.Sprintf("file too large: %d bytes exceeds limit %d", info.Size(), maxFrameBytes)})
+		return
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 		return
 	}
-	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"content": string(b)}})
+	if err := a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"content": string(b)}}); err != nil {
+		if werr := a.writeResponse(response{ID: req.ID, OK: false, Error: "write response: " + err.Error()}); werr != nil {
+			fmt.Fprintf(os.Stderr, "[agent] read_file response write failed: %v (fallback: %v)\n", err, werr)
+		}
+	}
 }
 
 func (a *agent) handleWrite(req request) {
@@ -414,17 +444,127 @@ func (a *agent) handleWrite(req request) {
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 		return
 	}
+	if err := a.checkWritePath(path); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
 	if p.Mkdir {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 			return
 		}
+		if err := a.checkWritePath(path); err != nil {
+			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+			return
+		}
 	}
-	if err := os.WriteFile(path, []byte(p.Content), 0o644); err != nil {
+	if err := writeFileNoFollow(path, []byte(p.Content), 0o644); err != nil {
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 		return
 	}
 	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"path": path}})
+}
+
+// checkWritePath rejects writes through any symlink component, including a
+// dangling destination symlink that os.Stat would miss (Lstat sees the link
+// itself). Parents that do not exist yet are allowed so mkdir can create them.
+func (a *agent) checkWritePath(path string) error {
+	clean := filepath.Clean(path)
+	var root string
+	for _, candidate := range a.roots {
+		if insideRoot(clean, filepath.Clean(candidate)) {
+			root = filepath.Clean(candidate)
+			break
+		}
+	}
+	if root == "" {
+		// Roots may be symlinks; compare through their resolved form.
+		resolved := realPath(clean)
+		for _, candidate := range a.roots {
+			realRoot := realPath(candidate)
+			if insideRoot(resolved, realRoot) {
+				root = realRoot
+				clean = resolved
+				break
+			}
+		}
+	}
+	if root == "" {
+		return errors.New("path outside allowed roots")
+	}
+	rel, err := filepath.Rel(root, clean)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return errors.New("path outside allowed roots")
+	}
+	if rel == "." {
+		return errors.New("path is a directory")
+	}
+	cur := root
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through symlink %q", part)
+		}
+	}
+	return nil
+}
+
+func writeFileNoFollow(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("refusing to overwrite symlink")
+		}
+		if info.IsDir() {
+			return errors.New("path is a directory")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".waw-write-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("refusing to overwrite symlink")
+		}
+		if info.IsDir() {
+			return errors.New("path is a directory")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (a *agent) handleStat(req request) {
@@ -689,10 +829,43 @@ func writeFrame(w io.Writer, payload []byte) error {
 	return err
 }
 
+// limitedBuffer retains at most limit bytes while continuing to accept and
+// discard the rest, so a runaway command cannot grow memory without bound.
+type limitedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (w *limitedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := w.limit - w.buf.Len()
+	if remaining > 0 {
+		if n > remaining {
+			_, _ = w.buf.Write(p[:remaining])
+			w.truncated = true
+		} else {
+			_, _ = w.buf.Write(p)
+		}
+	} else if n > 0 {
+		w.truncated = true
+	}
+	return n, nil
+}
+
+func (w *limitedBuffer) String() string {
+	s := w.buf.String()
+	if w.truncated {
+		return s + "\n…[truncated]"
+	}
+	return s
+}
+
 func runCapture(cmd *exec.Cmd) (string, string, error) {
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &limitedBuffer{limit: maxOutputBytes}
+	stderr := &limitedBuffer{limit: maxOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
 }

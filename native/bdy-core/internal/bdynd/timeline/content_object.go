@@ -54,7 +54,7 @@ func (s *Store) LocalObjectPath(oid string) string {
 		return path
 	}
 	legacy := s.Layout.LegacyObjectPath(oid)
-	if legacy == path || filepath.Dir(legacy) != s.Layout.ObjectsDir() {
+	if legacy == "" || legacy == path || filepath.Dir(legacy) != s.Layout.ObjectsDir() {
 		return ""
 	}
 	info, err := os.Lstat(legacy)
@@ -90,7 +90,7 @@ func (s *Store) ReadContentObject(oid string) ([]byte, error) {
 	legacyPath := ""
 	if os.IsNotExist(err) {
 		legacy := s.Layout.LegacyObjectPath(oid)
-		if legacy != path && filepath.Dir(legacy) == s.Layout.ObjectsDir() {
+		if legacy != "" && legacy != path && filepath.Dir(legacy) == s.Layout.ObjectsDir() {
 			if legacyData, legacyErr := readObjectFileNoFollow(s.Layout, legacy); legacyErr == nil {
 				data, err = legacyData, nil
 				legacyPath = legacy
@@ -169,7 +169,7 @@ func (s *Store) EnsureContentObject(ctx context.Context, oid string) ([]byte, er
 	if err := s.Transfer.DownloadFile(ctx, s.Remote.ObjectPath(oid), tmp); err != nil {
 		return nil, err
 	}
-	data, err = os.ReadFile(tmp)
+	data, err = readObjectFileNoFollow(s.Layout, tmp)
 	if err != nil {
 		return nil, err
 	}

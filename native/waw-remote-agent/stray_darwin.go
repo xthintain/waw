@@ -10,14 +10,17 @@ import (
 )
 
 // killStrayRemoteAgents does what the Linux version reads from /proc: macOS has
-// no procfs, so it asks `ps` which processes run this binary and keeps the ones
-// without --daemon. Direct children are already handled by stopWorker.
-func killStrayRemoteAgents(self string) {
-	out, err := exec.Command("/bin/ps", "-axo", "pid=,command=").Output()
+// no procfs, so it asks `ps` for pid/ppid/command and only stops leftover
+// worker children of THIS daemon (ppid == os.Getpid()).
+func killStrayRemoteAgents(self string, parentPID int) {
+	if parentPID <= 0 {
+		return
+	}
+	out, err := exec.Command("/bin/ps", "-axo", "pid=,ppid=,command=").Output()
 	if err != nil {
 		return
 	}
-	for _, pid := range findStrayPIDsFromPS(string(out), self, os.Getpid()) {
+	for _, pid := range findStrayPIDsFromPS(string(out), self, os.Getpid(), parentPID) {
 		p, err := os.FindProcess(pid)
 		if err != nil {
 			continue

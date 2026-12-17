@@ -72,6 +72,9 @@ func (l Layout) ObjectPath(oid string) string {
 // LegacyObjectPath is the pre-encoding object path. It exists only so a store
 // written before LocalFileName was introduced can still be read and migrated.
 func (l Layout) LegacyObjectPath(oid string) string {
+	if ValidateObjectID(oid) != nil {
+		return ""
+	}
 	return filepath.Join(l.ObjectsDir(), oid)
 }
 
@@ -111,7 +114,7 @@ func (r RemoteLayout) ProjectPath() string {
 }
 
 func (r RemoteLayout) ArchivePackPath(id string) string {
-	return fmt.Sprintf("%s/%s.pack.zst", r.ArchivesDir(), id)
+	return fmt.Sprintf("%s/%s.pack.zst", r.ArchivesDir(), remoteFileName(id))
 }
 
 // NodeBlockPath is where a node's standalone block lives on the remote.
@@ -120,9 +123,9 @@ func (r RemoteLayout) NodeBlockPath(nodeID string) string {
 }
 
 func (r RemoteLayout) ArchiveIndexPath(id string) string {
-	return fmt.Sprintf("%s/%s.index.json", r.ArchivesDir(), id)
+	return fmt.Sprintf("%s/%s.index.json", r.ArchivesDir(), remoteFileName(id))
 }
 
 func (r RemoteLayout) CheckpointPackPath(id string) string {
-	return fmt.Sprintf("%s/%s.pack.zst", r.CheckpointsDir(), id)
+	return fmt.Sprintf("%s/%s.pack.zst", r.CheckpointsDir(), remoteFileName(id))
 }

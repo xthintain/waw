@@ -16,8 +16,11 @@ func Init(root string, opts InitOptions) (Repo, error) {
 		return Repo{}, err
 	}
 	r := Repo{Root: abs, Dir: filepath.Join(abs, DirName)}
+	if err := EnsureNoSymlinkComponents(abs, DirName); err != nil {
+		return Repo{}, err
+	}
 	cfg := Config{DefaultBranch: DefaultBranch, Remotes: map[string]string{}}
-	if data, readErr := os.ReadFile(r.ConfigPath()); readErr == nil {
+	if data, readErr := readRepoMetadata(r, "config.json"); readErr == nil {
 		// Keep every identity field the existing config carries.
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			return Repo{}, err
@@ -52,17 +55,28 @@ func Init(root string, opts InitOptions) (Repo, error) {
 		filepath.Join(r.Dir, "logs"),
 	}
 	for _, dir := range dirs {
+		rel, relErr := filepath.Rel(abs, dir)
+		if relErr != nil {
+			return Repo{}, relErr
+		}
+		relSlash := filepath.ToSlash(rel)
+		if err := EnsureNoSymlinkComponents(abs, relSlash); err != nil {
+			return Repo{}, err
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return Repo{}, err
+		}
+		if err := EnsureNoSymlinkComponents(abs, relSlash); err != nil {
 			return Repo{}, err
 		}
 	}
 	if err := SaveConfig(r, cfg); err != nil {
 		return Repo{}, err
 	}
-	if err := writeFileIfMissing(r.HeadPath(), []byte("ref: refs/heads/main\n")); err != nil {
+	if err := writeFileIfMissing(r, "HEAD", []byte("ref: refs/heads/main\n")); err != nil {
 		return Repo{}, err
 	}
-	if err := writeFileIfMissing(filepath.Join(r.Dir, "refs", "heads", "main"), nil); err != nil {
+	if err := writeFileIfMissing(r, "refs/heads/main", nil); err != nil {
 		return Repo{}, err
 	}
 	if err := InstallGitHooks(abs, r); err != nil {
@@ -78,7 +92,8 @@ func Open(start string) (Repo, error) {
 	}
 	for {
 		dir := filepath.Join(abs, DirName)
-		data, err := os.ReadFile(filepath.Join(dir, "config.json"))
+		candidate := Repo{Root: abs, Dir: dir}
+		data, err := readRepoMetadata(candidate, "config.json")
 		if err == nil {
 			var cfg Config
 			if err := json.Unmarshal(data, &cfg); err != nil {
@@ -91,6 +106,9 @@ func Open(start string) (Repo, error) {
 				cfg.Remotes = map[string]string{}
 			}
 			return Repo{Root: abs, Dir: dir, Config: cfg}, nil
+		}
+		if !os.IsNotExist(err) {
+			return Repo{}, err
 		}
 		parent := filepath.Dir(abs)
 		if parent == abs {
@@ -115,11 +133,7 @@ func SaveConfig(r Repo, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	tmp := r.ConfigPath() + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, r.ConfigPath())
+	return writeRepoMetadata(r, "config.json", append(data, '\n'), 0o644)
 }
 
 // BindRemote records which remote project this repository belongs to.
@@ -136,19 +150,19 @@ func (r *Repo) BindRemote(remoteName, remoteRoot, projectID, projectName string)
 	return SaveConfig(*r, r.Config)
 }
 
-func writeJSON(path string, v any) error {
+func writeJSON(r Repo, rel string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0o644)
+	return writeRepoMetadata(r, rel, append(data, '\n'), 0o644)
 }
 
-func writeFileIfMissing(path string, data []byte) error {
-	if _, err := os.Stat(path); err == nil {
+func writeFileIfMissing(r Repo, rel string, data []byte) error {
+	if _, err := readRepoMetadata(r, rel); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return writeRepoMetadata(r, rel, data, 0o644)
 }

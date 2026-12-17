@@ -216,6 +216,9 @@ func (s *Store) BuildCheckpoint(ctx context.Context, branch string) (string, err
 	if cpID == "" {
 		return "", fmt.Errorf("BuildCheckpoint: bad checkpoint id")
 	}
+	if err := ValidateBlockID(cpID); err != nil {
+		return "", err
+	}
 	tree := map[string]string{}
 	// Replay all node deltas from the beginning to build the full tree.
 	for _, n := range nodes {
@@ -230,7 +233,7 @@ func (s *Store) BuildCheckpoint(ctx context.Context, branch string) (string, err
 		if p == "" {
 			return "", fmt.Errorf("BuildCheckpoint: node %s block not local", n.CommitID)
 		}
-		data, err := os.ReadFile(p)
+		data, err := s.readLocalBlock(p)
 		if err != nil {
 			return "", err
 		}
@@ -275,7 +278,7 @@ func (s *Store) BuildCheckpoint(ctx context.Context, branch string) (string, err
 	if err := os.MkdirAll(s.Layout.CheckpointsDir(), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(localPath, encoded, 0o644); err != nil {
+	if err := writeObjectFileAtomic(s.Layout, localPath, encoded, 0o644); err != nil {
 		return "", err
 	}
 	meta := NewBlockMeta(cpID, KindCheckpoint)
@@ -347,7 +350,7 @@ func (s *Store) RepackSegments(ctx context.Context, branch string, segIDs []stri
 		if p == "" {
 			return "", fmt.Errorf("RepackSegments: segment %s not local", id)
 		}
-		data, err := os.ReadFile(p)
+		data, err := s.readLocalBlock(p)
 		if err != nil {
 			return "", err
 		}
@@ -363,6 +366,9 @@ func (s *Store) RepackSegments(ctx context.Context, branch string, segIDs []stri
 		to = h.EndSeq
 	}
 	archID := BlockID(KindArchive, branch, from, to)
+	if err := ValidateBlockID(archID); err != nil {
+		return "", err
+	}
 	ah := ArchiveHeader{
 		ArchiveID:     archID,
 		ProjectID:     branch,
@@ -381,7 +387,7 @@ func (s *Store) RepackSegments(ctx context.Context, branch string, segIDs []stri
 	if err := os.MkdirAll(s.Layout.ArchivesDir(), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(localPath, encoded, 0o644); err != nil {
+	if err := writeObjectFileAtomic(s.Layout, localPath, encoded, 0o644); err != nil {
 		return "", err
 	}
 	meta := NewBlockMeta(archID, KindArchive)

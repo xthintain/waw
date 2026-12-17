@@ -26,6 +26,31 @@ func ValidateObjectID(oid string) error {
 	return nil
 }
 
+// ValidateBlockID restricts block ids to a single safe filename namespace: no
+// path separators, no dot-dot segment, no control bytes or NUL, and no volume
+// prefix. Legacy callers encoded IDs with LocalFileName, but validation must
+// happen before touching disk so a crafted id can never traverse directories.
+func ValidateBlockID(id string) error {
+	if id == "" || id == "." || id == ".." || strings.Contains(id, "..") {
+		return fmt.Errorf("invalid block id %q", id)
+	}
+	if strings.ContainsAny(id, "/\\") || filepath.IsAbs(id) || filepath.VolumeName(id) != "" {
+		return fmt.Errorf("invalid block id %q", id)
+	}
+	if len(id) >= 2 && id[1] == ':' {
+		return fmt.Errorf("invalid block id %q", id)
+	}
+	for _, r := range id {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid block id %q", id)
+		}
+	}
+	if filepath.Base(id) != id {
+		return fmt.Errorf("invalid block id %q", id)
+	}
+	return nil
+}
+
 // ensureNoSymlinkComponents verifies target stays inside base and that no
 // existing component from base down to target (including target itself) is a
 // symbolic link. A symlinked base itself is rejected as well.

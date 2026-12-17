@@ -5,11 +5,8 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -154,6 +151,10 @@ type core struct {
 	transferMu   chan struct{}
 	repos        map[string]*bdynd.Repo
 	stores       map[string]*timeline.Store
+	repoLimit    int
+	storeLimit   int
+	repoOrder    []string
+	storeOrder   []string
 	transferFor  func() timeline.RemoteTransfer
 	panClientFor func() (baidu.Client, error)
 	restoreTx    map[string]*restorePrepared
@@ -178,6 +179,8 @@ func newCore() *core {
 		transferMu:       make(chan struct{}, 1),
 		repos:            make(map[string]*bdynd.Repo),
 		stores:           make(map[string]*timeline.Store),
+		repoLimit:        defaultRepoCacheLimit,
+		storeLimit:       defaultStoreCacheLimit,
 		restoreTx:        make(map[string]*restorePrepared),
 		verifiedLayouts:  make(map[string]uintptr),
 		verifiedProjects: make(map[string]cachedRemoteProject),
@@ -214,32 +217,6 @@ func cloneRepo(r *bdynd.Repo) *bdynd.Repo {
 		}
 	}
 	return &cp
-}
-
-// close releases every cached store. The daemon relies on process exit in
-// production; tests need the SQLite handles closed so Windows can remove the
-// temporary directories.
-func (c *core) close() {
-	unlock := c.lockStore()
-	defer unlock()
-	for root, store := range c.stores {
-		_ = store.Close()
-		delete(c.stores, root)
-	}
-}
-
-func (c *core) repo(root string) (*bdynd.Repo, error) {
-	unlock := c.lockRepos()
-	defer unlock()
-	if r, ok := c.repos[root]; ok {
-		return cloneRepo(r), nil
-	}
-	r, err := bdynd.Open(root)
-	if err != nil {
-		return nil, err
-	}
-	c.repos[root] = &r
-	return cloneRepo(&r), nil
 }
 
 func (c *core) lockRepos() func() {
@@ -291,7 +268,7 @@ func (c *core) handle(ctx context.Context, req request) response {
 			return fail(ctx, resp, err)
 		}
 		unlockRepos := c.lockRepos()
-		c.repos[root] = &r
+		c.putRepoLocked(root, &r)
 		unlockRepos()
 		store, err := c.localStore(r)
 		if err != nil {
@@ -848,81 +825,21 @@ func decodeParams(raw json.RawMessage, out interface{}) error {
 }
 
 func fail(ctx context.Context, resp response, err error) response {
+	message := sanitizeErrorText(err.Error())
 	timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{
 		Level:   timeline.LevelError,
 		Op:      "rpc",
-		Message: err.Error(),
+		Message: message,
 	})
 	resp.OK = false
-	resp.Error = err.Error()
+	resp.Error = message
 	return resp
-}
-
-func writeFrame(w io.Writer, payload []byte) error {
-	if len(payload) > maxFrameBytes {
-		return fmt.Errorf("frame too large: %d", len(payload))
-	}
-	hdr := make([]byte, 4)
-	binary.BigEndian.PutUint32(hdr, uint32(len(payload)))
-	if _, err := w.Write(hdr); err != nil {
-		return err
-	}
-	_, err := w.Write(payload)
-	return err
-}
-
-func readFrame(r io.Reader) ([]byte, error) {
-	hdr := make([]byte, 4)
-	if _, err := io.ReadFull(r, hdr); err != nil {
-		return nil, err
-	}
-	n := binary.BigEndian.Uint32(hdr)
-	if n == 0 || n > maxFrameBytes {
-		return nil, fmt.Errorf("invalid frame size %d", n)
-	}
-	body := make([]byte, n)
-	if _, err := io.ReadFull(r, body); err != nil {
-		return nil, err
-	}
-	return body, nil
-}
-
-func serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	c := newCore()
-	stopRetry := make(chan struct{})
-	defer close(stopRetry)
-	c.startSyncRetry(retryIntervalFromEnv(), stopRetry)
-	for {
-		body, err := readFrame(in)
-		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return nil
-			}
-			return err
-		}
-		var req request
-		if err := json.Unmarshal(body, &req); err != nil {
-			// 帧解析失败：回一条错误响应避免卡死
-			_ = writeFrame(out, mustJSON(response{ID: "", OK: false, Error: "bad frame: " + err.Error()}))
-			continue
-		}
-		resp := c.handle(ctx, req)
-		_ = writeFrame(out, mustJSON(resp))
-	}
-}
-
-func mustJSON(v interface{}) []byte {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return []byte(`{"ok":false,"error":"marshal failed"}`)
-	}
-	return b
 }
 
 func main() {
 	ctx := context.Background()
 	if err := serve(ctx, os.Stdin, os.Stdout); err != nil {
-		timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{Level: timeline.LevelError, Op: "exit", Message: err.Error()})
+		timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{Level: timeline.LevelError, Op: "exit", Message: sanitizeErrorText(err.Error())})
 		os.Exit(1)
 	}
 }

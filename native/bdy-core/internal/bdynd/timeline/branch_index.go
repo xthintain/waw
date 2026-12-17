@@ -27,20 +27,20 @@ const (
 
 // BranchIndexEntry is everything needed to rebuild one local `nodes` row.
 type BranchIndexEntry struct {
-	NodeID       string `json:"nodeId"`
-	ParentID     string `json:"parentId,omitempty"`
-	Branch       string `json:"branch"`
-	Seq          uint64 `json:"seq"`
-	Message      string `json:"message,omitempty"`
-	Author       string `json:"author,omitempty"`
-	TimeMs       uint64 `json:"timeMs,omitempty"`
-	GitSHA       string `json:"gitSha,omitempty"`
-	GitParentSHA string `json:"gitParentSha,omitempty"`
-	ManifestOID  string `json:"manifestOid,omitempty"`
-	Kind         string `json:"kind,omitempty"`
+	NodeID       string   `json:"nodeId"`
+	ParentID     string   `json:"parentId,omitempty"`
+	Branch       string   `json:"branch"`
+	Seq          uint64   `json:"seq"`
+	Message      string   `json:"message,omitempty"`
+	Author       string   `json:"author,omitempty"`
+	TimeMs       uint64   `json:"timeMs,omitempty"`
+	GitSHA       string   `json:"gitSha,omitempty"`
+	GitParentSHA string   `json:"gitParentSha,omitempty"`
+	ManifestOID  string   `json:"manifestOid,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
 	MergeSources []string `json:"mergeSources,omitempty"`
-	BlockSHA256  string `json:"blockSha256,omitempty"`
-	BlockSize    int64  `json:"blockSize,omitempty"`
+	BlockSHA256  string   `json:"blockSha256,omitempty"`
+	BlockSize    int64    `json:"blockSize,omitempty"`
 }
 
 // BranchIndex is the per-branch node list. Ref is the remote ref name
@@ -177,6 +177,19 @@ func ParseBranchIndex(data []byte) (BranchIndex, error) {
 			return BranchIndex{}, fmt.Errorf("branch index checksum mismatch")
 		}
 		idx.Checksum = stored
+	}
+	if idx.Tip != "" {
+		if err := ValidateBlockID("node-" + idx.Tip); err != nil {
+			return BranchIndex{}, fmt.Errorf("branch index invalid tip: %w", err)
+		}
+	}
+	for i := range idx.Nodes {
+		if idx.Nodes[i].NodeID == "" {
+			return BranchIndex{}, fmt.Errorf("branch index entry %d missing nodeId", i)
+		}
+		if err := ValidateBlockID("node-" + idx.Nodes[i].NodeID); err != nil {
+			return BranchIndex{}, fmt.Errorf("branch index entry %d invalid nodeId: %w", i, err)
+		}
 	}
 	return idx, nil
 }

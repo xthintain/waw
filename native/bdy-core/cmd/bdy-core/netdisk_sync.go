@@ -147,7 +147,7 @@ func (c *core) scheduleBackgroundFlush(root string) {
 		for {
 			if _, err := c.flushNetdisk(context.Background(), root); err != nil {
 				timeline.DefaultJSONLogger("sync").Log(context.Background(), timeline.LogEvent{
-					Level: timeline.LevelWarn, Op: "sync.background", Message: err.Error(),
+					Level: timeline.LevelWarn, Op: "sync.background", Message: sanitizeErrorText(err.Error()),
 				})
 			}
 			c.flushMu.Lock()

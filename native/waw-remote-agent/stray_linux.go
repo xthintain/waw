@@ -10,9 +10,13 @@ import (
 	"time"
 )
 
-// killStrayRemoteAgents scans /proc and stops every process of the same binary
-// that is not a daemon. Direct children are already handled by stopWorker.
-func killStrayRemoteAgents(self string) {
+// killStrayRemoteAgents scans /proc and stops leftover worker children of THIS
+// daemon (ppid == parentPID) running the same binary. Other sessions, unrelated
+// standalone workers and other daemons' workers are left untouched.
+func killStrayRemoteAgents(self string, parentPID int) {
+	if parentPID <= 0 {
+		return
+	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return
@@ -30,6 +34,9 @@ func killStrayRemoteAgents(self string) {
 		if err != nil || (exe != self && realPath(exe) != realSelf) {
 			continue
 		}
+		if processParentPID(pid) != parentPID {
+			continue
+		}
 		raw, err := os.ReadFile("/proc/" + entry.Name() + "/cmdline")
 		if err != nil {
 			continue
@@ -41,7 +48,7 @@ func killStrayRemoteAgents(self string) {
 				break
 			}
 		}
-		// 守护进程常驻负责唤醒；其余（worker / stdio / 遗留进程）都回收。
+		// 守护进程常驻负责唤醒；只回收本 daemon 的子 worker。
 		if isDaemon {
 			continue
 		}
@@ -55,4 +62,27 @@ func killStrayRemoteAgents(self string) {
 			_ = p.Kill()
 		}(p)
 	}
+}
+
+// processParentPID reads the PPID from /proc/<pid>/stat. The comm field can
+// contain spaces and parentheses, so parse after the last ')'.
+func processParentPID(pid int) int {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	text := string(raw)
+	end := strings.LastIndexByte(text, ')')
+	if end < 0 || end+1 >= len(text) {
+		return 0
+	}
+	fields := strings.Fields(text[end+1:])
+	if len(fields) < 2 {
+		return 0
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0
+	}
+	return ppid
 }

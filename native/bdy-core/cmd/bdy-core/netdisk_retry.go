@@ -65,7 +65,7 @@ func (c *core) retryDueFlushes(ctx context.Context) {
 		}
 		if _, err := c.flushNetdisk(ctx, root); err != nil {
 			timeline.DefaultJSONLogger("sync").Log(ctx, timeline.LogEvent{
-				Level: timeline.LevelWarn, Op: "sync.retry", Message: err.Error(),
+				Level: timeline.LevelWarn, Op: "sync.retry", Message: sanitizeErrorText(err.Error()),
 			})
 		}
 	}
@@ -83,7 +83,7 @@ func (c *core) openRoots() []string {
 
 func (c *core) hasDuePending(root string, nowMs int64) bool {
 	unlock := c.lockRepos()
-	repo, ok := c.repos[root]
+	repo, ok := c.getRepoLocked(root)
 	unlock()
 	if !ok {
 		return false

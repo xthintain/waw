@@ -67,7 +67,7 @@ func TrackedPatterns(r Repo) ([]string, error) {
 }
 
 func LoadAttributes(r Repo) (Attributes, error) {
-	data, err := os.ReadFile(r.AttributesPath())
+	data, err := readRepoMetadata(r, "attributes.json")
 	if os.IsNotExist(err) {
 		return Attributes{}, nil
 	}
@@ -82,7 +82,7 @@ func LoadAttributes(r Repo) (Attributes, error) {
 }
 
 func SaveAttributes(r Repo, attrs Attributes) error {
-	return writeJSON(r.AttributesPath(), attrs)
+	return writeJSON(r, "attributes.json", attrs)
 }
 
 func MatchesLFSPattern(r Repo, rel string) (bool, error) {

@@ -47,12 +47,13 @@ func (c *core) remoteRootOf(r bdynd.Repo) string {
 func (c *core) localStore(r bdynd.Repo) (*timeline.Store, error) {
 	unlockStore := c.lockStore()
 	defer unlockStore()
-	if existing, ok := c.stores[r.Root]; ok {
+	if existing, ok := c.getStoreLocked(r.Root); ok {
 		if err := existing.DB.Ping(); err == nil {
 			return existing, nil
 		}
-		_ = existing.Close()
-		delete(c.stores, r.Root)
+		if stale := c.removeStoreLocked(r.Root); stale != nil {
+			_ = stale.Close()
+		}
 	}
 	layout := timeline.NewLayout(filepath.Join(r.Dir, "timeline"))
 	if err := os.MkdirAll(layout.Root, 0o755); err != nil {
@@ -73,7 +74,7 @@ func (c *core) localStore(r bdynd.Repo) (*timeline.Store, error) {
 		return nil, err
 	}
 	store.Log = timeline.DefaultJSONLogger("timeline")
-	c.stores[r.Root] = store
+	c.putStoreLocked(r.Root, store)
 	return store, nil
 }
 
@@ -359,7 +360,7 @@ func (c *core) netdiskFlushIfRoot(ctx context.Context, root string) (map[string]
 	}
 	flushed, err := c.flushNetdisk(ctx, root)
 	if err != nil {
-		st["flushError"] = err.Error()
+		st["flushError"] = sanitizeErrorText(err.Error())
 		return st, nil
 	}
 	st["flush"] = flushed

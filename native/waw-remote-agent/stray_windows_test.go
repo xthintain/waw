@@ -14,14 +14,16 @@ import (
 func TestStrayProcessIDsSkipsSelfDaemonOtherImagesAndUnknowns(t *testing.T) {
 	self := `C:\tools\waw-remote-agent.exe`
 	procs := []agentProcess{
-		{PID: 10, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker --agent-id a`},
-		{PID: 11, Exe: `c:\TOOLS\WAW-REMOTE-AGENT.EXE`, Cmd: `C:\tools\waw-remote-agent.exe --daemon --agent-id a`},
-		{PID: 12, Exe: self, Cmd: ""},
-		{PID: 13, Exe: `C:\other\waw-remote-agent.exe`, Cmd: `--daemon-worker`},
-		{PID: 14, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker --agent-id b`},
-		{PID: 99, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker`},
+		{PID: 10, ParentPID: 77, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker --agent-id a`},
+		{PID: 11, ParentPID: 77, Exe: `c:\TOOLS\WAW-REMOTE-AGENT.EXE`, Cmd: `C:\tools\waw-remote-agent.exe --daemon --agent-id a`},
+		{PID: 12, ParentPID: 77, Exe: self, Cmd: ""},
+		{PID: 13, ParentPID: 77, Exe: `C:\other\waw-remote-agent.exe`, Cmd: `--daemon-worker`},
+		{PID: 14, ParentPID: 77, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker --agent-id b`},
+		{PID: 15, ParentPID: 1, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --workspace /other`},
+		{PID: 16, ParentPID: 88, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker --agent-id c`},
+		{PID: 99, ParentPID: 77, Exe: self, Cmd: `C:\tools\waw-remote-agent.exe --daemon-worker`},
 	}
-	got := strayProcessIDs(self, 99, func(string) []agentProcess { return procs })
+	got := strayProcessIDs(self, 99, 77, func(string) []agentProcess { return procs })
 	want := []int{10, 14}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("stray pids = %v, want %v", got, want)
@@ -29,18 +31,18 @@ func TestStrayProcessIDsSkipsSelfDaemonOtherImagesAndUnknowns(t *testing.T) {
 }
 
 func TestParseAgentProcessesReadsTabSeparatedCIMOutput(t *testing.T) {
-	output := "10\tC:\\a\\waw-remote-agent.exe\tC:\\a\\waw-remote-agent.exe --daemon-worker\r\n" +
+	output := "10\t77\tC:\\a\\waw-remote-agent.exe\tC:\\a\\waw-remote-agent.exe --daemon-worker\r\n" +
 		"garbage line\n" +
-		"11\tC:\\a\\waw-remote-agent.exe\n"
+		"11\t77\tC:\\a\\waw-remote-agent.exe\n"
 	procs := parseAgentProcesses(output)
 	if len(procs) != 2 {
 		t.Fatalf("procs = %+v", procs)
 	}
-	if procs[0].PID != 10 || procs[0].Exe != `C:\a\waw-remote-agent.exe` ||
+	if procs[0].PID != 10 || procs[0].ParentPID != 77 || procs[0].Exe != `C:\a\waw-remote-agent.exe` ||
 		procs[0].Cmd != `C:\a\waw-remote-agent.exe --daemon-worker` {
 		t.Fatalf("first proc = %+v", procs[0])
 	}
-	if procs[1].PID != 11 || procs[1].Cmd != "" {
+	if procs[1].PID != 11 || procs[1].ParentPID != 77 || procs[1].Cmd != "" {
 		t.Fatalf("second proc = %+v", procs[1])
 	}
 }
@@ -65,7 +67,7 @@ func TestPowerShellCommandKeepsNonASCIIPathsAsUTF8(t *testing.T) {
 	if got := strings.TrimSpace(string(out)); got != exe {
 		t.Fatalf("output = %q, want %q", got, exe)
 	}
-	procs := parseAgentProcesses("42\t" + exe + "\t" + exe + " --daemon-worker\n")
+	procs := parseAgentProcesses("42\t7\t" + exe + "\t" + exe + " --daemon-worker\n")
 	if len(procs) != 1 || !sameExecutable(exe, procs[0].Exe) {
 		t.Fatalf("parsed non-ASCII path does not match: %+v", procs)
 	}

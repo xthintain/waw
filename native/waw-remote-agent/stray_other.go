@@ -6,4 +6,4 @@ package main
 // assumed: the daemon's own children are already handled by stopWorker, and this
 // build has no process table it knows how to read. Windows has its own sweep
 // (stray_windows.go).
-func killStrayRemoteAgents(_ string) {}
+func killStrayRemoteAgents(_ string, _ int) {}

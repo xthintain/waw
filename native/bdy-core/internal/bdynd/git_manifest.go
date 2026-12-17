@@ -15,6 +15,11 @@ import (
 	"baiduyunStorage/internal/bdynd/timeline"
 )
 
+// maxGitBlobBytes bounds a single `git cat-file --batch` object allocation so
+// malformed or hostile output cannot trigger an unbounded make([]byte, size).
+// It is a variable so tests can lower the limit without creating huge blobs.
+var maxGitBlobBytes int64 = 256 << 20
+
 type gitTreeBlob struct {
 	path    string
 	blobOID string
@@ -147,6 +152,10 @@ func storeGitBlobsBatch(ctx context.Context, root string, store *timeline.Store,
 		size, err := strconv.ParseInt(parts[2], 10, 64)
 		if err != nil || size < 0 {
 			parseErr = fmt.Errorf("cat-file invalid size for %s: %q", wanted, header)
+			break
+		}
+		if maxGitBlobBytes > 0 && size > maxGitBlobBytes {
+			parseErr = fmt.Errorf("cat-file object %s too large: %d bytes exceeds limit %d", wanted, size, maxGitBlobBytes)
 			break
 		}
 		data := make([]byte, size)

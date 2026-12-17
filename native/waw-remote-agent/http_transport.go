@@ -57,6 +57,11 @@ type pollReply struct {
 	Message  string          `json:"message,omitempty"`
 }
 
+type outboundFrame struct {
+	payload []byte
+	ack     chan error
+}
+
 type httpTransport struct {
 	base      string
 	token     string
@@ -69,7 +74,7 @@ type httpTransport struct {
 	mu     sync.Mutex
 	frames []remoteRequest
 
-	out      chan []byte
+	out      chan outboundFrame
 	closed   chan struct{}
 	closeOne sync.Once
 	reason   error
@@ -93,7 +98,7 @@ func newHTTPTransport(base, token, agentID, workspace string) (*httpTransport, e
 		workspace: workspace,
 		hostname:  host,
 		client:    &http.Client{},
-		out:       make(chan []byte, 128),
+		out:       make(chan outboundFrame, 128),
 		closed:    make(chan struct{}),
 	}, nil
 }
@@ -167,10 +172,37 @@ func (t *httpTransport) nextFrame() ([]byte, error) {
 func (t *httpTransport) WriteFrame(payload []byte) error {
 	frame := append([]byte(nil), payload...)
 	select {
-	case t.out <- frame:
+	case t.out <- outboundFrame{payload: frame}:
 		return nil
 	case <-t.closed:
 		return t.closeReason()
+	}
+}
+
+// Flush enqueues a barrier after every frame written so far and waits until
+// the sender goroutine has posted it (or timed out / the transport closed).
+// Shutdown uses this so its ack reaches the host before the process exits.
+func (t *httpTransport) Flush(timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	ack := make(chan error, 1)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case t.out <- outboundFrame{ack: ack}:
+	case <-t.closed:
+		return t.closeReason()
+	case <-timer.C:
+		return errors.New("http transport flush timeout")
+	}
+	select {
+	case err := <-ack:
+		return err
+	case <-t.closed:
+		return t.closeReason()
+	case <-timer.C:
+		return errors.New("http transport flush timeout")
 	}
 }
 
@@ -238,11 +270,18 @@ func (t *httpTransport) sendLoop() {
 		select {
 		case <-t.closed:
 			return
-		case frame := <-t.out:
-			if err := t.sendResponses([][]byte{frame}); err != nil {
+		case msg := <-t.out:
+			var sendErr error
+			if len(msg.payload) > 0 {
+				sendErr = t.sendResponses([][]byte{msg.payload})
+			}
+			if msg.ack != nil {
+				msg.ack <- sendErr
+			}
+			if sendErr != nil {
 				t.reasonMu.Lock()
 				if t.reason == nil {
-					t.reason = err
+					t.reason = sendErr
 				}
 				t.reasonMu.Unlock()
 				t.close()

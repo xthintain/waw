@@ -26,9 +26,14 @@ func AppRepoRoot(repoName string) string {
 }
 
 func (r RemoteLayout) ObjectPath(oid string) string {
-	id := strings.TrimPrefix(oid, "sha256:")
-	if len(id) < 2 {
-		return r.Root + "/objects/" + oid
+	rest, ok := strings.CutPrefix(oid, "sha256:")
+	if !ok || len(rest) < 2 {
+		return ""
 	}
-	return fmt.Sprintf("%s/objects/sha256/%s/%s", r.Root, id[:2], id)
+	for _, c := range rest {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s/objects/sha256/%s/%s", r.Root, rest[:2], rest)
 }

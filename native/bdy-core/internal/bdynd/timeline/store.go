@@ -131,11 +131,14 @@ func (s *Store) FlushNode(ctx context.Context, n NodeMeta, ops []DeltaOp, refs [
 		return "", err
 	}
 	blockID := "node-" + n.CommitID
+	if err := ValidateBlockID(blockID); err != nil {
+		return "", err
+	}
 	localPath := s.pendingBlockPath(blockID)
 	if err := os.MkdirAll(s.Layout.PendingDir(), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(localPath, encoded, 0o644); err != nil {
+	if err := writeObjectFileAtomic(s.Layout, localPath, encoded, 0o644); err != nil {
 		return "", err
 	}
 	meta := NewBlockMeta(blockID, KindNode)
@@ -187,7 +190,7 @@ func (s *Store) BuildSegment(ctx context.Context, project string, nodes []NodeMe
 	if err := os.MkdirAll(s.Layout.ArchivesDir(), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(localPath, encoded, 0o644); err != nil {
+	if err := writeObjectFileAtomic(s.Layout, localPath, encoded, 0o644); err != nil {
 		return "", err
 	}
 	meta := NewBlockMeta(segID, KindSegment)
@@ -212,6 +215,9 @@ func (s *Store) BuildSegment(ctx context.Context, project string, nodes []NodeMe
 
 // UploadBlock uploads a locally built block to its recorded remote path.
 func (s *Store) UploadBlock(ctx context.Context, id string) error {
+	if err := ValidateBlockID(id); err != nil {
+		return err
+	}
 	state, err := s.DB.BlockState(id)
 	if err != nil {
 		return err
@@ -223,13 +229,16 @@ func (s *Store) UploadBlock(ctx context.Context, id string) error {
 	if localPath == "" {
 		return fmt.Errorf("UploadBlock: local file for %s not found", id)
 	}
-	data, err := os.ReadFile(localPath)
+	data, err := s.readLocalBlock(localPath)
 	if err != nil {
 		return err
 	}
 	expected, err := s.blockSHA(id)
-	if err != nil || expected == "" {
-		expected = HashBytes(data)
+	if err != nil {
+		return fmt.Errorf("UploadBlock: missing recorded hash for %s: %w", id, err)
+	}
+	if expected == "" {
+		return fmt.Errorf("UploadBlock: missing recorded hash for %s", id)
 	}
 	if HashBytes(data) != expected {
 		return fmt.Errorf("UploadBlock: %s local hash mismatch before upload", id)
@@ -261,12 +270,22 @@ func (s *Store) UploadBlock(ctx context.Context, id string) error {
 // its SHA-256 against the recorded hash. On mismatch the temporary file is
 // removed and an error is returned (caller may retry).
 func (s *Store) DownloadBlock(ctx context.Context, id string) (string, error) {
+	if err := ValidateBlockID(id); err != nil {
+		return "", err
+	}
 	state, err := s.DB.BlockState(id)
 	if err != nil {
 		return "", err
 	}
 	if state == "" {
 		return "", fmt.Errorf("DownloadBlock: unknown block %s", id)
+	}
+	expected, err := s.blockSHA(id)
+	if err != nil || expected == "" {
+		return "", fmt.Errorf("DownloadBlock: missing recorded hash for %s", id)
+	}
+	if s.Transfer == nil {
+		return "", fmt.Errorf("DownloadBlock: no remote transfer configured")
 	}
 	remotePath := s.remotePathFor(id, state)
 	if remotePath == "" {
@@ -276,26 +295,49 @@ func (s *Store) DownloadBlock(ctx context.Context, id string) (string, error) {
 	if err := os.MkdirAll(s.Layout.CacheDir(), 0o755); err != nil {
 		return "", err
 	}
-	tmp := localPath + ".bdy-download"
-	if err := s.Transfer.DownloadFile(ctx, remotePath, tmp); err != nil {
+	if err := ensureNoSymlinkComponents(s.Layout.Root, localPath); err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(tmp)
+	tmp, err := s.randomDownloadPath(s.Layout.CacheDir())
 	if err != nil {
 		return "", err
 	}
-	expected, err := s.blockSHA(id)
-	if err != nil || expected == "" {
-		expected = HashBytes(data)
+	defer os.Remove(tmp)
+	if err := s.Transfer.DownloadFile(ctx, remotePath, tmp); err != nil {
+		return "", err
+	}
+	data, err := s.readLocalBlock(tmp)
+	if err != nil {
+		return "", err
 	}
 	if HashBytes(data) != expected {
-		_ = os.Remove(tmp)
 		return "", fmt.Errorf("DownloadBlock: %s hash mismatch; corrupt file removed", id)
+	}
+	if info, err := os.Lstat(localPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", fmt.Errorf("refusing to overwrite non-regular block %q", localPath)
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	if err := os.Rename(tmp, localPath); err != nil {
 		return "", err
 	}
 	return localPath, nil
+}
+
+func (s *Store) randomDownloadPath(dir string) (string, error) {
+	f, err := os.CreateTemp(dir, ".bdy-download-*")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	_ = os.Remove(name)
+	return name, nil
 }
 
 // pendingBlockPath is the encoded local name of one pending node block. The
@@ -305,11 +347,49 @@ func (s *Store) pendingBlockPath(id string) string {
 	return filepath.Join(s.Layout.PendingDir(), LocalFileName(id)+".block")
 }
 
+// safeLocalBlockPath reports whether path is a regular non-symlink file
+// inside the timeline root (no symlinked parent components either).
+func (s *Store) safeLocalBlockPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
+		return false
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
+}
+
+// readLocalBlock reads a local block without following symlinks.
+func (s *Store) readLocalBlock(path string) ([]byte, error) {
+	if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("refusing to read symbolic link block %q", path)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing to read non-regular block %q", path)
+	}
+	return os.ReadFile(path)
+}
+
 // findLocalBlock returns the existing local file for a block, preferring the
 // encoded name. Blocks written by an older POSIX build live under the raw id
-// (`node-sha256:<hex>.block`); such a file is still found and, best-effort,
-// renamed to the encoded name.
+// (`node-sha256:<hex>.block`); such a legacy file is only accepted when it is
+// a regular non-symlink inside the slot directory AND its bytes match the
+// recorded SHA-256, then best-effort renamed to the encoded name.
 func (s *Store) findLocalBlock(id string) string {
+	if err := ValidateBlockID(id); err != nil {
+		return ""
+	}
 	slots := []struct {
 		dir    string
 		suffix string
@@ -320,21 +400,45 @@ func (s *Store) findLocalBlock(id string) string {
 		{s.Layout.CacheDir(), ".pack"},
 	}
 	encoded := LocalFileName(id)
+	storedSHA, shaErr := s.blockSHA(id)
 	for _, slot := range slots {
 		path := filepath.Join(slot.dir, encoded+slot.suffix)
-		if _, err := os.Stat(path); err == nil {
+		if s.safeLocalBlockPath(path) {
 			return path
 		}
 		if id == encoded {
 			continue
 		}
 		legacy := filepath.Join(slot.dir, id+slot.suffix)
-		if _, err := os.Stat(legacy); err != nil {
+		if filepath.Dir(legacy) != filepath.Clean(slot.dir) {
+			continue
+		}
+		if !s.safeLocalBlockPath(legacy) {
+			continue
+		}
+		if shaErr != nil || storedSHA == "" {
+			continue
+		}
+		data, err := s.readLocalBlock(legacy)
+		if err != nil || HashBytes(data) != storedSHA {
+			continue
+		}
+		if err := ensureNoSymlinkComponents(s.Layout.Root, path); err != nil {
+			continue
+		}
+		if info, err := os.Lstat(path); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+				continue
+			}
+			// Encoded target exists but was not accepted above (e.g. it is not
+			// regular); never overwrite it.
+			continue
+		} else if !os.IsNotExist(err) {
 			continue
 		}
 		if err := os.Rename(legacy, path); err != nil {
 			// Rename can fail while the legacy file is open elsewhere; the
-			// caller can still use it under its old name.
+			// caller can still use the verified legacy path.
 			return legacy
 		}
 		return path
@@ -355,10 +459,13 @@ func (s *Store) blockSHA(id string) (string, error) {
 // provider-hostile punctuation out of remote object names. In particular,
 // bdynd node IDs contain sha256:<hash>, while Baidu precreate rejects colons.
 func remoteFileName(id string) string {
-	return strings.NewReplacer(":", "_", "/", "_").Replace(id)
+	return strings.NewReplacer("..", "__", ":", "_", "/", "_", "\\", "_").Replace(id)
 }
 
 func (s *Store) remotePathFor(id string, state BlockState) string {
+	if err := ValidateBlockID(id); err != nil {
+		return ""
+	}
 	switch {
 	case strings.HasPrefix(id, "archive-"):
 		return s.Remote.ArchivePackPath(id)
@@ -377,8 +484,11 @@ func (s *Store) remotePathFor(id string, state BlockState) string {
 // records it as an active block. An already-known block is read from disk.
 func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expectedSHA string) ([]byte, error) {
 	blockID := "node-" + nodeID
+	if err := ValidateBlockID(blockID); err != nil {
+		return nil, err
+	}
 	if local := s.findLocalBlock(blockID); local != "" {
-		return os.ReadFile(local)
+		return s.readLocalBlock(local)
 	}
 	if s.Transfer == nil {
 		return nil, fmt.Errorf("ImportNodeBlock: no remote transfer configured")
@@ -386,12 +496,15 @@ func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expecte
 	if err := os.MkdirAll(s.Layout.PendingDir(), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := s.pendingBlockPath(blockID) + ".download"
+	tmp, err := s.randomDownloadPath(s.Layout.PendingDir())
+	if err != nil {
+		return nil, err
+	}
 	defer os.Remove(tmp)
 	if err := s.Transfer.DownloadFile(ctx, remotePath, tmp); err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(tmp)
+	data, err := s.readLocalBlock(tmp)
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +513,16 @@ func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expecte
 		return nil, fmt.Errorf("ImportNodeBlock: %s checksum mismatch", nodeID)
 	}
 	final := s.pendingBlockPath(blockID)
+	if err := ensureNoSymlinkComponents(s.Layout.Root, final); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(final); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("ImportNodeBlock: refusing to overwrite non-regular block %q", final)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if err := os.Rename(tmp, final); err != nil {
 		return nil, err
 	}
@@ -434,7 +557,7 @@ func (s *Store) UpdateRef(ctx context.Context, branch, nodeID string) error {
 	if err := os.MkdirAll(s.Layout.RefsDir(), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(localPath, append(refJSON, '\n'), 0o644); err != nil {
+	if err := writeObjectFileAtomic(s.Layout, localPath, append(refJSON, '\n'), 0o644); err != nil {
 		return err
 	}
 	remotePath := s.Remote.RefPath(branch)
@@ -476,7 +599,7 @@ func (s *Store) LoadConversationJSON(nodeID string) ([]byte, error) {
 	if blockPath == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(blockPath)
+	data, err := s.readLocalBlock(blockPath)
 	if err != nil {
 		return nil, nil
 	}

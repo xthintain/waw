@@ -186,3 +186,61 @@ func pathWithin(base, target string) bool {
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel))
 }
+
+// repoMetadataRelPath maps a repository-relative metadata path (relative to
+// .bdynd) to a root-relative slash path validated by normalizeRestoreRelPath.
+// It rejects traversal, absolute paths, backslashes and symlinked parents.
+func repoMetadataRelPath(r Repo, rel string) (string, error) {
+	if rel == "" || strings.ContainsRune(rel, 0) || strings.Contains(rel, "\\") {
+		return "", fmt.Errorf("invalid repository metadata path %q", rel)
+	}
+	if strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
+		return "", fmt.Errorf("invalid repository metadata path %q", rel)
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("invalid repository metadata path %q", rel)
+	}
+	dirRel, err := filepath.Rel(r.Root, r.Dir)
+	if err != nil {
+		return "", err
+	}
+	dirSlash := filepath.ToSlash(dirRel)
+	if dirSlash == "." {
+		dirSlash = ""
+	} else if dirSlash == ".." || strings.HasPrefix(dirSlash, "../") || filepath.IsAbs(dirRel) {
+		return "", fmt.Errorf("repository metadata dir escapes root")
+	}
+	full := clean
+	if dirSlash != "" {
+		full = dirSlash + "/" + clean
+	}
+	return normalizeRestoreRelPath(runtime.GOOS, full)
+}
+
+// readRepoMetadata reads a .bdynd metadata file without following symlinks.
+func readRepoMetadata(r Repo, rel string) ([]byte, error) {
+	full, err := repoMetadataRelPath(r, rel)
+	if err != nil {
+		return nil, err
+	}
+	return ReadFileNoFollow(r.Root, full)
+}
+
+func readRepoMetadataOptional(r Repo, rel string) ([]byte, error) {
+	data, err := readRepoMetadata(r, rel)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// writeRepoMetadata writes a .bdynd metadata file atomically without following
+// symlinks (including dangling destination symlinks).
+func writeRepoMetadata(r Repo, rel string, data []byte, mode os.FileMode) error {
+	full, err := repoMetadataRelPath(r, rel)
+	if err != nil {
+		return err
+	}
+	return WriteFileNoFollow(r.Root, full, data, mode)
+}

@@ -33,7 +33,7 @@ func (c *core) ensureRepo(root string) (*bdynd.Repo, error) {
 		return nil, err
 	}
 	unlock := c.lockRepos()
-	c.repos[root] = &created
+	c.putRepoLocked(root, &created)
 	cp := cloneRepo(&created)
 	unlock()
 	return cp, nil

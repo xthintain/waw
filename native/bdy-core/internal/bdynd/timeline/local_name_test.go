@@ -91,6 +91,12 @@ func TestFindLocalBlockMigratesLegacyNodeName(t *testing.T) {
 	if err := os.WriteFile(legacy, []byte("block"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	meta := NewBlockMeta(id, KindNode)
+	meta.State = StateActive
+	meta.SHA256 = HashBytes([]byte("block"))
+	if err := store.DB.RecordBlock(meta); err != nil {
+		t.Fatal(err)
+	}
 
 	found := store.findLocalBlock(id)
 	if found == "" {

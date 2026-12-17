@@ -183,11 +183,24 @@ func (c Client) httpClient() *http.Client {
 	return sharedHTTPClient
 }
 
+func sanitizeTransportError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%s: %w", op, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w", op, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("%s: %s", op, safeDiagnostic(err.Error()))
+}
+
 func (c Client) getJSON(ctx context.Context, rawURL string, q url.Values, out any) error {
 	q.Set("access_token", c.Config.AccessToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL+"?"+q.Encode(), nil)
 	if err != nil {
-		return err
+		return sanitizeTransportError("baidu request build failed", err)
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	return c.doJSON(req, out)
@@ -197,7 +210,7 @@ func (c Client) postForm(ctx context.Context, rawURL string, q url.Values, form 
 	q.Set("access_token", c.Config.AccessToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL+"?"+q.Encode(), strings.NewReader(form.Encode()))
 	if err != nil {
-		return err
+		return sanitizeTransportError("baidu request build failed", err)
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -228,7 +241,7 @@ func (c Client) postMultipartReader(ctx context.Context, rawURL string, q url.Va
 	body := io.MultiReader(bytes.NewReader(head.Bytes()), src, strings.NewReader(footer))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL+"?"+q.Encode(), body)
 	if err != nil {
-		return err
+		return sanitizeTransportError("baidu request build failed", err)
 	}
 	req.ContentLength = int64(head.Len()) + size + int64(len(footer))
 	req.Header.Set("User-Agent", UserAgent)
@@ -239,7 +252,7 @@ func (c Client) postMultipartReader(ctx context.Context, rawURL string, q url.Va
 func (c Client) doJSON(req *http.Request, out any) error {
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return err
+		return sanitizeTransportError("baidu http request failed", err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)

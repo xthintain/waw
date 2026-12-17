@@ -65,7 +65,7 @@ func ProbeOrigin(root string) (string, error) {
 }
 
 func ReadOriginState(r Repo) (OriginState, error) {
-	data, err := os.ReadFile(originStatePath(r))
+	data, err := readRepoMetadata(r, originStateFileName)
 	if err != nil {
 		return OriginState{}, err
 	}
@@ -80,12 +80,9 @@ func WriteOriginState(r Repo, st OriginState) error {
 	if st.Version == 0 {
 		st.Version = 1
 	}
-	if err := os.MkdirAll(r.Dir, 0o755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(originStatePath(r), append(data, '\n'), 0o644)
+	return writeRepoMetadata(r, originStateFileName, append(data, '\n'), 0o644)
 }

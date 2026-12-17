@@ -3,8 +3,6 @@ package bdynd
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -69,7 +67,7 @@ func HeadCommit(r Repo) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(filepath.Join(r.Dir, ref))
+	data, err := readRepoMetadata(r, ref)
 	if err != nil {
 		return "", err
 	}
@@ -81,11 +79,7 @@ func UpdateHead(r Repo, oid string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(r.Dir, ref)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(oid+"\n"), 0o644)
+	return writeRepoMetadata(r, ref, []byte(oid+"\n"), 0o644)
 }
 
 func Log(r Repo, opts LogOptions) ([]CommitObject, error) {
@@ -109,7 +103,7 @@ func Log(r Repo, opts LogOptions) ([]CommitObject, error) {
 }
 
 func headRef(r Repo) (string, error) {
-	data, err := os.ReadFile(r.HeadPath())
+	data, err := readRepoMetadata(r, "HEAD")
 	if err != nil {
 		return "", err
 	}
@@ -117,19 +111,18 @@ func headRef(r Repo) (string, error) {
 	if !strings.HasPrefix(raw, "ref: ") {
 		return "", errors.New("detached HEAD is not implemented")
 	}
-	return strings.TrimSpace(strings.TrimPrefix(raw, "ref: ")), nil
+	ref := strings.TrimSpace(strings.TrimPrefix(raw, "ref: "))
+	if err := validateHeadRefPath(ref); err != nil {
+		return "", err
+	}
+	return ref, nil
 }
 
 func appendHeadLog(r Repo, oldOID, newOID, message string) error {
-	if err := os.MkdirAll(filepath.Join(r.Dir, "logs"), 0o755); err != nil {
-		return err
-	}
-	line := time.Now().UTC().Format(time.RFC3339Nano) + " " + oldOID + " " + newOID + " " + message + "\n"
-	f, err := os.OpenFile(filepath.Join(r.Dir, "logs", "HEAD"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	existing, err := readRepoMetadataOptional(r, "logs/HEAD")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = f.WriteString(line)
-	return err
+	line := time.Now().UTC().Format(time.RFC3339Nano) + " " + oldOID + " " + newOID + " " + message + "\n"
+	return writeRepoMetadata(r, "logs/HEAD", append(existing, []byte(line)...), 0o644)
 }

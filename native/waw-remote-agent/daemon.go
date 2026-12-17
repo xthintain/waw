@@ -251,7 +251,9 @@ func (d *daemon) reclaimIdleWorkers() {
 	d.killStrayWorkers()
 }
 
-// killStrayWorkers：清掉同一 binary 的其它 agent 进程（worker / 历史遗留），保留 daemon。
+// killStrayWorkers：只回收本 daemon 自己的直接子 worker 进程。绝不能扫描并
+// 误杀宿主上其它会话/无关实例的同名 agent；stopWorker 已按记录的 workerPID 终止，
+// 这里再按父 PID 收紧一次，兜底清理尚未回收的子进程。
 func (d *daemon) killStrayWorkers() {
 	if d.killStraysFn != nil {
 		d.killStraysFn()
@@ -261,7 +263,7 @@ func (d *daemon) killStrayWorkers() {
 	if err != nil {
 		return
 	}
-	killStrayRemoteAgents(self)
+	killStrayRemoteAgents(self, os.Getpid())
 }
 
 // killStrayRemoteAgents is platform-specific: /proc on Unix and a process

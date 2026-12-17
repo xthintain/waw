@@ -3,7 +3,6 @@ package bdynd
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -54,21 +53,34 @@ func (r Repo) GitEventsOffsetPath() string {
 // with `|| true`, so a broken hook can never block a Git command.
 func InstallGitHooks(root string, r Repo) error {
 	gitDir := filepath.Join(root, ".git")
-	info, err := os.Stat(gitDir)
-	if err != nil || !info.IsDir() {
+	info, err := os.Lstat(gitDir)
+	if err != nil {
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to install hooks through symlinked .git")
+	}
+	if !info.IsDir() {
 		return nil
 	}
 	if err := excludeBdyndFromGit(root); err != nil {
+		return err
+	}
+	hooksRel := ".git/hooks"
+	if err := EnsureNoSymlinkComponents(root, hooksRel); err != nil {
 		return err
 	}
 	hooksDir := filepath.Join(gitDir, "hooks")
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
 		return err
 	}
-	if err := installHook(hooksDir, "post-commit", "bdynd git event hook", postCommitHook(r)); err != nil {
+	if err := EnsureNoSymlinkComponents(root, hooksRel); err != nil {
 		return err
 	}
-	return installHook(hooksDir, "reference-transaction", "bdynd git branch hook", branchHook(r))
+	if err := installHook(root, hooksRel, "post-commit", "bdynd git event hook", postCommitHook(r)); err != nil {
+		return err
+	}
+	return installHook(root, hooksRel, "reference-transaction", "bdynd git branch hook", branchHook(r))
 }
 
 // installHook writes one hook script, preserving every user hook it replaces
@@ -78,28 +90,33 @@ func InstallGitHooks(root string, r Repo) error {
 // reinstall the same hook path later — the auto-push hook in this repository
 // is one — and overwriting the one backup would silently drop whichever hook
 // came before it. Identical content is not copied twice.
-func installHook(hooksDir, name, marker, content string) error {
-	hookPath := filepath.Join(hooksDir, name)
-	if data, err := os.ReadFile(hookPath); err == nil && !strings.Contains(string(data), marker) {
-		if err := preserveHook(hookPath, data); err != nil {
+func installHook(root, hooksRel, name, marker, content string) error {
+	hookRel := hooksRel + "/" + name
+	data, err := ReadFileNoFollow(root, hookRel)
+	if err == nil && !strings.Contains(string(data), marker) {
+		if err := preserveHook(root, hookRel, data); err != nil {
 			return err
 		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	if data, err := os.ReadFile(hookPath); err == nil && string(data) == content {
+	if data, err := ReadFileNoFollow(root, hookRel); err == nil && string(data) == content {
 		return nil
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	return os.WriteFile(hookPath, []byte(content), 0o755)
+	return WriteFileNoFollow(root, hookRel, []byte(content), 0o755)
 }
 
 // preserveHook keeps one foreign hook as <hook>.bdynd-original[-N]. Reusing an
 // existing identical copy makes reinstalling ours idempotent.
-func preserveHook(hookPath string, data []byte) error {
-	base := hookPath + ".bdynd-original"
+func preserveHook(root, hookRel string, data []byte) error {
+	base := hookRel + ".bdynd-original"
 	candidate := base
 	for index := 2; ; index++ {
-		existing, err := os.ReadFile(candidate)
+		existing, err := ReadFileNoFollow(root, candidate)
 		if os.IsNotExist(err) {
-			return os.WriteFile(candidate, data, 0o755)
+			return WriteFileNoFollow(root, candidate, data, 0o755)
 		}
 		if err == nil {
 			if string(existing) == string(data) {
@@ -178,8 +195,8 @@ exit 0
 // .gitignore. The Git anchor reader can therefore distinguish actual project
 // changes from bdynd's own metadata.
 func excludeBdyndFromGit(root string) error {
-	path := filepath.Join(root, ".git", "info", "exclude")
-	data, err := os.ReadFile(path)
+	rel := ".git/info/exclude"
+	data, err := ReadFileNoFollow(root, rel)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -188,21 +205,23 @@ func excludeBdyndFromGit(root string) error {
 			return nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	infoRel := ".git/info"
+	if err := EnsureNoSymlinkComponents(root, infoRel); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
+	infoDir := filepath.Join(root, ".git", "info")
+	if err := os.MkdirAll(infoDir, 0o755); err != nil {
 		return err
 	}
-	defer f.Close()
-	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
-		if _, err := f.WriteString("\n"); err != nil {
-			return err
-		}
+	if err := EnsureNoSymlinkComponents(root, infoRel); err != nil {
+		return err
 	}
-	_, err = f.WriteString(".bdynd/\n")
-	return err
+	next := append([]byte(nil), data...)
+	if len(next) > 0 && !strings.HasSuffix(string(next), "\n") {
+		next = append(next, '\n')
+	}
+	next = append(next, []byte(".bdynd/\n")...)
+	return WriteFileNoFollow(root, rel, next, 0o644)
 }
 
 // ReadGitCommitEvents reads the whole queue from the start. Consumers that
@@ -234,28 +253,17 @@ type gitCommitEventLine struct {
 // and an offset past the end of the file replays from the start — consumption
 // is idempotent, so a truncated or replaced queue is safe.
 func readGitCommitEventLinesFrom(r Repo, offset int64) ([]gitCommitEventLine, int64, error) {
-	f, err := os.Open(r.GitEventsPath())
+	data, err := readRepoMetadata(r, gitEventsFileName)
 	if os.IsNotExist(err) {
 		return nil, 0, nil
 	}
 	if err != nil {
 		return nil, offset, err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, offset, err
-	}
-	if offset < 0 || offset > info.Size() {
+	if offset < 0 || offset > int64(len(data)) {
 		offset = 0
 	}
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, offset, err
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, offset, err
-	}
+	data = data[offset:]
 	var out []gitCommitEventLine
 	cursor := 0
 	for {
@@ -299,7 +307,7 @@ func parseGitCommitEventLine(line string) (GitCommitEvent, bool) {
 // means "consume from the start", which is safe because node creation is
 // idempotent.
 func readGitEventsOffset(r Repo) int64 {
-	data, err := os.ReadFile(r.GitEventsOffsetPath())
+	data, err := readRepoMetadata(r, gitEventsOffsetFileName)
 	if err != nil {
 		return 0
 	}
@@ -311,7 +319,7 @@ func readGitEventsOffset(r Repo) int64 {
 }
 
 func writeGitEventsOffset(r Repo, offset int64) error {
-	return os.WriteFile(r.GitEventsOffsetPath(), []byte(strconv.FormatInt(offset, 10)), 0o644)
+	return writeRepoMetadata(r, gitEventsOffsetFileName, []byte(strconv.FormatInt(offset, 10)), 0o644)
 }
 
 func AppendGitCommitEvent(r Repo, event GitCommitEvent) error {
@@ -319,11 +327,9 @@ func AppendGitCommitEvent(r Repo, event GitCommitEvent) error {
 		event.TimeMs = time.Now().UnixMilli()
 	}
 	line := fmt.Sprintf("%s\t%s\t%s\t%d\n", event.SHA, event.ParentSHA, event.Branch, event.TimeMs)
-	f, err := os.OpenFile(r.GitEventsPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	existing, err := readRepoMetadataOptional(r, gitEventsFileName)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = f.WriteString(line)
-	return err
+	return writeRepoMetadata(r, gitEventsFileName, append(existing, []byte(line)...), 0o644)
 }

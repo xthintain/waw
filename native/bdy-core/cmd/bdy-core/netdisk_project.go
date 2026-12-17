@@ -304,14 +304,14 @@ func (c *core) bindLocal(r *bdynd.Repo, remoteRoot, projectID, projectName strin
 		return err
 	}
 	unlockRepos := c.lockRepos()
-	c.repos[r.Root] = cloneRepo(r)
+	c.putRepoLocked(r.Root, cloneRepo(r))
 	unlockRepos()
 
 	c.invalidateRemoteCaches(oldRemote)
 	c.invalidateRemoteCaches(remoteRoot)
 	unlock := c.lockStore()
 	defer unlock()
-	if store, ok := c.stores[r.Root]; ok {
+	if store, ok := c.getStoreLocked(r.Root); ok {
 		store.Remote = timeline.NewRemoteLayout(remoteRoot)
 	}
 	return nil

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"strings"
 	"unicode"
 )
@@ -54,7 +53,7 @@ func (s *Store) LoadConversationJSONEnsured(ctx context.Context, nodeID string) 
 			return nil, err
 		}
 	}
-	data, err := os.ReadFile(blockPath)
+	data, err := s.readLocalBlock(blockPath)
 	if err != nil {
 		return nil, err
 	}

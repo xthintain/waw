@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -27,7 +28,7 @@ type IndexEntry struct {
 }
 
 func LoadIndex(r Repo) (Index, error) {
-	data, err := os.ReadFile(r.IndexPath())
+	data, err := readRepoMetadata(r, "index.json")
 	if os.IsNotExist(err) {
 		return Index{Entries: map[string]IndexEntry{}}, nil
 	}
@@ -48,7 +49,7 @@ func SaveIndex(r Repo, idx Index) error {
 	if idx.Entries == nil {
 		idx.Entries = map[string]IndexEntry{}
 	}
-	return writeJSON(r.IndexPath(), idx)
+	return writeJSON(r, "index.json", idx)
 }
 
 func Add(r Repo, paths []string) error {
@@ -94,44 +95,96 @@ func ApplyIgnore(r Repo) ([]string, error) {
 	return removed, SaveIndex(r, idx)
 }
 
+// resolveWorktreeAddPath validates a user-supplied path for `add` and returns
+// its absolute and slash-normalized root-relative forms. Traversal, absolute
+// paths, drive-qualified paths and symlinked parents are rejected; "." means
+// the whole worktree root.
+func resolveWorktreeAddPath(root, p string) (abs, rel string, isRoot bool, err error) {
+	if p == "" || strings.ContainsRune(p, 0) {
+		return "", "", false, fmt.Errorf("invalid path %q", p)
+	}
+	slash := strings.ReplaceAll(p, "\\", "/")
+	if strings.HasPrefix(slash, "/") || filepath.IsAbs(filepath.FromSlash(slash)) || filepath.VolumeName(filepath.FromSlash(slash)) != "" || (len(slash) >= 2 && slash[1] == ':') {
+		return "", "", false, fmt.Errorf("path %q escapes project root", p)
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(slash)))
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", "", false, fmt.Errorf("path %q escapes project root", p)
+	}
+	if clean == "." {
+		return root, "", true, nil
+	}
+	if err := validateSnapshotPath(runtime.GOOS, clean); err != nil {
+		return "", "", false, fmt.Errorf("invalid path %q: %w", p, err)
+	}
+	parentRel := ""
+	if idx := strings.LastIndex(clean, "/"); idx >= 0 {
+		parentRel = clean[:idx]
+	}
+	if parentRel != "" {
+		if err := EnsureNoSymlinkComponents(root, parentRel); err != nil {
+			return "", "", false, err
+		}
+	}
+	abs = filepath.Join(root, filepath.FromSlash(clean))
+	relCheck, err := filepath.Rel(root, abs)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) || filepath.IsAbs(relCheck) {
+		return "", "", false, fmt.Errorf("path %q escapes project root", p)
+	}
+	return abs, clean, false, nil
+}
+
 func addPath(r Repo, idx Index, p string, ignore IgnoreMatcher) error {
-	abs := filepath.Join(r.Root, cleanWorktreePath(p))
-	info, err := os.Stat(abs)
+	abs, rel, isRoot, err := resolveWorktreeAddPath(r.Root, p)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(r.Root, abs)
+	if isRoot {
+		return walkAddDir(r, idx, r.Root, ignore)
+	}
+	info, err := os.Lstat(abs)
 	if err != nil {
 		return err
 	}
-	if ignore.Ignored(rel, info.IsDir()) {
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	if ignore.Ignored(filepath.FromSlash(rel), info.IsDir()) {
 		return nil
 	}
 	if info.IsDir() {
-		return filepath.WalkDir(abs, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(r.Root, path)
-			if err != nil {
-				return err
-			}
-			if d.Type()&os.ModeSymlink != 0 {
-				target, err := os.Stat(path)
-				if err != nil || target.IsDir() {
-					return nil
-				}
-			}
-			if d.IsDir() {
-				if ignore.Ignored(rel, true) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			return addFile(r, idx, path, ignore)
-		})
+		return walkAddDir(r, idx, abs, ignore)
 	}
 	return addFile(r, idx, abs, ignore)
+}
+
+func walkAddDir(r Repo, idx Index, dirAbs string, ignore IgnoreMatcher) error {
+	return filepath.WalkDir(dirAbs, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(r.Root, path)
+		if err != nil {
+			return err
+		}
+		relSlash := cleanWorktreePath(rel)
+		if relSlash == "" {
+			return nil
+		}
+		if relSlash == ".." || strings.HasPrefix(relSlash, "../") {
+			return fmt.Errorf("path %q escapes project root", path)
+		}
+		if d.IsDir() {
+			if ignore.Ignored(filepath.FromSlash(relSlash), true) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		return addFile(r, idx, path, ignore)
+	})
 }
 
 func addFile(r Repo, idx Index, abs string, ignore IgnoreMatcher) error {
@@ -140,23 +193,29 @@ func addFile(r Repo, idx Index, abs string, ignore IgnoreMatcher) error {
 		return err
 	}
 	rel = cleanWorktreePath(rel)
-	if rel == "" || ignore.Ignored(rel, false) {
+	if rel == "" || rel == ".." || strings.HasPrefix(rel, "../") {
+		if rel == "" {
+			return nil
+		}
+		return fmt.Errorf("path %q escapes project root", abs)
+	}
+	if ignore.Ignored(filepath.FromSlash(rel), false) {
 		return nil
 	}
 	st, err := os.Lstat(abs)
 	if err != nil {
 		return err
 	}
-	if st.IsDir() || st.Mode()&os.ModeSocket != 0 || st.Mode()&os.ModeNamedPipe != 0 {
+	// A symlink is never indexed: Lstat on the leaf catches a dangling link,
+	// and skipping before any Stat/ReadFile prevents following it into blobs
+	// or LFS objects outside the worktree.
+	if st.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
-	if st.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Stat(abs)
-		if err != nil || target.IsDir() {
-			return nil
-		}
+	if !st.Mode().IsRegular() {
+		return nil
 	}
-	data, err := os.ReadFile(abs)
+	data, err := ReadFileNoFollow(r.Root, rel)
 	if err != nil {
 		return err
 	}

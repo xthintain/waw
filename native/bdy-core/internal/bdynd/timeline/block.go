@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -26,16 +27,38 @@ func NewBlockMeta(id string, kind Kind) BlockMeta {
 // BlockID builds a stable human-readable block id for archive/segment/checkpoint
 // blocks. Node ids are content-addressed by the commit hash instead.
 func BlockID(kind Kind, project string, from, to uint64) string {
+	safeProject := sanitizeBlockProject(project)
 	switch kind {
 	case KindArchive:
-		return fmt.Sprintf("archive-%s-%06d-%06d", project, from, to)
+		return fmt.Sprintf("archive-%s-%06d-%06d", safeProject, from, to)
 	case KindSegment:
-		return fmt.Sprintf("segment-%s-%06d-%06d", project, from, to)
+		return fmt.Sprintf("segment-%s-%06d-%06d", safeProject, from, to)
 	case KindCheckpoint:
-		return fmt.Sprintf("checkpoint-%s-%06d", project, from)
+		return fmt.Sprintf("checkpoint-%s-%06d", safeProject, from)
 	default:
 		return ""
 	}
+}
+
+// sanitizeBlockProject folds separators / dot-dot / control characters in a
+// branch-derived block id component so BlockID output always passes
+// ValidateBlockID (branch names like git/main are common).
+func sanitizeBlockProject(project string) string {
+	var b strings.Builder
+	for _, r := range project {
+		switch {
+		case r == '/' || r == '\\' || r == 0 || r < 0x20 || r == 0x7f:
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	out = strings.ReplaceAll(out, "..", "__")
+	if out == "" {
+		return "unknown"
+	}
+	return out
 }
 
 // HashBytes returns the lowercase hex SHA-256 of data, used as the strong
