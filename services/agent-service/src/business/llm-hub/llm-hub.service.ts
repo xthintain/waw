@@ -62,6 +62,20 @@ import {
   probeProviderModels,
 } from './llm-hub-probe'
 
+function sanitizeReasoningEffortMap(
+  raw: Partial<Record<string, string>> | undefined,
+): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'string') continue
+    const k = key.trim()
+    const v = value.trim()
+    if (k && v) out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** LLM Hub 中 OCR vision 供应商 category；与聊天模型同仓，供 read_image 使用。 */
 export const OCR_HUB_CATEGORY = 'ocr'
 export const OCR_HUB_PROVIDER_NAME = 'OCR Vision'
@@ -596,7 +610,7 @@ export class LlmHubService implements LlmProvider {
     if (!model) return null
     const provider = this.repo.findProviderById(model.providerId)
     if (provider instanceof Promise || !provider) return null
-    return this.toProfile(provider, model.modelId)
+    return this.toProfile(provider, model.modelId, model)
   }
 
   async getProfileForHubModelAsync(hubModelId: string): Promise<LlmProviderProfile | null> {
@@ -605,7 +619,7 @@ export class LlmHubService implements LlmProvider {
     if (!model) return null
     const provider = await resolve(this.repo.findProviderById(model.providerId))
     if (!provider) return null
-    return this.toProfile(provider, model.modelId)
+    return this.toProfile(provider, model.modelId, model)
   }
 
   async getModelEntry(hubModelId: string): Promise<LlmModelEntry | null> {
@@ -821,8 +835,19 @@ export class LlmHubService implements LlmProvider {
     return probeConnection(this, input)
   }
 
-  toProfile(stored: StoredLlmProvider, modelId: string): LlmProviderProfile {
+  toProfile(
+    stored: StoredLlmProvider,
+    modelId: string,
+    model?: StoredLlmModel,
+  ): LlmProviderProfile {
     const normalized = normalizeStoredProvider(stored)
+    const maxOutputTokens =
+      typeof model?.maxOutputTokens === 'number' &&
+      Number.isFinite(model.maxOutputTokens) &&
+      Math.floor(model.maxOutputTokens) > 0
+        ? Math.floor(model.maxOutputTokens)
+        : undefined
+    const reasoningEffortMap = sanitizeReasoningEffortMap(model?.reasoningEffortMap)
     return {
       id: normalized.id,
       name: normalized.name,
@@ -837,6 +862,14 @@ export class LlmHubService implements LlmProvider {
       category: normalized.category,
       createdAt: normalized.createdAt,
       updatedAt: normalized.updatedAt,
+      ...(model?.reasoningDialect?.trim()
+        ? { reasoningDialect: model.reasoningDialect.trim() }
+        : {}),
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(typeof model?.reasoningEnabled === 'boolean'
+        ? { reasoningEnabled: model.reasoningEnabled }
+        : {}),
+      ...(reasoningEffortMap ? { reasoningEffortMap } : {}),
     }
   }
 

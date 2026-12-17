@@ -27,7 +27,8 @@ export function applySamplingToBody(
   },
 ): void {
   if (opts.effort === undefined) return
-  const thinkingOn = opts.effort !== 'off'
+  const effectiveEffort = ctx.reasoningEnabled === false ? 'off' : opts.effort
+  const thinkingOn = effectiveEffort !== 'off'
   if (thinkingOn) {
     if (inferReasoningDialect(ctx) === 'anthropic_claude') {
       delete body.temperature

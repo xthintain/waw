@@ -4,7 +4,7 @@ import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { closeTruncatedJson } from './truncated-args'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
-import { httpErrorBodyText } from '../limits'
+import { httpErrorBodyText, validMaxOutputTokens } from '../limits'
 import {
   applyReasoningToBody,
   isLocalOrPrivateLlmHost,
@@ -49,6 +49,9 @@ export function buildOpenAiChatRequestBody(opts: {
   /** 模型上显式配置的推理方言；`auto`/缺省按 host 推断。 */
   reasoningDialect?: string
   reasoningEffort?: LlmReasoningEffort
+  maxOutputTokens?: number
+  reasoningEnabled?: boolean
+  reasoningEffortMap?: Record<string, string>
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: opts.model,
@@ -57,6 +60,10 @@ export function buildOpenAiChatRequestBody(opts: {
     // Without asking for it the context meter can only estimate from characters.
     stream_options: { include_usage: true },
     messages: opts.messages,
+  }
+  const maxOutputTokens = validMaxOutputTokens(opts.maxOutputTokens)
+  if (maxOutputTokens !== undefined) {
+    body.max_tokens = maxOutputTokens
   }
   if (opts.tools?.length) {
     const selfHosted =
@@ -72,6 +79,8 @@ export function buildOpenAiChatRequestBody(opts: {
     model: opts.model,
     presetId: opts.presetId,
     dialect: opts.reasoningDialect as ReasoningApplyContext['dialect'],
+    reasoningEnabled: opts.reasoningEnabled,
+    reasoningEffortMap: opts.reasoningEffortMap,
   }
   applyReasoningToBody(reasoningCtx, body, opts.reasoningEffort)
   applySamplingToBody(reasoningCtx, body, {
@@ -106,6 +115,9 @@ export class OpenAiChatWire implements LlmWireAdapter {
       baseUrl: profile.baseUrl,
       reasoningDialect: profile.reasoningDialect,
       reasoningEffort: ctx.reasoningEffort,
+      maxOutputTokens: profile.maxOutputTokens,
+      reasoningEnabled: profile.reasoningEnabled,
+      reasoningEffortMap: profile.reasoningEffortMap,
     })
 
     const res = await fetch(url, {
@@ -232,6 +244,63 @@ export async function* parseOpenAiSse(
     yield* emitParts(mixer.finish(), as)
   }
 
+  /** 处理一行 SSE；返回 true 表示已产出终态 finish（调用方应结束）。 */
+  const handleLine = function* (line: string): Generator<LlmStreamItem, boolean> {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) return false
+    const data = trimmed.slice(5).trim()
+    if (data === '[DONE]') {
+      yield* flushPending(sawToolCalls ? 'thinking' : 'text')
+      const dropped = yield* emitToolCalls()
+      const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+      yield {
+        type: 'finish',
+        end: 'done',
+        ...(reason ? { stopReason: reason } : {}),
+        ...(droppedTool ? { incompleteTool: droppedTool } : {}),
+      }
+      return true
+    }
+    // Protocol guard: a gateway may answer a chat.completions request with
+    // the OpenAI *Responses* event protocol (`response.output_text.delta`…).
+    // This parser speaks chat.completions only, so it would silently yield
+    // nothing and the turn would look like an empty answer. Fail loudly with
+    // the fix instead — the raw stream is kept by the SSE debug capture.
+    if (RESPONSES_EVENT_RE.test(data)) {
+      throw new WireFormatMismatchError(
+        'openai_chat',
+        'openai_responses',
+        `First event: ${data.slice(0, 120)}`,
+      )
+    }
+    const delta = extractOpenAiDelta(data)
+    if (delta?.error) {
+      throw new Error(`LLM stream error: ${delta.error}`)
+    }
+    if (delta?.usage) {
+      yield { type: 'usage', ...delta.usage }
+    }
+    if (delta?.finishReason) stopReason = delta.finishReason
+    if (delta?.reasoning || delta?.content) {
+      yield* emitParts(mixer.push(delta.reasoning, delta.content))
+    }
+    if (delta?.finishReason === 'tool_calls' || delta?.toolCalls) {
+      sawToolCalls = true
+    }
+    if (delta?.toolCalls) {
+      yield* flushPending('thinking')
+      for (const tc of delta.toolCalls) {
+        const idx = tc.index ?? 0
+        const cur = acc.get(idx) ?? { id: '', name: '', args: '' }
+        if (tc.id) cur.id = tc.id
+        if (tc.function?.name) cur.name += tc.function.name
+        if (tc.function?.arguments) cur.args += tc.function.arguments
+        acc.set(idx, cur)
+      }
+    }
+    return false
+  }
+
   try {
     for (;;) {
       if (signal.aborted) break
@@ -241,57 +310,18 @@ export async function* parseOpenAiSse(
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
       for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith('data:')) continue
-        const data = trimmed.slice(5).trim()
-        if (data === '[DONE]') {
-          yield* flushPending(sawToolCalls ? 'thinking' : 'text')
-          const dropped = yield* emitToolCalls()
-          const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
-          yield {
-            type: 'finish',
-            end: 'done',
-            ...(reason ? { stopReason: reason } : {}),
-            ...(droppedTool ? { incompleteTool: droppedTool } : {}),
-          }
-          return
-        }
-        // Protocol guard: a gateway may answer a chat.completions request with
-        // the OpenAI *Responses* event protocol (`response.output_text.delta`…).
-        // This parser speaks chat.completions only, so it would silently yield
-        // nothing and the turn would look like an empty answer. Fail loudly with
-        // the fix instead — the raw stream is kept by the SSE debug capture.
-        if (RESPONSES_EVENT_RE.test(data)) {
-          throw new WireFormatMismatchError(
-            'openai_chat',
-            'openai_responses',
-            `First event: ${data.slice(0, 120)}`,
-          )
-        }
-        const delta = extractOpenAiDelta(data)
-        if (delta?.error) {
-          throw new Error(`LLM stream error: ${delta.error}`)
-        }
-        if (delta?.usage) {
-          yield { type: 'usage', ...delta.usage }
-        }
-        if (delta?.finishReason) stopReason = delta.finishReason
-        if (delta?.reasoning || delta?.content) {
-          yield* emitParts(mixer.push(delta.reasoning, delta.content))
-        }
-        if (delta?.finishReason === 'tool_calls' || delta?.toolCalls) {
-          sawToolCalls = true
-        }
-        if (delta?.toolCalls) {
-          yield* flushPending('thinking')
-          for (const tc of delta.toolCalls) {
-            const idx = tc.index ?? 0
-            const cur = acc.get(idx) ?? { id: '', name: '', args: '' }
-            if (tc.id) cur.id = tc.id
-            if (tc.function?.name) cur.name += tc.function.name
-            if (tc.function?.arguments) cur.args += tc.function.arguments
-            acc.set(idx, cur)
-          }
+        if (yield* handleLine(line)) return
+      }
+    }
+    if (!signal.aborted) {
+      // 尾部没有换行的最后一行：不消费会丢掉 [DONE] / finish_reason / 最后一段 tool delta。
+      buffer += decoder.decode()
+      const remainder = buffer.trim() ? buffer : ''
+      buffer = ''
+      if (remainder) {
+        const tailLines = remainder.split('\n')
+        for (const line of tailLines) {
+          if (yield* handleLine(line)) return
         }
       }
     }

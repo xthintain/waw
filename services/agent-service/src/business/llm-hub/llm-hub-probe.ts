@@ -6,7 +6,7 @@ import type { StoredLlmModel, StoredLlmProvider } from './llm-hub-repository'
 export interface LlmProbeHost {
   bootstrap(): Promise<void>
   repo: LlmHubRepository
-  toProfile(stored: StoredLlmProvider, modelId: string): LlmProviderProfile
+  toProfile(stored: StoredLlmProvider, modelId: string, model?: StoredLlmModel): LlmProviderProfile
 }
 // LlmHubService：供应商与模型分表，PostgreSQL 持久化（JSON 仅测试/迁移）。
 import {
@@ -29,7 +29,7 @@ export async function probeModelChat(
   if (!model) throw new Error(`model not found: ${hubModelId}`)
   const provider = await resolve(host.repo.findProviderById(model.providerId))
   if (!provider) throw new Error('provider not found')
-  const profile = host.toProfile(provider, model.modelId)
+  const profile = host.toProfile(provider, model.modelId, model)
   if (!wireFormatSupported(profile.wireFormat)) {
     return disableAfterProbeFail(host, model, {
       ok: false,

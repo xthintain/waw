@@ -56,6 +56,10 @@ export interface ReasoningApplyContext {
    * 配了 openai_chat），否则会把另一家的字段写进请求体。
    */
   dialect?: ReasoningDialect | 'auto'
+  /** 模型级推理开关：false 时抑制请求体中的 reasoning / thinking 字段。 */
+  reasoningEnabled?: boolean
+  /** UI 强度 → 上游取值覆盖（按模型配置）。 */
+  reasoningEffortMap?: Record<string, string>
 }
 
 const BUDGET: Partial<Record<LlmReasoningEffort, number>> = {
@@ -244,8 +248,6 @@ export function applyReasoningToBody(
   effort?: LlmReasoningEffort,
   maybeCtx?: Omit<ReasoningApplyContext, 'wireFormat'>,
 ): void {
-  if (effort === undefined) return
-
   const ctx: ReasoningApplyContext =
     typeof wireFormatOrCtx === 'string'
       ? {
@@ -254,11 +256,36 @@ export function applyReasoningToBody(
           model: maybeCtx?.model,
           presetId: maybeCtx?.presetId,
           dialect: maybeCtx?.dialect,
+          reasoningEnabled: maybeCtx?.reasoningEnabled,
+          reasoningEffortMap: maybeCtx?.reasoningEffortMap,
         }
       : wireFormatOrCtx
 
+  // 模型级开关关：不向上游写任何推理/思考字段（即便调用方传了默认 effort）。
+  if (ctx.reasoningEnabled === false) return
+  if (effort === undefined) return
+
   const dialect = inferReasoningDialect(ctx)
-  applyReasoningDialect(dialect, body, effort, ctx.model)
+  const override = effortOverride(effort, ctx.reasoningEffortMap)
+  applyReasoningDialect(dialect, body, effort, ctx.model, override)
+}
+
+function effortOverride(
+  effort: LlmReasoningEffort,
+  map: Record<string, string> | undefined,
+): string | undefined {
+  if (!map) return undefined
+  if (effort === 'off' || effort === 'none') return undefined
+  const raw = map[effort]
+  if (typeof raw !== 'string') return undefined
+  const value = raw.trim()
+  return value || undefined
+}
+
+function parsePositiveInt(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw.trim())) return undefined
+  const n = Number(raw.trim())
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined
 }
 
 /** 按已解析方言写入（便于单测） */
@@ -267,28 +294,29 @@ export function applyReasoningDialect(
   body: Record<string, unknown>,
   effort: LlmReasoningEffort,
   model?: string,
+  override?: string,
 ): void {
   switch (dialect) {
     case 'openai_chat':
-      applyOpenAiChat(body, effort, model)
+      applyOpenAiChat(body, effort, model, override)
       break
     case 'openai_chat_deepseek':
-      applyOpenAiChatDeepSeek(body, effort)
+      applyOpenAiChatDeepSeek(body, effort, override)
       break
     case 'openai_chat_sglang':
-      applyOpenAiChatSglang(body, effort, model ?? String(body.model ?? ''))
+      applyOpenAiChatSglang(body, effort, model ?? String(body.model ?? ''), override)
       break
     case 'openai_responses':
-      applyOpenAiResponses(body, effort, model)
+      applyOpenAiResponses(body, effort, model, override)
       break
     case 'anthropic_claude':
-      applyAnthropicClaude(body, effort)
+      applyAnthropicClaude(body, effort, override)
       break
     case 'anthropic_deepseek':
-      applyAnthropicDeepSeek(body, effort)
+      applyAnthropicDeepSeek(body, effort, override)
       break
     case 'gemini_native':
-      applyGemini(body, effort)
+      applyGemini(body, effort, override)
       break
     case 'noop':
       break
@@ -299,7 +327,13 @@ function applyOpenAiChat(
   body: Record<string, unknown>,
   effort: LlmReasoningEffort,
   model?: string,
+  override?: string,
 ): void {
+  if (override) {
+    body.reasoning_effort = override
+    delete body.thinking
+    return
+  }
   const mapped = mapOpenAiEffort(effort, model)
   if (!mapped || mapped === 'none') {
     delete body.reasoning_effort
@@ -309,22 +343,30 @@ function applyOpenAiChat(
   body.reasoning_effort = mapped
 }
 
-function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
+function applyOpenAiChatDeepSeek(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  override?: string,
+): void {
   if (effort === 'off' || effort === 'none') {
     body.thinking = { type: 'disabled' }
     delete body.reasoning_effort
     return
   }
   body.thinking = { type: 'enabled' }
-  body.reasoning_effort = mapDeepSeekEffort(effort) ?? 'high'
+  body.reasoning_effort = override ?? mapDeepSeekEffort(effort) ?? 'high'
 }
 
 function applyOpenAiChatSglang(
   body: Record<string, unknown>,
   effort: LlmReasoningEffort,
   model: string,
+  override?: string,
 ): void {
-  const enabled = effort !== 'off' && effort !== 'none'
+  const lower = override?.toLowerCase()
+  const overrideOff = lower === 'off' || lower === 'false' || lower === 'disabled' || lower === '0'
+  const enabled =
+    (effort !== 'off' && effort !== 'none' && !overrideOff) || Boolean(override && !overrideOff)
   const prev = (body.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}
   const id = model.toLowerCase()
   const kwargs: Record<string, unknown> = { ...prev }
@@ -344,7 +386,16 @@ function applyOpenAiResponses(
   body: Record<string, unknown>,
   effort: LlmReasoningEffort,
   model?: string,
+  override?: string,
 ): void {
+  if (override) {
+    const lower = override.toLowerCase()
+    body.reasoning =
+      lower === 'none' || lower === 'off'
+        ? { effort: 'none' }
+        : { effort: override, summary: 'auto' }
+    return
+  }
   const mapped = mapOpenAiEffort(effort, model)
   if (!mapped) {
     body.reasoning = { effort: 'none' }
@@ -353,41 +404,73 @@ function applyOpenAiResponses(
   body.reasoning = { effort: mapped, summary: 'auto' }
 }
 
-function applyAnthropicClaude(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
+function applyAnthropicClaude(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  override?: string,
+): void {
   if (effort === 'off' || effort === 'none') {
     delete body.thinking
     delete body.output_config
     return
   }
+  const overrideNum = override ? parsePositiveInt(override) : undefined
+  const overrideBudget =
+    overrideNum ??
+    (override ? BUDGET[override.trim().toLowerCase() as LlmReasoningEffort] : undefined)
   body.thinking = {
     type: 'enabled',
-    budget_tokens: BUDGET[effort] ?? BUDGET.medium,
+    budget_tokens: overrideBudget ?? BUDGET[effort] ?? BUDGET.medium,
   }
+  const outputEffort = override && !overrideNum ? override : effort
   if (effort === 'xhigh' || effort === 'max') {
     body.output_config = {
       ...((body.output_config as Record<string, unknown> | undefined) ?? {}),
-      effort,
+      effort: outputEffort,
     }
   }
   delete body.temperature
 }
 
-function applyAnthropicDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
+function applyAnthropicDeepSeek(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  override?: string,
+): void {
   const mapped = mapDeepSeekEffort(effort)
   if (!mapped) {
     body.thinking = { type: 'disabled' }
     delete body.output_config
     return
   }
-  const budget = mapped === 'low' ? BUDGET.low : mapped === 'high' ? BUDGET.medium : BUDGET.max
+  const wireEffort = override ?? mapped
+  const numeric = override ? parsePositiveInt(override) : undefined
+  const budget =
+    numeric ??
+    (() => {
+      switch (wireEffort) {
+        case 'low':
+          return BUDGET.low
+        case 'high':
+          return BUDGET.medium
+        case 'max':
+          return BUDGET.max
+        default:
+          return mapped === 'low' ? BUDGET.low : mapped === 'high' ? BUDGET.medium : BUDGET.max
+      }
+    })()
   body.thinking = { type: 'enabled', budget_tokens: budget }
   body.output_config = {
     ...((body.output_config as Record<string, unknown> | undefined) ?? {}),
-    effort: mapped,
+    effort: wireEffort,
   }
 }
 
-function applyGemini(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
+function applyGemini(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  override?: string,
+): void {
   const mapped = mapGeminiThinking(effort)
   const generationConfig = {
     ...((body.generationConfig as Record<string, unknown> | undefined) ?? {}),
@@ -395,8 +478,18 @@ function applyGemini(body: Record<string, unknown>, effort: LlmReasoningEffort):
   const thinkingConfig: Record<string, unknown> = {
     includeThoughts: effort !== 'off',
   }
-  if (mapped.thinkingLevel) thinkingConfig.thinkingLevel = mapped.thinkingLevel
-  if (mapped.thinkingBudget !== undefined) thinkingConfig.thinkingBudget = mapped.thinkingBudget
+  const overrideNum = override ? parsePositiveInt(override) : undefined
+  if (overrideNum) {
+    thinkingConfig.thinkingLevel = override
+    thinkingConfig.thinkingBudget = overrideNum
+  } else if (override && override !== 'off' && override !== 'none') {
+    thinkingConfig.thinkingLevel = override
+    thinkingConfig.thinkingBudget =
+      BUDGET[override.trim().toLowerCase() as LlmReasoningEffort] ?? BUDGET.high
+  } else {
+    if (mapped.thinkingLevel) thinkingConfig.thinkingLevel = mapped.thinkingLevel
+    if (mapped.thinkingBudget !== undefined) thinkingConfig.thinkingBudget = mapped.thinkingBudget
+  }
   generationConfig.thinkingConfig = thinkingConfig
   body.generationConfig = generationConfig
 }

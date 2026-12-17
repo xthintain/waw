@@ -4,7 +4,7 @@ import { buildUpstreamUrl } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { closeTruncatedJson } from './truncated-args'
 import { captureSseResponse } from '../debug/sse-capture'
-import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
+import { httpErrorBodyText, resolveMaxOutputTokens } from '../limits'
 import { applyReasoningToBody, type ReasoningApplyContext } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import {
@@ -48,6 +48,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       ctx.systemPrompt,
       ctx.toolChoice,
       names,
+      profile.maxOutputTokens,
     )
     const reasoningCtx = {
       wireFormat: 'anthropic_messages' as const,
@@ -55,6 +56,8 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       model: profile.model,
       presetId: profile.presetId,
       dialect: profile.reasoningDialect as ReasoningApplyContext['dialect'],
+      reasoningEnabled: profile.reasoningEnabled,
+      reasoningEffortMap: profile.reasoningEffortMap,
     }
     applyReasoningToBody(reasoningCtx, body, ctx.reasoningEffort)
     applySamplingToBody(reasoningCtx, body, {
@@ -106,6 +109,7 @@ export function buildAnthropicBody(
   systemPrompt?: string,
   toolChoice?: LlmToolChoice,
   names?: WireToolNameMap,
+  maxOutputTokens?: number,
 ): Record<string, unknown> {
   const outbound = prepareMessagesForWire(messages)
   const map = names ?? wireToolNameMapFromContext(tools, outbound)
@@ -154,7 +158,7 @@ export function buildAnthropicBody(
 
   const body: Record<string, unknown> = {
     model,
-    max_tokens: MAX_OUTPUT_TOKENS,
+    max_tokens: resolveMaxOutputTokens(maxOutputTokens),
     stream: true,
     messages: anthropicMessages,
   }

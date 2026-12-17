@@ -62,6 +62,12 @@ export interface LlmProviderProfile {
   authStrategy: LlmAuthStrategy
   /** 显式推理方言（`ReasoningDialect | 'auto'`）；缺省按 wire + host 推断。 */
   reasoningDialect?: string
+  /** 模型级输出上限（tokens）；缺省按 wire 默认值。 */
+  maxOutputTokens?: number
+  /** 模型级推理总开关：false 时不向上游传任何推理/思考字段。 */
+  reasoningEnabled?: boolean
+  /** UI 强度 → 上游取值覆盖（按模型配置）。 */
+  reasoningEffortMap?: Record<string, string>
   temperature: number
   websiteUrl?: string
   category?: string

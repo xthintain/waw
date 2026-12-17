@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -310,5 +310,105 @@ describe('LlmHubService', () => {
     await hub.bootstrap()
     const m = (await hub.snapshot()).models.find((x) => x.id === modelId)
     expect(m?.defaultReasoningEffort).toBe('high')
+  })
+})
+
+describe('LlmHubService model-level settings passthrough (F25)', () => {
+  let dir: string
+  let hub: LlmHubService
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'llm-hub-settings-'))
+    process.env.LLM_HUB_STORE_PATH = join(dir, 'llm-hub.json')
+    delete process.env.DATABASE_URL
+    delete process.env.OCR_API_KEY
+    hub = new LlmHubService(cfg)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    delete process.env.LLM_HUB_STORE_PATH
+    delete process.env.OCR_API_KEY
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('getProfileForHubModel(Async) passes maxOutputTokens/reasoning fields', async () => {
+    const { model } = await hub.installFromPreset({ presetId: 'openrouter', apiKey: 'k1' })
+    await hub.updateModel(model.id, {
+      maxOutputTokens: 8192,
+      reasoningEnabled: false,
+      reasoningDialect: 'openai_chat_deepseek',
+      reasoningEffortMap: { high: 'max' },
+    })
+    const asyncProfile = await hub.getProfileForHubModelAsync(model.id)
+    expect(asyncProfile?.maxOutputTokens).toBe(8192)
+    expect(asyncProfile?.reasoningEnabled).toBe(false)
+    expect(asyncProfile?.reasoningDialect).toBe('openai_chat_deepseek')
+    expect(asyncProfile?.reasoningEffortMap).toEqual({ high: 'max' })
+    const syncProfile = hub.getProfileForHubModel(model.id)
+    expect(syncProfile?.maxOutputTokens).toBe(8192)
+    expect(syncProfile?.reasoningEnabled).toBe(false)
+    expect(syncProfile?.reasoningDialect).toBe('openai_chat_deepseek')
+    expect(syncProfile?.reasoningEffortMap).toEqual({ high: 'max' })
+  })
+
+  it('stream sends maxOutputTokens, reasoningDialect and reasoningEffortMap upstream', async () => {
+    const { model } = await hub.installFromPreset({ presetId: 'openrouter', apiKey: 'k1' })
+    await hub.updateModel(model.id, {
+      maxOutputTokens: 8192,
+      reasoningEnabled: true,
+      reasoningDialect: 'openai_chat_deepseek',
+      reasoningEffortMap: { high: 'max' },
+    })
+    let captured: Record<string, unknown> | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        captured = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        return new Response('data: [DONE]\n\n', {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }),
+    )
+    await drain(
+      hub.stream([{ role: 'user', content: 'hi' }], new AbortController().signal, undefined, {
+        hubModelId: model.id,
+        reasoningEffort: 'high',
+      }),
+    )
+    expect(captured?.max_tokens).toBe(8192)
+    expect(captured?.thinking).toEqual({ type: 'enabled' })
+    expect(captured?.reasoning_effort).toBe('max')
+  })
+
+  it('stream suppresses reasoning fields when reasoningEnabled=false', async () => {
+    const { model } = await hub.installFromPreset({ presetId: 'openrouter', apiKey: 'k1' })
+    await hub.updateModel(model.id, {
+      reasoningEnabled: false,
+      reasoningDialect: 'openai_chat_deepseek',
+      reasoningEffortMap: { high: 'max' },
+    })
+    let captured: Record<string, unknown> | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        captured = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        return new Response('data: [DONE]\n\n', {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }),
+    )
+    await drain(
+      hub.stream([{ role: 'user', content: 'hi' }], new AbortController().signal, undefined, {
+        hubModelId: model.id,
+        reasoningEffort: 'high',
+      }),
+    )
+    expect(captured).toBeDefined()
+    expect(captured).not.toHaveProperty('reasoning_effort')
+    expect(captured).not.toHaveProperty('thinking')
+    expect(captured).not.toHaveProperty('reasoning')
   })
 })

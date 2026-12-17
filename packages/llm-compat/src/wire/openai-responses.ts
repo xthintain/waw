@@ -9,6 +9,7 @@ import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
 import { buildResponsesBody } from './responses-request'
 import { readStreamChunk, releaseReader } from './read-stream'
 import { wireToolNameMapFromContext } from './tool-name'
+import { closeTruncatedJson } from './truncated-args'
 
 interface ToolCallAcc {
   callId: string
@@ -34,6 +35,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
       ctx.toolChoice,
       ctx.systemPrompt,
       names,
+      profile.maxOutputTokens,
     )
     const reasoningCtx = {
       wireFormat: 'openai_responses' as const,
@@ -41,6 +43,8 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
       model: profile.model,
       presetId: profile.presetId,
       dialect: profile.reasoningDialect as ReasoningApplyContext['dialect'],
+      reasoningEnabled: profile.reasoningEnabled,
+      reasoningEffortMap: profile.reasoningEffortMap,
     }
     applyReasoningToBody(reasoningCtx, body, ctx.reasoningEffort)
     applySamplingToBody(reasoningCtx, body, {
@@ -79,6 +83,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
       ),
       signal,
       names.decode,
+      { repairTool: ctx.repairTruncatedToolArgs },
     )
   }
 }
@@ -87,11 +92,13 @@ export async function* parseResponsesSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   decodeName: (wire: string) => string = (n) => n,
+  opts: { repairTool?: (toolName: string) => boolean } = {},
 ): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
   const tools = new Map<string, ToolCallAcc>()
+  const accumulators = new Set<ToolCallAcc>()
   const emitted = new Set<string>()
   let streamedText = false
   let streamedThinking = false
@@ -101,14 +108,62 @@ export async function* parseResponsesSse(
   let stopReason: string | undefined
   /** The protocol's own completion event, for the ledger's `finish` item. */
   let sawTerminal = false
+  /** 本轮因参数非法而被丢弃的工具调用（用于 finish.incompleteTool / stopReason）。 */
+  let droppedIncomplete = false
+  let droppedTool: string | undefined
+
+  /** 同一个 accumulator 同时登记在 item.id 与 call_id 下，避免两套 key 各存一份。 */
+  const registerTool = (acc: ToolCallAcc, keys: Array<string | undefined>): void => {
+    accumulators.add(acc)
+    for (const key of keys) {
+      if (key) tools.set(key, acc)
+    }
+  }
+
+  const lookupTool = (...keys: Array<string | undefined>): ToolCallAcc | undefined => {
+    for (const key of keys) {
+      if (!key) continue
+      const acc = tools.get(key)
+      if (acc) return acc
+    }
+    return undefined
+  }
+
+  /**
+   * Args for a finished call, or null when it must be dropped. Mirrors
+   * openai-chat / anthropic: never hand `{ _raw }` to an executor.
+   */
+  const finalizeTool = (acc: ToolCallAcc): { tool: string; args: unknown } | null => {
+    if (!acc.callId || !acc.name) return null
+    const tool = decodeName(acc.name)
+    const raw = acc.args || '{}'
+    try {
+      return { tool, args: JSON.parse(raw) }
+    } catch {
+      if (!opts.repairTool?.(tool)) return null
+      const closed = closeTruncatedJson(raw)
+      if (!closed) return null
+      try {
+        return { tool, args: JSON.parse(closed) }
+      } catch {
+        return null
+      }
+    }
+  }
 
   const emitTool = function* (acc: ToolCallAcc): Generator<LlmStreamItem> {
-    if (!acc.callId || !acc.name || emitted.has(acc.callId)) return
-    emitted.add(acc.callId)
+    if (acc.callId && emitted.has(acc.callId)) return
+    if (acc.callId) emitted.add(acc.callId)
+    const done = finalizeTool(acc)
+    if (!done) {
+      droppedIncomplete = true
+      if (!droppedTool && acc.name) droppedTool = decodeName(acc.name)
+      return
+    }
     yield {
       type: 'tool_call',
-      tool: decodeName(acc.name),
-      args: safeParseArgs(acc.args),
+      tool: done.tool,
+      args: done.args,
       callId: acc.callId,
     }
   }
@@ -176,38 +231,72 @@ export async function* parseResponsesSse(
     if (type === 'response.output_item.added') {
       const item = json.item as Record<string, unknown> | undefined
       if (item?.type === 'function_call') {
+        const itemId = typeof item.id === 'string' ? item.id : ''
         const callId = String(item.call_id ?? item.id ?? '')
         const name = String(item.name ?? '')
-        const key = callId || String(item.id ?? '')
-        if (key) {
-          tools.set(key, {
-            callId: callId || key,
-            name,
-            args: typeof item.arguments === 'string' ? item.arguments : '',
-          })
+        const existing = lookupTool(itemId, callId)
+        if (existing) {
+          if (itemId) tools.set(itemId, existing)
+          if (callId) tools.set(callId, existing)
+          if (!existing.name && name) existing.name = name
+          if (!existing.callId && callId) existing.callId = callId
+        } else {
+          const key = itemId || callId
+          if (key) {
+            const acc: ToolCallAcc = {
+              callId: callId || key,
+              name,
+              args: typeof item.arguments === 'string' ? item.arguments : '',
+            }
+            registerTool(acc, [itemId, callId, key])
+          }
         }
       }
       return
     }
 
     if (type === 'response.function_call_arguments.delta') {
-      const key = String(json.item_id ?? json.call_id ?? '')
-      const cur = tools.get(key) ?? {
-        callId: String(json.call_id ?? key),
-        name: String(json.name ?? ''),
-        args: '',
+      const itemId = typeof json.item_id === 'string' ? json.item_id : ''
+      const callIdField = typeof json.call_id === 'string' ? json.call_id : ''
+      let cur = lookupTool(itemId, callIdField)
+      if (!cur) {
+        const fallbackCallId = callIdField || itemId
+        cur = {
+          callId: fallbackCallId,
+          name: String(json.name ?? ''),
+          args: '',
+        }
+        registerTool(cur, [itemId, callIdField, fallbackCallId])
+      } else {
+        if (itemId) tools.set(itemId, cur)
+        if (callIdField) tools.set(callIdField, cur)
       }
       if (typeof json.delta === 'string') cur.args += json.delta
       if (json.name && !cur.name) cur.name = String(json.name)
-      if (json.call_id && !cur.callId) cur.callId = String(json.call_id)
-      tools.set(key || cur.callId, cur)
+      if (callIdField && !cur.callId) cur.callId = callIdField
       return
     }
 
     if (type === 'response.function_call_arguments.done') {
-      const key = String(json.item_id ?? json.call_id ?? '')
-      const cur = tools.get(key)
+      const itemId = typeof json.item_id === 'string' ? json.item_id : ''
+      const callIdField = typeof json.call_id === 'string' ? json.call_id : ''
+      let cur = lookupTool(itemId, callIdField)
+      if (!cur && (itemId || callIdField) && json.name) {
+        const fallbackCallId = callIdField || itemId
+        cur = {
+          callId: fallbackCallId,
+          name: String(json.name),
+          args: typeof json.arguments === 'string' ? json.arguments : '',
+        }
+        registerTool(cur, [itemId, callIdField, fallbackCallId])
+      }
       if (cur) {
+        if (itemId) tools.set(itemId, cur)
+        if (callIdField) {
+          if (!cur.callId) cur.callId = callIdField
+          tools.set(callIdField, cur)
+        }
+        if (json.name && !cur.name) cur.name = String(json.name)
         if (typeof json.arguments === 'string' && json.arguments) {
           cur.args = json.arguments
         }
@@ -313,22 +402,9 @@ export async function* parseResponsesSse(
     // A half-written call must never reach an executor. Dropping it (rather
     // than throwing) is recoverable: the finish item says the round is
     // incomplete, and the run loop discards its calls and asks again.
-    let droppedIncomplete = false
     if (!incompleteReason) {
-      for (const acc of tools.values()) {
-        if (emitted.has(acc.callId)) continue
-        let complete = Boolean(acc.callId && acc.name)
-        if (complete) {
-          try {
-            JSON.parse(acc.args || '{}')
-          } catch {
-            complete = false
-          }
-        }
-        if (!complete) {
-          droppedIncomplete = true
-          continue
-        }
+      for (const acc of accumulators) {
+        if (acc.callId && emitted.has(acc.callId)) continue
         yield* emitTool(acc)
       }
     }
@@ -339,6 +415,7 @@ export async function* parseResponsesSse(
       type: 'finish',
       end: sawTerminal ? 'completed' : 'eof',
       ...(reason ? { stopReason: reason } : {}),
+      ...(droppedTool ? { incompleteTool: droppedTool } : {}),
     }
   } finally {
     releaseReader(reader)
@@ -371,13 +448,4 @@ function parseSseBlock(block: string): { event: string; data: string } {
     if (line.startsWith('data:')) data = line.slice(5).trim()
   }
   return { event, data }
-}
-
-function safeParseArgs(args: string): unknown {
-  if (!args) return {}
-  try {
-    return JSON.parse(args)
-  } catch {
-    return { _raw: args }
-  }
 }

@@ -12,6 +12,18 @@
  */
 export const MAX_OUTPUT_TOKENS = 393_216
 
+/** 正整数输出上限；非法/缺省时返回 undefined。 */
+export function validMaxOutputTokens(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const n = Math.floor(value)
+  return n > 0 ? n : undefined
+}
+
+/** 请求体输出上限：模型配置的有效正整数优先，否则回退协议默认最大值。 */
+export function resolveMaxOutputTokens(value: unknown): number {
+  return validMaxOutputTokens(value) ?? MAX_OUTPUT_TOKENS
+}
+
 /**
  * How much of an HTTP error body reaches the user-facing message.
  *
