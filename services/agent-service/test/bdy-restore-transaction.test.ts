@@ -38,7 +38,33 @@ function build(coreCall: ReturnType<typeof vi.fn>, importMemorySnapshot: ReturnT
     exportMemorySnapshot: vi.fn(() => previous),
     importMemorySnapshot,
   }
-  return new BdyController({ call: coreCall } as never, new BdyRestoreService(memory as never))
+  const projects = {
+    list: vi.fn(async () => [
+      {
+        id: 'wp1',
+        userId: 'u1',
+        name: 'project',
+        primaryRoot: root,
+        extraRoots: [],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]),
+  }
+  const settings = {
+    get: vi.fn(async () => ({
+      workspaceRoot: root,
+      shell: { whitelist: [], blacklist: [], allowCustomCwd: false },
+      shellProxy: {},
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })),
+  }
+  return new BdyController(
+    { call: coreCall } as never,
+    new BdyRestoreService(memory as never),
+    projects as never,
+    settings as never,
+  )
 }
 
 describe('BdyController restore compensation transaction', () => {

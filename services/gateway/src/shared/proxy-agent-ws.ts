@@ -4,8 +4,15 @@ import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { URL } from 'node:url'
 import { layerLogger } from './logger'
+import { redactUrlPath } from './redact-url'
 
 const log = layerLogger('proxy-agent-ws', 'ws')
+
+/** 仅测试注入用：默认写统一 logger。 */
+export interface WsProxyLogger {
+  info: (fields: Record<string, unknown>, msg?: string) => void
+  error: (fields: Record<string, unknown>, msg?: string) => void
+}
 
 function headerLines(headers: IncomingMessage['headers']): string {
   const lines: string[] = []
@@ -20,15 +27,24 @@ function headerLines(headers: IncomingMessage['headers']): string {
   return lines.join('\r\n')
 }
 
-export function attachAgentWsProxy(server: Server, agentServiceUrl: string): void {
+export function attachAgentWsProxy(
+  server: Server,
+  agentServiceUrl: string,
+  logger: WsProxyLogger = log,
+): void {
   const target = new URL(agentServiceUrl)
 
   server.prependListener('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const path = req.url ?? ''
     if (!path.startsWith('/agent')) return
 
+    // 升级 URL 携带 `?token=<access jwt>`：上游必须收到原样 query，日志只记 pathname。
+    const logPath = redactUrlPath(path)
     const requestId = req.headers['x-request-id'] ?? 'unknown'
-    log.info({ requestId, path, event: 'agentWs.upgrade.start' }, 'ws upgrade to agent-service')
+    logger.info(
+      { requestId, path: logPath, event: 'agentWs.upgrade.start' },
+      'ws upgrade to agent-service',
+    )
 
     // requestId 透传：入站若有 x-request-id，带给 agent-service WS 网关
     const headers: Record<string, string | string[] | undefined> = {
@@ -48,7 +64,10 @@ export function attachAgentWsProxy(server: Server, agentServiceUrl: string): voi
     })
 
     proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
-      log.info({ requestId, path, event: 'agentWs.upgrade.done' }, 'ws upgrade established')
+      logger.info(
+        { requestId, path: logPath, event: 'agentWs.upgrade.done' },
+        'ws upgrade established',
+      )
       socket.write(`HTTP/1.1 101 Switching Protocols\r\n${headerLines(proxyRes.headers)}\r\n\r\n`)
       if (head.length) proxySocket.write(head)
       if (proxyHead.length) socket.write(proxyHead)
@@ -56,8 +75,8 @@ export function attachAgentWsProxy(server: Server, agentServiceUrl: string): voi
       socket.pipe(proxySocket)
     })
     proxyReq.on('error', (err) => {
-      log.error(
-        { requestId, path, err: err.message, event: 'agentWs.upgrade.failed' },
+      logger.error(
+        { requestId, path: logPath, err: err.message, event: 'agentWs.upgrade.failed' },
         'ws upgrade failed',
       )
       socket.destroy()

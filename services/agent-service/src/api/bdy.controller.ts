@@ -1,6 +1,14 @@
 // 工程树 HTTP API：/api/tree/* → BdyCoreService（本地节点 + 网盘约定路径/凭据等待）。
 // 回溯的 saga 与 fs 在 business/bdy/bdy-restore.service.ts，本层只做入参/鉴权/转发。
-import { BadRequestException, Body, Controller, Inject, Post, Req } from '@nestjs/common'
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Inject,
+  Post,
+  Req,
+} from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { BdyCoreService } from '../business/bdy/bdy-core.service'
 import {
@@ -9,6 +17,9 @@ import {
   rootId,
   shortId,
 } from '../business/bdy/bdy-restore.service'
+import { BdyRootAccessError, resolveAuthorizedBdyRoot } from '../business/bdy/bdy-root-access'
+import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
+import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('bdy-controller', 'remote', 'basic')
@@ -22,6 +33,8 @@ export class BdyController {
   constructor(
     @Inject(BdyCoreService) private readonly core: BdyCoreService,
     @Inject(BdyRestoreService) private readonly restore: BdyRestoreService,
+    @Inject(WorkspaceProjectsStore) private readonly projects: WorkspaceProjectsStore,
+    @Inject(WorkspaceSettingsService) private readonly settings: WorkspaceSettingsService,
   ) {}
 
   private async rpc(method: string, body: unknown, requestId?: string): Promise<unknown> {
@@ -42,6 +55,33 @@ export class BdyController {
     }
   }
 
+  /** 客户端提供的 root 必须是认证用户已授权工作区内的 canonical 路径。 */
+  private async authorizeRoot(req: FastifyRequest, rawRoot: unknown): Promise<string> {
+    try {
+      return await resolveAuthorizedBdyRoot({
+        userId: req.user?.sub,
+        rawRoot,
+        projects: this.projects,
+        settings: this.settings,
+      })
+    } catch (e) {
+      if (e instanceof BdyRootAccessError) {
+        if (e.kind === 'forbidden') throw new ForbiddenException(e.message)
+        throw new BadRequestException(e.message)
+      }
+      throw e
+    }
+  }
+
+  private async authorizeOptionalRoot(
+    req: FastifyRequest,
+    rawRoot: unknown,
+  ): Promise<string | undefined> {
+    if (rawRoot === undefined || rawRoot === null) return undefined
+    if (typeof rawRoot === 'string' && !rawRoot.trim()) return undefined
+    return this.authorizeRoot(req, rawRoot)
+  }
+
   private assertNotRestoring(root: string): void {
     try {
       this.restore.assertNotRestoring(root)
@@ -57,7 +97,9 @@ export class BdyController {
     @Body() body: { root: string; remoteRoot?: string },
   ): Promise<unknown> {
     const requestId = requestIdOf(req)
-    const result = (await this.rpc('tree.init', body, requestId)) as {
+    const root = await this.authorizeRoot(req, body?.root)
+    const rpcBody = { ...(body ?? {}), root }
+    const result = (await this.rpc('tree.init', rpcBody, requestId)) as {
       origin?: string
       imported?: number
       backupOnce?: boolean
@@ -66,7 +108,7 @@ export class BdyController {
       {
         event: 'tree.init.done',
         requestId,
-        rootId: rootId(body.root),
+        rootId: rootId(root),
         origin: result?.origin,
         imported: result?.imported ?? 0,
         backupOnce: Boolean(result?.backupOnce),
@@ -77,17 +119,19 @@ export class BdyController {
   }
 
   @Post('status')
-  status(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
-    return this.rpc('tree.status', body, requestIdOf(req))
+  async status(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
+    const root = await this.authorizeRoot(req, body?.root)
+    return this.rpc('tree.status', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('add')
-  add(
+  async add(
     @Req() req: FastifyRequest,
     @Body() body: { root: string; paths?: string[] },
   ): Promise<unknown> {
-    this.assertNotRestoring(body.root)
-    return this.rpc('tree.add', body, requestIdOf(req))
+    const root = await this.authorizeRoot(req, body?.root)
+    this.assertNotRestoring(root)
+    return this.rpc('tree.add', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('snapshot')
@@ -102,9 +146,10 @@ export class BdyController {
       parentId?: string
     },
   ): Promise<unknown> {
-    this.assertNotRestoring(body.root)
+    const root = await this.authorizeRoot(req, body?.root)
+    this.assertNotRestoring(root)
     const requestId = requestIdOf(req)
-    const rid = rootId(body.root)
+    const rid = rootId(root)
     const started = Date.now()
     log.info(
       {
@@ -129,7 +174,7 @@ export class BdyController {
     const result = (await this.rpc(
       'tree.snapshot',
       {
-        root: body.root,
+        root,
         message: body.message,
         archive: body.archive,
         parentId: body.parentId,
@@ -153,8 +198,9 @@ export class BdyController {
   }
 
   @Post('list')
-  list(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
-    return this.rpc('tree.list', body, requestIdOf(req))
+  async list(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
+    const root = await this.authorizeRoot(req, body?.root)
+    return this.rpc('tree.list', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('switch')
@@ -163,9 +209,10 @@ export class BdyController {
     @Body() body: { root: string; commitId: string; sessionId?: string },
   ): Promise<unknown> {
     const requestId = requestIdOf(req)
+    const root = await this.authorizeRoot(req, body?.root)
     try {
       return await this.restore.switchTo({
-        root: body.root,
+        root,
         commitId: body.commitId,
         sessionId: body.sessionId,
         userId: req.user!.sub,
@@ -179,52 +226,73 @@ export class BdyController {
   }
 
   @Post('checkout')
-  checkout(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
-    return this.rpc('tree.checkout', body, requestIdOf(req))
+  async checkout(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
+    const root = await this.authorizeRoot(req, body?.root)
+    return this.rpc('tree.checkout', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('timeline-status')
-  timelineStatus(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
-    return this.rpc('timeline.status', body, requestIdOf(req))
+  async timelineStatus(
+    @Req() req: FastifyRequest,
+    @Body() body: { root: string },
+  ): Promise<unknown> {
+    const root = await this.authorizeRoot(req, body?.root)
+    return this.rpc('timeline.status', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('netdisk/status')
-  netdiskStatus(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
-    return this.rpc('netdisk.status', body, requestIdOf(req))
+  async netdiskStatus(
+    @Req() req: FastifyRequest,
+    @Body() body: { root: string },
+  ): Promise<unknown> {
+    const root = await this.authorizeRoot(req, body?.root)
+    return this.rpc('netdisk.status', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('netdisk/audit')
-  netdiskAudit(
+  async netdiskAudit(
     @Req() req: FastifyRequest,
     @Body() body: { root: string; commitId: string },
   ): Promise<unknown> {
-    return this.rpc('netdisk.audit', body, requestIdOf(req))
+    const root = await this.authorizeRoot(req, body?.root)
+    return this.rpc('netdisk.audit', { ...(body ?? {}), root }, requestIdOf(req))
   }
 
   @Post('netdisk/auth/begin')
-  netdiskAuthBegin(@Req() req: FastifyRequest): Promise<unknown> {
+  async netdiskAuthBegin(@Req() req: FastifyRequest): Promise<unknown> {
     return this.rpc('netdisk.auth.begin', {}, requestIdOf(req))
   }
 
   @Post('netdisk/auth/poll')
-  netdiskAuthPoll(
+  async netdiskAuthPoll(
     @Req() req: FastifyRequest,
     @Body() body: { deviceCode: string; root?: string },
   ): Promise<unknown> {
-    return this.rpc('netdisk.auth.poll', body, requestIdOf(req))
+    const root = await this.authorizeOptionalRoot(req, body?.root)
+    return this.rpc(
+      'netdisk.auth.poll',
+      root === undefined ? body : { ...(body ?? {}), root },
+      requestIdOf(req),
+    )
   }
 
   @Post('netdisk/auth/import')
-  netdiskAuthImport(
+  async netdiskAuthImport(
     @Req() req: FastifyRequest,
     @Body() body: { accessToken: string; refreshToken?: string; expiresIn?: number; root?: string },
   ): Promise<unknown> {
-    return this.rpc('netdisk.auth.import', body, requestIdOf(req))
+    const root = await this.authorizeOptionalRoot(req, body?.root)
+    return this.rpc(
+      'netdisk.auth.import',
+      root === undefined ? body : { ...(body ?? {}), root },
+      requestIdOf(req),
+    )
   }
 
   @Post('netdisk/sync')
-  netdiskSync(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
-    this.assertNotRestoring(body.root)
-    return this.rpc('netdisk.sync.flush', body, requestIdOf(req))
+  async netdiskSync(@Req() req: FastifyRequest, @Body() body: { root: string }): Promise<unknown> {
+    const root = await this.authorizeRoot(req, body?.root)
+    this.assertNotRestoring(root)
+    return this.rpc('netdisk.sync.flush', { ...(body ?? {}), root }, requestIdOf(req))
   }
 }

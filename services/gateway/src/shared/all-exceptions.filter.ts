@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common'
 import { type FastifyReply, type FastifyRequest } from 'fastify'
 import { requestLogger } from './logger'
+import { redactUrlPath } from './redact-url'
 
 // Q72: 错误可见、带上下文（哪个请求、哪个路径、哪一步失败），错误响应带 request id
 @Catch()
@@ -26,7 +27,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       {
         err: exception instanceof Error ? exception.message : String(exception),
         status,
-        path: req.url,
+        path: redactUrlPath(req.url),
       },
       'unhandled exception',
     )
