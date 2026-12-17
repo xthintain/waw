@@ -51,7 +51,7 @@ waw
     "model": "deepseek-chat", // 缺省 gpt-4o-mini
     "wireFormat": "openai_chat", // openai_chat | anthropic_messages | openai_responses
     "temperature": 0.7, // 可选
-    "reasoningEffort": "medium", // off/low/medium/high，可选
+    "reasoningEffort": "medium", // off|none|minimal|low|medium|high|xhigh|max，可选
     // 推理方言：auto 按 wire + host 推断；显式值优先（同族 wire 内生效）
     "reasoningDialect": "auto", // auto|openai_chat|openai_chat_deepseek|openai_chat_sglang|openai_responses|anthropic_claude|anthropic_deepseek|gemini_native|noop
     "contextTokens": 128000, // 可选：顶栏 ctx 计量分母（缺省只显示用量）
@@ -107,7 +107,7 @@ waw
 - **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `███ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 4 个 → 80 列 3 个 → 50 列 2 个 → 40 列以下**整行消失**（`HEADER_MIN_COLUMNS = 40`，连状态药丸也不画）。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
 - **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`，其中 `reserved = pinnedRows + 2`、`pinnedRows = planTopbar(...).rows + 2（状态栏 + 输入行）+ (palette ? 9 : 0) + hitlRows`，`hitlRows = max(1, prompt 行数) + 1`（提示行 + 键位行），最后的 `+2` 是正文外框——`layout/frame-budget.ts` 是这套算术的唯一来源，HITL 门必须计入，否则审批弹层会把输入行挤出帧。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✶` 思考、`●` 工具块（`│` 递进输出）、`·`/`✗` 系统行（HITL 不是转写块，而是钉固区的提问门，见 `feed/HitlPrompt.tsx`）；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。`stream/rhythm.ts` 决定**块与块之间的空行**，按关系而不是统一值分配：连续工具调用、连续系统行、挂在工具下的备注是 0（同一批工作），同一轮内的视角切换（思考 → 工具 → 正文 → 收尾轨道）是 1，用户消息前是 3（换轮）。空行归**后一个块**所有并计入它的高度，所以窗口顶端裁剪时先掉空气再掉内容，渲染器与行预算读同一个数；旧的 `USER_GAP` 按渲染器下标算，窗口一旦切片就会错位。运行结束后所有思考段收成 `thought · N chars · ctrl+e` 一行，只有运行中的最后一段保留窗口（`think-model.ts` 的 `thinkModeFor`），否则一段十行灰字会一直压在两句答案上——从 JSONL 重载的会话里更是永远不消失。
 - **钉固区（底段）**：运行中的工具行 + HITL 弹层 + 输入行 + 状态栏。运行中（turn 未闭合）追加一个合成 `working` 底边块，交给 `fitStream` 一并预算，因此底部边缘始终反映实况。输入行渲染一个**合成的闪烁光标** `▊`（`input/TextInput.tsx`），窄宽度下缓冲区围绕光标开窗以保整行只有一行高。
-- **状态栏（底）**：`enter send` + 斜杠命令名册（`/new /resume /clear /reasoning /tools /plugins /help /quit`）+ agent 状态 + 右侧键位提示（`ctrl+r reasoning` `ctrl+shift+l layout`）。与顶栏同样右→左降级。
+- **状态栏（底）**：`enter send` + 斜杠命令名册（`/new /resume /clear /compact /reasoning /tools /plugins /modules /config /model /help /quit`）+ agent 状态 + 右侧键位提示（`ctrl+r reasoning` `ctrl+shift+l layout`）。与顶栏同样右→左降级。
 
 > ⚠️ **以下为 2026-09-10 推倒重建前的旧设计，当前实现中不存在**，摘记供检索历史用：
 >
@@ -128,21 +128,21 @@ waw
 
 > ⚠️ 旧文档在此处写的 `scrollOffset` / `useWindowSize()`（SIGWINCH）/ `viewport-lines.ts` 指纹缓存 / 每 80ms 只重绘所在行 / `layout.frameLayout` 均为旧实现，当前不存在。
 
-| 按键                  | 作用                                                                          |
-| --------------------- | ----------------------------------------------------------------------------- |
-| `Enter`               | 发送消息                                                                      |
-| `Esc`                 | 关闭当前浮层/思考窗口/菜单/调色板（**CLI 中不中断运行**）                     |
-| `Ctrl+C`              | **任何模式下都是退出**（优先级最高，含 overlay/菜单/布局模式/调色板）         |
-| `Ctrl+E`              | 折叠 ↔ 展开**页面上最后一段思考**（`thinkToggle`；不是交换折叠）              |
-| `Ctrl+O`              | 折叠 ↔ 展开**页面上最后一条工具输出**（`toolToggle`；默认 6 行 + `⋯ N more`） |
-| 鼠标左键点块          | 展开/收起**点中的那一块**（工具卡即 `toolToggle`；思考段打开 pager）          |
-| `Ctrl+R`              | 循环推理强度 off → low → medium → high → off                                  |
-| `Ctrl+L`              | 切换布局模式（`Ctrl+Shift+L` 同效；Ink 无法可靠区分该修饰键，故不 gate）      |
-| `Ctrl+M`              | 聚焦/关闭菜单栏                                                               |
-| 滚轮                  | **内部滚动**回看历史（任何模式下都生效；`WHEEL_STEP=6` 视觉行，0 = 跟随）     |
-| `↑` `↓` `PgUp` `PgDn` | 页面/光标导航（思考 pager 聚焦时归 pager）                                    |
-| 鼠标拖选              | 需按住 **Shift**（SGR 上报期间终端不自行选择；见上「滚轮」）                  |
-| 审批弹层 `y` / `n`    | shell 黑名单命令批准 / 拒绝（输入后 Enter 提交）                              |
+| 按键                  | 作用                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `Enter`               | 发送消息                                                                           |
+| `Esc`                 | 关闭当前浮层/思考窗口/菜单/调色板（**CLI 中不中断运行**）                          |
+| `Ctrl+C`              | **任何模式下都是退出**（优先级最高，含 overlay/菜单/布局模式/调色板）              |
+| `Ctrl+E`              | 折叠 ↔ 展开**页面上最后一段思考**（`thinkToggle`；不是交换折叠）                   |
+| `Ctrl+O`              | 折叠 ↔ 展开**页面上最后一条工具输出**（`toolToggle`；默认 6 行 + `⋯ N more`）      |
+| 鼠标左键点块          | 展开/收起**点中的那一块**（工具卡即 `toolToggle`；思考段打开 pager）               |
+| `Ctrl+R`              | 循环推理强度 off → low → medium → high → off（其余档位经 `/reasoning` 或菜单设置） |
+| `Ctrl+L`              | 切换布局模式（`Ctrl+Shift+L` 同效；Ink 无法可靠区分该修饰键，故不 gate）           |
+| `Ctrl+M`              | 聚焦/关闭菜单栏                                                                    |
+| 滚轮                  | **内部滚动**回看历史（任何模式下都生效；`WHEEL_STEP=6` 视觉行，0 = 跟随）          |
+| `↑` `↓` `PgUp` `PgDn` | 页面/光标导航（思考 pager 聚焦时归 pager）                                         |
+| 鼠标拖选              | 需按住 **Shift**（SGR 上报期间终端不自行选择；见上「滚轮」）                       |
+| 审批弹层 `y` / `n`    | shell 黑名单命令批准 / 拒绝（输入后 Enter 提交）                                   |
 
 > 退出语义：**退出即中断**——运行中的 run 先 abort，不留后台任务；已落盘进度不丢。退出统一恢复终端（光标 + 关闭鼠标上报）。
 >
@@ -167,16 +167,20 @@ TUI **不画自己的底色**，它画在终端底色上。因此配色不是「
 
 注册表在 `tui/src/slash/commands.ts`（纯数据 + `filterCommands` 名字/描述过滤，模块整体无 React 无状态，可单测）。**匹配只看行的 NAME 部分**，所以 `/reasoning high` 在参数输入期间仍匹配到 `reasoning` 并把参数交给 handler。
 
-| 命令                | 作用                                               |
-| ------------------- | -------------------------------------------------- |
-| `/new`              | 新建会话并切换（`Ctrl+N`）                         |
-| `/resume`           | 列出可恢复会话并恢复                               |
-| `/clear`            | 清屏（重置滚动缓冲）                               |
-| `/reasoning [级别]` | 设置推理强度 off/low/medium/high（`Ctrl+R`）       |
-| `/tools`            | 打开工具清单（全屏 overlay，`esc` 关闭；不改布局） |
-| `/plugins`          | 打开插件注册表                                     |
-| `/help`             | 显示帮助                                           |
-| `/quit`             | 退出 waw（`Ctrl+C`）                               |
+| 命令                | 作用                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `/new`              | 新建会话并切换（`Ctrl+N`）                                                            |
+| `/resume`           | 列出可恢复会话并恢复                                                                  |
+| `/clear`            | 清屏（重置滚动缓冲）                                                                  |
+| `/compact`          | 立即压缩当前会话上下文                                                                |
+| `/reasoning [级别]` | 设置推理强度 `off\|none\|minimal\|low\|medium\|high\|xhigh\|max`（`Ctrl+R` 循环四档） |
+| `/tools`            | 打开工具清单（全屏 overlay，`esc` 关闭；不改布局）                                    |
+| `/plugins`          | 打开插件注册表                                                                        |
+| `/modules`          | 查看程序由哪些模块组成                                                                |
+| `/config`           | 打开配置面板                                                                          |
+| `/model`            | 选择当前供应商的模型                                                                  |
+| `/help`             | 显示帮助                                                                              |
+| `/quit`             | 退出 waw（`Ctrl+C`）                                                                  |
 
 运行中发送的普通消息**不丢弃**：进入运行队列（`tui/src/agent/action-queue.ts`），当前 run 下一轮 LLM 调用前 dequeue 合并重发并注入 P1/P2/P3 优先级指引（真正的插队，非排队等下一 run）。
 
@@ -759,9 +763,10 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
 
 桌面端把「工作区文件 + 当时那段对话」存成同一个节点，项目行下给出一条可折叠的时间线。宿主
 （`tui/src/host/bdy/`）默认**直接 spawn** `native/bdy-core`，不经 gateway / agent-service，语义与
-web 工程树一致。`WAW_TOOL_RUNTIME=rust` 时改为 `native/waw-tools` 的 `BdyHost` **单宿主持有**
-（`bdy.rpc` / `bdy.stop`），TS 时间线与 `bdy::*` 原生工具复用同一子进程；Windows 与 `ts` 模式仍走
-TS 直连。
+web 工程树一致。默认 `WAW_TOOL_RUNTIME=rust` 时改为 `native/waw-tools` 的 `BdyHost` **单宿主持有**
+（`bdy.rpc` / `bdy.stop`），TS 时间线与 `bdy::*` 原生工具复用同一子进程；Windows 与 `WAW_TOOL_RUNTIME=ts`
+模式仍走 TS 直连。（`WAW_TOOL_RUNTIME` 默认 `rust`，`ts` 即时回退，`shadow` 只对无副作用工具双跑并记录差异；
+`native/waw-tools` 已迁 39 个工具，定义/schema 仍全在 TS 并以 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结。）
 
 - **构建**：`pnpm build:bdy-core`（产物 `native/bdy-core/dist/bdy-core`，`BDY_CORE_BIN` 可覆盖）；
   宿主 cwd 是 `<repo>/tui`，默认候选 `../native/bdy-core/dist/bdy-core[.exe]`。缺失时 `/tree/*`
@@ -1044,7 +1049,7 @@ tui/test/       渲染与集成测试（app.render / components / stream / hitl-
 tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / config/*）
 ```
 
-### 内置工具面（v1，共 9 个）
+### 内置工具面（共享包，HEAD 共 121 个，下表为核心示例）
 
 | 工具              | 说明                                                                                 |
 | ----------------- | ------------------------------------------------------------------------------------ |
@@ -1062,17 +1067,19 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 只差宿主能不能承载某个**表面**。表面由端口是否存在表达（`DesktopToolPorts.report/suggest` 可选），而不是
 一个让工具包分支的 mode 字符串：
 
-| 宿主    | 注册 | `tools[]` | 缺席                                                                             |
-| ------- | ---- | --------- | -------------------------------------------------------------------------------- |
-| CLI     | 100  | 37        | `ui::present` `ui::report` `ui::suggest` `cmd::task` `misc::remote_agent_daemon` |
-| desktop | 106  | 41        | —                                                                                |
+| 宿主    | 注册 | `tools[]` | 缺席                                                                                             |
+| ------- | ---- | --------- | ------------------------------------------------------------------------------------------------ |
+| CLI     | 115  | 51        | `ui::present` `ui::report` `ui::suggest` `cmd::task` `misc::remote_agent_daemon` `host::restart` |
+| desktop | 121  | 55        | —                                                                                                |
 
 两个宿主都启用**按需广告**（`ToolDisclosure`）：常驻核心是执行/文件/HITL/工作区/网络/search+load/skill/
-plan/goal/subagent/memory/会话上下文检索 `session::search_context`/标题；其余包（spec/workflow/bdy/sandbox/
-plugin/code/scheduler）只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给
+design tree/plan/goal/subagent/memory/会话上下文检索 `session::search_context`/标题；其余包（spec/workflow/bdy/sandbox/
+plugin/code/github/scheduler/llm/browser_use 等，以及工程树等条件包）只注册不广告，走与插件/MCP **同一条**
+`tool::search` → `tool::load` 流程：search 只给
 brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期
 （`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置
 工具默认按需。**六个宿主表面工具**列在 `desktop-tool-names.ts` 的 `HOST_SURFACE_TOOLS`，注册断言会跳过它们。
+当前 HEAD 的工具目录以 `tui/test/fixtures/tool-catalog.snapshot.json`（快照测试）为权威（121 个）；改动工具定义需显式更新该 fixture。
 
 系统提示的规则按**表面**注入而不是按 mode（`system-prompt.ts` 的 `surfacesOf`）：没有任务注册表的宿主拿到
 「把等待留在一次 shell 调用里」而不是「挂后台用 `cmd::task`」；`TASK_CHAIN_ROUTER_RULES` 同样按
@@ -1165,7 +1172,7 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
 
 ## 已知边界（v1）
 
-- 内置工具面：CLI 注册 100 个（= 共享包的 106 减去 6 个宿主表面工具），其中 37 个常驻在 `tools[]`，
+- 内置工具面：CLI 注册 115 个（= 共享包的 121 减去 6 个宿主表面工具），其中 51 个常驻在 `tools[]`，
   其余走 `tool::search` → `tool::load`。`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书
   （`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。npm 市场安装与从 claude mcpServers /
   codex TOML 的**导入器**（`origin: 'import'`）已有客户端入口，但没有独立的 npm registry 搜索。
