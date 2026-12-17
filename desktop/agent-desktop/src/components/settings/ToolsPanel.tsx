@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   isTuiHostConnected,
   probeTuiHost,
@@ -18,14 +18,16 @@ import {
   orderGuidance,
   type ToolGuidanceRow,
 } from '../../settings/tool-guidance'
-import { ThemeSelect } from './ThemeSelect'
 
 const PAGE_SIZE = 12
 /** Mirrors the host's `MAX_GUIDANCE_CHARS`. */
 const MAX_GUIDANCE_CHARS = 4_000
+const QUICK_CATEGORY_LIMIT = 5
+
+type ToolsTab = 'catalog' | 'guidance' | 'permissions'
 
 type Props = {
-  /** 权限策略行（Shell / 浏览器等），由 Settings 传入 FieldRow */
+  /** 权限策略面板（Shell / 工具黑名单），由 Settings 传入 */
   policy: ReactNode
 }
 
@@ -33,13 +35,9 @@ type CatalogRow = BuiltinToolEntry & {
   kind: string
   state: string
   liveDesc: string
-  /** The definition's usage note, empty when it has none. */
   usage: string
-  /** The definition's own note, present only while `usage` is a user edit. */
   usageDefault?: string
-  /** True when `usage` comes from the host's guidance store. */
   overridden?: boolean
-  /** `builtin` / `plugin` / `mcp`; empty when the definition did not say. */
   source: string
 }
 
@@ -82,19 +80,43 @@ function toCatalogRow(live: TuiToolEntry, meta?: BuiltinToolEntry): CatalogRow {
   }
 }
 
+/**
+ * 紧凑智能分页序列：避免 15 个页码挤成一排，始终保持 ≤ 7 项。
+ */
+function buildPageTokens(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 6) return Array.from({ length: total }, (_, i) => i)
+  const set = new Set<number>([0, total - 1, current])
+  if (current <= 2) {
+    set.add(1)
+    set.add(2)
+  } else if (current >= total - 3) {
+    set.add(total - 2)
+    set.add(total - 3)
+  } else {
+    set.add(current - 1)
+    set.add(current + 1)
+  }
+  const sorted = [...set].filter((i) => i >= 0 && i < total).sort((a, b) => a - b)
+  const tokens: Array<number | 'ellipsis'> = []
+  for (let i = 0; i < sorted.length; i += 1) {
+    const idx = sorted[i]!
+    if (i > 0 && idx - sorted[i - 1]! > 1) tokens.push('ellipsis')
+    tokens.push(idx)
+  }
+  return tokens
+}
+
 export function ToolsPanel({ policy }: Props) {
+  const [activeTab, setActiveTab] = useState<ToolsTab>('catalog')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string>('all')
+  const [moreCatOpen, setMoreCatOpen] = useState(false)
+  const moreCatRef = useRef<HTMLDivElement>(null)
   const [page, setPage] = useState(0)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [liveTools, setLiveTools] = useState<TuiToolEntry[]>([])
   const [liveNote, setLiveNote] = useState('')
-  /** The guidance audit opens on the gaps; the full list is one click away. */
   const [showAllGuide, setShowAllGuide] = useState(false)
-  /**
-   * The one row being edited. The draft lives here, not in the row, so a filter
-   * that hides the row cannot take the user's words with it.
-   */
   const [editing, setEditing] = useState<{ name: string; draft: string } | null>(null)
   const [editBusy, setEditBusy] = useState<'save' | 'polish' | null>(null)
   const [editNote, setEditNote] = useState<{ text: string; err?: boolean } | null>(null)
@@ -112,16 +134,41 @@ export function ToolsPanel({ policy }: Props) {
     })()
   }, [])
 
+  useEffect(() => {
+    if (!moreCatOpen) return
+    const onDown = (event: PointerEvent) => {
+      if (!moreCatRef.current?.contains(event.target as Node)) setMoreCatOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    return () => window.removeEventListener('pointerdown', onDown)
+  }, [moreCatOpen])
+
   const metaByName = useMemo(() => {
     const map = new Map<string, BuiltinToolEntry>()
     for (const t of BUILTIN_TOOLS) map.set(t.name, t)
     return map
   }, [])
-  /** Host /tools is the sole inventory truth. */
+
   const catalog = useMemo(
     () => liveTools.map((t) => toCatalogRow(t, metaByName.get(t.name))),
     [liveTools, metaByName],
   )
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const tool of catalog) {
+      counts.set(tool.category, (counts.get(tool.category) ?? 0) + 1)
+    }
+    return TOOL_CATEGORY_ORDER.filter((id) => (counts.get(id) ?? 0) > 0).map((id) => ({
+      id,
+      label: categoryLabel(id),
+      count: counts.get(id) ?? 0,
+    }))
+  }, [catalog])
+
+  const quickCategories = categoryCounts.slice(0, QUICK_CATEGORY_LIMIT)
+  const overflowCategories = categoryCounts.slice(QUICK_CATEGORY_LIMIT)
+  const selectedOverflow = overflowCategories.find((item) => item.id === category) ?? null
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -147,13 +194,27 @@ export function ToolsPanel({ policy }: Props) {
   const flat = filtered
   const pageCount = Math.max(1, Math.ceil(flat.length / PAGE_SIZE))
   const safePage = Math.min(page, pageCount - 1)
-  const pageTools = flat.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
-  const pageGroups = useMemo(() => groupByCategory(pageTools), [pageTools])
+  const pageStart = safePage * PAGE_SIZE
+  const pageTools = flat.slice(pageStart, pageStart + PAGE_SIZE)
+  const pageTokens = useMemo(() => buildPageTokens(safePage, pageCount), [safePage, pageCount])
 
-  // The guidance audit follows the same search and category filters as the
-  // catalog above it — one query box, one answer. Only built-in tools are
-  // counted: MCP servers, skill books and plugin tools are not definitions of
-  // ours, and their "missing" usage note is not something this program can fix.
+  const allBuiltinGuidance = useMemo<ToolGuidanceRow[]>(
+    () =>
+      orderGuidance(
+        catalog
+          .filter((tool) => tool.kind === 'tool' && (!tool.source || tool.source === 'builtin'))
+          .map((tool) => ({
+            name: tool.name,
+            category: tool.category,
+            summary: tool.summary,
+            usage: tool.usage,
+            ...(tool.overridden ? { overridden: true, usageDefault: tool.usageDefault } : {}),
+          })),
+      ),
+    [catalog],
+  )
+  const totalCoverage = useMemo(() => guidanceCoverage(allBuiltinGuidance), [allBuiltinGuidance])
+
   const guidanceRows = useMemo<ToolGuidanceRow[]>(
     () =>
       orderGuidance(
@@ -171,6 +232,7 @@ export function ToolsPanel({ policy }: Props) {
   )
   const coverage = useMemo(() => guidanceCoverage(guidanceRows), [guidanceRows])
   const guideRows = showAllGuide ? guidanceRows : coverage.missing
+  const overrideCount = useMemo(() => guidanceOverrideCount(guidanceRows), [guidanceRows])
 
   async function refreshTools(): Promise<void> {
     setLiveTools(await tuiFetchTools())
@@ -181,12 +243,18 @@ export function ToolsPanel({ policy }: Props) {
     setEditNote(null)
   }
 
+  function openGuidanceEditorFromCatalog(tool: CatalogRow): void {
+    setActiveTab('guidance')
+    setShowAllGuide(true)
+    setEditing({ name: tool.name, draft: tool.usage })
+    setEditNote(null)
+  }
+
   function cancelEdit(): void {
     setEditing(null)
     setEditNote(null)
   }
 
-  /** Save the draft; an empty draft is the host's "restore default". */
   async function saveEdit(): Promise<void> {
     const current = editing
     if (!current || editBusy) return
@@ -194,7 +262,6 @@ export function ToolsPanel({ policy }: Props) {
     const res = await tuiSaveToolGuidance(current.name, current.draft)
     setEditBusy(null)
     if (!res.ok) {
-      // The draft stays exactly as typed; only the reason is new.
       setEditNote({ text: res.message || '保存失败', err: true })
       return
     }
@@ -202,12 +269,10 @@ export function ToolsPanel({ policy }: Props) {
     setEditNote({
       text: res.overridden ? '已保存，下一轮对话生效。' : '已恢复默认，下一轮对话生效。',
     })
-    // A saved gap note leaves the gaps-only list; keep the row in view.
     if (res.overridden) setShowAllGuide(true)
     await refreshTools()
   }
 
-  /** Rewrite the draft with the default model. Never saves on its own. */
   async function polishEdit(): Promise<void> {
     const current = editing
     if (!current || editBusy || !canPolish(current.draft)) return
@@ -238,379 +303,514 @@ export function ToolsPanel({ policy }: Props) {
     await refreshTools()
   }
 
-  const overrideCount = useMemo(() => guidanceOverrideCount(guidanceRows), [guidanceRows])
-
-  const categoryOptions = [
-    { value: 'all', label: `全部 · ${catalog.length}` },
-    ...TOOL_CATEGORY_ORDER.map((id) => {
-      const count = catalog.filter((tool) => tool.category === id).length
-      return { value: id, label: `${categoryLabel(id)} · ${count}` }
-    }).filter((opt) => !opt.label.endsWith(' · 0')),
-  ]
-
   return (
     <section className="settings-section tools-panel">
-      <div className="models-head">
-        <div>
-          <h3>工具与权限</h3>
+      <header className="models-head">
+        <h3>工具与权限</h3>
+      </header>
+
+      <div className="open-toolbar tools-main-tabs">
+        <div className="underline-tabs" role="tablist" aria-label="工具与权限视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'catalog'}
+            className={activeTab === 'catalog' ? 'underline-tab on' : 'underline-tab'}
+            onClick={() => setActiveTab('catalog')}
+          >
+            工具目录 <span>{catalog.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'guidance'}
+            className={activeTab === 'guidance' ? 'underline-tab on' : 'underline-tab'}
+            onClick={() => setActiveTab('guidance')}
+          >
+            指导覆盖{' '}
+            <span>
+              {totalCoverage.withGuidance}/{totalCoverage.total}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'permissions'}
+            className={activeTab === 'permissions' ? 'underline-tab on' : 'underline-tab'}
+            onClick={() => setActiveTab('permissions')}
+          >
+            权限与安全
+          </button>
         </div>
       </div>
 
-      <div className="models-box">
-        <div className="models-box-head">
-          <strong>权限策略</strong>
-          <span className="settings-row-note">本地偏好</span>
-        </div>
-        {policy}
-      </div>
-
-      <div className="models-box">
-        <div className="models-box-head">
-          <strong>运行时工具目录</strong>
-          <span className="settings-row-note">
-            {liveNote ||
-              `${catalog.length} 个已接线 · 每页 ${PAGE_SIZE}${
-                flat.length > 0 ? ` · ${safePage + 1}/${pageCount}` : ''
-              }${query.trim() ? ` · ${flat.length} 个结果` : ''}`}
-          </span>
-        </div>
-
-        <div className="tools-toolbar">
-          <div className="catalog-search tools-search">
-            <svg
-              className="catalog-search-icon"
-              width="14"
-              height="14"
-              viewBox="0 0 14 14"
-              aria-hidden
+      {activeTab === 'catalog' ? (
+        <div className="tools-view">
+          <div className="policy-quiet-line">
+            <span className="policy-quiet-copy">
+              <i className="dot on" aria-hidden />
+              <span>命令执行免普通 HITL，仅硬编码禁止删除系统根目录与关键位置</span>
+            </span>
+            <button
+              type="button"
+              className="text-action accent"
+              onClick={() => setActiveTab('permissions')}
             >
-              <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <path
-                d="M9.2 9.2 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
+              配置权限 →
+            </button>
+          </div>
+
+          <div className="tools-filter-strip">
+            <label className="inline-search tools-inline-search">
+              <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
+                <circle
+                  cx="6"
+                  cy="6"
+                  r="4.25"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                />
+                <path
+                  d="M9.2 9.2 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <input
+                type="search"
+                value={query}
+                placeholder="搜索工具名、用途或分类…"
+                aria-label="搜索运行时工具"
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setPage(0)
+                }}
               />
-            </svg>
-            <input
-              className="theme-field catalog-search-input"
-              type="search"
-              value={query}
-              placeholder="搜索工具名、说明或分类…"
-              aria-label="搜索运行时工具"
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setPage(0)
-              }}
-            />
-            {query.trim() ? (
+              {query.trim() ? (
+                <button
+                  type="button"
+                  className="inline-search-clear"
+                  aria-label="清除搜索"
+                  onClick={() => {
+                    setQuery('')
+                    setPage(0)
+                  }}
+                >
+                  ×
+                </button>
+              ) : null}
+            </label>
+
+            <div className="tools-cat-links" role="group" aria-label="工具分类">
               <button
                 type="button"
-                className="catalog-search-clear"
-                aria-label="清除搜索"
+                className={category === 'all' ? 'cat-link on' : 'cat-link'}
                 onClick={() => {
-                  setQuery('')
+                  setCategory('all')
                   setPage(0)
                 }}
               >
-                清除
+                全部
               </button>
-            ) : null}
-          </div>
-          <ThemeSelect
-            value={category}
-            ariaLabel="工具分类"
-            options={categoryOptions}
-            onChange={(value) => {
-              setCategory(value)
-              setPage(0)
-            }}
-          />
-        </div>
-
-        {liveNote ? (
-          <p className="settings-row-note models-empty">{liveNote}</p>
-        ) : flat.length === 0 ? (
-          <p className="settings-row-note models-empty">没有匹配的工具。</p>
-        ) : (
-          <div className="tools-stack">
-            {pageGroups.map((group) => (
-              <div key={group.id} className="tools-group">
-                <div className="catalog-group-label">
-                  {group.label}
-                  <span className="tools-group-count">{group.tools.length}</span>
+              {quickCategories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={category === cat.id ? 'cat-link on' : 'cat-link'}
+                  onClick={() => {
+                    setCategory(cat.id)
+                    setPage(0)
+                  }}
+                >
+                  {cat.label} <span>{cat.count}</span>
+                </button>
+              ))}
+              {overflowCategories.length > 0 ? (
+                <div className="cat-more-wrap" ref={moreCatRef}>
+                  <button
+                    type="button"
+                    className={selectedOverflow ? 'cat-link on' : 'cat-link'}
+                    aria-haspopup="menu"
+                    aria-expanded={moreCatOpen}
+                    onClick={() => setMoreCatOpen((v) => !v)}
+                  >
+                    {selectedOverflow
+                      ? `${selectedOverflow.label} ${selectedOverflow.count}`
+                      : '更多'}{' '}
+                    ▾
+                  </button>
+                  {moreCatOpen ? (
+                    <ul className="cat-more-menu" role="menu">
+                      {overflowCategories.map((cat) => (
+                        <li key={cat.id}>
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={category === cat.id}
+                            className={category === cat.id ? 'on' : undefined}
+                            onClick={() => {
+                              setCategory(cat.id)
+                              setPage(0)
+                              setMoreCatOpen(false)
+                            }}
+                          >
+                            <span>{cat.label}</span>
+                            <span className="cat-more-count">{cat.count}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
-                {group.tools.map((tool) => {
+              ) : null}
+            </div>
+          </div>
+
+          {liveNote ? (
+            <p className="settings-row-note models-empty">{liveNote}</p>
+          ) : flat.length === 0 ? (
+            <p className="settings-row-note models-empty">没有匹配的工具。</p>
+          ) : (
+            <>
+              <div className="tools-col-head" aria-hidden>
+                <span>工具标识</span>
+                <span>能力说明</span>
+                <span>分类</span>
+                <span className="tools-col-right">状态</span>
+              </div>
+
+              <ul className="tools-flat-list">
+                {pageTools.map((tool) => {
                   const open = expanded === tool.name
+                  const isBuiltinTool =
+                    tool.kind === 'tool' && (!tool.source || tool.source === 'builtin')
                   return (
-                    <article
+                    <li
                       key={tool.name}
-                      className={open ? 'tool-card on' : 'tool-card'}
+                      className={open ? 'tool-flat-row open' : 'tool-flat-row'}
                       data-wired="1"
                     >
                       <button
                         type="button"
-                        className="tool-card-main"
+                        className="tool-flat-trigger"
                         aria-expanded={open}
                         onClick={() =>
                           setExpanded((current) => (current === tool.name ? null : tool.name))
                         }
                       >
-                        <div className="tool-card-title">
-                          <strong className="tool-card-name">{tool.displayName}</strong>
-                          <i className="chip">{categoryLabel(tool.category)}</i>
-                          <i className="chip ok">{tool.state || 'loaded'}</i>
-                        </div>
-                        <p className="tool-card-summary">{tool.summary}</p>
-                        <p className="tool-card-canonical">{tool.name}</p>
+                        <code className="tool-flat-id">{tool.name}</code>
+                        <span className="tool-flat-summary">{tool.summary}</span>
+                        <span className="tool-flat-cat">{categoryLabel(tool.category)}</span>
+                        <span className="tool-flat-state">
+                          <i className="dot on" aria-hidden />
+                          <code>{tool.state || 'loaded'}</code>
+                          <span className="tool-flat-chev" aria-hidden>
+                            {open ? '▾' : '▸'}
+                          </span>
+                        </span>
                       </button>
+
                       {open ? (
-                        <div className="tool-card-detail">
-                          <p>{tool.description || tool.liveDesc || '—'}</p>
-                          <ul className="tool-card-meta">
-                            <li>
-                              <span>分类</span>
-                              <span>{categoryLabel(tool.category)}</span>
-                            </li>
-                            <li>
-                              <span>来源</span>
-                              <span>{tool.kind}</span>
-                            </li>
-                            <li>
-                              <span>状态</span>
-                              <span>{tool.state}</span>
-                            </li>
-                          </ul>
+                        <div className="tool-flat-detail">
+                          <p className="tool-flat-desc">
+                            {tool.description || tool.liveDesc || '—'}
+                          </p>
+                          <div className="tool-flat-foot">
+                            <span className="tool-flat-meta">
+                              来源：{tool.source || tool.kind} · 指导：
+                              {tool.overridden
+                                ? '已自定义覆盖'
+                                : tool.usage
+                                  ? '已覆盖内置说明'
+                                  : '暂无使用指导'}
+                            </span>
+                            {isBuiltinTool ? (
+                              <button
+                                type="button"
+                                className="text-action accent"
+                                onClick={() => openGuidanceEditorFromCatalog(tool)}
+                              >
+                                编辑使用指导 →
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
                       ) : null}
-                    </article>
+                    </li>
                   )
                 })}
-              </div>
-            ))}
-          </div>
-        )}
+              </ul>
 
-        {flat.length > 0 && pageCount > 1 ? (
-          <div className="catalog-pager">
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={safePage <= 0}
-              onClick={() => setPage(Math.max(0, safePage - 1))}
-            >
-              上一页
-            </button>
-            <span className="catalog-pager-dots" aria-label="页码">
-              {Array.from({ length: pageCount }, (_, pageIndex) => (
-                <button
-                  key={pageIndex}
-                  type="button"
-                  className={pageIndex === safePage ? 'on' : undefined}
-                  aria-current={pageIndex === safePage ? 'page' : undefined}
-                  onClick={() => setPage(pageIndex)}
-                >
-                  {pageIndex + 1}
-                </button>
-              ))}
-            </span>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={safePage >= pageCount - 1}
-              onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}
-            >
-              下一页
-            </button>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="models-box">
-        <div className="models-box-head">
-          <strong>内置指导 Skill</strong>
-          <span className="settings-row-note">
-            {liveNote
-              ? '等待 TUI host'
-              : `${coverage.withGuidance}/${coverage.total} 有指导${
-                  coverage.missing.length > 0 ? ` · 缺 ${coverage.missing.length}` : ''
-                }${overrideCount > 0 ? ` · ${overrideCount} 个已自定义` : ''}`}
-          </span>
-        </div>
-        {editNote ? (
-          <p
-            className={
-              editNote.err ? 'settings-row-note guide-note err' : 'settings-row-note guide-note'
-            }
-          >
-            {editNote.text}
-          </p>
-        ) : null}
-
-        {liveNote ? (
-          <p className="settings-row-note models-empty">{liveNote}</p>
-        ) : guidanceRows.length === 0 ? (
-          <p className="settings-row-note models-empty">
-            {catalog.length === 0 ? '宿主没有返回任何工具。' : '没有匹配的工具。'}
-          </p>
-        ) : (
-          <>
-            {guideRows.length > 0 ? (
-              <>
-                {editing && !isEditingVisible(editing.name, guideRows) ? (
-                  <div className="guide-orphan">
-                    <span>
-                      正在编辑 <code>{editing.name}</code>，当前筛选下不可见；草稿已保留。
-                    </span>
+              <div className="tools-pager">
+                <span className="tools-pager-info">
+                  第 {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, flat.length)} 项，共{' '}
+                  {flat.length} 个已加载工具
+                </span>
+                {pageCount > 1 ? (
+                  <nav className="tools-pager-nav" aria-label="页码">
                     <button
                       type="button"
-                      className="btn ghost"
-                      onClick={() => {
-                        setQuery('')
-                        setCategory('all')
-                        setShowAllGuide(true)
-                        setPage(0)
-                      }}
+                      className="pager-link"
+                      disabled={safePage <= 0}
+                      onClick={() => setPage(Math.max(0, safePage - 1))}
                     >
-                      清除筛选
+                      ‹ 上一页
                     </button>
-                  </div>
+                    {pageTokens.map((token, idx) =>
+                      token === 'ellipsis' ? (
+                        <span key={`e-${idx}`} className="pager-ellipsis" aria-hidden>
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={token}
+                          type="button"
+                          className={token === safePage ? 'pager-num on' : 'pager-num'}
+                          aria-current={token === safePage ? 'page' : undefined}
+                          onClick={() => setPage(token)}
+                        >
+                          {token + 1}
+                        </button>
+                      ),
+                    )}
+                    <button
+                      type="button"
+                      className="pager-link"
+                      disabled={safePage >= pageCount - 1}
+                      onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}
+                    >
+                      下一页 ›
+                    </button>
+                  </nav>
                 ) : null}
-                <ul className="guide-list">
-                  {guideRows.map((tool) => {
-                    const isEditing = editing?.name === tool.name
-                    return (
-                      <li
-                        key={tool.name}
-                        className={[
-                          'guide-row',
-                          tool.usage ? '' : 'missing',
-                          isEditing ? 'editing' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                      >
-                        <div className="guide-head">
-                          <code className="guide-name">{tool.name}</code>
-                          <i className="chip">{categoryLabel(tool.category)}</i>
-                          {tool.overridden ? <i className="chip ok">已改</i> : null}
-                          {tool.usage ? null : <i className="chip warn">缺指导</i>}
-                          {isEditing ? null : (
-                            <span className="guide-head-actions">
-                              {tool.overridden ? (
-                                <button
-                                  type="button"
-                                  className="btn ghost guide-action"
-                                  disabled={editBusy !== null}
-                                  onClick={() => void restoreDefault(tool.name)}
-                                >
-                                  恢复默认
-                                </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                className="btn ghost guide-action"
-                                onClick={() => startEdit(tool)}
-                              >
-                                {tool.usage ? '编辑' : '补写'}
-                              </button>
-                            </span>
-                          )}
-                        </div>
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
 
-                        {isEditing && editing ? (
-                          <div className="guide-editor">
-                            <textarea
-                              className="theme-field guide-editor-input"
-                              value={editing.draft}
-                              rows={4}
-                              maxLength={MAX_GUIDANCE_CHARS}
-                              aria-label={`${tool.name} 的工具指导`}
-                              placeholder="写清楚什么时候该用这个工具、什么时候不该用；别重复它做什么。"
-                              onChange={(event) =>
-                                setEditing({ name: tool.name, draft: event.target.value })
-                              }
-                            />
-                            <div className="guide-editor-actions">
-                              <button
-                                type="button"
-                                className="btn solid"
-                                disabled={
-                                  editBusy !== null || !draftDirty(editing.draft, tool.usage)
-                                }
-                                onClick={() => void saveEdit()}
-                              >
-                                {editBusy === 'save' ? '保存中…' : '保存'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn ghost"
-                                disabled={editBusy !== null || !canPolish(editing.draft)}
-                                onClick={() => void polishEdit()}
-                              >
-                                {editBusy === 'polish' ? '润色中…' : '润色'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn ghost"
-                                disabled={editBusy !== null}
-                                onClick={cancelEdit}
-                              >
-                                取消
-                              </button>
-                              <span className="guide-editor-count">
-                                {editing.draft.trim().length}/{MAX_GUIDANCE_CHARS}
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <p className="guide-text">{tool.usage || '没有 usage'}</p>
-                            {tool.overridden ? (
-                              <p className="guide-text guide-default">
-                                默认：{tool.usageDefault?.trim() || '（原本没有）'}
-                              </p>
-                            ) : null}
-                          </>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </>
-            ) : (
-              <p className="settings-row-note">全部工具都有指导。</p>
-            )}
-            <div className="guide-actions">
+      {activeTab === 'guidance' ? (
+        <div className="tools-view">
+          <div className="guidance-top-row">
+            <span className="settings-row-note">
+              {liveNote
+                ? '等待 TUI host'
+                : `${coverage.withGuidance}/${coverage.total} 有指导${
+                    coverage.missing.length > 0 ? ` · 缺 ${coverage.missing.length}` : ''
+                  }${overrideCount > 0 ? ` · ${overrideCount} 个已自定义` : ''}`}
+            </span>
+            <div className="guidance-top-right">
+              <label className="inline-search tools-inline-search">
+                <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
+                  <circle
+                    cx="6"
+                    cy="6"
+                    r="4.25"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                  />
+                  <path
+                    d="M9.2 9.2 12 12"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <input
+                  type="search"
+                  value={query}
+                  placeholder="筛选工具指导…"
+                  aria-label="筛选工具指导"
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
               <button
                 type="button"
-                className="btn ghost"
+                className="text-action accent"
                 aria-pressed={showAllGuide}
                 onClick={() => setShowAllGuide((value) => !value)}
               >
                 {showAllGuide
-                  ? `只看缺指导${coverage.missing.length ? ` · ${coverage.missing.length}` : ''}`
-                  : `显示全部指导 · ${guidanceRows.length}`}
+                  ? `只看缺指导${coverage.missing.length ? ` (${coverage.missing.length})` : ''}`
+                  : `显示全部指导 (${guidanceRows.length})`}
               </button>
             </div>
-          </>
-        )}
-      </div>
+          </div>
+
+          {editNote ? (
+            <p
+              className={
+                editNote.err ? 'settings-row-note guide-note err' : 'settings-row-note guide-note'
+              }
+            >
+              {editNote.text}
+            </p>
+          ) : null}
+
+          {liveNote ? (
+            <p className="settings-row-note models-empty">{liveNote}</p>
+          ) : guidanceRows.length === 0 ? (
+            <p className="settings-row-note models-empty">
+              {catalog.length === 0 ? '宿主没有返回任何工具。' : '没有匹配的工具。'}
+            </p>
+          ) : guideRows.length === 0 ? (
+            <div className="guidance-empty-ok">
+              <i className="dot on" aria-hidden />
+              <span>当前筛选下全部内置工具均已覆盖使用指导。</span>
+              <button
+                type="button"
+                className="text-action accent"
+                onClick={() => setShowAllGuide(true)}
+              >
+                查看全部 {guidanceRows.length} 条 →
+              </button>
+            </div>
+          ) : (
+            <>
+              {editing && !isEditingVisible(editing.name, guideRows) ? (
+                <div className="guide-orphan">
+                  <span>
+                    正在编辑 <code>{editing.name}</code>，当前筛选下不可见；草稿已保留。
+                  </span>
+                  <button
+                    type="button"
+                    className="text-action accent"
+                    onClick={() => {
+                      setQuery('')
+                      setCategory('all')
+                      setShowAllGuide(true)
+                      setPage(0)
+                    }}
+                  >
+                    清除筛选
+                  </button>
+                </div>
+              ) : null}
+
+              <ul className="guide-list">
+                {guideRows.map((tool) => {
+                  const isEditing = editing?.name === tool.name
+                  return (
+                    <li
+                      key={tool.name}
+                      className={[
+                        'guide-row',
+                        tool.usage ? '' : 'missing',
+                        isEditing ? 'editing' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    >
+                      <div className="guide-head">
+                        <code className="guide-name">{tool.name}</code>
+                        <span className="guide-meta-tag">{categoryLabel(tool.category)}</span>
+                        {tool.overridden ? (
+                          <span className="guide-meta-tag ok">· 已自定义</span>
+                        ) : null}
+                        {tool.usage ? null : <span className="guide-meta-tag warn">· 缺指导</span>}
+                        {isEditing ? null : (
+                          <span className="guide-head-actions">
+                            {tool.overridden ? (
+                              <button
+                                type="button"
+                                className="text-action muted"
+                                disabled={editBusy !== null}
+                                onClick={() => void restoreDefault(tool.name)}
+                              >
+                                恢复默认
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="text-action accent"
+                              onClick={() => startEdit(tool)}
+                            >
+                              {tool.usage ? '编辑' : '补写'}
+                            </button>
+                          </span>
+                        )}
+                      </div>
+
+                      {isEditing && editing ? (
+                        <div className="guide-editor">
+                          <textarea
+                            className="guide-editor-input"
+                            value={editing.draft}
+                            rows={4}
+                            maxLength={MAX_GUIDANCE_CHARS}
+                            aria-label={`${tool.name} 的工具指导`}
+                            placeholder="写清楚什么时候该用这个工具、什么时候不该用；别重复它做什么。"
+                            onChange={(event) =>
+                              setEditing({ name: tool.name, draft: event.target.value })
+                            }
+                          />
+                          <div className="guide-editor-actions">
+                            <button
+                              type="button"
+                              className="btn solid"
+                              disabled={editBusy !== null || !draftDirty(editing.draft, tool.usage)}
+                              onClick={() => void saveEdit()}
+                            >
+                              {editBusy === 'save' ? '保存中…' : '保存'}
+                            </button>
+                            <button
+                              type="button"
+                              className="text-action accent"
+                              disabled={editBusy !== null || !canPolish(editing.draft)}
+                              onClick={() => void polishEdit()}
+                            >
+                              {editBusy === 'polish' ? '润色中…' : '✦ AI 润色'}
+                            </button>
+                            <button
+                              type="button"
+                              className="text-action muted"
+                              disabled={editBusy !== null}
+                              onClick={cancelEdit}
+                            >
+                              取消
+                            </button>
+                            <span className="guide-editor-count">
+                              {editing.draft.trim().length}/{MAX_GUIDANCE_CHARS}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="guide-text">{tool.usage || '没有 usage'}</p>
+                          {tool.overridden ? (
+                            <p className="guide-text guide-default">
+                              默认：{tool.usageDefault?.trim() || '（原本没有）'}
+                            </p>
+                          ) : null}
+                        </>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === 'permissions' ? (
+        <div className="tools-view tools-perm-view">
+          <div className="policy-quiet-line">
+            <span className="policy-quiet-copy">
+              <i className="dot on" aria-hidden />
+              <span>
+                默认免普通命令人工审批；删除系统根目录与关键位置由内核硬编码拦截，下方可按需补充自定义黑名单。
+              </span>
+            </span>
+          </div>
+          {policy}
+        </div>
+      ) : null}
     </section>
   )
-}
-
-function groupByCategory(tools: CatalogRow[]) {
-  const map = new Map<string, CatalogRow[]>()
-  for (const tool of tools) {
-    const list = map.get(tool.category) ?? []
-    list.push(tool)
-    map.set(tool.category, list)
-  }
-  return TOOL_CATEGORY_ORDER.filter((id) => map.has(id)).map((id) => ({
-    id,
-    label: categoryLabel(id),
-    tools: map.get(id) ?? [],
-  }))
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   isTuiHostConnected,
   probeTuiHost,
@@ -22,7 +22,6 @@ import {
   skillDraftDirty,
 } from '../../settings/skill-editor'
 
-/** What the editor holds: the whole document, plus what the host last confirmed. */
 type Draft = {
   id: string
   name: string
@@ -33,27 +32,68 @@ type Draft = {
 }
 
 type Busy = 'load' | 'save' | 'polish' | 'restore' | null
+type SkillFilter = 'all' | 'edited'
 
 /**
- * The shipped skill books, editable in place.
- *
- * Why a page of its own rather than a row in 工具与权限: a book is prose the model
- * follows (steps, commands, caveats), not one sentence about when to call a
- * tool. So the editor is a document editor, and the thing it edits is a copy —
- * saving writes `.edited/SKILL.md` beside the shipped file, which is what lets a
- * program upgrade refresh the original without erasing the user's work.
+ * 剥离简介开头重复出现的 `waw-xxx — ` / `name — ` 前缀，保持目录摘要清爽。
+ */
+function cleanSkillSummary(row: TuiBuiltinSkillRow): string {
+  const raw = (row.description || '').trim()
+  if (!raw) return row.name !== row.id ? row.name : '内置技能书'
+  const prefixes = [row.id, row.name].filter(Boolean)
+  for (const prefix of prefixes) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const stripped = raw.replace(new RegExp(`^${escaped}\\s*[—–\\-:]\\s*`, 'i'), '').trim()
+    if (stripped && stripped !== raw) return stripped
+  }
+  return raw
+}
+
+/**
+ * 内置 Skill：无外框左右分栏工作台（左 37% 目录浏览 / 右 63% 直写 SKILL.md 画布）。
+ * 彻底消除列表内展开造成的跳滚，并支持 Ctrl+S 快捷保存与 2px 细容量线。
  */
 export function BuiltinSkillsPanel() {
   const [rows, setRows] = useState<TuiBuiltinSkillRow[]>([])
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<SkillFilter>('all')
   const [note, setNote] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
   const [editNote, setEditNote] = useState<{ text: string; err?: boolean } | null>(null)
+  const autoOpenedRef = useRef(false)
 
-  async function refresh(): Promise<void> {
-    setRows(await tuiFetchBuiltinSkills())
-  }
+  const adopt = useCallback((detail: TuiBuiltinSkillDetail, edited = detail.text): void => {
+    setDraft({
+      id: detail.id,
+      name: detail.name,
+      draft: edited,
+      saved: detail.text,
+      baseText: detail.baseText,
+      ...(detail.descriptionDefault ? { descriptionDefault: detail.descriptionDefault } : {}),
+    })
+  }, [])
+
+  const open = useCallback(
+    async (id: string): Promise<void> => {
+      setBusy('load')
+      setEditNote(null)
+      const detail = await tuiFetchBuiltinSkill(id)
+      setBusy(null)
+      if (!detail) {
+        setEditNote({ text: '读取失败：这本书可能已被移动或删除。', err: true })
+        return
+      }
+      adopt(detail)
+    },
+    [adopt],
+  )
+
+  const refresh = useCallback(async (): Promise<TuiBuiltinSkillRow[]> => {
+    const next = await tuiFetchBuiltinSkills()
+    setRows(next)
+    return next
+  }, [])
 
   useEffect(() => {
     void (async () => {
@@ -64,47 +104,28 @@ export function BuiltinSkillsPanel() {
         return
       }
       setNote('')
-      await refresh()
+      const next = await refresh()
+      if (!autoOpenedRef.current && next.length > 0) {
+        autoOpenedRef.current = true
+        void open(next[0]!.id)
+      }
     })()
-  }, [])
+  }, [open, refresh])
 
-  const filtered = useMemo(() => filterSkillRows(rows, query), [rows, query])
+  const filteredByQuery = useMemo(() => filterSkillRows(rows, query), [rows, query])
+  const filtered = useMemo(
+    () => (filter === 'edited' ? filteredByQuery.filter((r) => r.edited) : filteredByQuery),
+    [filteredByQuery, filter],
+  )
   const editedCount = useMemo(() => editedSkillCount(rows), [rows])
 
-  // A book can be dozens of rows down the list; opening it must not leave the editor
-  // (and its save row) below the fold. Keyed on the id, so typing does not yank
-  // the panel on every keystroke.
-  const editingId = draft?.id
-  useEffect(() => {
-    if (!editingId) return
-    document.querySelector(`[data-skill-id="${editingId}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [editingId])
+  const bytes = draft ? skillByteLength(draft.draft) : 0
+  const tooBig = overSkillByteLimit(bytes)
+  const dirty = draft ? skillDraftDirty(draft.draft, draft.saved) : false
+  const editingVisible = draft ? isSkillVisible(draft.id, filtered) : true
+  const editingRow = draft ? rows.find((row) => row.id === draft.id) : undefined
 
-  async function open(id: string): Promise<void> {
-    if (busy) return
-    setBusy('load')
-    setEditNote(null)
-    const detail = await tuiFetchBuiltinSkill(id)
-    setBusy(null)
-    if (!detail) {
-      setEditNote({ text: '读取失败：这本书可能已被移动或删除。', err: true })
-      return
-    }
-    adopt(detail)
-  }
-
-  function adopt(detail: TuiBuiltinSkillDetail, edited = detail.text): void {
-    setDraft({
-      id: detail.id,
-      name: detail.name,
-      draft: edited,
-      saved: detail.text,
-      baseText: detail.baseText,
-      ...(detail.descriptionDefault ? { descriptionDefault: detail.descriptionDefault } : {}),
-    })
-  }
-
-  async function save(): Promise<void> {
+  const save = useCallback(async (): Promise<void> => {
     const current = draft
     if (!current || busy) return
     setBusy('save')
@@ -117,18 +138,16 @@ export function BuiltinSkillsPanel() {
     adopt(res.skill)
     setEditNote({
       text: res.skill.edited
-        ? '已保存：正文下一轮 skill::read 就能读到，提示里的简介从下一轮对话生效。'
+        ? '已保存：正文下一轮 skill::read 生效，简介从下一轮对话生效。'
         : '已恢复内置版本。',
     })
     await refresh()
-  }
+  }, [adopt, busy, draft, refresh])
 
   async function polish(): Promise<void> {
     const current = draft
     if (!current || busy || !canPolishSkill(current.draft)) return
     setBusy('polish')
-    // Only the body goes to the provider; the frontmatter is re-attached by the
-    // host, so a polish cannot rewrite the description the prompt index uses.
     const res = await tuiPolishBuiltinSkill({ id: current.id, text: current.draft })
     setBusy(null)
     if (!res.ok || typeof res.text !== 'string') {
@@ -162,207 +181,268 @@ export function BuiltinSkillsPanel() {
     await refresh()
   }
 
-  const bytes = draft ? skillByteLength(draft.draft) : 0
-  const tooBig = overSkillByteLimit(bytes)
-  const dirty = draft ? skillDraftDirty(draft.draft, draft.saved) : false
-  const editingVisible = draft ? isSkillVisible(draft.id, filtered) : true
-  const editingRow = draft ? rows.find((row) => row.id === draft.id) : undefined
+  const lineCount = useMemo(
+    () => (draft ? Math.max(12, draft.draft.split('\n').length) : 12),
+    [draft],
+  )
+  const capacityPct = Math.min(100, (bytes / SKILL_FILE_MAX_BYTES) * 100)
 
   return (
     <section className="settings-section bskill-panel">
-      <div className="models-head">
-        <div>
+      <header className="models-head bskill-top-head">
+        <div className="models-head-inline">
           <h3>内置 Skill</h3>
-        </div>
-      </div>
-
-      <div className="models-box">
-        <div className="models-box-head">
-          <strong>技能书</strong>
           <span className="settings-row-note">
             {note ||
-              `${filtered.length}/${rows.length} 本${editedCount > 0 ? ` · ${editedCount} 个已自定义` : ''}`}
+              `${rows.length} 本技能书${editedCount > 0 ? ` · ${editedCount} 个已自定义` : ''}`}
           </span>
         </div>
+        <span className="settings-row-note bskill-upgrade-hint">
+          编辑自动写入本地副本，程序升级不覆盖
+        </span>
+      </header>
 
-        <div className="tools-toolbar">
-          <div className="catalog-search tools-search">
-            <svg
-              className="catalog-search-icon"
-              width="14"
-              height="14"
-              viewBox="0 0 14 14"
-              aria-hidden
-            >
-              <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <path
-                d="M9.2 9.2 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
-            <input
-              className="theme-field catalog-search-input"
-              type="search"
-              value={query}
-              placeholder="搜索 id、名称或简介…"
-              aria-label="搜索内置 skill"
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            {query.trim() ? (
-              <button
-                type="button"
-                className="catalog-search-clear"
-                aria-label="清除搜索"
-                onClick={() => setQuery('')}
-              >
-                清除
-              </button>
+      {note ? (
+        <p className="settings-row-note models-empty">{note}</p>
+      ) : (
+        <div className="bskill-split">
+          <div className="bskill-sidebar">
+            <div className="bskill-filter-bar">
+              <label className="inline-search bskill-inline-search">
+                <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
+                  <circle
+                    cx="6"
+                    cy="6"
+                    r="4.25"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                  />
+                  <path
+                    d="M9.2 9.2 12 12"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <input
+                  type="search"
+                  value={query}
+                  placeholder="搜索技能书…"
+                  aria-label="搜索内置 skill"
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                {query.trim() ? (
+                  <button
+                    type="button"
+                    className="inline-search-clear"
+                    aria-label="清除搜索"
+                    onClick={() => setQuery('')}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </label>
+
+              <div className="underline-tabs bskill-tabs" role="tablist" aria-label="技能书筛选">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'all'}
+                  className={filter === 'all' ? 'underline-tab on' : 'underline-tab'}
+                  onClick={() => setFilter('all')}
+                >
+                  全部 <span>{rows.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'edited'}
+                  className={filter === 'edited' ? 'underline-tab on' : 'underline-tab'}
+                  onClick={() => setFilter('edited')}
+                >
+                  已自定义 <span>{editedCount}</span>
+                </button>
+              </div>
+            </div>
+
+            {draft && !editingVisible ? (
+              <div className="guide-orphan">
+                <span>
+                  正在编辑 <code>{draft.id}</code>，当前筛选下不可见。
+                </span>
+                <button
+                  type="button"
+                  className="text-action accent"
+                  onClick={() => {
+                    setQuery('')
+                    setFilter('all')
+                  }}
+                >
+                  清除筛选
+                </button>
+              </div>
             ) : null}
+
+            {filtered.length === 0 ? (
+              <p className="settings-row-note models-empty">
+                {rows.length === 0 ? '宿主没有返回内置 skill。' : '没有匹配的 skill。'}
+              </p>
+            ) : (
+              <ul className="bskill-list">
+                {filtered.map((row) => {
+                  const selected = draft?.id === row.id
+                  const badges = skillBadges(row)
+                  return (
+                    <li
+                      key={row.id}
+                      data-skill-id={row.id}
+                      className={selected ? 'bskill-row on' : 'bskill-row'}
+                    >
+                      <button
+                        type="button"
+                        className="bskill-row-btn"
+                        aria-current={selected ? 'true' : undefined}
+                        disabled={busy === 'load'}
+                        onClick={() => {
+                          if (!selected) void open(row.id)
+                        }}
+                      >
+                        <div className="bskill-head">
+                          <code className="bskill-id">{row.id}</code>
+                          {badges.map((badge) => (
+                            <span
+                              key={badge}
+                              className={
+                                badge === 'edited'
+                                  ? 'bskill-badge warn'
+                                  : badge === 'disabled'
+                                    ? 'bskill-badge muted'
+                                    : 'bskill-badge warn'
+                              }
+                            >
+                              · {badge === 'edited' ? '已自定义' : SKILL_BADGE_LABELS[badge]}
+                            </span>
+                          ))}
+                          <span className="bskill-size">{(row.bytes / 1024).toFixed(1)} KiB</span>
+                        </div>
+                        <p className="bskill-desc">{cleanSkillSummary(row)}</p>
+                        <p className="bskill-meta">
+                          {row.files.length} 个文件 · {row.edited ? '本地副本生效中' : '内置版本'}
+                        </p>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="bskill-canvas">
+            {draft ? (
+              <>
+                <div className="bskill-doc-head">
+                  <div className="bskill-doc-title">
+                    <code className="bskill-doc-id">{draft.id}</code>
+                    <span className="bskill-doc-file">/ SKILL.md</span>
+                  </div>
+                  <div className="bskill-doc-actions">
+                    <button
+                      type="button"
+                      className="text-action accent"
+                      disabled={busy !== null || !canPolishSkill(draft.draft)}
+                      onClick={() => void polish()}
+                    >
+                      {busy === 'polish' ? '润色中…' : '✦ AI 润色'}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-action muted"
+                      disabled={busy !== null || !editingRow?.edited}
+                      onClick={() => void restore()}
+                    >
+                      {busy === 'restore' ? '恢复中…' : '恢复默认'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn solid bskill-save-btn"
+                      disabled={busy !== null || !dirty || tooBig}
+                      onClick={() => void save()}
+                    >
+                      {busy === 'save' ? '保存中…' : '保存'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bskill-cap-row">
+                  <span className={tooBig ? 'bskill-cap-text err' : 'bskill-cap-text'}>
+                    容量 {(bytes / 1024).toFixed(1)} / {Math.round(SKILL_FILE_MAX_BYTES / 1024)} KiB
+                    {dirty ? ' · 未保存' : ' · 下一轮 skill::read 即生效'}
+                  </span>
+                </div>
+                <div className="bskill-cap-line" aria-hidden>
+                  <span
+                    className={tooBig ? 'bskill-cap-fill err' : 'bskill-cap-fill'}
+                    style={{ width: `${Math.max(2, capacityPct)}%` }}
+                  />
+                </div>
+
+                {editNote ? (
+                  <p
+                    className={
+                      editNote.err
+                        ? 'settings-row-note guide-note err'
+                        : 'settings-row-note guide-note'
+                    }
+                  >
+                    {editNote.text}
+                  </p>
+                ) : null}
+
+                {tooBig ? (
+                  <p className="settings-row-note guide-note err">
+                    超过单本 {Math.round(SKILL_FILE_MAX_BYTES / 1024)} KiB
+                    上限，无法保存；请删减后再存。
+                  </p>
+                ) : null}
+
+                <div className="bskill-editor-surface">
+                  <div className="bskill-gutter" aria-hidden>
+                    {Array.from({ length: lineCount }, (_, idx) => (
+                      <span key={idx}>{idx + 1}</span>
+                    ))}
+                  </div>
+                  <textarea
+                    className="bskill-editor-input"
+                    value={draft.draft}
+                    rows={Math.max(16, Math.min(28, lineCount))}
+                    spellCheck={false}
+                    aria-label={`${draft.id} 的 SKILL.md`}
+                    onKeyDown={(event) => {
+                      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+                        event.preventDefault()
+                        if (!busy && dirty && !tooBig) void save()
+                      }
+                    }}
+                    onChange={(event) => setDraft({ ...draft, draft: event.target.value })}
+                  />
+                </div>
+
+                <p className="bskill-editor-hint">
+                  Ctrl+S 保存 · AI 润色仅优化正文，保留 frontmatter 简介
+                </p>
+              </>
+            ) : (
+              <div className="bskill-empty-canvas">
+                <p className="settings-row-note">
+                  {busy === 'load' ? '正在读取技能书…' : '在左侧选择一本技能书查看或编辑 SKILL.md'}
+                </p>
+              </div>
+            )}
           </div>
         </div>
-
-        {draft && !editingVisible ? (
-          <div className="guide-orphan">
-            <span>
-              正在编辑 <code>{draft.id}</code>，当前搜索下不可见；草稿已保留。
-            </span>
-            <button type="button" className="btn ghost" onClick={() => setQuery('')}>
-              清除筛选
-            </button>
-          </div>
-        ) : null}
-
-        {editNote ? (
-          <p
-            className={
-              editNote.err ? 'settings-row-note guide-note err' : 'settings-row-note guide-note'
-            }
-          >
-            {editNote.text}
-          </p>
-        ) : null}
-
-        {note ? (
-          <p className="settings-row-note models-empty">{note}</p>
-        ) : filtered.length === 0 ? (
-          <p className="settings-row-note models-empty">
-            {rows.length === 0 ? '宿主没有返回内置 skill。' : '没有匹配的 skill。'}
-          </p>
-        ) : (
-          <ul className="bskill-list">
-            {filtered.map((row) => {
-              const isEditing = draft?.id === row.id
-              return (
-                <li
-                  key={row.id}
-                  data-skill-id={row.id}
-                  className={['bskill-row', isEditing ? 'editing' : ''].filter(Boolean).join(' ')}
-                >
-                  <div className="bskill-head">
-                    <code className="bskill-id">{row.id}</code>
-                    {skillBadges(row).map((badge) => (
-                      <i
-                        key={badge}
-                        className={
-                          badge === 'edited'
-                            ? 'chip ok'
-                            : badge === 'disabled'
-                              ? 'chip'
-                              : 'chip warn'
-                        }
-                      >
-                        {SKILL_BADGE_LABELS[badge]}
-                      </i>
-                    ))}
-                    {isEditing ? null : (
-                      <span className="bskill-head-actions">
-                        <button
-                          type="button"
-                          className="btn ghost guide-action"
-                          disabled={busy !== null}
-                          onClick={() => void open(row.id)}
-                        >
-                          {row.edited ? '编辑' : '打开'}
-                        </button>
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="bskill-desc">
-                    {row.name}
-                    {row.description ? ` — ${row.description}` : ''}
-                  </p>
-                  <p className="bskill-meta">
-                    {row.files.length} 个文件 · {(row.bytes / 1024).toFixed(1)} KiB
-                  </p>
-
-                  {isEditing && draft ? (
-                    <div className="bskill-editor">
-                      <textarea
-                        className="theme-field bskill-editor-input"
-                        value={draft.draft}
-                        rows={16}
-                        spellCheck={false}
-                        aria-label={`${row.id} 的 SKILL.md`}
-                        onChange={(event) => setDraft({ ...draft, draft: event.target.value })}
-                      />
-                      <div className="bskill-editor-actions">
-                        <button
-                          type="button"
-                          className="btn solid"
-                          disabled={busy !== null || !dirty || tooBig}
-                          onClick={() => void save()}
-                        >
-                          {busy === 'save' ? '保存中…' : '保存'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          disabled={busy !== null || !canPolishSkill(draft.draft)}
-                          onClick={() => void polish()}
-                        >
-                          {busy === 'polish' ? '润色中…' : '润色'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          disabled={busy !== null}
-                          onClick={() => {
-                            setDraft(null)
-                            setEditNote(null)
-                          }}
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          disabled={busy !== null || !editingRow?.edited}
-                          onClick={() => void restore()}
-                        >
-                          {busy === 'restore' ? '恢复中…' : '恢复默认'}
-                        </button>
-                        <span className={tooBig ? 'bskill-count err' : 'bskill-count'}>
-                          {bytes.toLocaleString()}/{SKILL_FILE_MAX_BYTES.toLocaleString()} 字节
-                          {dirty ? ' · 未保存' : ''}
-                        </span>
-                      </div>
-                      {tooBig ? (
-                        <p className="settings-row-note guide-note err">
-                          超过单本 256 KiB 上限，无法保存；请删减后再存。
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </div>
+      )}
     </section>
   )
 }

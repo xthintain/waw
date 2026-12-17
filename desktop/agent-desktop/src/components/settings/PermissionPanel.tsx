@@ -44,7 +44,10 @@ export function PermissionPanel() {
   return (
     <div className="perm-panel">
       <label className="perm-field">
-        <span>Shell 命令黑名单</span>
+        <span className="perm-field-title">
+          <strong>Shell 命令黑名单</strong>
+          <span className="settings-row-note">每行一条 glob 规则（留空则不额外拦截）</span>
+        </span>
         <textarea
           className="perm-list"
           value={shell}
@@ -54,7 +57,10 @@ export function PermissionPanel() {
         />
       </label>
       <label className="perm-field">
-        <span>工具名黑名单</span>
+        <span className="perm-field-title">
+          <strong>工具名黑名单</strong>
+          <span className="settings-row-note">匹配完整工具名或通配符</span>
+        </span>
         <textarea
           className="perm-list"
           value={tools}
@@ -64,7 +70,7 @@ export function PermissionPanel() {
         />
       </label>
       <div className="perm-actions">
-        <button type="button" className="btn" disabled={busy} onClick={() => void save()}>
+        <button type="button" className="btn solid" disabled={busy} onClick={() => void save()}>
           保存黑名单
         </button>
         <span className="settings-row-note">{note}</span>

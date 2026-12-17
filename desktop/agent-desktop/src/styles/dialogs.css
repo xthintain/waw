@@ -718,29 +718,46 @@
 .perm-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px 4px;
+  gap: 18px;
+  padding: 16px 0 4px;
 }
 
 .perm-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
+}
+
+.perm-field-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.perm-field-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-strong, var(--ink));
 }
 
 .perm-list {
   width: 100%;
-  min-height: 88px;
+  min-height: 92px;
   resize: vertical;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
   color: inherit;
-  font:
-    13px/1.45 ui-monospace,
-    monospace;
+  outline: none;
+  font: 12.5px/1.55 var(--app-font-mono);
+}
+
+.perm-list:focus {
+  border-bottom-color: var(--accent);
 }
 
 .perm-actions {

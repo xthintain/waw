@@ -167,108 +167,309 @@
   gap: 12px;
 }
 
-/* 内置 Skill：随包发布的技能书，整份 SKILL.md 行内编辑 */
+/* ---------- 内置 Skill：无外框双栏工作台 + 直写 Markdown 画布 ---------- */
+
+.bskill-top-head {
+  padding-bottom: 12px;
+  margin-bottom: 0 !important;
+  border-bottom: 1px solid var(--border);
+  align-items: baseline !important;
+}
+
+.bskill-upgrade-hint {
+  flex: none;
+}
+
+.bskill-split {
+  display: grid;
+  grid-template-columns: minmax(230px, 37%) minmax(0, 1fr);
+  min-height: 460px;
+  min-width: 0;
+}
+
+.bskill-sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 16px 8px 0;
+  border-right: 1px solid var(--border);
+  min-width: 0;
+}
+
+.bskill-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.bskill-inline-search {
+  flex: 1;
+  min-width: 110px;
+}
+
+.bskill-tabs {
+  gap: 14px;
+}
+
+.bskill-tabs .underline-tab {
+  padding: 6px 0 8px;
+  font-size: 12px;
+}
 
 .bskill-list {
-  display: grid;
-  gap: 8px;
-  margin: 10px 0 0;
+  display: flex;
+  flex-direction: column;
+  margin: 6px 0 0;
   padding: 0;
   list-style: none;
+  max-height: 480px;
+  overflow-y: auto;
 }
 
 .bskill-row {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--surface-muted);
+  position: relative;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
-.bskill-row.editing {
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface-muted));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, var(--border));
+.bskill-row.on {
+  border-bottom-color: transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.bskill-row.on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.bskill-row-btn {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 8px 10px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bskill-row:not(.on) .bskill-row-btn:hover {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
 }
 
 .bskill-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
+  min-width: 0;
 }
 
 .bskill-id {
   font-family: var(--app-font-mono);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: inherit;
+  color: var(--ink-strong, var(--ink));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.bskill-head-actions {
-  display: inline-flex;
-  gap: 2px;
+.bskill-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.bskill-badge.warn {
+  color: var(--warn);
+}
+
+.bskill-badge.muted {
+  color: var(--faint);
+}
+
+.bskill-size {
   margin-left: auto;
-}
-
-.bskill-desc {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.bskill-meta {
-  margin: 4px 0 0;
+  flex: none;
   color: var(--faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-.bskill-editor {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
-  /* The panel is resizable; keep the document inside it at any width. */
+.bskill-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bskill-meta {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bskill-canvas {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0 8px 22px;
   min-width: 0;
+}
+
+.bskill-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bskill-doc-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bskill-doc-id {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-strong, var(--ink));
+}
+
+.bskill-doc-file {
+  font-family: var(--app-font-mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.bskill-doc-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+
+.bskill-save-btn {
+  padding: 5px 14px;
+  font-size: 12.5px;
+}
+
+.bskill-cap-row {
+  margin-top: 6px;
+}
+
+.bskill-cap-text {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.bskill-cap-text.err {
+  color: var(--danger);
+}
+
+.bskill-cap-line {
+  position: relative;
+  height: 2px;
+  margin: 8px 0 12px;
+  background: color-mix(in srgb, var(--border) 70%, transparent);
+  overflow: hidden;
+}
+
+.bskill-cap-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 1px;
+  transition: width 0.15s ease;
+}
+
+.bskill-cap-fill.err {
+  background: var(--danger);
+}
+
+.bskill-editor-surface {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+  flex: 1;
+  min-height: 300px;
+  max-height: 410px;
+  overflow: auto;
+}
+
+.bskill-gutter {
+  display: flex;
+  flex-direction: column;
+  padding-top: 2px;
+  text-align: right;
+  font-family: var(--app-font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  color: color-mix(in srgb, var(--faint) 65%, transparent);
+  user-select: none;
 }
 
 .bskill-editor-input {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: 220px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
   font-family: var(--app-font-mono);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.65;
   tab-size: 2;
-  resize: vertical;
+  outline: none;
+  resize: none;
   white-space: pre;
-  overflow: auto;
-}
-
-.bskill-editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.bskill-count {
-  margin-left: auto;
-  color: var(--faint);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.bskill-count.err {
-  color: var(--danger);
+  overflow-x: auto;
 }
 
 .bskill-editor-hint {
-  margin: 0;
+  margin: 12px 0 0;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
+}
+
+.bskill-empty-canvas {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 280px;
+}
+
+.settings-card.compact .bskill-split {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-card.compact .bskill-sidebar {
+  padding: 10px 0 12px;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-card.compact .bskill-list {
+  max-height: 220px;
+}
+
+.settings-card.compact .bskill-canvas {
+  padding: 14px 0 4px;
 }
