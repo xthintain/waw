@@ -138,11 +138,36 @@ export function isAllowedOrigin(origin: string | undefined, opts: HostGateOption
   return allowedOrigins(opts).includes(normalizedOrigin(origin))
 }
 
-/** `Sec-Fetch-Site: cross-site` is a browser request from a foreign origin. */
-export function isCrossSiteRequest(req: IncomingMessage): boolean {
+/**
+ * Whether a request carries a browser `Origin` that is explicitly on the
+ * whitelist (as opposed to an absent `Origin`, which non-browser clients send).
+ */
+export function isExplicitAllowedOrigin(
+  origin: string | undefined,
+  opts: HostGateOptions = {},
+): boolean {
+  if (!origin) return false
+  return allowedOrigins(opts).includes(normalizedOrigin(origin))
+}
+
+/**
+ * `Sec-Fetch-Site: cross-site` marks a browser request from another site.
+ *
+ * Packaged Tauri webviews (`http://tauri.localhost`, `https://tauri.localhost`,
+ * `tauri://localhost`) and `http://localhost:5190` are cross-site relative to
+ * `http://127.0.0.1:5191` by the Fetch Metadata spec. Admit a cross-site
+ * request ONLY when it carries an explicitly whitelisted `Origin` header
+ * (page scripts cannot forge `Origin`). Cross-site requests without `Origin`
+ * (e.g. `no-cors` / `<img>` / navigation) or with any foreign origin are still
+ * refused.
+ */
+export function isCrossSiteRequest(req: IncomingMessage, opts: HostGateOptions = {}): boolean {
   const raw = req.headers['sec-fetch-site']
   const value = Array.isArray(raw) ? raw[0] : raw
-  return typeof value === 'string' && value.trim().toLowerCase() === 'cross-site'
+  if (typeof value !== 'string' || value.trim().toLowerCase() !== 'cross-site') return false
+  const originHeader = req.headers.origin
+  const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader
+  return !isExplicitAllowedOrigin(origin, opts)
 }
 
 /** A socket peer on this machine: the only peer admitted without a token. */

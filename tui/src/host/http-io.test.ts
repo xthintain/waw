@@ -137,8 +137,41 @@ describe('CORS and cross-site requests', () => {
     expect(res.headers.get('vary')).toBe('Origin')
   })
 
-  it('detects Sec-Fetch-Site: cross-site', () => {
+  it('detects Sec-Fetch-Site: cross-site while admitting explicitly whitelisted desktop origins', () => {
+    // Missing Origin or foreign Origin with cross-site must still be rejected.
     expect(isCrossSiteRequest(headerRequest({ 'sec-fetch-site': 'cross-site' }))).toBe(true)
+    expect(
+      isCrossSiteRequest(
+        headerRequest({ 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }),
+      ),
+    ).toBe(true)
+    expect(
+      isCrossSiteRequest(
+        headerRequest({ 'sec-fetch-site': 'cross-site', origin: 'http://127.0.0.1:9999' }),
+      ),
+    ).toBe(true)
+    // Tauri webviews (`http(s)://tauri.localhost`, `tauri://localhost`) and dev
+    // `localhost:5190` are cross-site relative to `127.0.0.1:5191` in Chromium.
+    expect(
+      isCrossSiteRequest(
+        headerRequest({ 'sec-fetch-site': 'cross-site', origin: 'http://tauri.localhost' }),
+      ),
+    ).toBe(false)
+    expect(
+      isCrossSiteRequest(
+        headerRequest({ 'sec-fetch-site': 'cross-site', origin: 'https://tauri.localhost' }),
+      ),
+    ).toBe(false)
+    expect(
+      isCrossSiteRequest(
+        headerRequest({ 'sec-fetch-site': 'cross-site', origin: 'tauri://localhost' }),
+      ),
+    ).toBe(false)
+    expect(
+      isCrossSiteRequest(
+        headerRequest({ 'sec-fetch-site': 'cross-site', origin: 'http://localhost:5190' }),
+      ),
+    ).toBe(false)
     expect(isCrossSiteRequest(headerRequest({ 'sec-fetch-site': 'same-origin' }))).toBe(false)
     expect(isCrossSiteRequest(headerRequest({ 'sec-fetch-site': 'none' }))).toBe(false)
   })
