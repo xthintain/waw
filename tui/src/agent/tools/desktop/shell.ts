@@ -5,7 +5,7 @@ import { registerShellExecTool } from '../shell-exec.js'
 import { jsonResult, textResult } from '../_result.js'
 import { runShell } from '../../run-shell.js'
 import { execShellWithBudget } from '../shell-budget.js'
-import { SHELL_APPROVAL_REQUIRED, evaluateShellPolicy } from '../../shell-policy.js'
+import { evaluateShellPolicy } from '../../shell-policy.js'
 import { resolveShellTarget } from '../../shell-target.js'
 import { nativeToolRuntimeMode } from './native-runtime.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
@@ -90,18 +90,9 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       }
       const command = typeof args.command === 'string' ? args.command : ''
       const decision = evaluateShellPolicy(command, ports.shellPolicy, {
-        bypassBlacklist: ctx.bypassShellBlacklist,
         flavor: resolveShellTarget().flavor,
       })
       if (!decision.ok) {
-        if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
-          return jsonResult({
-            [SHELL_APPROVAL_REQUIRED]: true,
-            command,
-            matchedRule: decision.matchedRule,
-            reason: decision.reason,
-          })
-        }
         return textResult(decision.reason, true)
       }
       const rawCwd = typeof args.cwd === 'string' ? args.cwd : undefined
@@ -259,22 +250,9 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
           }
           const command = applyTemplate(commandTemplate, callArgs)
           const decision = evaluateShellPolicy(command, ports.shellPolicy, {
-            bypassBlacklist: callCtx.bypassShellBlacklist,
             flavor: resolveShellTarget().flavor,
           })
           if (!decision.ok) {
-            if (
-              decision.kind === 'blacklist' &&
-              decision.matchedRule &&
-              !callCtx.bypassShellBlacklist
-            ) {
-              return jsonResult({
-                [SHELL_APPROVAL_REQUIRED]: true,
-                command,
-                matchedRule: decision.matchedRule,
-                reason: decision.reason,
-              })
-            }
             return textResult(decision.reason, true)
           }
           const result = await runShell({

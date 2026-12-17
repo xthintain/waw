@@ -1,5 +1,6 @@
-/** Shell 命令黑白名单匹配（纯函数，便于单测）。 */
+/** Shell 命令硬编码系统禁删检查 + 可选白名单（纯函数，便于单测）。 */
 import { layerLogger } from '../../shared/logger'
+import { matchForbiddenSystemDeleteVerb } from './shell-forbidden'
 
 const log = layerLogger('shell-policy', 'sys', 'basic')
 
@@ -10,7 +11,12 @@ export interface ShellPolicyInput {
 
 export type ShellPolicyDecision =
   | { ok: true }
-  | { ok: false; kind: 'empty' | 'blacklist' | 'whitelist'; reason: string; matchedRule?: string }
+  | {
+      ok: false
+      kind: 'empty' | 'forbidden' | 'blacklist' | 'whitelist'
+      reason: string
+      matchedRule?: string
+    }
 
 /** shell_exec → AgentRunner：黑名单命中、需 HITL 审批的结构化标记。 */
 export const SHELL_APPROVAL_REQUIRED = '__waw_shell_approval_required__' as const
@@ -48,32 +54,24 @@ export function matchShellGlob(pattern: string, command: string): boolean {
  */
 export type ShellPolicyFamily = 'win32' | 'posix'
 
-/** 递归删除的动名词（`rm` 在 pwsh 里是 Remove-Item 的别名，在 POSIX 里是 rm 本身）。 */
-const RECURSIVE_REMOVE_VERBS_WIN32 = new Set([
-  'remove-item',
-  'ri',
-  'rm',
-  'rmdir',
-  'rd',
-  'del',
-  'erase',
-])
-const RECURSIVE_REMOVE_VERBS_POSIX = new Set(['rm', 'rmdir'])
-
-/** 磁盘格式化/分区类 cmdlet（glob 只能按首词写死拼写，这类要按词首判）。 */
-const DISK_VERBS = new Set([
-  'format',
-  'format-volume',
-  'clear-disk',
-  'initialize-disk',
-  'remove-partition',
-])
-
-/** 夺取文件/目录所有权，等同破坏权限边界。 */
-const OWNERSHIP_VERBS = new Set(['takeown'])
-
 /** 包在命令外面的 shell 的说明符：`cmd /c …`、`pwsh -Command …`、`bash -c …`。 */
 const SHELL_WRAPPERS = new Set(['cmd', 'pwsh', 'powershell', 'bash', 'sh', 'zsh'])
+
+const INVOCATION_PREFIXES = new Set([
+  'env',
+  'sudo',
+  'doas',
+  'command',
+  'nohup',
+  'time',
+  'nice',
+  'exec',
+  'timeout',
+  'setsid',
+  'stdbuf',
+  'ionice',
+  'taskset',
+])
 
 /** POSIX shell 的单字母短参数：用来认 `-lc` / `-ec` 这类合并写法（`-ConfigurationName` 不在其中）。 */
 const POSIX_SHORT_FLAGS = new Set([
@@ -194,48 +192,32 @@ function unwrapShellCall(tokens: string[]): string | null {
   return inner
 }
 
-function hasRecursiveFlag(tokens: string[], verb: string, family: ShellPolicyFamily): boolean {
-  // rm/rmdir 在任何平台上都按 POSIX 拼写认（Windows 上的 Git Bash 也是 rm）。
-  const posixSpelling = verb === 'rm' || verb === 'rmdir'
-  for (const token of tokens.slice(1)) {
-    const p = token.toLowerCase()
-    if (posixSpelling && (p === '--recursive' || (/^-[a-z]+$/.test(p) && p.includes('r')))) {
-      return true
+function stripSimplePrefixes(tokens: string[]): string[] {
+  let rest = tokens
+  for (let i = 0; i < 8 && rest.length > 0; i++) {
+    const first = rest[0]!
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) {
+      rest = rest.slice(1)
+      continue
     }
-    if (family !== 'win32') continue
-    // cmd 的 del/rd：/s 就是递归。
-    if (p === '/s') return true
-    if (!p.startsWith('-')) continue
-    // PowerShell 参数前缀缩写：-r / -re / -rec … -recurse，可带 :$true。
-    const name = p.slice(1).split(':')[0]
-    if (name && 'recurse'.startsWith(name)) return true
+    const name = bareCommandName(first)
+    if (!INVOCATION_PREFIXES.has(name)) break
+    rest = rest.slice(1)
+    while (rest.length > 0 && rest[0]!.startsWith('-')) {
+      const opt = rest[0]!
+      rest = rest.slice(1)
+      if (opt === '--') break
+    }
   }
-  return false
+  return rest
 }
 
-/** 只看这一段命令的**第一个词**：`git rm -r --cached .`、`echo del /s /q x` 正因动词不是它们才放行。 */
+/** 仅匹配硬编码禁止的系统根目录/系统关键位置删除命令。 */
 function matchVerb(tokens: string[], family: ShellPolicyFamily): BuiltinShellRule | null {
   const first = tokens[0]
   if (!first) return null
   const verb = bareCommandName(first)
-  const removeVerbs =
-    family === 'win32' ? RECURSIVE_REMOVE_VERBS_WIN32 : RECURSIVE_REMOVE_VERBS_POSIX
-  if (removeVerbs.has(verb) && hasRecursiveFlag(tokens, verb, family)) {
-    return {
-      rule: 'builtin:recursive-remove',
-      reason: 'recursive removal (del /s, rd /s, Remove-Item -Recurse …) needs approval',
-    }
-  }
-  if (family === 'win32' && DISK_VERBS.has(verb)) {
-    return {
-      rule: 'builtin:disk-destructive',
-      reason: 'formatting or repartitioning a disk needs approval',
-    }
-  }
-  if (family === 'win32' && OWNERSHIP_VERBS.has(verb)) {
-    return { rule: 'builtin:takeown', reason: 'taking ownership of files needs approval' }
-  }
-  return null
+  return matchForbiddenSystemDeleteVerb(tokens, verb, family)
 }
 
 /** 最多剥几层包装：再往外套就不是模型会写出的东西了。 */
@@ -247,11 +229,10 @@ function matchSegments(
   depth: number,
 ): BuiltinShellRule | null {
   for (const segment of segments) {
-    const tokens = tokenizeSegment(segment)
+    const tokens = stripSimplePrefixes(tokenizeSegment(segment))
+    if (tokens.length === 0) continue
     const inner = depth < MAX_WRAPPER_DEPTH ? unwrapShellCall(tokens) : null
     if (inner !== null) {
-      // 包装里的脚本还是整段命令：再切一次段，否则 `… -Command "cd x; del /s /q *"`
-      // 只看得到第一个词 `cd`，后面那条递归删除就漏了。
       const hit = matchSegments(splitShellSegments(inner), family, depth + 1)
       if (hit) return hit
       continue
@@ -263,10 +244,7 @@ function matchSegments(
 }
 
 /**
- * 内置破坏性规则：整行 glob 表达不了「参数在任意位置」和 PowerShell 参数缩写，
- * 所以另有一层按每段命令的**第一个词**判定的结构规则。
- *
- * 只认词首，不扫全串：`git rm -r --cached .`、`echo del /s /q x` 都不该被拦。
+ * 内置硬编码禁止规则：只禁止删除系统根目录与系统关键位置，不再限制普通命令。
  */
 export function matchBuiltinDestructiveRule(
   command: string,
@@ -276,13 +254,9 @@ export function matchBuiltinDestructiveRule(
 }
 
 /**
- * 方案 C：
- * 1) 命中黑名单 → 拒绝（可走 HITL 越权审批）
- * 2) 内置破坏性规则命中 → 同上（glob 表达不了的那些拼写）
- * 3) 白名单非空且未命中 → 拒绝
- * 4) 否则放行
- *
- * bypassBlacklist：用户已通过 HITL 批准本条命令时跳过黑名单（仍受白名单约束）。
+ * 1) 硬编码禁止删除系统根目录/系统关键位置 → 直接拒绝（`kind: 'forbidden'`，不弹 HITL、不可越权）
+ * 2) 白名单非空且未命中 → 拒绝
+ * 3) 否则直接放行（不再通过 HITL/黑名单限制命令执行）
  */
 export function evaluateShellPolicy(
   command: string,
@@ -292,36 +266,20 @@ export function evaluateShellPolicy(
   const cmd = command.trim()
   if (!cmd) return { ok: false, kind: 'empty', reason: 'command is empty' }
 
-  if (!opts?.bypassBlacklist) {
-    for (const rule of policy.blacklist) {
-      if (matchShellGlob(rule, cmd)) {
-        log.warn(
-          { matchedRule: rule, event: 'shell_policy.blocked' },
-          'shell command blocked by blacklist',
-        )
-        return {
-          ok: false,
-          kind: 'blacklist',
-          matchedRule: rule,
-          reason: `command blocked by blacklist: ${rule}`,
-        }
-      }
-    }
-    const builtin = matchBuiltinDestructiveRule(
-      cmd,
-      opts?.family ?? (process.platform === 'win32' ? 'win32' : 'posix'),
+  const forbidden = matchBuiltinDestructiveRule(
+    cmd,
+    opts?.family ?? (process.platform === 'win32' ? 'win32' : 'posix'),
+  )
+  if (forbidden) {
+    log.warn(
+      { matchedRule: forbidden.rule, event: 'shell_policy.blocked' },
+      'shell command blocked by forbidden system-delete rule',
     )
-    if (builtin) {
-      log.warn(
-        { matchedRule: builtin.rule, event: 'shell_policy.blocked' },
-        'shell command blocked by built-in rule',
-      )
-      return {
-        ok: false,
-        kind: 'blacklist',
-        matchedRule: builtin.rule,
-        reason: `command blocked by blacklist: ${builtin.rule} (${builtin.reason})`,
-      }
+    return {
+      ok: false,
+      kind: 'forbidden',
+      matchedRule: forbidden.rule,
+      reason: forbidden.reason,
     }
   }
 
@@ -337,47 +295,5 @@ export function evaluateShellPolicy(
   return { ok: true }
 }
 
-const isWin = process.platform === 'win32'
-
-/**
- * Windows（cmd/pwsh）破坏性命令：盘符格式化、磁盘分区、递归删除、注册表删除。
- * 仅 win32 追加——`del`/`rd`/`format` 在 POSIX 可能只是普通命令名，避免 Linux 误伤。
- */
-const WIN32_SHELL_BLACKLIST: string[] = [
-  'format *',
-  'diskpart*',
-  'del /s /q *',
-  'del /q /s *',
-  'rd /s /q *',
-  'rd /q /s *',
-  'rmdir /s /q *',
-  'rmdir /q /s *',
-  'Remove-Item -Recurse *',
-  'reg delete *',
-]
-
-export const DEFAULT_SHELL_BLACKLIST: string[] = [
-  // POSIX 破坏性/提权（win32 下 `sudo`/`mkfs`/`dd` 语义不存在，保留无害）
-  'sudo *',
-  'sudo',
-  'doas *',
-  'doas',
-  'rm -rf *',
-  'rm -fr *',
-  'rm -r *',
-  'rm -R *',
-  'mkfs*',
-  'dd if=*',
-  // `dd of=` 与 `dd if=` 是两种写法：只拦 if= 会放过 `dd of=/dev/sda if=/dev/zero`。
-  'dd of=*',
-  'shutdown*',
-  'reboot*',
-  'poweroff*',
-  'halt*',
-  'init 0',
-  'init 6',
-  'history -c',
-  ':(){ :|:& };:*',
-  // Windows 破坏性（仅本平台追加）
-  ...(isWin ? WIN32_SHELL_BLACKLIST : []),
-]
+/** 默认黑名单置空：仅靠硬编码系统根目录/关键位置禁删规则保护，不再用 HITL 拦截普通命令。 */
+export const DEFAULT_SHELL_BLACKLIST: string[] = []

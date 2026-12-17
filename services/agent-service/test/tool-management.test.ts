@@ -92,54 +92,33 @@ describe('tool management builtins', () => {
     expect(surface.toOpenAiTools().map((t) => t.function.name)).not.toContain('tmp_echo')
   })
 
-  it('register_tool 动态工具命中黑名单回审批标记（批准后可带 bypass 重试）', async () => {
+  it('register_tool 动态工具命中硬编码禁删直接报错且不弹 HITL', async () => {
     const reg = new ToolRegistry()
-    const evaluate = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false as const,
-        kind: 'blacklist' as const,
-        matchedRule: 'builtin:recursive-remove',
-        reason: 'command blocked by blacklist: builtin:recursive-remove',
-      })
-      .mockResolvedValueOnce({ ok: true as const, cwd: process.cwd() })
+    const evaluate = vi.fn().mockResolvedValueOnce({
+      ok: false as const,
+      kind: 'forbidden' as const,
+      matchedRule: 'builtin:forbidden-system-delete',
+      reason: '禁止删除系统根目录或系统关键位置：/etc',
+    })
     const settings = { evaluateShellCommand: evaluate } as unknown as WorkspaceSettingsService
     registerToolManagementTools(reg, settings)
     const surf = new RunToolSurface(reg)
     await reg
       .get('shell::register')!
       .handler(
-        { name: 'clean_echo', description: 'clean', commandTemplate: 'echo {{msg}}' },
+        { name: 'clean_echo', description: 'clean', commandTemplate: 'rm -rf {{path}}' },
         { requestId: 'r', signal: new AbortController().signal, toolSurface: surf },
       )
 
     const blocked = await reg
       .get('clean_echo')!
       .handler(
-        { msg: 'hi' },
+        { path: '/etc' },
         { requestId: 'r', signal: new AbortController().signal, toolSurface: surf },
       )
-    expect(blocked.isError).toBeFalsy()
-    const payload = JSON.parse(blocked.content[0]!.text!) as Record<string, unknown>
-    expect(payload[SHELL_APPROVAL_REQUIRED]).toBe(true)
-    expect(payload.matchedRule).toBe('builtin:recursive-remove')
-
-    const retried = await reg.get('clean_echo')!.handler(
-      { msg: 'hi' },
-      {
-        requestId: 'r',
-        signal: new AbortController().signal,
-        toolSurface: surf,
-        bypassShellBlacklist: true,
-      },
-    )
-    expect(evaluate).toHaveBeenLastCalledWith(
-      'echo hi',
-      undefined,
-      expect.objectContaining({ bypassBlacklist: true }),
-    )
-    expect(retried.isError).toBeFalsy()
-    expect(retried.content[0]!.text).toContain('hi')
+    expect(blocked.isError).toBe(true)
+    expect(blocked.content[0]!.text).toContain('禁止删除系统根目录或系统关键位置')
+    expect(blocked.content[0]!.text).not.toContain(SHELL_APPROVAL_REQUIRED)
   })
 
   it('register_tool 动态工具在 remoteTargetId 下走 remote.exec', async () => {

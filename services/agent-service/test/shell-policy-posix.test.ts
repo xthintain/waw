@@ -1,59 +1,42 @@
-// POSIX 黑名单规则测试（任何平台都跑：这些规则是否命中只取决于命令文本）。
-//
-// 与 shell-policy-win32.test.ts 成对：那份证明 Windows 规则在 win32 生效，这份证明
-// POSIX 规则在 Linux 上真的拦得住 —— 在此之前，Linux 侧只有 `rm -rf` 一族被覆盖，
-// `sudo`/`mkfs`/`dd` 之外还有若干改机器状态的命令没有规则。
-import { describe, expect, test } from 'vitest'
-import { DEFAULT_SHELL_BLACKLIST, evaluateShellPolicy } from '../src/business/settings/shell-policy'
+import { describe, expect, it } from 'vitest'
+import { evaluateShellPolicy } from '../src/business/settings/shell-policy'
 
-const policy = { whitelist: [] as string[], blacklist: DEFAULT_SHELL_BLACKLIST }
+describe('POSIX 硬编码系统禁删规则', () => {
+  const policy = { whitelist: [], blacklist: [] }
 
-describe('DEFAULT_SHELL_BLACKLIST POSIX 规则', () => {
-  // 断言「被拦下」而非「被哪条规则拦下」：本文件的 matchShellGlob 大小写不敏感，
-  // 先列出的规则会先命中（`rm -R` 命中 `rm -r *`）。规则顺序是策略细节，拦不拦得住
-  // 才是这份测试要钉住的事实。
-  test.each([
-    'sudo rm -rf /',
-    'sudo',
-    'doas rm -rf /',
-    'rm -rf /tmp/x',
-    'rm -fr /tmp/x',
-    'rm -r /tmp/x',
-    'rm -R /tmp/x',
-    'mkfs.ext4 /dev/sda1',
-    'dd if=/dev/zero of=/dev/sda',
-    'dd of=/dev/sda if=/dev/zero',
-    'shutdown -h now',
-    'reboot',
-    'poweroff',
-    'halt',
-    'history -c',
-    ':(){ :|:& };:',
-  ])('拦截 %s', (command) => {
-    const r = evaluateShellPolicy(command, policy)
-    expect(r.ok, `${command} 应被拦截`).toBe(false)
-    if (!r.ok) expect(r.matchedRule, `${command} 应给出命中规则`).toBeTruthy()
+  const blocked = [
+    'rm -rf /',
+    'rm -rf /*',
+    'rm -rf /etc',
+    'rm -rf /usr',
+    'rm -rf /bin',
+    'rm -rf /boot',
+    'rm -rf /lib64',
+    'rm -rf /var',
+    'rm -rf /home',
+    'rm -rf /home/alice',
+    'rm -rf ~',
+    'rm -rf $HOME',
+    'sudo rm -rf /etc/passwd',
+    'find /etc -delete',
+  ]
+
+  it.each(blocked)('硬编码拒绝 %s', (cmd) => {
+    const res = evaluateShellPolicy(cmd, policy, { family: 'posix' })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.kind).toBe('forbidden')
   })
 
-  test('普通命令不受误伤', () => {
-    for (const cmd of ['ls -la', 'git status', 'pnpm test', 'grep -rn foo src']) {
-      expect(evaluateShellPolicy(cmd, policy), cmd).toEqual({ ok: true })
-    }
-  })
+  const allowed = [
+    'rm -rf dist',
+    'rm -rf /tmp/demo-run',
+    'rm -rf /home/alice/project/dist',
+    'sudo apt update',
+    'git clean -fd',
+    'echo rm -rf /',
+  ]
 
-  // glob 是整行匹配，`rm -rf *` 不覆盖 `rm -fr *`，反之亦然 —— 两种写法都得列，
-  // 否则改一个字母就能绕过。
-  test('rm 的标志顺序不能绕过', () => {
-    for (const cmd of ['rm -rf /x', 'rm -fr /x', 'rm -r /x', 'rm -R /x']) {
-      expect(evaluateShellPolicy(cmd, policy).ok, cmd).toBe(false)
-    }
-  })
-
-  // `dd of=` 是写入侧：只写重定向就无法命中 `dd of=/dev/sda if=/dev/zero` 这种
-  // 参数顺序，而它正是最典型的整盘覆盖写法。
-  test('dd 的读写两侧都覆盖', () => {
-    for (const cmd of ['dd if=/dev/sda of=x.img', 'dd of=/dev/sda if=/dev/zero']) {
-      expect(evaluateShellPolicy(cmd, policy).ok, cmd).toBe(false)
-    }
+  it.each(allowed)('直接放行普通命令 %s', (cmd) => {
+    expect(evaluateShellPolicy(cmd, policy, { family: 'posix' }).ok).toBe(true)
   })
 })

@@ -1,38 +1,36 @@
-// win32 专属黑名单规则的平台门控测试（仅 Windows 跑；POSIX 规则仍通用）。
-import { describe, expect, test } from 'vitest'
-import { DEFAULT_SHELL_BLACKLIST, evaluateShellPolicy } from '../src/business/settings/shell-policy'
+import { describe, expect, it } from 'vitest'
+import { evaluateShellPolicy } from '../src/business/settings/shell-policy'
 
-const isWin = process.platform === 'win32'
+describe('Windows 硬编码系统禁删规则', () => {
+  const policy = { whitelist: [], blacklist: [] }
 
-describe.skipIf(!isWin)('DEFAULT_SHELL_BLACKLIST win32 扩展', () => {
-  const blocked: Array<[string, string]> = [
-    ['format C:', 'format *'],
-    ['diskpart /s cleanup.txt', 'diskpart*'],
-    ['del /s /q C:\\tmp\\*', 'del /s /q *'],
-    ['del /q /s src', 'del /q /s *'],
-    ['rd /s /q C:\\tmp', 'rd /s /q *'],
-    ['rmdir /q /s C:\\tmp', 'rmdir /q /s *'],
-    ['Remove-Item -Recurse C:\\tmp', 'Remove-Item -Recurse *'],
-    ['reg delete HKLM\\Software\\x /f', 'reg delete *'],
+  const blocked = [
+    'Remove-Item -Recurse C:\\',
+    'Remove-Item -Recurse C:\\Windows',
+    'Remove-Item -Recurse C:\\Windows\\System32',
+    'Remove-Item -Recurse "C:\\Program Files"',
+    'rd /s /q C:\\ProgramData',
+    'del /s /q %SystemRoot%\\System32\\*',
+    'rd /s /q C:\\Users\\qthin',
+    'Remove-Item -Recurse $env:USERPROFILE',
+    'rm -rf /',
   ]
-  test.each(blocked)('拦截 %s → %s', (command, rule) => {
-    const r = evaluateShellPolicy(command, { whitelist: [], blacklist: DEFAULT_SHELL_BLACKLIST })
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.matchedRule).toBe(rule)
+
+  it.each(blocked)('硬编码拒绝 %s', (cmd) => {
+    const res = evaluateShellPolicy(cmd, policy, { family: 'win32' })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.kind).toBe('forbidden')
   })
 
-  test('普通命令不受误伤', () => {
-    expect(
-      evaluateShellPolicy('dir C:\\work', { whitelist: [], blacklist: DEFAULT_SHELL_BLACKLIST }),
-    ).toEqual({ ok: true })
-  })
+  const allowed = [
+    'Remove-Item -Recurse ./dist',
+    'Remove-Item -Recurse C:\\Users\\qthin\\project\\dist',
+    'del /s /q C:\\tmp\\build',
+    'rd /s /q target',
+    'git status',
+  ]
 
-  test('POSIX 规则在 win32 同样生效（rm -rf）', () => {
-    const r = evaluateShellPolicy('rm -rf C:\\tmp', {
-      whitelist: [],
-      blacklist: DEFAULT_SHELL_BLACKLIST,
-    })
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.matchedRule).toBe('rm -rf *')
+  it.each(allowed)('直接放行普通命令 %s', (cmd) => {
+    expect(evaluateShellPolicy(cmd, policy, { family: 'win32' }).ok).toBe(true)
   })
 })

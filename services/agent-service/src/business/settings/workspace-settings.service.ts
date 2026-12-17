@@ -22,7 +22,7 @@ export type ShellEvalResult =
   | {
       ok: false
       reason: string
-      kind?: 'empty' | 'blacklist' | 'whitelist' | 'cwd'
+      kind?: 'empty' | 'forbidden' | 'blacklist' | 'whitelist' | 'cwd'
       matchedRule?: string
     }
 

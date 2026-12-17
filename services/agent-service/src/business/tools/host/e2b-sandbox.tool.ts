@@ -6,7 +6,6 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from '../surface/tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../surface/builtin-ids'
 import type { WorkspaceSettingsService } from '../../settings/workspace-settings.service'
-import { shellApprovalRequiredResult } from './shell-approval-result'
 import {
   E2bSandboxConnector,
   loadE2bSandboxConfig,
@@ -150,19 +149,6 @@ export function createE2bSandboxHandler(
         writableRoots: ctx.writableRoots,
       })
       if (!decision.ok) {
-        if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
-          log.warn(
-            {
-              requestId,
-              event: 'e2b_sandbox.failed',
-              ms: Date.now() - t0,
-              action,
-              reason: 'approval required',
-            },
-            'sandbox::e2b run_command approval required',
-          )
-          return shellApprovalRequiredResult(command, decision.matchedRule, decision.reason)
-        }
         log.warn(
           {
             requestId,

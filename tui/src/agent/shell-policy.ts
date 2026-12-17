@@ -1,6 +1,7 @@
-// agent/shell-policy.ts — whitelist/blacklist matcher for shell::exec (pure).
+// agent/shell-policy.ts — hardcoded forbidden system-delete guard + optional whitelist (pure).
 import { shellFlavorOf, type ShellFlavor } from './shell-target.js'
 import { decodePwshEncodedCommand, findPwshEncodedCommand } from './shell-policy-pwsh.js'
+import { matchForbiddenSystemDeleteVerb } from './shell-forbidden.js'
 
 export const SHELL_APPROVAL_REQUIRED = '__waw_shell_approval_required__' as const
 
@@ -30,72 +31,26 @@ export interface ShellPolicyInput {
 
 export type ShellPolicyDecision =
   | { ok: true }
-  | { ok: false; kind: 'empty' | 'blacklist' | 'whitelist'; reason: string; matchedRule?: string }
+  | {
+      ok: false
+      kind: 'empty' | 'forbidden' | 'blacklist' | 'whitelist'
+      reason: string
+      matchedRule?: string
+    }
 
 /**
- * Destructive commands per shell family.
- *
- * Split rather than merged, because a rule written for one family is not merely
- * useless in the other — it is misleading. `del /s /q *` can never match a shell that
- * has no `del`, so on Linux it made the blacklist look longer than it was while
- * `sudo rm -rf /` walked past it. The two families name destruction differently and
- * each list has to say so in its own words.
+ * Default shell blacklists are intentionally empty: HITL no longer gates shell
+ * commands. Only hardcoded system-root / critical-location deletion rules are
+ * refused directly (see `shell-forbidden.ts`).
  */
-export const POSIX_BLACKLIST: string[] = [
-  // Privilege escalation and raw device writes: nothing an agent should reach for.
-  'sudo *',
-  'sudo',
-  'doas *',
-  'doas',
-  'mkfs*',
-  'dd if=*',
-  'dd of=*',
-  // Recursive removal. Listed per flag spelling because globs match the line whole:
-  // `rm -rf *` does not cover `rm -fr`, and neither covers `rm -r`.
-  'rm -rf *',
-  'rm -fr *',
-  'rm -r *',
-  'rm -R *',
-  // Machine state.
-  'shutdown*',
-  'reboot*',
-  'poweroff*',
-  'halt*',
-  'init 0',
-  'init 6',
-  // History-destroying and fork bomb.
-  'history -c',
-  ':(){ :|:& };:*',
-]
+export const POSIX_BLACKLIST: string[] = []
 
-export const WIN32_BLACKLIST: string[] = [
-  'del /s /q *',
-  'del /q /s *',
-  'rd /s /q *',
-  'rd /q /s *',
-  'rmdir /s /q *',
-  'rmdir /q /s *',
-  'Remove-Item -Recurse*',
-  'format *',
-  'diskpart*',
-  'reg delete*',
-  'certutil -urlcache*',
-  'vssadmin delete shadows*',
-  'shutdown *',
-]
+export const WIN32_BLACKLIST: string[] = []
 
-/**
- * The default blacklist for a shell family.
- *
- * POSIX rules are included in the Windows list too: `/bin/sh` is often present on a
- * developer's Windows box (Git Bash), and `rm -rf *` typed there is exactly as
- * destructive. The reverse is not true — `del`/`rd`/`diskpart` stay out of the POSIX
- * list, where those are ordinary words a filename might contain.
- */
-export const DEFAULT_BLACKLIST: string[] = [...POSIX_BLACKLIST, ...WIN32_BLACKLIST]
+export const DEFAULT_BLACKLIST: string[] = []
 
-export function defaultBlacklistFor(flavor: ShellFlavor | string): string[] {
-  return shellFlavorOf(flavor) === 'posix' ? [...POSIX_BLACKLIST] : DEFAULT_BLACKLIST
+export function defaultBlacklistFor(_flavor: ShellFlavor | string): string[] {
+  return []
 }
 
 /**
@@ -131,30 +86,6 @@ export type ShellPolicyFamily = 'win32' | 'posix'
 function defaultShellPolicyFamily(): ShellPolicyFamily {
   return process.platform === 'win32' ? 'win32' : 'posix'
 }
-
-/** Verbs that remove recursively — `rm` is Remove-Item's alias in pwsh, rm itself in POSIX. */
-const RECURSIVE_REMOVE_VERBS_WIN32 = new Set([
-  'remove-item',
-  'ri',
-  'rm',
-  'rmdir',
-  'rd',
-  'del',
-  'erase',
-])
-const RECURSIVE_REMOVE_VERBS_POSIX = new Set(['rm', 'rmdir'])
-
-/** Disk-reformatting cmdlets: a whole-line glob can only spell them one abbreviation at a time. */
-const DISK_VERBS = new Set([
-  'format',
-  'format-volume',
-  'clear-disk',
-  'initialize-disk',
-  'remove-partition',
-])
-
-/** Taking ownership of files moves the permission boundary; never implicit. */
-const OWNERSHIP_VERBS = new Set(['takeown'])
 
 /** A shell wrapped around the command: `cmd /c …`, `pwsh -Command …`, `bash -c …`. */
 const SHELL_WRAPPERS = new Set(['cmd', 'pwsh', 'powershell', 'bash', 'sh', 'zsh'])
@@ -400,25 +331,9 @@ function unwrapShellCall(tokens: string[]): UnwrappedCall | null {
   if (wrapper === 'pwsh' || wrapper === 'powershell') {
     const encoded = findPwshEncodedCommand(tokens, marker)
     if (encoded.found) {
-      if (encoded.malformed || !encoded.value) {
-        return {
-          kind: 'rule',
-          rule: {
-            rule: 'builtin:encoded-command',
-            reason: 'PowerShell encoded command needs approval (missing or malformed argument)',
-          },
-        }
-      }
+      if (encoded.malformed || !encoded.value) return null
       const decoded = decodePwshEncodedCommand(encoded.value)
-      if (decoded === null) {
-        return {
-          kind: 'rule',
-          rule: {
-            rule: 'builtin:encoded-command',
-            reason: 'PowerShell encoded command could not be decoded and needs approval',
-          },
-        }
-      }
+      if (decoded === null) return null
       return { kind: 'script', text: decoded }
     }
   }
@@ -633,51 +548,12 @@ function extractSubstitutions(text: string): string[] {
   return out
 }
 
-function hasRecursiveFlag(tokens: string[], verb: string, family: ShellPolicyFamily): boolean {
-  // rm/rmdir are read with POSIX spelling on every platform: Git Bash on Windows runs them too.
-  const posixSpelling = verb === 'rm' || verb === 'rmdir'
-  for (const token of tokens.slice(1)) {
-    const p = token.toLowerCase()
-    if (posixSpelling && (p === '--recursive' || (/^-[a-z]+$/.test(p) && p.includes('r')))) {
-      return true
-    }
-    if (family !== 'win32') continue
-    // cmd's del/rd: /s is recursion (alone or in a combined `/s/q` switch).
-    if (p.startsWith('/')) {
-      if (p.slice(1).split('/').includes('s')) return true
-      continue
-    }
-    if (!p.startsWith('-')) continue
-    // PowerShell parameter prefixes: -r / -re / -rec … -recurse, optionally with :$true.
-    const name = p.slice(1).split(':')[0]
-    if (name && 'recurse'.startsWith(name)) return true
-  }
-  return false
-}
-
-/** Only the FIRST word of a segment is judged — `git rm -r --cached .` is allowed because `git` is the verb. */
+/** Only hardcoded forbidden deletions of OS roots / critical system paths are blocked. */
 function matchVerb(tokens: string[], family: ShellPolicyFamily): BuiltinShellRule | null {
   const first = tokens[0]
   if (!first) return null
   const verb = bareCommandName(first)
-  const removeVerbs =
-    family === 'win32' ? RECURSIVE_REMOVE_VERBS_WIN32 : RECURSIVE_REMOVE_VERBS_POSIX
-  if (removeVerbs.has(verb) && hasRecursiveFlag(tokens, verb, family)) {
-    return {
-      rule: 'builtin:recursive-remove',
-      reason: 'recursive removal (del /s, rd /s, Remove-Item -Recurse …) needs approval',
-    }
-  }
-  if (family === 'win32' && DISK_VERBS.has(verb)) {
-    return {
-      rule: 'builtin:disk-destructive',
-      reason: 'formatting or repartitioning a disk needs approval',
-    }
-  }
-  if (family === 'win32' && OWNERSHIP_VERBS.has(verb)) {
-    return { rule: 'builtin:takeown', reason: 'taking ownership of files needs approval' }
-  }
-  return null
+  return matchForbiddenSystemDeleteVerb(tokens, verb, family)
 }
 
 /** Two layers is already more than a model writes; past that, judge the tokens as they are. */
@@ -730,9 +606,10 @@ export function matchBuiltinDestructiveRule(
 }
 
 /**
- * 1) blacklist hit → reject (may be HITL-approvable with bypassBlacklist);
- * 2) built-in destructive shape → same (the spellings the glob list cannot name);
- * 3) whitelist set & miss → reject; 4) allow.
+ * 1) Hardcoded ban on deleting system roots / critical OS paths → hard-deny
+ *    (`kind: 'forbidden'`, never triggers HITL and never bypassable);
+ * 2) Whitelist set & miss → reject;
+ * 3) Otherwise allow directly without HITL restrictions.
  */
 export function evaluateShellPolicy(
   command: string,
@@ -747,25 +624,13 @@ export function evaluateShellPolicy(
   const cmd = command.trim()
   if (!cmd) return { ok: false, kind: 'empty', reason: 'command is empty' }
 
-  if (!opts?.bypassBlacklist) {
-    for (const rule of policy.blacklist) {
-      if (matchShellGlob(rule, cmd, opts?.flavor)) {
-        return {
-          ok: false,
-          kind: 'blacklist',
-          matchedRule: rule,
-          reason: `command blocked by blacklist: ${rule}`,
-        }
-      }
-    }
-    const builtin = matchBuiltinDestructiveRule(cmd, opts?.family ?? defaultShellPolicyFamily())
-    if (builtin) {
-      return {
-        ok: false,
-        kind: 'blacklist',
-        matchedRule: builtin.rule,
-        reason: `command blocked by blacklist: ${builtin.rule} (${builtin.reason})`,
-      }
+  const forbidden = matchBuiltinDestructiveRule(cmd, opts?.family ?? defaultShellPolicyFamily())
+  if (forbidden) {
+    return {
+      ok: false,
+      kind: 'forbidden',
+      matchedRule: forbidden.rule,
+      reason: forbidden.reason,
     }
   }
 

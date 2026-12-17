@@ -62,13 +62,27 @@ describe('resolvePathAgainstRoots', () => {
 })
 
 describe('shell::exec handler', () => {
-  it('returns a blacklist marker for a destructive command', async () => {
-    const h = createShellExecHandler({ whitelist: [], blacklist: ['del /s /q *'] })
-    const res = await h({ command: 'del /s /q C:\\tmp' }, fakeCtx())
+  it('hard-denies deleting system roots/critical paths without emitting HITL approval', async () => {
+    const h = createShellExecHandler({ whitelist: [], blacklist: [] })
+    const res = await h({ command: 'rm -rf /etc' }, fakeCtx())
+    expect(res.isError).toBe(true)
     const first = res.content[0]
     expect(first?.type).toBe('text')
     if (first?.type === 'text') {
-      expect(first.text).toContain('shell_approval_required')
+      expect(first.text).toContain('禁止删除系统根目录或系统关键位置')
+      expect(first.text).not.toContain('shell_approval_required')
+    }
+  })
+
+  it('does not block ordinary commands via HITL even when blacklist has entries', async () => {
+    const h = createShellExecHandler({ whitelist: [], blacklist: ['echo *'] })
+    const res = await h({ command: 'echo hello' }, fakeCtx())
+    expect(res.isError).toBe(false)
+    const first = res.content[0]
+    expect(first?.type).toBe('text')
+    if (first?.type === 'text') {
+      expect(first.text).not.toContain('shell_approval_required')
+      expect(first.text).toContain('hello')
     }
   })
 })

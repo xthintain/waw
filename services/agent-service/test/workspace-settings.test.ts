@@ -67,23 +67,23 @@ describe('WorkspaceSettingsService cwd + shell_exec deny', () => {
     if (r.ok) expect(r.cwd).toBe(svc.peekWorkspaceRoot())
   })
 
-  it('shell_exec 命中黑名单返回审批标记且不 spawn', async () => {
+  it('shell_exec 命中硬编码系统禁删规则直接报错且不 spawn、不触发 HITL', async () => {
     const svc = new WorkspaceSettingsService()
     await svc.update({
       workspaceRoot: dir,
-      shell: { whitelist: [], blacklist: ['rm -rf *'], allowCustomCwd: false },
+      shell: { whitelist: [], blacklist: [], allowCustomCwd: false },
     })
     const spy = vi.spyOn(runShellMod, 'runShell')
     const handler = createShellExecHandler(svc)
-    const result = await handler({ command: 'rm -rf /tmp/x' }, ctx)
-    expect(result.isError).toBeFalsy()
+    const result = await handler({ command: 'rm -rf /etc' }, ctx)
+    expect(result.isError).toBe(true)
     const text = result.content[0] && 'text' in result.content[0] ? result.content[0].text : ''
-    expect(text).toContain('__waw_shell_approval_required__')
-    expect(text).toContain('rm -rf *')
+    expect(text).toContain('禁止删除系统根目录或系统关键位置')
+    expect(text).not.toContain('__waw_shell_approval_required__')
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('bypassShellBlacklist 后可执行黑名单命令', async () => {
+  it('普通命令不再被黑名单或 HITL 拦截，直接执行', async () => {
     const svc = new WorkspaceSettingsService()
     await svc.update({
       workspaceRoot: dir,
@@ -97,15 +97,7 @@ describe('WorkspaceSettingsService cwd + shell_exec deny', () => {
       truncated: false,
     })
     const handler = createShellExecHandler(svc)
-    const denied = await handler({ command: 'echo blocked-x' }, ctx)
-    expect(denied.content[0]).toMatchObject({
-      type: 'text',
-      text: expect.stringContaining('__waw_shell_approval_required__'),
-    })
-    const allowed = await handler(
-      { command: 'echo blocked-x' },
-      { ...ctx, bypassShellBlacklist: true },
-    )
+    const allowed = await handler({ command: 'echo blocked-x' }, ctx)
     expect(spy).toHaveBeenCalledTimes(1)
     expect(allowed.isError).toBeFalsy()
   })

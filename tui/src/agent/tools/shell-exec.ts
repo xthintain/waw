@@ -1,9 +1,5 @@
-// agent/tools/shell-exec.ts — built-in shell::exec (native shell per platform; blacklist → HITL marker).
-import {
-  SHELL_APPROVAL_REQUIRED,
-  evaluateShellPolicy,
-  type ShellPolicyInput,
-} from '../shell-policy.js'
+// agent/tools/shell-exec.ts — built-in shell::exec (native shell per platform; hardcoded system-delete ban, no HITL).
+import { evaluateShellPolicy, type ShellPolicyInput } from '../shell-policy.js'
 import { resolvePathAgainstRoots } from './resolve-path.js'
 import { platformName, resolveShellTarget, shellHint, type ShellTarget } from '../shell-target.js'
 import type { CallToolResult, ToolContext, ToolHandler, ToolDefinition } from '../types.js'
@@ -69,22 +65,6 @@ export const shellExecDefinition: ToolDefinition = {
     '远端（尤其 Windows）可以用 shell 参数选 powershell 或 gitbash：按自己写的是哪种语法选，不要混写。',
 }
 
-function approvalRequiredResult(
-  command: string,
-  matchedRule: string,
-  reason: string,
-): CallToolResult {
-  return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify({ [SHELL_APPROVAL_REQUIRED]: true, command, matchedRule, reason }),
-      },
-    ],
-    isError: false,
-  }
-}
-
 export function createShellExecHandler(
   policy: ShellPolicyInput,
   runtime?: ShellTaskRuntime,
@@ -118,13 +98,9 @@ export function createShellExecHandler(
 
     const target = resolveShellTarget()
     const decision = evaluateShellPolicy(command, policy, {
-      bypassBlacklist: ctx.bypassShellBlacklist,
       flavor: target.flavor,
     })
     if (!decision.ok) {
-      if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
-        return approvalRequiredResult(command, decision.matchedRule, decision.reason)
-      }
       return { content: [{ type: 'text', text: decision.reason }], isError: true }
     }
 

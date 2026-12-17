@@ -137,14 +137,28 @@ describe('e2b_sandbox run_command（自托管连接器）', () => {
   })
 })
 
-describe('e2b_sandbox 黑名单 HITL', () => {
+describe('e2b_sandbox 硬编码系统禁删与免 HITL', () => {
   let dir: string
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true })
     delete process.env.WORKSPACE_SETTINGS_PATH
   })
 
-  it('run_command 命中黑名单返回 approval-required payload', async () => {
+  it('run_command 命中硬编码系统禁删直接报错且不执行', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    const settings = makeSettings(dir)
+    const { sandbox, calls } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
+    const handler = createE2bSandboxHandler(settings, connector)
+
+    const res = await handler({ action: 'run_command', command: 'rm -rf /etc' }, makeCtx())
+    expect(res.isError).toBe(true)
+    expect(String(res.content[0]?.text ?? '')).toContain('禁止删除系统根目录或系统关键位置')
+    expect(String(res.content[0]?.text ?? '')).not.toContain(SHELL_APPROVAL_REQUIRED)
+    expect(calls.commands).toHaveLength(0)
+  })
+
+  it('普通 rm -rf 临时目录直接执行，不触发 HITL', async () => {
     dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
     const settingsPath = join(dir, 'workspace-settings.json')
     process.env.WORKSPACE_SETTINGS_PATH = settingsPath
@@ -162,34 +176,6 @@ describe('e2b_sandbox 黑名单 HITL', () => {
 
     const res = await handler({ action: 'run_command', command: 'rm -rf /tmp/x' }, makeCtx())
     expect(res.isError).toBeFalsy()
-    const text = JSON.parse(String(res.content[0]?.text ?? '{}'))
-    expect(text[SHELL_APPROVAL_REQUIRED]).toBe(true)
-    expect(calls.commands).toHaveLength(0)
-  })
-
-  it('bypassShellBlacklist 时跳过黑名单并执行', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
-    const settingsPath = join(dir, 'workspace-settings.json')
-    process.env.WORKSPACE_SETTINGS_PATH = settingsPath
-    writeFileSync(
-      settingsPath,
-      JSON.stringify({
-        workspaceRoot: dir,
-        shell: { whitelist: [], blacklist: ['rm -rf *'], allowCustomCwd: false },
-      }),
-    )
-    const settings = new WorkspaceSettingsService()
-    const { sandbox, calls } = makeFakeSandbox()
-    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
-    const handler = createE2bSandboxHandler(settings, connector)
-
-    const res = await handler(
-      { action: 'run_command', command: 'rm -rf /tmp/x' },
-      makeCtx({ bypassShellBlacklist: true }),
-    )
-    expect(res.isError).toBeFalsy()
-    const text = JSON.parse(String(res.content[0]?.text ?? '{}'))
-    expect(text.shellApproved).toBe(true)
     expect(calls.commands).toEqual(['rm -rf /tmp/x'])
   })
 })

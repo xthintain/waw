@@ -4,7 +4,6 @@ import { runShell, shellKindHint } from '../../../shared/run-shell'
 import type { WorkspaceSettingsService } from '../../settings/workspace-settings.service'
 import type { SshRemoteService } from '../../remote/ssh-remote.service'
 import type { ToolHandler, ToolRegistry } from '../surface/tool-registry'
-import { shellApprovalRequiredResult } from './shell-approval-result'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../surface/builtin-ids'
 import { runCommandInToolContext } from './run-command-in-context'
 import { buildProxyEnv } from './run-command-in-context'
@@ -83,13 +82,6 @@ export function createShellExecHandler(
       },
     )
     if (!decision.ok) {
-      if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
-        log.warn(
-          { requestId, event: 'shell.exec.pending_approval', ms: Date.now() - t0 },
-          'shell::exec approval required',
-        )
-        return shellApprovalRequiredResult(command, decision.matchedRule, decision.reason)
-      }
       log.warn(
         { requestId, event: 'shell.exec.failed', ms: Date.now() - t0, reason: decision.reason },
         'shell::exec rejected',
