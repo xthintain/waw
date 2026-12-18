@@ -22,6 +22,8 @@ import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
 import { applyNativeToolRuntime } from './native-runtime.js'
+import { createPlanSnapshotStore } from '../../../plugins/plan/snapshot.js'
+import type { Plan } from '../../../plugins/plan/store.js'
 
 /**
  * The goal plugin emits `goal_updated` from its TS handler. When the execution
@@ -60,6 +62,40 @@ export function emitNativeGoal(
     }
   }
   ports.emit?.({ type: 'goal_updated', goal: goal as never, sessionId: ctx.sessionId })
+}
+
+/**
+ * The plan plugin emits `plan_updated` and writes a configDir snapshot from its
+ * TS service. When `cmd::plan::*` mutates the plan file via Rust, replay both
+ * side effects from the persisted session file so the Plan UI and restart
+ * restore stay in sync.
+ */
+export function emitNativePlan(
+  ports: DesktopToolPorts,
+  name: string,
+  ctx: ToolContext,
+  result: CallToolResult,
+): void {
+  if (!name.startsWith('cmd::plan::') || name === 'cmd::plan::get') return
+  if (result.isError === true) return
+  const snapshots = createPlanSnapshotStore(ports.configDir)
+  if (name === 'cmd::plan::clear') {
+    ports.emit?.({ type: 'plan_updated', plan: null, sessionId: ctx.sessionId })
+    void snapshots.save(null, ctx.sessionId).catch(() => {})
+    return
+  }
+  const id = ctx.sessionId
+  const key = id && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : 'current'
+  let plan: Plan | null = null
+  try {
+    plan = JSON.parse(
+      readFileSync(join(ports.workspaceRoot, '.waw', 'plans', `${key}.json`), 'utf8'),
+    ) as Plan
+  } catch {
+    return
+  }
+  ports.emit?.({ type: 'plan_updated', plan, sessionId: ctx.sessionId })
+  void snapshots.save(plan, ctx.sessionId).catch(() => {})
 }
 
 /**
@@ -123,8 +159,14 @@ export function registerDesktopBuiltinTools(
       if (name.startsWith('cmd::goal::')) {
         return { sessionId: ctx.sessionId, workspaceRoot: ports.workspaceRoot }
       }
-      if (name === 'cmd::plan::get') {
-        return { sessionId: ctx.sessionId, workspaceRoot: ports.workspaceRoot }
+      if (name.startsWith('cmd::plan::')) {
+        const featureSteps =
+          name === 'cmd::plan::create' ? ports.planFeatureSteps?.(ctx.sessionId) : undefined
+        return {
+          sessionId: ctx.sessionId,
+          workspaceRoot: ports.workspaceRoot,
+          ...(featureSteps && featureSteps.length > 0 ? { featureSteps } : {}),
+        }
       }
       if (name === 'llm::list_models') {
         return {
@@ -159,7 +201,10 @@ export function registerDesktopBuiltinTools(
             : null,
       }
     },
-    (name, _args, ctx, result) => emitNativeGoal(ports, name, ctx, result),
+    (name, _args, ctx, result) => {
+      emitNativeGoal(ports, name, ctx, result)
+      emitNativePlan(ports, name, ctx, result)
+    },
   )
 
   // The assertion is about the CORE pack: every name that is not a host surface

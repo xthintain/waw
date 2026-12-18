@@ -420,4 +420,15 @@ export type DesktopToolPorts = {
    * tool changed a project timeline.
    */
   emit?: (event: AgentEvent) => void
+  /**
+   * Feature-plan template rows contributed by an optional capability module
+   * (such as `spec`) for the calling session, or `null` for the plain template.
+   * Mirrors `PlanServiceOptions.featureSteps` so the native `cmd::plan::create`
+   * path builds the exact same template as the TS service.
+   */
+  planFeatureSteps?: (sessionId?: string) => ReadonlyArray<{
+    scaffoldStep: string
+    title: string
+    stage: 'locate' | 'implement' | 'verify'
+  }> | null
 }

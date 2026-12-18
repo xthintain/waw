@@ -870,6 +870,18 @@ export function createComposition(
     ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
     ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),
+    planFeatureSteps: (sessionId) =>
+      modules.isEnabled('spec') && !getRemoteWorkspace(sessionId)
+        ? (modules
+            .get<{
+              planSteps?: () => ReadonlyArray<{
+                scaffoldStep: string
+                title: string
+                stage: 'locate' | 'implement' | 'verify'
+              }>
+            }>('spec')
+            ?.planSteps?.() ?? null)
+        : null,
   })
   registerDesktopBuiltinTools(registry, ports, surface)
 

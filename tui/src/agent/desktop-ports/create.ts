@@ -45,6 +45,8 @@ export function createDesktopToolPorts(input: {
   hostRestart?: HostRestartPort
   /** Archive lookup from the host's meta cache. See `DesktopToolPorts.archivedSessions`. */
   archivedSessions?: () => Set<string>
+  /** Feature-plan template rows contributed by capability modules (e.g. spec). */
+  planFeatureSteps?: DesktopToolPorts['planFeatureSteps']
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
@@ -110,6 +112,7 @@ export function createDesktopToolPorts(input: {
     ...(input.hostRestart ? { hostRestart: input.hostRestart } : {}),
     ...(input.onEvent ? { emit: (event) => input.onEvent?.(event) } : {}),
     ...(input.archivedSessions ? { archivedSessions: input.archivedSessions } : {}),
+    ...(input.planFeatureSteps ? { planFeatureSteps: input.planFeatureSteps } : {}),
     models: {
       list: () => {
         const llm = input.config.llm
