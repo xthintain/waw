@@ -46,6 +46,12 @@ export const NATIVE_TOOL_NAMES = [
   'cmd::goal::update',
   'cmd::goal::control',
   'llm::list_models',
+  'cmd::plan::create',
+  'cmd::plan::add_todo',
+  'cmd::plan::update_todo',
+  'cmd::plan::delete_todo',
+  'cmd::plan::update',
+  'cmd::plan::clear',
   'cmd::plan::get',
   'sandbox::envd',
   'bdy::ls',
@@ -87,6 +93,12 @@ const SHADOW_SAFE = new Set<string>([
   'mem::open_nodes',
   'cmd::goal::get',
   'llm::list_models',
+  'cmd::plan::create',
+  'cmd::plan::add_todo',
+  'cmd::plan::update_todo',
+  'cmd::plan::delete_todo',
+  'cmd::plan::update',
+  'cmd::plan::clear',
   'cmd::plan::get',
 ])
 
@@ -208,6 +220,9 @@ export function applyNativeToolRuntime(
       if (host && Array.isArray(host.models)) nativeArgs.__models = host.models
       if (host && typeof host.activeModelId === 'string') {
         nativeArgs.__activeModelId = host.activeModelId
+      }
+      if (host && Array.isArray(host.featureSteps)) {
+        nativeArgs.__featureSteps = host.featureSteps
       }
       const invoke = () =>
         port.call(name, nativeArgs, {

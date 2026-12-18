@@ -15,6 +15,8 @@ pub mod misc;
 pub mod patch_text;
 pub mod path_fence;
 pub mod plan;
+pub mod plan_core;
+pub mod plan_templates;
 pub mod result;
 pub mod sandbox;
 pub mod skill;
@@ -59,6 +61,12 @@ pub fn catalog() -> Vec<(&'static str, ToolFn)> {
         ("cmd::goal::update", goal::update),
         ("cmd::goal::control", goal::control),
         ("llm::list_models", llm::list_models),
+        ("cmd::plan::create", plan::create),
+        ("cmd::plan::add_todo", plan::add_todo),
+        ("cmd::plan::update_todo", plan::update_todo),
+        ("cmd::plan::delete_todo", plan::delete_todo),
+        ("cmd::plan::update", plan::update),
+        ("cmd::plan::clear", plan::clear),
         ("cmd::plan::get", plan::get),
         ("mem::create_entities", memory::create_entities),
         ("mem::create_relations", memory::create_relations),

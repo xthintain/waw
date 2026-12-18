@@ -1,18 +1,29 @@
-//! `cmd::plan::get` — the one-line plan summary the model sees between turns.
+//! `cmd::plan::*` — session TODO plan storage and execution layer.
 //!
-//! The plan file is authoritative and lives at
-//! `<workspace>/.waw/plans/<sessionKey>.json`; the Plan UI and the host write it
-//! through the TS service. This module only reads, so it can be migrated without
-//! taking over the mutation queue, snapshots or `plan_updated` events.
+//! The authoritative plan file lives at `<workspace>/.waw/plans/<sessionKey>.json`,
+//! with atomic mirrors at `<workspace>/<planDir>/{meta,todos}.json`. Tool
+//! definitions, descriptions, schemas, `plan_updated` events and configDir
+//! snapshots remain in TS (`tui/src/plugins/plan/` + `desktop/register.ts`).
 
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Map, Value};
 
-use super::result::ToolResult;
-
-const HINT: &str = "Work only on currentTodo. Mark it completed via cmd::plan::update_todo, then the next item is assigned. Full TODO list is in the Plan UI — do not paste into chat.";
+use super::plan_core::{
+    add_todo as mutate_add_todo, delete_todo as mutate_delete_todo, is_closed, js_slice_prefix,
+    map_str, must_todos, random_hex, set_plan_status, str_of, update_todo as mutate_update_todo,
+    utf16_len, AddTodoInput, UpdateTodoInput, PLAN_OBJECTIVE_MAX,
+};
+use super::plan_templates::{
+    build_template_todos, infer_plan_kind, summary, summary_plan_value, TemplateRow,
+};
+use super::result::{arg_string, ToolResult};
 
 fn session_key(id: Option<&str>) -> &str {
     match id {
@@ -29,193 +40,478 @@ fn session_key(id: Option<&str>) -> &str {
     }
 }
 
-fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
+fn now_iso() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn number_of(value: &Value, key: &str) -> Option<f64> {
-    value.get(key).and_then(Value::as_f64)
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0)
 }
 
-fn is_closed(status: &str) -> bool {
-    status == "completed" || status == "skipped"
+fn session_lock(workspace: &Path, session: Option<&str>) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = format!("{}\0{}", workspace.display(), session_key(session));
+    let mut guard = table.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
 }
 
-fn is_leaf(todos: &[Value], id: &str) -> bool {
-    !todos
-        .iter()
-        .any(|todo| str_of(todo, "parentId") == Some(id))
-}
-
-/// `STAGE_BY_SCAFFOLD` from shared-types. A plan written by another surface may
-/// carry no `stage`; the scaffold is then the only correct source.
-fn stage_by_scaffold(step: &str) -> &'static str {
-    match step {
-        "gather-requirements"
-        | "freeze-decisions"
-        | "frame"
-        | "clarify-scope"
-        | "blast-radius"
-        | "write-plan"
-        | "specify"
-        | "clarify"
-        | "spec-plan"
-        | "spec-tasks"
-        | "spec-analyze"
-        | "reproduce"
-        | "hypothesize"
-        | "evidence" => "locate",
-        "write-principles" | "scaffold-dirs" | "logging-baseline" | "change" | "implement"
-        | "observability" | "spec-implement" | "fix" => "implement",
-        "verify" | "test-verify" | "docs-sync" | "rollback" | "spec-verify" | "regression"
-        | "postmortem" => "verify",
-        _ => "locate",
-    }
-}
-
-fn stage_skill(stage: &str, scaffold: &str) -> &'static str {
-    match scaffold {
-        "frame" => "waw-plan-frame",
-        "specify" => "waw-spec-specify",
-        "clarify" => "waw-spec-clarify",
-        "spec-plan" => "waw-spec-plan",
-        "spec-tasks" => "waw-spec-tasks",
-        "spec-analyze" => "waw-spec-analyze",
-        "spec-implement" => "waw-spec-implement",
-        "spec-verify" => "waw-spec-verify",
-        _ => match stage {
-            "implement" => "waw-stage-implement",
-            "verify" => "waw-stage-verify",
-            _ => "waw-stage-locate",
-        },
-    }
-}
-
-fn summary(plan: Option<&Value>) -> Value {
-    let Some(plan) = plan else {
-        return json!({ "plan": null });
-    };
-    let empty = Vec::new();
-    let todos = plan
-        .get("todos")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
-    // `mustTodos`: must-complete leaves, ordered. A group (or any task with a
-    // child) is not progress the model may close, so it never becomes current.
-    let mut must: Vec<&Value> = todos
-        .iter()
-        .filter(|todo| todo.get("mustComplete").and_then(Value::as_bool) == Some(true))
-        .filter(|todo| {
-            str_of(todo, "id")
-                .map(|id| is_leaf(todos, id))
-                .unwrap_or(false)
-        })
-        .collect();
-    must.sort_by(|a, b| {
-        number_of(a, "order")
-            .unwrap_or(0.0)
-            .partial_cmp(&number_of(b, "order").unwrap_or(0.0))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let done = must
-        .iter()
-        .filter(|todo| str_of(todo, "status").map(is_closed).unwrap_or(false))
-        .count();
-    let current = must
-        .iter()
-        .find(|todo| str_of(todo, "status") == Some("in_progress"))
-        .copied();
-
-    let mut plan_out = Map::new();
-    plan_out.insert(
-        "id".to_string(),
-        plan.get("id").cloned().unwrap_or(Value::Null),
-    );
-    plan_out.insert(
-        "kind".to_string(),
-        plan.get("kind").cloned().unwrap_or(Value::Null),
-    );
-    plan_out.insert(
-        "weight".to_string(),
-        plan.get("weight")
-            .and_then(Value::as_str)
-            .map_or_else(|| json!("standard"), |weight| json!(weight)),
-    );
-    plan_out.insert(
-        "title".to_string(),
-        plan.get("title").cloned().unwrap_or(Value::Null),
-    );
-    plan_out.insert(
-        "status".to_string(),
-        plan.get("status").cloned().unwrap_or(Value::Null),
-    );
-    plan_out.insert(
-        "mustCompleteProgress".to_string(),
-        json!(format!("{done}/{}", must.len())),
-    );
-    plan_out.insert(
-        "currentTodo".to_string(),
-        current
-            .map(|todo| {
-                let scaffold = str_of(todo, "scaffoldStep").unwrap_or("");
-                let stage = str_of(todo, "stage")
-                    .filter(|stage| matches!(*stage, "locate" | "implement" | "verify"))
-                    .unwrap_or_else(|| stage_by_scaffold(scaffold));
-                let mut row = Map::new();
-                if let Some(value) = todo.get("id") {
-                    row.insert("id".to_string(), value.clone());
-                }
-                if let Some(value) = todo.get("order") {
-                    row.insert("order".to_string(), value.clone());
-                }
-                if let Some(value) = todo.get("title") {
-                    row.insert("title".to_string(), value.clone());
-                }
-                if let Some(value) = todo.get("status") {
-                    row.insert("status".to_string(), value.clone());
-                }
-                if !scaffold.is_empty() {
-                    row.insert("scaffoldStep".to_string(), json!(scaffold));
-                }
-                // `detailAnchor` is optional in the schema; an absent key must
-                // stay absent in the serialized result, not become null.
-                if let Some(value) = todo.get("detailAnchor").filter(|value| !value.is_null()) {
-                    row.insert("detailAnchor".to_string(), value.clone());
-                }
-                row.insert("stage".to_string(), json!(stage));
-                row.insert("skill".to_string(), json!(stage_skill(stage, scaffold)));
-                Value::Object(row)
-            })
-            .unwrap_or(Value::Null),
-    );
-    plan_out.insert(
-        "planDir".to_string(),
-        plan.get("planDir").cloned().unwrap_or(Value::Null),
-    );
-    plan_out.insert("hint".to_string(), json!(HINT));
-    json!({ "plan": Value::Object(plan_out) })
-}
-
-fn read_plan(workspace: &Path, session: Option<&str>) -> Option<Value> {
+fn plan_file_path(workspace: &Path, session: Option<&str>) -> Result<PathBuf, String> {
     let relative = format!(".waw/plans/{}.json", session_key(session));
-    let file = super::fs::resolve_against_root(workspace, &relative).ok()?;
-    let text = fs::read_to_string(file).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    if str_of(&value, "status") == Some("cleared") {
+    super::fs::resolve_against_root(workspace, &relative)
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> Result<(), String> {
+    let delays: &[u64] = if cfg!(windows) {
+        &[20, 40, 80, 160]
+    } else {
+        &[]
+    };
+    let mut attempt = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let Some(delay) = delays.get(attempt) else {
+                    let _ = fs::remove_file(from);
+                    return Err(format!("rename {}: {error}", to.display()));
+                };
+                thread::sleep(Duration::from_millis(*delay));
+                attempt += 1;
+            }
+        }
+    }
+}
+
+fn write_json_atomic(file: &Path, value: &Value) -> Result<(), String> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("mkdir {}: {error}", parent.display()))?;
+    }
+    let tmp = PathBuf::from(format!("{}.{}.tmp", file.display(), std::process::id()));
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|error| format!("json encode failed: {error}"))?;
+    fs::write(&tmp, format!("{text}\n"))
+        .map_err(|error| format!("write {}: {error}", tmp.display()))?;
+    rename_with_retry(&tmp, file)
+}
+
+fn read_plan_map(workspace: &Path, session: Option<&str>, quarantine: bool) -> Option<Map<String, Value>> {
+    let file = plan_file_path(workspace, session).ok()?;
+    let text = fs::read_to_string(&file).ok()?;
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(map)) => Some(map),
+        Ok(_) => None,
+        Err(_) => {
+            if quarantine {
+                let target = PathBuf::from(format!("{}.corrupt-{}", file.display(), now_millis()));
+                let _ = rename_with_retry(&file, &target);
+            }
+            None
+        }
+    }
+}
+
+fn read_active_plan(workspace: &Path, session: Option<&str>) -> Option<Map<String, Value>> {
+    let map = read_plan_map(workspace, session, true)?;
+    if map_str(&map, "status") == Some("cleared") {
         None
     } else {
-        Some(value)
+        Some(map)
+    }
+}
+
+fn write_plan(workspace: &Path, plan: &mut Map<String, Value>) -> Result<(), String> {
+    let updated_at = now_iso();
+    plan.insert("updatedAt".to_string(), json!(updated_at));
+    let session_id = map_str(plan, "sessionId").map(str::to_string);
+    let file = plan_file_path(workspace, session_id.as_deref())?;
+    let plan_value = Value::Object(plan.clone());
+    write_json_atomic(&file, &plan_value)?;
+
+    if let Some(plan_dir_raw) = map_str(plan, "planDir") {
+        let dir = workspace.join(plan_dir_raw);
+        let mut meta = Map::new();
+        meta.insert(
+            "id".to_string(),
+            plan.get("id").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert(
+            "sessionId".to_string(),
+            plan.get("sessionId").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert(
+            "kind".to_string(),
+            plan.get("kind").cloned().unwrap_or(Value::Null),
+        );
+        if let Some(weight) = plan.get("weight").and_then(Value::as_str) {
+            if !weight.is_empty() {
+                meta.insert("weight".to_string(), json!(weight));
+            }
+        }
+        meta.insert(
+            "title".to_string(),
+            plan.get("title").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert(
+            "objective".to_string(),
+            plan.get("objective").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert(
+            "status".to_string(),
+            plan.get("status").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert(
+            "createdAt".to_string(),
+            plan.get("createdAt").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert(
+            "updatedAt".to_string(),
+            plan.get("updatedAt").cloned().unwrap_or(Value::Null),
+        );
+        write_json_atomic(&dir.join("meta.json"), &Value::Object(meta))?;
+        let todos = plan
+            .get("todos")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        write_json_atomic(&dir.join("todos.json"), &todos)?;
+    }
+    Ok(())
+}
+
+fn json_err(message: impl Into<String>) -> ToolResult {
+    ToolResult::json_error(&json!({ "error": message.into() }))
+}
+
+fn ok_with_summary(plan: &Map<String, Value>, extra: Option<(&str, Value)>) -> ToolResult {
+    let mut out = Map::new();
+    out.insert("ok".to_string(), json!(true));
+    out.insert(
+        "plan".to_string(),
+        summary_plan_value(&Value::Object(plan.clone())),
+    );
+    if let Some((key, value)) = extra {
+        out.insert(key.to_string(), value);
+    }
+    ToolResult::json(&Value::Object(out))
+}
+
+fn parse_feature_steps(args: &Value) -> Option<Vec<TemplateRow>> {
+    let items = args.get("__featureSteps")?.as_array()?;
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let scaffold_step = str_of(item, "scaffoldStep")?.to_string();
+        let title = str_of(item, "title")?.to_string();
+        let stage = str_of(item, "stage")?.to_string();
+        rows.push(TemplateRow {
+            scaffold_step,
+            title,
+            stage,
+        });
+    }
+    if rows.is_empty() {
+        None
+    } else {
+        Some(rows)
     }
 }
 
 pub fn get(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    ToolResult::json(&summary(read_plan(workspace, session).as_ref()))
+    let plan = read_plan_map(workspace, session, true)
+        .filter(|map| map_str(map, "status") != Some("cleared"))
+        .map(Value::Object);
+    ToolResult::json(&summary(plan.as_ref()))
+}
+
+pub fn create(args: &Value, workspace: &Path) -> ToolResult {
+    let session = str_of(args, "__sessionId");
+    let lock = session_lock(workspace, session);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let objective = arg_string(args, "objective").trim().to_string();
+    if objective.is_empty() {
+        return json_err("plan objective must not be empty");
+    }
+    if utf16_len(&objective) > PLAN_OBJECTIVE_MAX {
+        return json_err(format!(
+            "plan objective must be at most {PLAN_OBJECTIVE_MAX} characters"
+        ));
+    }
+
+    let kind_raw = arg_string(args, "kind");
+    let kind = match kind_raw.as_str() {
+        "project" | "feature" | "problem" => kind_raw.as_str(),
+        _ => infer_plan_kind(&objective),
+    };
+    let weight_raw = arg_string(args, "weight");
+    let weight = match weight_raw.as_str() {
+        "quick" | "standard" | "deep" => weight_raw.as_str(),
+        _ => "standard",
+    };
+    let title_raw = arg_string(args, "title");
+    let title_trimmed = title_raw.trim();
+    let title = if title_trimmed.is_empty() {
+        js_slice_prefix(&objective, 80)
+    } else {
+        title_trimmed.to_string()
+    };
+
+    let feature_steps = parse_feature_steps(args);
+    let id = random_hex(16);
+    let now = now_iso();
+    let plan_dir = Path::new(".waw")
+        .join("plans")
+        .join(&id)
+        .to_string_lossy()
+        .into_owned();
+
+    let mut plan = Map::new();
+    plan.insert("id".to_string(), json!(id));
+    plan.insert("sessionId".to_string(), json!(session_key(session)));
+    plan.insert("kind".to_string(), json!(kind));
+    plan.insert("weight".to_string(), json!(weight));
+    plan.insert("title".to_string(), json!(title));
+    plan.insert("objective".to_string(), json!(objective));
+    plan.insert("status".to_string(), json!("active"));
+    plan.insert(
+        "todos".to_string(),
+        Value::Array(build_template_todos(kind, weight, feature_steps.as_deref())),
+    );
+    plan.insert("planDir".to_string(), json!(plan_dir));
+    plan.insert("createdAt".to_string(), json!(now.clone()));
+    plan.insert("updatedAt".to_string(), json!(now));
+
+    if let Err(error) = write_plan(workspace, &mut plan) {
+        return json_err(error);
+    }
+    ok_with_summary(&plan, Some(("created", json!(true))))
+}
+
+pub fn add_todo(args: &Value, workspace: &Path) -> ToolResult {
+    let session = str_of(args, "__sessionId");
+    let lock = session_lock(workspace, session);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let title = arg_string(args, "title").trim().to_string();
+    let parent_raw = arg_string(args, "parentId");
+    let parent_id = {
+        let trimmed = parent_raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
+    let kind = match args.get("kind").and_then(Value::as_str) {
+        Some("group") => Some("group".to_string()),
+        Some("task") => Some("task".to_string()),
+        _ => None,
+    };
+    let stage_raw = arg_string(args, "stage");
+    let stage = match stage_raw.as_str() {
+        "locate" | "implement" | "verify" => Some(stage_raw),
+        _ => None,
+    };
+    let must_complete = args.get("mustComplete").and_then(Value::as_bool);
+
+    let Some(plan) = read_active_plan(workspace, session) else {
+        return json_err("no active plan");
+    };
+    let mut mutated = match mutate_add_todo(
+        plan,
+        AddTodoInput {
+            title,
+            parent_id,
+            kind,
+            stage,
+            must_complete,
+        },
+    ) {
+        Ok(result) => result,
+        Err(error) => return json_err(error),
+    };
+    if let Err(error) = write_plan(workspace, &mut mutated.plan) {
+        return json_err(error);
+    }
+    ok_with_summary(&mutated.plan, Some(("added", json!(true))))
+}
+
+pub fn update_todo(args: &Value, workspace: &Path) -> ToolResult {
+    let session = str_of(args, "__sessionId");
+    let lock = session_lock(workspace, session);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let todo_id = arg_string(args, "todoId").trim().to_string();
+    if todo_id.is_empty() {
+        return json_err("todoId required");
+    }
+    let title_raw = args
+        .get("title")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string());
+    let status_raw = args.get("status").and_then(Value::as_str).map(str::to_string);
+    let stage_raw = arg_string(args, "stage");
+    let stage = match stage_raw.as_str() {
+        "locate" | "implement" | "verify" => Some(stage_raw),
+        _ => None,
+    };
+    if title_raw.is_none() && status_raw.is_none() && stage.is_none() {
+        return json_err("provide title, status and/or stage");
+    }
+
+    let Some(plan) = read_active_plan(workspace, session) else {
+        return json_err("no active plan");
+    };
+    let title = title_raw.filter(|s| !s.is_empty());
+    let status = status_raw.filter(|s| !s.is_empty());
+    let mut mutated = match mutate_update_todo(
+        plan,
+        UpdateTodoInput {
+            todo_id,
+            title,
+            status,
+            stage,
+        },
+    ) {
+        Ok(result) => result,
+        Err(error) => return json_err(error),
+    };
+    if let Err(error) = write_plan(workspace, &mut mutated.plan) {
+        return json_err(error);
+    }
+    ok_with_summary(&mutated.plan, None)
+}
+
+pub fn delete_todo(args: &Value, workspace: &Path) -> ToolResult {
+    let session = str_of(args, "__sessionId");
+    let lock = session_lock(workspace, session);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let todo_id = arg_string(args, "todoId").trim().to_string();
+    if todo_id.is_empty() {
+        return json_err("todoId required");
+    }
+    let Some(plan) = read_active_plan(workspace, session) else {
+        return json_err("no active plan");
+    };
+    let mut mutated = match mutate_delete_todo(plan, &todo_id) {
+        Ok(result) => result,
+        Err(error) => return json_err(error),
+    };
+    if let Err(error) = write_plan(workspace, &mut mutated.plan) {
+        return json_err(error);
+    }
+    ok_with_summary(
+        &mutated.plan,
+        mutated.deleted.map(|count| ("deleted", json!(count))),
+    )
+}
+
+pub fn update(args: &Value, workspace: &Path) -> ToolResult {
+    let session = str_of(args, "__sessionId");
+    let lock = session_lock(workspace, session);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let status = arg_string(args, "status");
+    if status != "done" && status != "active" {
+        return json_err("status must be \"done\" or \"active\"");
+    }
+    let Some(plan) = read_active_plan(workspace, session) else {
+        return json_err("no active plan");
+    };
+    if status == "done" {
+        let empty = Vec::new();
+        let todos = plan
+            .get("todos")
+            .and_then(Value::as_array)
+            .unwrap_or(&empty);
+        let open: Vec<Value> = must_todos(todos)
+            .into_iter()
+            .filter(|todo| !str_of(todo, "status").map(is_closed).unwrap_or(false))
+            .map(|todo| {
+                let mut row = Map::new();
+                row.insert(
+                    "id".to_string(),
+                    todo.get("id").cloned().unwrap_or(Value::Null),
+                );
+                row.insert(
+                    "title".to_string(),
+                    todo.get("title").cloned().unwrap_or(Value::Null),
+                );
+                row.insert(
+                    "status".to_string(),
+                    todo.get("status").cloned().unwrap_or(Value::Null),
+                );
+                Value::Object(row)
+            })
+            .collect();
+        if !open.is_empty() {
+            let mut err = Map::new();
+            err.insert(
+                "error".to_string(),
+                json!(format!(
+                    "{} must-complete todo(s) are still open; close or skip them before ending the plan",
+                    open.len()
+                )),
+            );
+            err.insert("openTodos".to_string(), Value::Array(open));
+            return ToolResult::json_error(&Value::Object(err));
+        }
+    }
+
+    let mut next = set_plan_status(plan, &status);
+    if let Err(error) = write_plan(workspace, &mut next) {
+        return json_err(error);
+    }
+    ok_with_summary(&next, Some(("ended", json!(status == "done"))))
+}
+
+pub fn clear(args: &Value, workspace: &Path) -> ToolResult {
+    let session = str_of(args, "__sessionId");
+    let lock = session_lock(workspace, session);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    if let Some(mut plan) = read_plan_map(workspace, session, true) {
+        plan.insert("status".to_string(), json!("cleared"));
+        if let Err(error) = write_plan(workspace, &mut plan) {
+            return json_err(error);
+        }
+    }
+    let mut out = Map::new();
+    out.insert("ok".to_string(), json!(true));
+    out.insert("plan".to_string(), Value::Null);
+    out.insert("cleared".to_string(), json!(true));
+    ToolResult::json(&Value::Object(out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_result(result: &ToolResult) -> (Value, bool) {
+        let body = serde_json::to_value(result).unwrap();
+        let text = body["content"][0]["text"].as_str().unwrap();
+        let is_err = body["isError"].as_bool().unwrap_or(false);
+        (serde_json::from_str(text).unwrap(), is_err)
+    }
+
+    fn temp_workspace(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "waw-plan-{tag}-{}-{}",
+            std::process::id(),
+            random_hex(6)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn summary_reports_the_in_progress_leaf_and_its_stage_book() {
@@ -241,6 +537,74 @@ mod tests {
     #[test]
     fn cleared_plans_are_null() {
         assert_eq!(summary(None), json!({ "plan": null }));
+    }
+
+    #[test]
+    fn lifecycle_create_advance_close_reopen_clear() {
+        let root = temp_workspace("lifecycle");
+        let (created, err) = parse_result(&create(
+            &json!({ "__sessionId": "s1", "objective": "Fix login bug", "weight": "quick" }),
+            &root,
+        ));
+        assert!(!err);
+        assert_eq!(created["ok"], true);
+        assert_eq!(created["created"], true);
+        assert_eq!(created["plan"]["kind"], "problem");
+        assert_eq!(created["plan"]["weight"], "quick");
+        assert_eq!(created["plan"]["mustCompleteProgress"], "0/3");
+        assert_eq!(created["plan"]["currentTodo"]["id"], "t1");
+
+        // Mirror files exist alongside session file.
+        let plan_dir = created["plan"]["planDir"].as_str().unwrap();
+        assert!(root.join(plan_dir).join("meta.json").is_file());
+        assert!(root.join(plan_dir).join("todos.json").is_file());
+
+        // Cannot close while open todos remain.
+        let (blocked, err) = parse_result(&update(
+            &json!({ "__sessionId": "s1", "status": "done" }),
+            &root,
+        ));
+        assert!(err);
+        assert_eq!(blocked["openTodos"].as_array().unwrap().len(), 3);
+
+        // Advance through all three quick steps.
+        for id in ["t1", "t2", "t3"] {
+            let (updated, err) = parse_result(&update_todo(
+                &json!({ "__sessionId": "s1", "todoId": id, "status": "completed" }),
+                &root,
+            ));
+            assert!(!err);
+            assert_eq!(updated["ok"], true);
+        }
+
+        // Now closing succeeds.
+        let (ended, err) = parse_result(&update(
+            &json!({ "__sessionId": "s1", "status": "done" }),
+            &root,
+        ));
+        assert!(!err);
+        assert_eq!(ended["ended"], true);
+        assert_eq!(ended["plan"]["status"], "done");
+
+        // Adding a todo reopens a done plan.
+        let (added, err) = parse_result(&add_todo(
+            &json!({ "__sessionId": "s1", "title": "Follow-up check" }),
+            &root,
+        ));
+        assert!(!err);
+        assert_eq!(added["added"], true);
+        assert_eq!(added["plan"]["status"], "active");
+        assert_eq!(added["plan"]["mustCompleteProgress"], "3/4");
+
+        // Clear hides plan from get.
+        let (cleared, err) = parse_result(&clear(&json!({ "__sessionId": "s1" }), &root));
+        assert!(!err);
+        assert_eq!(cleared["cleared"], true);
+        let (after, err) = parse_result(&get(&json!({ "__sessionId": "s1" }), &root));
+        assert!(!err);
+        assert_eq!(after["plan"], Value::Null);
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
