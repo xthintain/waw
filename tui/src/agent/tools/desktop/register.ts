@@ -22,6 +22,7 @@ import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
 import { applyNativeToolRuntime } from './native-runtime.js'
+import { getRemoteWorkspace } from '../../session-workspace.js'
 import { createPlanSnapshotStore } from '../../../plugins/plan/snapshot.js'
 import type { Plan } from '../../../plugins/plan/store.js'
 
@@ -167,6 +168,10 @@ export function registerDesktopBuiltinTools(
           workspaceRoot: ports.workspaceRoot,
           ...(featureSteps && featureSteps.length > 0 ? { featureSteps } : {}),
         }
+      }
+      if (name.startsWith('spec::')) {
+        if (getRemoteWorkspace(ctx.sessionId)) return { fallbackTs: true }
+        return { skillsDir: ports.config.skillsDir }
       }
       if (name === 'llm::list_models') {
         return {

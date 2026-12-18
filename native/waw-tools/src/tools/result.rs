@@ -45,6 +45,16 @@ impl ToolResult {
         }
     }
 
+    pub fn texts(blocks: Vec<String>, is_error: bool) -> Self {
+        Self {
+            content: blocks
+                .into_iter()
+                .map(|text| Content::Text { text })
+                .collect(),
+            is_error: Some(is_error),
+        }
+    }
+
     /// Pretty JSON, matching `JSON.stringify(value, null, 2)`.
     pub fn json(value: &Value) -> Self {
         match serde_json::to_string_pretty(value) {

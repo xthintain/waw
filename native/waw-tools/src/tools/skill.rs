@@ -37,6 +37,34 @@ struct SkillMeta {
     enabled: Option<bool>,
 }
 
+/// Read a skill book's main `SKILL.md` (honoring `.edited/SKILL.md`, realpath
+/// containment, the 256 KiB cap and the 32k UTF-16 default clamp). Used by
+/// `spec::*` capability tools to attach their method book identically to TS
+/// `readSkillFile({ skillsDir, id }).content`.
+pub fn read_main_book(skills_dir: &Path, id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return None;
+    }
+    let book = fs::canonicalize(skills_dir.join(trimmed)).ok()?;
+    let source = match try_read_book_file(&book, &[".edited", "SKILL.md"]) {
+        Ok(Some(source)) => source,
+        Ok(None) => read_book_file(&book, &["SKILL.md".to_string()]).ok()?,
+        Err(_) => return None,
+    };
+    if source.text.encode_utf16().count() > DEFAULT_CHARS {
+        Some(truncate_utf16(&source.text, DEFAULT_CHARS))
+    } else {
+        Some(source.text)
+    }
+}
+
 pub fn read(args: &Value, host: Option<&Value>) -> ToolResult {
     let id = arg_string(args, "id").trim().to_string();
     if id.is_empty() {

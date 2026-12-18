@@ -20,6 +20,10 @@ pub mod plan_templates;
 pub mod result;
 pub mod sandbox;
 pub mod skill;
+pub mod spec;
+pub mod spec_ops;
+pub mod spec_sections;
+pub mod spec_store;
 pub mod syntax;
 pub mod text_encoding;
 pub mod web;
@@ -77,5 +81,22 @@ pub fn catalog() -> Vec<(&'static str, ToolFn)> {
         ("mem::read_graph", memory::read_graph),
         ("mem::search_nodes", memory::search_nodes),
         ("mem::open_nodes", memory::open_nodes),
+        ("spec::index", spec::index),
+        ("spec::read", spec::read),
+        ("spec::new", spec::new_feature),
+        ("spec::specify", spec::specify),
+        ("spec::clarify", spec::clarify),
+        ("spec::plan", spec::plan),
+        ("spec::research", spec::research),
+        ("spec::data-model", spec::data_model),
+        ("spec::contracts", spec::contracts),
+        ("spec::quickstart", spec::quickstart),
+        ("spec::tasks", spec::tasks),
+        ("spec::tests", spec::tests),
+        ("spec::analyze", spec::analyze),
+        ("spec::checklist", spec::checklist),
+        ("spec::implement", spec::implement),
+        ("spec::verify", spec::verify),
+        ("spec::constitution", spec::constitution),
     ]
 }

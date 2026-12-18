@@ -69,6 +69,23 @@ export const NATIVE_TOOL_NAMES = [
   'mem::read_graph',
   'mem::search_nodes',
   'mem::open_nodes',
+  'spec::index',
+  'spec::read',
+  'spec::new',
+  'spec::specify',
+  'spec::clarify',
+  'spec::plan',
+  'spec::research',
+  'spec::data-model',
+  'spec::contracts',
+  'spec::quickstart',
+  'spec::tasks',
+  'spec::tests',
+  'spec::analyze',
+  'spec::checklist',
+  'spec::implement',
+  'spec::verify',
+  'spec::constitution',
 ] as const
 
 /**
@@ -211,12 +228,17 @@ export function applyNativeToolRuntime(
     registry.setHandler(name, async (args, ctx) => {
       if (!port.available()) return original(args, ctx)
       const host = hostFor ? hostFor(name, args, ctx) : undefined
+      if (host && host.fallbackTs === true) return original(args, ctx)
       // Internal fields are not part of the model-facing schema: configDir
       // carries the token path, and goal tools need the raw session id for
       // `<workspace>/.waw/goals/<sessionKey>.json`.
       const nativeArgs: Record<string, unknown> = { ...args }
       if (host && typeof host.configDir === 'string') nativeArgs.__configDir = host.configDir
       if (host && typeof host.sessionId === 'string') nativeArgs.__sessionId = host.sessionId
+      if (host && typeof host.skillsDir === 'string') nativeArgs.__skillsDir = host.skillsDir
+      if (host && typeof host.templatesDir === 'string') {
+        nativeArgs.__templatesDir = host.templatesDir
+      }
       if (host && Array.isArray(host.models)) nativeArgs.__models = host.models
       if (host && typeof host.activeModelId === 'string') {
         nativeArgs.__activeModelId = host.activeModelId
