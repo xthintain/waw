@@ -46,9 +46,9 @@ pnpm build:waw-tools                                                       # Rus
 
 - `native/waw-tools` 是工具**执行层**的 Rust sidecar（stdio 4 字节大端长度 + JSON，和 bdy-core 同协议），一个宿主一个子进程；工具定义、描述、schema、审批 / 黑名单 / 路径策略仍全部在 TS，Rust 不读配置、不做权限判断。
 - 开关：`WAW_TOOL_RUNTIME=rust`（默认；二进制缺失时自动回退 TS）/ `ts`（即时回退，不调 Rust）/ `shadow`（TS 结果为准，只对无副作用工具双跑并打印差异）。二进制：`WAW_TOOLS_BIN` → 仓库 `dist` → `target/release` → `$WAW_EXTRAS_DIR/bin`。
-- 已迁 39 个工具（`tui/src/agent/tools/desktop/native-runtime.ts` 的 `NATIVE_TOOL_NAMES`）：`misc::{echo,calc,now}`、`fs::*` 7 个、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::get`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::*` 9 个；`shell::exec` 的原生 job 仅在 POSIX + `rust` 模式启用。其余族仍在 TS，按计划分批迁。
+- 已迁 62 个工具（`tui/src/agent/tools/desktop/native-runtime.ts` 的 `NATIVE_TOOL_NAMES`，POSIX 与 Windows 全量启用）：`misc::{echo,calc,now}`、`fs::*` 7 个、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::*` 7 个、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::*` 9 个、`spec::*` 17 个（远端工作区自动回退 TS `remoteSpecIo`）；`shell::exec` 的原生 job 仅在 POSIX + `rust` 模式启用。其余机制/宿主族仍在 TS。
 - 定义冻结：`tui/test/tool-catalog.snapshot.test.ts` 对 121 个工具的 name/description/usage/schema/source/scope/category 做摘要（以 fixture 与快照测试为准，当前 HEAD 为 121）；改定义必须显式更新 fixture，不能在迁移里顺带改。
-- 构建 / 测试：`pnpm build:waw-tools`、`pnpm test:waw-tools`；`install-extras.mjs` 已把 `waw-tools` 纳入 extras。
+- 构建 / 测试：`pnpm build:waw-tools`（Windows 用 `native/waw-tools/build.ps1`）、`pnpm test:waw-tools`；`install-extras.mjs` 已把 `waw-tools` 纳入 extras。
 
 ## 问题排查铁律（必须遵守）
 

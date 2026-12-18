@@ -1,6 +1,6 @@
 # Rust 工具运行时（waw-tools）迁移计划
 
-> 状态：**执行中**。P0 + P1/P2 首片（`misc::{echo,calc,now}`、`fs::*`、`skill::read`、`code::map`、`code::syntax`、`github::inspect`、`github::search`、`web::fetch`、`web::search`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`）加上 P3 的 `mem::*` 9 个、`cmd::goal::{get,update,control}`、`llm::list_models` 与只读的 `cmd::plan::get`，共 **39** 个已落地；`shell::exec` 的**执行/job 层**已接入 Rust（策略、审批、预算与任务采纳仍在 TS）；`bdy-core` 已改为 Rust sidecar 单宿主，TS 时间线通过 `bdy.rpc` 复用同一子进程。本文只定方向、边界与顺序。
+> 状态：**P0–P3 全部完成**。P0 + P1/P2（`misc::{echo,calc,now}`、`fs::*` 7、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`）加上全部 P3 状态文件族（`mem::*` 9、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::*` 7、`spec::*` 17），共 **62** 个已落地并在 POSIX 与 Windows 全量启用（`WawTools.supports()` 放行全部 62 项）；`shell::exec` 的**执行/job 层**已接入 Rust（策略、审批、预算与任务采纳仍在 TS）；`bdy-core` 已在 POSIX 与 Windows 均改为 Rust sidecar 单宿主，TS 时间线通过 `bdy.rpc` 复用同一子进程。本文只定方向、边界与顺序。
 >
 > 硬约束：**工具立意完全不变**——工具名、中文描述、`usage`、JSON Schema、结果形状、审批/黑名单/作用域语义、落盘格式逐项保持；Rust 只替换执行层，不借迁移改产品行为。
 
@@ -122,9 +122,9 @@ native/waw-tools（Rust，一 host 一进程）
 - bdy：Rust 直接说 bdy-core 的框架 JSON-RPC，不再经过 TS 的 `BdyCore` 包装；错误文本原样透传（含“未登录/过期/路径”三类可操作提示）。
 - 验收：审批绕过/命中、超时、取消、后台 detach、Windows shell、编码与退出码逐项对照。
 
-### P3 — 状态文件族（需单独确认）
+### P3 — 状态文件族（已完成）
 
-`memory` 9（**已迁**，JSONL 格式与 legacy 导入已对拍）、`goal` 3（**已迁**，`.waw/goals` 原子写 + 事件桥接已对拍）、`llm::list_models`（**已迁**）、`cmd::plan::get`（**只读层已迁**，模板/变更队列仍在 TS）、`spec` 17、`plan` 其余 6、`code::syntax`（tree-sitter，**已迁**）。
+`memory` 9（**已迁**，JSONL 格式与 legacy 导入已对拍）、`goal` 3（**已迁**，`.waw/goals` 原子写 + 事件桥接已对拍）、`llm::list_models`（**已迁**）、`cmd::plan::*` 7（**全部已迁**，模板/不变量/原子镜像/每会话互斥锁在 Rust，`planFeatureSteps` 与 `emitNativePlan` 事件/快照回放留 TS）、`spec::*` 17（**全部已迁**，本地工作区走 Rust 含方法书与 `.edited` 覆盖，远端工作区自动 `fallbackTs` 走 `remoteSpecIo`）、`code::syntax`（tree-sitter，**已迁**）。
 
 这些不是“执行层”而是**服务层**：迁 Rust 意味着 JSON/JSONL 落盘格式、并发锁、模板生成、版本兼容全部由 Rust 接管。可做，但应独立立项，先写存储契约与迁移/回滚方案；不建议与 P1/P2 混在一起。
 
@@ -218,4 +218,9 @@ native/waw-tools（Rust，一 host 一进程）
 - `shell::exec`：审批、黑名单、预算、后台 detach、任务接管仍在 TS；Rust `shell.rs` 只负责前台命令与 job 原语，`shell_jobs.rs` 承接 `shell.start/poll/kill`。
 - `spec` / `plan` / `design` / `workflow` 等状态型工具：仍按 P3/P4，不在当前范围（`mem::*`、`cmd::goal::*` 已完成）。
 
-下一步（按原计划）：`cmd::goal::*` 已接通；`llm::list_models` 与 `cmd::plan::get` 已接通（只读）；`spec` / `plan` 这些文件状态族仍需先写存储契约再迁（plan 还要保留 `plan_updated` 与 configDir 快照）；真实网络下的 GitHub 限流行为仍待有 token 的环境复验。
+## 12. 交付记录续（2026-12-17：Windows 全量打通 + P3 收官）
+
+- **Wave 1（Windows 14 个工具解禁，`c223a6bf`）**：放开 `WawTools.supports()` 全部限制，Windows 侧启用 `NativeBdyTransport` 单宿主 `bdy-core.exe`；修复 `libc` 仅 unix 依赖、Windows `CREATE_NO_WINDOW`（`shell.rs` / `apply_patch.rs`）、`bdy_host.rs` 支持 `.mjs` 脚本启动与 `USERPROFILE`、`fs.rs` Windows 权限位与驱动器根路径对齐、`path_fence.rs` 并发写入 TOCTOU、`skill.rs` 去除 `\\?\` 扩展前缀；补齐 Windows `native-bdy-parity` 与 loopback `native-web-parity`。
+- **Wave 2（`cmd::plan::*` 剩余 6 个写工具，`6c6f21f6`、`a3896f91`）**：拆分 `native/waw-tools/src/tools/{plan_core,plan_templates,plan}.rs`，复刻 `@waw/plan-core` 不变量、3 级嵌套/分组提升、重编号、done 门禁、per-session 互斥锁、原子写与 `<planDir>/{meta,todos}.json` 镜像；TS 侧新增 `DesktopToolPorts.planFeatureSteps` 与 `emitNativePlan`（回放 `plan_updated` 与 `<configDir>/plan-snapshots/`）；`tui/test/native-plan-parity.test.ts` 全量 7 工具 + 磁盘 + 事件对拍通过。
+- **Wave 3（`spec::*` 全部 17 个工具，`7f665203`）**：新增 `native/waw-tools/src/tools/{spec_sections,spec_store,spec_ops,spec}.rs`，实现 17 个工具、UTF-16 切片与 token 估算、`##` 分节与锚点、`specs/<NNN>-<slug>/` 与 `.specify/` 索引、内置 5 份 spec-kit 模板回退、方法书（含 `.edited/SKILL.md`）双块返回；`native-runtime.ts` 支持 `host.fallbackTs` 让远端工作区透明继续走 `remoteSpecIo`；`tui/test/native-spec-parity.test.ts` 17 工具全链路与落盘字节对拍通过。
+- **当前总计**：**62 / 121** 工具已迁至 Rust 并在 POSIX / Windows 双平台运行（剩余 59 项为 `P4` 宿主/UI/图引擎/插件/会话机制族，按设计默认保留在 TS）。
