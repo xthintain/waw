@@ -244,20 +244,10 @@ export class WawTools {
     return this.reason
   }
 
-  supports(name: string): boolean {
-    // Both paths quote and spawn a POSIX shell today. Windows keeps the TS
-    // pwsh/cmd branches until those paths have their own parity coverage.
-    const posixOnly =
-      name === 'code::map' ||
-      name === 'code::syntax' ||
-      name === 'github::inspect' ||
-      name === 'github::search' ||
-      name === 'web::fetch' ||
-      name === 'web::search' ||
-      name === 'cmd::apply_patch' ||
-      name === 'sandbox::envd' ||
-      name.startsWith('bdy::')
-    return !posixOnly || process.platform !== 'win32'
+  supports(_name: string): boolean {
+    // All 39 tools in NATIVE_TOOL_NAMES now have cross-platform parity coverage
+    // across both POSIX and Windows (pwsh/curl.exe/git/bdy-core.exe).
+    return true
   }
 
   async call(

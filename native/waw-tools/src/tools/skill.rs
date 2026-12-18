@@ -247,13 +247,22 @@ fn read_book_file_owned(book: &Path, joined: &Path, display: &str) -> Result<Sou
     })
 }
 
+fn display_path(path: &Path) -> String {
+    let raw = path.display().to_string();
+    #[cfg(windows)]
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        return stripped.to_string();
+    }
+    raw
+}
+
 fn node_realpath_error(path: &Path, err: &std::io::Error) -> String {
     let message = match err.kind() {
         std::io::ErrorKind::NotFound => "no such file or directory",
         std::io::ErrorKind::PermissionDenied => "permission denied",
         _ => return err.to_string(),
     };
-    format!("ENOENT: {message}, lstat '{}'", path.display())
+    format!("ENOENT: {message}, lstat '{}'", display_path(path))
 }
 
 fn node_stat_error(path: &Path, err: &std::io::Error) -> String {
@@ -262,7 +271,7 @@ fn node_stat_error(path: &Path, err: &std::io::Error) -> String {
         std::io::ErrorKind::PermissionDenied => "permission denied",
         _ => return err.to_string(),
     };
-    format!("ENOENT: {message}, stat '{}'", path.display())
+    format!("ENOENT: {message}, stat '{}'", display_path(path))
 }
 
 fn node_read_error(path: &Path, err: &std::io::Error) -> String {
@@ -271,7 +280,7 @@ fn node_read_error(path: &Path, err: &std::io::Error) -> String {
         std::io::ErrorKind::PermissionDenied => "permission denied",
         _ => return err.to_string(),
     };
-    format!("ENOENT: {message}, open '{}'", path.display())
+    format!("ENOENT: {message}, open '{}'", display_path(path))
 }
 
 #[cfg(test)]

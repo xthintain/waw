@@ -165,6 +165,58 @@ describe.skipIf(!binary)('web::fetch parity', () => {
   })
 })
 
+describe.skipIf(!binary)('web::fetch live loopback parity (cross-platform)', () => {
+  let fetchServer: Server | null = null
+  let base = ''
+  const originalAllowPrivate = process.env.WAW_ALLOW_PRIVATE_FETCH
+
+  beforeAll(async () => {
+    fetchServer = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname === '/cjk') {
+        res.setHeader('content-type', 'text/plain; charset=utf-8')
+        res.end('中'.repeat(3000))
+        return
+      }
+      if (url.pathname === '/err500') {
+        res.statusCode = 500
+        res.end('server boom')
+        return
+      }
+      if (url.pathname === '/slow') {
+        setTimeout(() => res.end('late'), 2500)
+        return
+      }
+      res.setHeader('content-type', 'text/plain; charset=utf-8')
+      res.end('hello loopback body')
+    })
+    await new Promise<void>((resolve) => fetchServer?.listen(0, '127.0.0.1', resolve))
+    const address = fetchServer?.address() as AddressInfo
+    base = `http://127.0.0.1:${address.port}`
+    process.env.WAW_ALLOW_PRIVATE_FETCH = '1'
+    process.env.NO_PROXY = '127.0.0.1,localhost'
+    process.env.no_proxy = '127.0.0.1,localhost'
+    process.env.PATH = originalPath ?? ''
+    restartClient()
+  })
+
+  afterAll(() => {
+    fetchServer?.close()
+    if (originalAllowPrivate == null) delete process.env.WAW_ALLOW_PRIVATE_FETCH
+    else process.env.WAW_ALLOW_PRIVATE_FETCH = originalAllowPrivate
+  })
+
+  it('matches 200 body, 2000-char CJK truncation, 500 status, and abort via real curl', async () => {
+    await expectParity({ url: `${base}/ok?a=1&b=2` })
+    await expectParity({ url: `${base}/cjk` })
+    await expectParity({ url: `${base}/err500` })
+    const controller = new AbortController()
+    const pending = expectParity({ url: `${base}/slow` }, controller.signal)
+    setTimeout(() => controller.abort(), 150)
+    await pending
+  })
+})
+
 describe.skipIf(!binary)('web::search parity', () => {
   let base = ''
 

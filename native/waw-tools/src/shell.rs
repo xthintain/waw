@@ -259,6 +259,12 @@ pub(crate) fn build_command(
         use std::os::unix::process::CommandExt;
         process.process_group(0);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: sidecar shell invocations must never flash a console.
+        process.creation_flags(0x0800_0000);
+    }
     process
 }
 
@@ -325,8 +331,10 @@ pub(crate) fn kill_tree(pid: Option<u32>) {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let _ = Command::new("taskkill.exe")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x0800_0000)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -673,15 +681,25 @@ mod tests {
 
     #[test]
     fn runs_and_kills_a_foreground_command() {
-        let ok = run("printf 'hello\\n'", ".", None, Duration::from_secs(5), 1024);
+        let ok_cmd = if cfg!(windows) {
+            "Write-Output 'hello'"
+        } else {
+            "printf 'hello\\n'"
+        };
+        let sleep_cmd = if cfg!(windows) {
+            "Start-Sleep -Seconds 5"
+        } else {
+            "sleep 5"
+        };
+        let ok = run(ok_cmd, ".", None, Duration::from_secs(5), 1024);
         assert!(!ok.timed_out);
         assert_eq!(ok.exit_code, Some(0));
         assert_eq!(ok.stdout, "hello");
 
         let started = Instant::now();
-        let timeout = run("sleep 5", ".", None, Duration::from_millis(100), 1024);
+        let timeout = run(sleep_cmd, ".", None, Duration::from_millis(200), 1024);
         assert!(timeout.timed_out);
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 
     #[test]

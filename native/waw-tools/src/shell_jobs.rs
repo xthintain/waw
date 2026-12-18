@@ -408,15 +408,12 @@ mod tests {
     #[test]
     fn runs_and_polls_a_job() {
         let registry = JobRegistry::new();
-        let started = registry
-            .start(
-                "printf 'one\\n'; printf 'two\\n' >&2",
-                ".",
-                &[],
-                Some("sh"),
-                1024,
-            )
-            .unwrap();
+        let (cmd, sh) = if cfg!(windows) {
+            ("Write-Output 'one'; [Console]::Error.WriteLine('two')", None)
+        } else {
+            ("printf 'one\\n'; printf 'two\\n' >&2", Some("sh"))
+        };
+        let started = registry.start(cmd, ".", &[], sh, 1024).unwrap();
         let poll = wait_settled(&registry, &started.id);
         assert_eq!(poll.stdout, "one");
         assert_eq!(poll.stderr, "two");
@@ -427,9 +424,12 @@ mod tests {
     #[test]
     fn shutdown_kills_a_running_job() {
         let registry = JobRegistry::new();
-        let started = registry
-            .start("sleep 5", ".", &[], Some("sh"), 1024)
-            .unwrap();
+        let (cmd, sh) = if cfg!(windows) {
+            ("Start-Sleep -Seconds 5", None)
+        } else {
+            ("sleep 5", Some("sh"))
+        };
+        let started = registry.start(cmd, ".", &[], sh, 1024).unwrap();
         registry.shutdown_all();
         let poll = wait_settled(&registry, &started.id);
         // Unix reports a signal death as `None`; Windows TerminateProcess (via

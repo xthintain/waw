@@ -39,6 +39,12 @@ pub fn resolve_against_root(root: &Path, target: &str) -> Result<PathBuf, String
     let raw = Path::new(target);
     let joined = if raw.is_absolute() {
         raw.to_path_buf()
+    } else if cfg!(windows) && raw.has_root() {
+        // Node's `path.isAbsolute('/etc/passwd')` is true on Windows and
+        // `path.resolve('/etc/passwd')` anchors it to process.cwd()'s drive.
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(raw)
     } else {
         base.join(raw)
     };
@@ -55,6 +61,16 @@ pub fn resolve_against_root(root: &Path, target: &str) -> Result<PathBuf, String
         return Err(format!("path escapes workspace root: {}", abs.display()));
     }
     Ok(abs)
+}
+
+#[cfg(not(windows))]
+fn looks_like_windows_absolute(target: &str) -> bool {
+    let bytes = target.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\'))
+        || target.starts_with("\\\\")
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -101,10 +117,15 @@ fn mode_string(metadata: &fs::Metadata) -> String {
     }
     #[cfg(not(unix))]
     {
-        let _ = metadata;
-        // Node on Windows reports the type bits plus 0666/0777. This is the
-        // file/directory spelling; it is here so the JSON shape is stable.
-        "100644".to_string()
+        // Match libuv/Node `fs.statSync` on Windows: 040666 for directories,
+        // 0100444 for read-only files, 0100666 for writable regular files.
+        if metadata.is_dir() {
+            "40666".to_string()
+        } else if metadata.permissions().readonly() {
+            "100444".to_string()
+        } else {
+            "100666".to_string()
+        }
     }
 }
 

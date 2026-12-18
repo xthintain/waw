@@ -153,7 +153,18 @@ fn spawn(config_dir: &str) -> Result<ChildState, String> {
     let binary = resolve_binary().ok_or_else(|| {
         "bdy-core 未构建，先跑 pnpm build:bdy-core（或设置 BDY_CORE_BIN）".to_string()
     })?;
-    spawn_command(Command::new(&binary), config_dir)
+    let ext = binary
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let command = if matches!(ext.as_deref(), Some("mjs" | "js" | "cjs")) {
+        let mut cmd = Command::new("node");
+        cmd.arg(&binary);
+        cmd
+    } else {
+        Command::new(&binary)
+    };
+    spawn_command(command, config_dir)
 }
 
 fn spawn_command(mut command: Command, config_dir: &str) -> Result<ChildState, String> {
@@ -304,7 +315,15 @@ fn bdy_candidates() -> Vec<PathBuf> {
     ];
     if let Ok(extras) = std::env::var("WAW_EXTRAS_DIR") {
         candidates.push(PathBuf::from(extras).join("bin").join(name));
-    } else if let Ok(home) = std::env::var("HOME") {
+    } else if let Some(home) = std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("USERPROFILE")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+    {
         candidates.push(
             PathBuf::from(home)
                 .join(".local")

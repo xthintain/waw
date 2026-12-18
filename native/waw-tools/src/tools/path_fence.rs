@@ -116,7 +116,18 @@ pub fn canonicalize_best_effort(path: &Path) -> Result<PathBuf, String> {
         }
         // The component exists (e.g. a dangling symlink or a loop) but could
         // not be resolved; walking up would silently discard the link.
-        if fs::symlink_metadata(&current).is_ok() {
+        // Re-try canonicalize once if a non-symlink appeared concurrently
+        // between the two syscalls (Windows/parallel writes).
+        if let Ok(meta) = fs::symlink_metadata(&current) {
+            if !meta.file_type().is_symlink() {
+                if let Ok(real) = fs::canonicalize(&current) {
+                    let mut out = real;
+                    for part in missing.iter().rev() {
+                        out.push(part);
+                    }
+                    return Ok(out);
+                }
+            }
             return Err(format!("cannot resolve path '{}'", path.display()));
         }
         match (current.parent(), current.file_name()) {

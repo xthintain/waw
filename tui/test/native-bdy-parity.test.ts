@@ -64,10 +64,10 @@ async function call(name: string, args: Record<string, unknown>): Promise<CallTo
   })
 }
 
-// Like the other native parity suites, skip when the sidecar binary is not
-// built (clean checkout). `bdy::*` is POSIX-only (WawTools.supports()), and the
-// fixture is a `.mjs` script spawned directly by Rust, so skip on win32 too.
-describe.skipIf(!binary || process.platform === 'win32')('native bdy tools', () => {
+// Like the other native parity suites, skip only when the sidecar binary is not
+// built (clean checkout). Rust's bdy_host launches `.mjs` fixtures via `node`,
+// so the full suite runs on both POSIX and Windows.
+describe.skipIf(!binary)('native bdy tools', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'waw-native-bdy-tool-'))
     const bin = join(dir, 'fake-bdy-core.mjs')

@@ -205,7 +205,7 @@ const INSTANCE = `${process.pid}-${Date.now()}`
 const nativeTools = new WawTools()
 const nativeShell = new WawToolsShellJobs(nativeTools)
 const nativeBdy =
-  process.platform !== 'win32' && nativeToolRuntimeMode() === 'rust' && nativeTools.available()
+  nativeToolRuntimeMode() === 'rust' && nativeTools.available()
     ? new NativeBdyTransport(nativeTools, configDir)
     : undefined
 const bdyCore = bdyCoreFor(configDir, nativeBdy)

@@ -81,10 +81,16 @@ describe('NativeBdyTransport', () => {
   it('recycles the native child on a timeout', async () => {
     tools = new WawTools()
     core = new BdyCore(dir, new NativeBdyTransport(tools, dir))
+    // Ensure the first child has finished booting before racing a 150ms timeout
+    // (on Windows Node startup can take ~200ms).
+    await expect(core.call('ping', {}, { timeoutMs: 2_000 })).resolves.toEqual({
+      pong: true,
+      method: 'ping',
+    })
+    expect(await spawnCount()).toBe(1)
     await expect(core.call('slow', {}, { timeoutMs: 150, recycleOnTimeout: true })).rejects.toThrow(
       '百度网盘请求超时',
     )
-    expect(await spawnCount()).toBe(1)
     await expect(core.call('ping', {}, { timeoutMs: 2_000 })).resolves.toEqual({
       pong: true,
       method: 'ping',
