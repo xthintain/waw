@@ -17,6 +17,8 @@ const DEFAULT_MAX_OUTPUT = 32_768
 const TAIL_BYTES = 32_768
 const POLL_MS = 50
 const REQUEST_TIMEOUT_MS = 30_000
+const MAX_CONSECUTIVE_POLL_ERRORS = 5
+const FATAL_POLL_ERROR = /unknown shell job:|waw-tools rpc closed|waw-tools exited/i
 
 type JobPoll = {
   stdout: string
@@ -68,6 +70,7 @@ export class NativeShellJob implements ShellJob {
   private aborted = false
   private pendingKill: 'abort' | 'deadline' | 'task-kill' | 'max-runtime' | 'shutdown' | null = null
   private polling = false
+  private consecutivePollErrors = 0
   private outSince = 0
   private errSince = 0
   private timer: NodeJS.Timeout | null = null
@@ -219,11 +222,16 @@ export class NativeShellJob implements ShellJob {
         },
         REQUEST_TIMEOUT_MS,
       )) as JobPoll
+      this.consecutivePollErrors = 0
       this.latest = poll
       this.consume('out', poll.out)
       this.consume('err', poll.err)
-      if (poll.outReset) this.outSince = poll.out[0]?.o ?? this.outSince
-      if (poll.errReset) this.errSince = poll.err[0]?.o ?? this.errSince
+      if (poll.outReset && poll.out.length === 0) {
+        this.outSince = Math.max(this.outSince, poll.totalOut)
+      }
+      if (poll.errReset && poll.err.length === 0) {
+        this.errSince = Math.max(this.errSince, poll.totalErr)
+      }
       if (poll.settled) {
         this.finish({
           stdout: poll.stdout,
@@ -234,7 +242,14 @@ export class NativeShellJob implements ShellJob {
         })
       }
     } catch (error) {
-      this.finish(errorResult(error instanceof Error ? error.message : String(error)))
+      const message = error instanceof Error ? error.message : String(error)
+      this.consecutivePollErrors += 1
+      if (
+        FATAL_POLL_ERROR.test(message) ||
+        this.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS
+      ) {
+        this.finish(errorResult(message))
+      }
     } finally {
       this.polling = false
     }

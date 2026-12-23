@@ -16,10 +16,16 @@ import { lstatSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
-import { readJsonQuarantining, sessionFilePath, writeJsonAtomic } from '../session-file.js'
+import {
+  readJsonQuarantining,
+  sessionFilePath,
+  sessionLockPath,
+  writeJsonAtomic,
+} from '../session-file.js'
 
 const WIN_DRIVE_PREFIX = /^[a-zA-Z]:/
 const WIN_UNC_PREFIX = /^[\\/]{2}/
+const SAFE_PLAN_ID = /^[a-zA-Z0-9_-]{1,64}$/
 
 function rejectSymlink(target: string): void {
   try {
@@ -32,9 +38,21 @@ function rejectSymlink(target: string): void {
   }
 }
 
+function rejectNonDirIfExists(target: string): void {
+  try {
+    const st = lstatSync(target)
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`非法的 planDir（不是普通目录）：${target}`)
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
+    throw err
+  }
+}
+
 function fencePlanDir(workspaceRoot: string, planDir: string): string {
-  if (!planDir || !planDir.trim() || planDir.includes('\0')) {
-    throw new Error(`非法的 planDir：${planDir}`)
+  if (typeof planDir !== 'string' || !planDir || !planDir.trim() || planDir.includes('\0')) {
+    throw new Error(`非法的 planDir：${String(planDir)}`)
   }
   if (
     isAbsolute(planDir) ||
@@ -45,12 +63,24 @@ function fencePlanDir(workspaceRoot: string, planDir: string): string {
   ) {
     throw new Error(`非法的 planDir（不允许绝对/盘符/UNC 路径）：${planDir}`)
   }
-  if (planDir.split(/[\\/]/).some((seg) => seg === '..')) {
+  const normalized = planDir.replace(/\\/g, '/')
+  const segments = normalized.split('/')
+  if (segments.some((seg) => seg === '..')) {
     throw new Error(`非法的 planDir（不允许 .. 路径段）：${planDir}`)
   }
-  const fenced = resolvePathAgainstRoots(workspaceRoot, planDir)
+  if (
+    segments.length !== 3 ||
+    segments[0] !== '.waw' ||
+    segments[1] !== 'plans' ||
+    !SAFE_PLAN_ID.test(segments[2]!)
+  ) {
+    throw new Error(`非法的 planDir（必须匹配 .waw/plans/<id>）：${planDir}`)
+  }
+  rejectSymlink(join(workspaceRoot, '.waw'))
+  rejectSymlink(join(workspaceRoot, '.waw', 'plans'))
+  const fenced = resolvePathAgainstRoots(workspaceRoot, normalized)
   if (!fenced.ok) throw new Error(`非法的 planDir：${fenced.reason}`)
-  rejectSymlink(fenced.path)
+  rejectNonDirIfExists(fenced.path)
   rejectSymlink(join(fenced.path, 'meta.json'))
   rejectSymlink(join(fenced.path, 'todos.json'))
   return fenced.path
@@ -72,8 +102,15 @@ export function planFilePath(workspaceRoot: string, id?: string): string {
   return sessionFilePath(workspaceRoot, 'plans', id)
 }
 
-export async function readPlan(workspaceRoot: string, id?: string): Promise<Plan | null> {
-  return readJsonQuarantining<Plan>(planFilePath(workspaceRoot, id))
+export async function readPlan(
+  workspaceRoot: string,
+  id?: string,
+  opts?: { locked?: boolean },
+): Promise<Plan | null> {
+  return readJsonQuarantining<Plan>(planFilePath(workspaceRoot, id), {
+    lockPath: sessionLockPath(workspaceRoot, 'plans', id),
+    locked: opts?.locked,
+  })
 }
 
 /**
@@ -95,29 +132,32 @@ export async function listPlans(workspaceRoot: string): Promise<Plan[]> {
   const plans: Plan[] = []
   for (const name of names) {
     if (!name.endsWith('.json')) continue
-    const plan = await readJsonQuarantining<Plan>(join(dir, name))
+    const sessionId = name.slice(0, -'.json'.length)
+    const plan = await readJsonQuarantining<Plan>(join(dir, name), {
+      lockPath: sessionLockPath(workspaceRoot, 'plans', sessionId),
+    })
     // A half-written or foreign file is not a plan; skip it rather than failing
     // the whole snapshot.
     if (!plan || plan.status === 'cleared' || !Array.isArray(plan.todos)) continue
     plans.push({
       ...plan,
-      sessionId:
-        typeof plan.sessionId === 'string' && plan.sessionId
-          ? plan.sessionId
-          : name.slice(0, -'.json'.length),
+      sessionId: typeof plan.sessionId === 'string' && plan.sessionId ? plan.sessionId : sessionId,
     })
   }
   return plans
 }
 
-export async function writePlan(workspaceRoot: string, plan: Plan): Promise<void> {
+export async function writePlan(
+  workspaceRoot: string,
+  plan: Plan,
+  sessionId?: string,
+): Promise<void> {
   const dir = fencePlanDir(workspaceRoot, plan.planDir)
   plan.updatedAt = new Date().toISOString()
-  await writeJsonAtomic(planFilePath(workspaceRoot, plan.sessionId), plan)
   // Web keeps the authoritative copy in .waw/plans/<id>/; mirror the layout so
-  // planDir points at a directory that actually exists. Each file is atomic too:
-  // a reader (or a crash) must not see a truncated todos.json beside a complete
-  // meta.json and conclude the plan changed shape.
+  // planDir points at a directory that actually exists. Write mirrors BEFORE
+  // committing the authoritative session file so a mirror write failure never
+  // mutates the session file out of sync.
   await writeJsonAtomic(join(dir, 'meta.json'), {
     id: plan.id,
     sessionId: plan.sessionId,
@@ -130,4 +170,5 @@ export async function writePlan(workspaceRoot: string, plan: Plan): Promise<void
     updatedAt: plan.updatedAt,
   })
   await writeJsonAtomic(join(dir, 'todos.json'), plan.todos)
+  await writeJsonAtomic(planFilePath(workspaceRoot, sessionId ?? plan.sessionId), plan)
 }

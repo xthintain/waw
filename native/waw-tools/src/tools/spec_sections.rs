@@ -31,7 +31,7 @@ pub fn js_slice_range(text: &str, offset: usize, cap: usize) -> String {
     for ch in text.chars() {
         let len = ch.len_utf16();
         let next = pos + len;
-        if next > offset && pos < end {
+        if pos >= offset && pos < end {
             out.push(ch);
         }
         pos = next;
@@ -78,11 +78,16 @@ fn parse_h2(line: &str) -> Option<&str> {
     if trimmed_start.len() == rest.len() || trimmed_start.is_empty() {
         return None;
     }
-    let stripped = trimmed_start.trim_end().trim_end_matches('#').trim_end();
-    if stripped.is_empty() {
-        None
+    let content = trimmed_start.trim_end();
+    if content.is_empty() {
+        return None;
+    }
+    let without_hash = content.trim_end_matches('#').trim_end();
+    if without_hash.is_empty() {
+        // Matches JS non-greedy `(.+?)` before `\s*#*$`: "## #" / "## ###" -> "#".
+        Some(&content[..1])
     } else {
-        Some(stripped)
+        Some(without_hash)
     }
 }
 
@@ -104,10 +109,17 @@ pub fn first_heading(text: &str) -> Option<String> {
         if trimmed_start.len() == rest.len() || trimmed_start.is_empty() {
             continue;
         }
-        let stripped = trimmed_start.trim_end().trim_end_matches('#').trim_end();
-        if !stripped.is_empty() {
-            return Some(stripped.to_string());
+        let content = trimmed_start.trim_end();
+        if content.is_empty() {
+            continue;
         }
+        let without_hash = content.trim_end_matches('#').trim_end();
+        let heading = if without_hash.is_empty() {
+            &content[..1]
+        } else {
+            without_hash
+        };
+        return Some(heading.to_string());
     }
     None
 }
@@ -240,4 +252,37 @@ pub fn section_text(text: &str, section: &DocSection) -> String {
     let start = section.start.saturating_sub(1).min(lines.len());
     let end = section.end.min(lines.len());
     lines[start..end].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn js_slice_range_does_not_duplicate_supplementary_chars() {
+        let text = "😀a";
+        assert_eq!(utf16_len(text), 3);
+        assert_eq!(js_slice_range(text, 0, 1), "😀");
+        assert_eq!(js_slice_range(text, 1, 1), "");
+        assert_eq!(js_slice_range(text, 2, 1), "a");
+        assert_eq!(js_slice_range(text, 3, 1), "");
+    }
+
+    #[test]
+    fn parse_h2_matches_js_hash_only_headings() {
+        assert_eq!(parse_h2("## #"), Some("#"));
+        assert_eq!(parse_h2("## ###"), Some("#"));
+        assert_eq!(parse_h2("## ###   "), Some("#"));
+        assert_eq!(parse_h2("## title ##"), Some("title"));
+        assert_eq!(parse_h2("##   "), None);
+        assert_eq!(parse_h2("### #"), None);
+    }
+
+    #[test]
+    fn first_heading_matches_js_hash_only_headings() {
+        assert_eq!(first_heading("# #").as_deref(), Some("#"));
+        assert_eq!(first_heading("# ###").as_deref(), Some("#"));
+        assert_eq!(first_heading("## skip\n# #").as_deref(), Some("#"));
+        assert_eq!(first_heading("# Title ##").as_deref(), Some("Title"));
+    }
 }

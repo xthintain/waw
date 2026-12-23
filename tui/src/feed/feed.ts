@@ -175,9 +175,10 @@ export function kernelFeed(
     // Stamp every event with the conversation/run it belongs to. A run outlives
     // the UI's selection (the user may open another session while it works), so
     // the consumer cannot infer ownership from "whatever is active now".
+    const targetSession = forSession === '' ? undefined : forSession
     const resolvedSession =
-      forSession !== undefined
-        ? forSession
+      targetSession !== undefined
+        ? targetSession
         : typeof e.sessionId === 'string' && e.sessionId
           ? e.sessionId
           : activeId
@@ -190,9 +191,10 @@ export function kernelFeed(
   }
 
   const emitScoped = (event: AgentEvent, sessionId?: string): void => {
+    const caller = typeof sessionId === 'string' && sessionId ? sessionId : undefined
     const explicit =
       typeof event.sessionId === 'string' && event.sessionId ? event.sessionId : undefined
-    const sid = sessionId ?? explicit ?? activeId
+    const sid = caller ?? explicit ?? activeId
     emit(event, sid, sid ? states.get(sid)?.checkpoint?.requestId : undefined)
   }
 

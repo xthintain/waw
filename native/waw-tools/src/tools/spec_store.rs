@@ -98,6 +98,7 @@ pub struct WorkspaceIndex {
 pub struct SpecPaths {
     pub workspace_root: PathBuf,
     pub specs_dir: PathBuf,
+    #[allow(dead_code)]
     pub specify_dir: PathBuf,
     pub constitution: PathBuf,
 }
@@ -409,6 +410,9 @@ fn read_stage(workspace: &Path, id: &str) -> Result<String, String> {
     Ok("specify".to_string())
 }
 
+/// Compare an existing `specs/<id>/index.json` against the newly built payload,
+/// intentionally excluding `updatedAt` so `scan_workspace` does not rewrite
+/// unchanged feature index files and bump their directory mtimes.
 fn feature_index_unchanged(existing: &str, expected: &Value) -> bool {
     let Ok(mut cur) = serde_json::from_str::<Value>(existing) else {
         return false;
@@ -456,8 +460,7 @@ pub fn write_workspace_index(paths: &SpecPaths, index: &WorkspaceIndex) -> Resul
     ensure_dir_rel(&paths.workspace_root, SPECIFY_DIR)?;
     let text = serde_json::to_string_pretty(index)
         .map_err(|e| format!("json encode failed: {e}"))?;
-    let target = paths.specify_dir.join("index.json");
-    reject_symlink_target(&target)?;
+    let target = fence_write_rel(&paths.workspace_root, &format!("{SPECIFY_DIR}/index.json"))?;
     write_bytes_atomic(&target, format!("{text}\n").as_bytes())
 }
 

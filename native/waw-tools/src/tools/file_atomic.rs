@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -25,6 +25,64 @@ fn now_millis() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0)
+}
+
+fn is_windows_transient_io_error(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        error.kind() == io::ErrorKind::PermissionDenied
+            || matches!(error.raw_os_error(), Some(5 | 32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn next_lock_token() -> String {
+    static LOCK_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = LOCK_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{}:{}:{seq:08x}-{}",
+        std::process::id(),
+        now_millis(),
+        super::plan_core::random_hex(8)
+    )
+}
+
+fn unique_evict_path(lock_path: &Path) -> PathBuf {
+    static EVICT_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = EVICT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut out = lock_path.as_os_str().to_os_string();
+    out.push(format!(
+        ".evict.{}.{seq:08x}-{}",
+        std::process::id(),
+        super::plan_core::random_hex(8)
+    ));
+    PathBuf::from(out)
+}
+
+fn normalize_workspace_key(workspace: &Path) -> String {
+    let resolved = super::path_fence::canonicalize_best_effort(workspace)
+        .unwrap_or_else(|_| workspace.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    if cfg!(windows) {
+        let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            raw.into_owned()
+        };
+        let mut normalized = stripped.replace('/', "\\").to_lowercase();
+        while normalized.len() > 3 && normalized.ends_with('\\') {
+            normalized.pop();
+        }
+        normalized
+    } else {
+        raw.into_owned()
+    }
 }
 
 /// Produce a collision-free sibling temp path: `<target>.<pid>.<seq>.tmp`.
@@ -49,6 +107,10 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), String> {
         match fs::rename(from, to) {
             Ok(()) => return Ok(()),
             Err(error) => {
+                if !is_windows_transient_io_error(&error) {
+                    let _ = fs::remove_file(from);
+                    return Err(format!("rename {}: {error}", to.display()));
+                }
                 let Some(delay) = delays.get(attempt) else {
                     let _ = fs::remove_file(from);
                     return Err(format!("rename {}: {error}", to.display()));
@@ -73,10 +135,17 @@ pub fn write_bytes_atomic(file: &Path, bytes: &[u8]) -> Result<(), String> {
         }
     }
     let tmp = unique_temp_path(file);
-    if let Err(error) = fs::write(&tmp, bytes) {
+    let mut handle = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|error| format!("write {}: {error}", tmp.display()))?;
+    if let Err(error) = handle.write_all(bytes) {
+        drop(handle);
         let _ = fs::remove_file(&tmp);
         return Err(format!("write {}: {error}", tmp.display()));
     }
+    drop(handle);
     rename_with_retry(&tmp, file)
 }
 
@@ -91,8 +160,11 @@ pub fn write_json_atomic(file: &Path, value: &Value) -> Result<(), String> {
 pub fn scoped_lock(domain: &str, workspace: &Path, key: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let composite = format!("{domain}\0{}\0{key}", workspace.display());
+    let composite = format!("{domain}\0{}\0{key}", normalize_workspace_key(workspace));
     let mut guard = table.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() > 256 {
+        guard.retain(|_, v| Arc::strong_count(v) > 1);
+    }
     guard
         .entry(composite)
         .or_insert_with(|| Arc::new(Mutex::new(())))
@@ -101,12 +173,14 @@ pub fn scoped_lock(domain: &str, workspace: &Path, key: &str) -> Arc<Mutex<()>> 
 
 /// RAII cross-process lockfile guard backed by atomic `create_new` creation.
 ///
-/// Writes `{"pid":<pid>,"createdAt":<ms>}\n` and closes the file handle
-/// immediately so Windows never hits sharing violations during stale-lock
-/// eviction. Dropping the guard best-effort removes the lockfile.
+/// Writes `{"pid":<pid>,"createdAt":<ms>,"token":"<owner_token>"}\n` and closes
+/// the file handle immediately so Windows never hits sharing violations during
+/// stale-lock eviction. Dropping the guard only removes the lockfile if its
+/// owner token still matches.
 #[derive(Debug)]
 pub struct CrossProcessLock {
     path: PathBuf,
+    token: String,
 }
 
 impl CrossProcessLock {
@@ -128,6 +202,7 @@ impl CrossProcessLock {
         }
         let start = Instant::now();
         let mut backoff_ms: u64 = 10;
+        let token = next_lock_token();
         loop {
             match OpenOptions::new()
                 .write(true)
@@ -136,9 +211,10 @@ impl CrossProcessLock {
             {
                 Ok(mut file) => {
                     let payload = format!(
-                        "{{\"pid\":{},\"createdAt\":{}}}\n",
+                        "{{\"pid\":{},\"createdAt\":{},\"token\":\"{}\"}}\n",
                         std::process::id(),
-                        now_millis()
+                        now_millis(),
+                        token
                     );
                     if let Err(error) = file.write_all(payload.as_bytes()) {
                         drop(file);
@@ -149,42 +225,60 @@ impl CrossProcessLock {
                     drop(file);
                     return Ok(Self {
                         path: lock_path.to_path_buf(),
+                        token,
                     });
                 }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    match fs::symlink_metadata(lock_path) {
-                        Ok(meta) => {
-                            if meta.file_type().is_symlink() {
-                                return Err(format!(
-                                    "refusing to write through symlink: {}",
-                                    lock_path.display()
-                                ));
-                            }
-                            if let Ok(modified) = meta.modified() {
-                                if let Ok(age) = SystemTime::now().duration_since(modified) {
-                                    if age > stale_after {
-                                        match fs::remove_file(lock_path) {
-                                            Ok(()) => continue,
-                                            Err(rm_err)
-                                                if rm_err.kind() == io::ErrorKind::NotFound =>
-                                            {
-                                                continue;
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        || is_windows_transient_io_error(&error) =>
+                {
+                    let mut evicted = false;
+                    if error.kind() == io::ErrorKind::AlreadyExists {
+                        match fs::symlink_metadata(lock_path) {
+                            Ok(meta) => {
+                                if meta.file_type().is_symlink() {
+                                    return Err(format!(
+                                        "refusing to write through symlink: {}",
+                                        lock_path.display()
+                                    ));
+                                }
+                                if let Ok(modified) = meta.modified() {
+                                    if let Ok(age) = SystemTime::now().duration_since(modified) {
+                                        if age > stale_after {
+                                            let evict_path = unique_evict_path(lock_path);
+                                            match fs::rename(lock_path, &evict_path) {
+                                                Ok(()) => {
+                                                    let _ = fs::remove_file(&evict_path);
+                                                    evicted = true;
+                                                }
+                                                Err(rn_err)
+                                                    if rn_err.kind() == io::ErrorKind::NotFound =>
+                                                {
+                                                    evicted = true;
+                                                }
+                                                Err(_) => {}
                                             }
-                                            Err(_) => {}
                                         }
                                     }
                                 }
                             }
+                            Err(meta_err) if meta_err.kind() == io::ErrorKind::NotFound => {
+                                evicted = true;
+                            }
+                            Err(_) => {}
                         }
-                        Err(meta_err) if meta_err.kind() == io::ErrorKind::NotFound => continue,
-                        Err(_) => {}
                     }
                     let elapsed = start.elapsed();
                     if elapsed >= timeout {
                         return Err(format!("lock timeout acquiring {}", lock_path.display()));
                     }
+                    if evicted {
+                        continue;
+                    }
                     let remaining = timeout - elapsed;
-                    thread::sleep(Duration::from_millis(backoff_ms).min(remaining));
+                    let jitter = (now_millis() as u64) % 8;
+                    let wait_ms = (backoff_ms + jitter).min(40);
+                    thread::sleep(Duration::from_millis(wait_ms).min(remaining));
                     backoff_ms = (backoff_ms + 10).min(40);
                 }
                 Err(error) => {
@@ -197,7 +291,20 @@ impl CrossProcessLock {
 
 impl Drop for CrossProcessLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let mut raw = String::new();
+        let Ok(mut file) = fs::File::open(&self.path) else {
+            return;
+        };
+        if file.read_to_string(&mut raw).is_err() {
+            return;
+        }
+        drop(file);
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+            return;
+        };
+        if parsed.get("token").and_then(Value::as_str) == Some(self.token.as_str()) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -392,6 +499,110 @@ mod tests {
 
         drop(_guard);
         assert!(!lock_path.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_process_lock_drop_does_not_unlink_replaced_lock() {
+        let root = temp_dir("lock-owner-token");
+        let lock_path = root.join("owned.lock");
+        let guard1 = CrossProcessLock::acquire(&lock_path).unwrap();
+        let body1: Value =
+            serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        assert!(body1["token"].as_str().is_some_and(|t| !t.is_empty()));
+
+        // Simulate eviction and replacement by another holder.
+        let replacement = json!({
+            "pid": 424242,
+            "createdAt": 1234567890,
+            "token": "other-holder-token"
+        });
+        fs::write(&lock_path, format!("{replacement}\n")).unwrap();
+
+        drop(guard1);
+        assert!(lock_path.exists(), "drop must not delete another holder's lock");
+        let remaining: Value =
+            serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        assert_eq!(remaining["token"], json!("other-holder-token"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_process_lock_stale_eviction_leaves_no_evict_siblings() {
+        let root = temp_dir("lock-evict-clean");
+        let lock_path = root.join("stale.lock");
+        fs::write(
+            &lock_path,
+            "{\"pid\":999999,\"createdAt\":0,\"token\":\"old\"}\n",
+        )
+        .unwrap();
+        let old = SystemTime::now() - Duration::from_secs(120);
+        OpenOptions::new()
+            .write(true)
+            .open(&lock_path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let guard = CrossProcessLock::acquire_with(
+            &lock_path,
+            Duration::from_millis(500),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        let evict_leftovers: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".evict."))
+            .collect();
+        assert!(
+            evict_leftovers.is_empty(),
+            "leftover evict files: {evict_leftovers:?}"
+        );
+        drop(guard);
+        assert!(!lock_path.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scoped_lock_normalizes_workspace_variants() {
+        let root = temp_dir("scoped-norm");
+        let with_dot = root.join(".");
+        let a = scoped_lock("plan", &root, "s1");
+        let b = scoped_lock("plan", &with_dot, "s1");
+        assert!(Arc::ptr_eq(&a, &b));
+
+        #[cfg(windows)]
+        {
+            let raw = root.to_string_lossy().into_owned();
+            let lower_slash = PathBuf::from(format!("{}/", raw.replace('\\', "/").to_lowercase()));
+            let upper_verbatim = PathBuf::from(format!(r"\\?\{}", raw.to_uppercase()));
+            let c = scoped_lock("plan", &lower_slash, "s1");
+            let d = scoped_lock("plan", &upper_verbatim, "s1");
+            assert!(Arc::ptr_eq(&a, &c));
+            assert!(Arc::ptr_eq(&a, &d));
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_with_retry_fails_fast_on_not_found() {
+        let root = temp_dir("rename-not-found");
+        let missing = root.join("does-not-exist.tmp");
+        let target = root.join("target.json");
+
+        let started = Instant::now();
+        let err = rename_with_retry(&missing, &target).unwrap_err();
+        assert!(err.contains("rename"), "unexpected error: {err}");
+        assert!(
+            started.elapsed() < Duration::from_millis(120),
+            "expected fail-fast without Windows retry delays, took {:?}",
+            started.elapsed()
+        );
+
         let _ = fs::remove_dir_all(&root);
     }
 }

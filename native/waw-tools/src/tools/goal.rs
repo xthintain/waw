@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Map, Value};
 
-use super::file_atomic::{scoped_lock, write_json_atomic};
+use super::file_atomic::{scoped_lock, write_json_atomic, CrossProcessLock};
 use super::result::{arg_string, js_string, ToolResult};
 
 const PLAN_OBJECTIVE_MAX: usize = 4_000;
@@ -41,6 +41,47 @@ fn goal_file(root: &Path, id: Option<&str>) -> Result<PathBuf, String> {
     super::fs::resolve_against_root(root, &relative)
 }
 
+fn goal_lock_path(root: &Path, id: Option<&str>) -> Result<PathBuf, String> {
+    let relative = format!(".waw/goals/{}.lock", session_key(id));
+    super::fs::resolve_against_root(root, &relative)
+}
+
+fn acquire_cross_lock(root: &Path, id: Option<&str>) -> Result<CrossProcessLock, String> {
+    let lock_path = goal_lock_path(root, id)?;
+    CrossProcessLock::acquire(&lock_path)
+}
+
+/// Rename a corrupt goal file aside for inspection, retrying transient Windows
+/// sharing violations without deleting the evidence file if all attempts fail.
+fn quarantine_rename_with_retry(from: &Path, to: &Path) -> Result<(), std::io::Error> {
+    let delays: &[u64] = if cfg!(windows) {
+        &[20, 40, 80, 160]
+    } else {
+        &[]
+    };
+    let mut attempt = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                #[cfg(windows)]
+                let transient = error.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(error.raw_os_error(), Some(5 | 32 | 33));
+                #[cfg(not(windows))]
+                let transient = false;
+                if !transient {
+                    return Err(error);
+                }
+                let Some(delay) = delays.get(attempt) else {
+                    return Err(error);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(*delay));
+                attempt += 1;
+            }
+        }
+    }
+}
+
 fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -62,7 +103,7 @@ fn read_goal(root: &Path, id: Option<&str>) -> Option<Map<String, Value>> {
             // A missing file is normal. An unreadable one is evidence; keep it
             // beside the original instead of silently overwriting it next time.
             let quarantine = format!("{}.corrupt-{}", file.display(), now_millis());
-            let _ = fs::rename(&file, quarantine);
+            let _ = quarantine_rename_with_retry(&file, Path::new(&quarantine));
             None
         }
     }
@@ -225,6 +266,10 @@ pub fn get(args: &Value, root: &Path) -> ToolResult {
     let session = arg_string(args, "__sessionId");
     let lock = scoped_lock("goal", root, &session_key(Some(&session)));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _cross = match acquire_cross_lock(root, Some(&session)) {
+        Ok(guard) => guard,
+        Err(message) => return error(message),
+    };
     let goal = current_goal(root, Some(&session));
     let remaining = goal.as_ref().and_then(|goal| {
         let budget = goal.get("tokenBudget")?.as_f64()?;
@@ -242,6 +287,10 @@ pub fn update(args: &Value, root: &Path) -> ToolResult {
     let session = arg_string(args, "__sessionId");
     let lock = scoped_lock("goal", root, &session_key(Some(&session)));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _cross = match acquire_cross_lock(root, Some(&session)) {
+        Ok(guard) => guard,
+        Err(message) => return error(message),
+    };
     let current = current_goal(root, Some(&session));
     if status == "awaiting_confirm" {
         return update_awaiting(root, Some(&session), args, current);
@@ -257,6 +306,10 @@ pub fn control(args: &Value, root: &Path) -> ToolResult {
     let session = arg_string(args, "__sessionId");
     let lock = scoped_lock("goal", root, &session_key(Some(&session)));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _cross = match acquire_cross_lock(root, Some(&session)) {
+        Ok(guard) => guard,
+        Err(message) => return error(message),
+    };
     let current = current_goal(root, Some(&session));
 
     if action == "clear" {
@@ -267,7 +320,10 @@ pub fn control(args: &Value, root: &Path) -> ToolResult {
         if let Err(message) = write_goal(root, &mut goal, Some(&session)) {
             return error(message);
         }
-        return ToolResult::json(&goal_json(None, None));
+        let mut output = Map::new();
+        output.insert("goal".to_string(), Value::Null);
+        output.insert("cleared".to_string(), Value::Bool(true));
+        return ToolResult::json(&Value::Object(output));
     }
 
     if action == "pause" {
@@ -396,9 +452,83 @@ mod tests {
         let leftovers: Vec<_> = fs::read_dir(root.join(".waw/goals"))
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|entry| entry.path().extension().and_then(|e| e.to_str()) == Some("tmp"))
+            .filter(|entry| {
+                matches!(
+                    entry.path().extension().and_then(|e| e.to_str()),
+                    Some("tmp" | "lock")
+                )
+            })
             .collect();
-        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+        assert!(leftovers.is_empty(), "leftover tmp/lock files: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clear_reports_cleared_flag_only_when_goal_existed() {
+        let root = temp_workspace("clear-flag");
+        let (noop, noop_err) = parse_result(&control(
+            &json!({ "__sessionId": "s1", "action": "clear" }),
+            &root,
+        ));
+        assert!(!noop_err);
+        assert_eq!(noop, json!({ "goal": null }));
+
+        let (_, seed_err) = parse_result(&update(
+            &json!({
+                "__sessionId": "s1",
+                "status": "awaiting_confirm",
+                "objective": "clear me",
+                "clarifiedObjective": "clear me"
+            }),
+            &root,
+        ));
+        assert!(!seed_err);
+
+        let (cleared, clear_err) = parse_result(&control(
+            &json!({ "__sessionId": "s1", "action": "clear" }),
+            &root,
+        ));
+        assert!(!clear_err);
+        assert_eq!(cleared, json!({ "goal": null, "cleared": true }));
+
+        let (second_noop, second_err) = parse_result(&control(
+            &json!({ "__sessionId": "s1", "action": "clear" }),
+            &root,
+        ));
+        assert!(!second_err);
+        assert_eq!(second_noop, json!({ "goal": null }));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_goal_is_quarantined_without_leaving_lock_or_deleting_on_error() {
+        let root = temp_workspace("quarantine");
+        let goals_dir = root.join(".waw/goals");
+        fs::create_dir_all(&goals_dir).unwrap();
+        let file = goals_dir.join("s1.json");
+        fs::write(&file, "{ broken").unwrap();
+
+        let (out, is_err) = parse_result(&get(&json!({ "__sessionId": "s1" }), &root));
+        assert!(!is_err);
+        assert_eq!(out, json!({ "goal": null }));
+
+        let names: Vec<String> = fs::read_dir(&goals_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().any(|n| n.starts_with("s1.json.corrupt-")));
+        assert!(!names.iter().any(|n| n.ends_with(".lock")));
+        assert!(!names.iter().any(|n| n.ends_with(".tmp")));
+
+        // Verify quarantine helper does not delete source when rename fails.
+        let evidence = root.join("evidence.json");
+        fs::write(&evidence, "{ keep").unwrap();
+        let bad_dest = root.join("missing-parent-dir").join("evidence.json.corrupt-1");
+        assert!(quarantine_rename_with_retry(&evidence, &bad_dest).is_err());
+        assert_eq!(fs::read_to_string(&evidence).unwrap(), "{ keep");
 
         let _ = fs::remove_dir_all(&root);
     }

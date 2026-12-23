@@ -108,12 +108,14 @@ const SHADOW_SAFE = new Set<string>([
   'mem::read_graph',
   'mem::search_nodes',
   'mem::open_nodes',
-  'cmd::goal::get',
   'llm::list_models',
-  'cmd::plan::get',
 ])
 
 type RuntimeMode = 'ts' | 'rust' | 'shadow'
+
+type RootAllowingPort = NativeToolPort & {
+  allowRoot?: (root: string) => Promise<void>
+}
 
 export type { RuntimeMode }
 
@@ -226,7 +228,10 @@ export function applyNativeToolRuntime(
       // Internal fields are not part of the model-facing schema: configDir
       // carries the token path, and goal tools need the raw session id for
       // `<workspace>/.waw/goals/<sessionKey>.json`.
-      const nativeArgs: Record<string, unknown> = { ...args }
+      const nativeArgs: Record<string, unknown> = {}
+      for (const [key, value] of Object.entries(args)) {
+        if (!key.startsWith('__')) nativeArgs[key] = value
+      }
       if (host && typeof host.configDir === 'string') nativeArgs.__configDir = host.configDir
       if (host && typeof host.sessionId === 'string') nativeArgs.__sessionId = host.sessionId
       if (host && typeof host.skillsDir === 'string') nativeArgs.__skillsDir = host.skillsDir
@@ -240,12 +245,17 @@ export function applyNativeToolRuntime(
       if (host && Array.isArray(host.featureSteps)) {
         nativeArgs.__featureSteps = host.featureSteps
       }
-      const invoke = () =>
-        port.call(name, nativeArgs, {
-          workspaceRoot:
-            host && typeof host.workspaceRoot === 'string'
-              ? host.workspaceRoot
-              : resolveRoot(ctx.sessionId),
+      const trustedRoot =
+        host && typeof host.workspaceRoot === 'string'
+          ? host.workspaceRoot
+          : resolveRoot(ctx.sessionId)
+      const invoke = async () => {
+        const rootPort = port as RootAllowingPort
+        if (typeof rootPort.allowRoot === 'function') {
+          await rootPort.allowRoot(trustedRoot)
+        }
+        return port.call(name, nativeArgs, {
+          workspaceRoot: trustedRoot,
           sessionId: ctx.sessionId,
           ...(host ? { host } : {}),
           // The netdisk handlers own a 20s/60s bdy-core timeout; the outer RPC
@@ -254,6 +264,7 @@ export function applyNativeToolRuntime(
           ...(name.startsWith('bdy::') ? { timeoutMs: 70_000 } : {}),
           signal: ctx.signal,
         })
+      }
       if (mode === 'rust') {
         try {
           const result = withPatchEdits(name, args, await invoke())

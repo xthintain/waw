@@ -819,7 +819,7 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
 web 工程树一致。默认 `WAW_TOOL_RUNTIME=rust` 时改为 `native/waw-tools` 的 `BdyHost` **单宿主持有**
 （`bdy.rpc` / `bdy.stop`），TS 时间线与 `bdy::*` 原生工具复用同一子进程；Windows 与 `WAW_TOOL_RUNTIME=ts`
 模式仍走 TS 直连。（`WAW_TOOL_RUNTIME` 默认 `rust`，`ts` 即时回退，`shadow` 只对无副作用工具双跑并记录差异；
-`native/waw-tools` 已迁 39 个工具，定义/schema 仍全在 TS 并以 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结。）
+`native/waw-tools` 已迁 62 个工具，定义/schema 仍全在 TS 并以 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结。）
 
 - **构建**：`pnpm build:bdy-core`（产物 `native/bdy-core/dist/bdy-core`，`BDY_CORE_BIN` 可覆盖）；
   宿主 cwd 是 `<repo>/tui`，默认候选 `../native/bdy-core/dist/bdy-core[.exe]`。缺失时 `/tree/*`

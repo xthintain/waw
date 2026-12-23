@@ -164,4 +164,24 @@ describe.skipIf(!binary)('Rust tool runtime parity', () => {
     await expectParity('fs::remove', { path: '.' })
     await expectParity('fs::move', { from: 'missing-a', to: 'missing-b' })
   })
+
+  it('rejects extended Windows device names in Rust fs tools', async () => {
+    const extended = [
+      'CONIN$',
+      'nested/CONOUT$.txt',
+      'CLOCK$',
+      'COM0',
+      'LPT0.log',
+      'COM\u00B9',
+      'LPT\u00B2.txt',
+    ]
+    for (const bad of extended) {
+      const read = await rustCall('fs::read_file', { path: bad })
+      expect(read.isError, `read_file ${bad}`).toBe(true)
+      expect(JSON.stringify(read), `read_file ${bad}`).toContain('path escapes workspace root')
+      const write = await rustCall('fs::write_file', { path: bad, content: 'x' })
+      expect(write.isError, `write_file ${bad}`).toBe(true)
+      expect(JSON.stringify(write), `write_file ${bad}`).toContain('path escapes workspace root')
+    }
+  })
 })

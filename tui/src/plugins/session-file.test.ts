@@ -11,8 +11,41 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const fsMockState = vi.hoisted(() => ({
+  onOpen: null as null | ((...args: unknown[]) => Promise<unknown> | undefined),
+  onRename: null as null | ((...args: unknown[]) => Promise<unknown> | undefined),
+  onReadFile: null as null | ((...args: unknown[]) => Promise<unknown> | undefined),
+}))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    open: (...args: Parameters<typeof actual.open>) => {
+      const override = fsMockState.onOpen?.(...args)
+      return override !== undefined
+        ? (override as ReturnType<typeof actual.open>)
+        : actual.open(...args)
+    },
+    rename: (...args: Parameters<typeof actual.rename>) => {
+      const override = fsMockState.onRename?.(...args)
+      return override !== undefined
+        ? (override as ReturnType<typeof actual.rename>)
+        : actual.rename(...args)
+    },
+    readFile: (...args: Parameters<typeof actual.readFile>) => {
+      const override = fsMockState.onReadFile?.(...args)
+      return override !== undefined
+        ? (override as ReturnType<typeof actual.readFile>)
+        : actual.readFile(...args)
+    },
+  }
+})
+
 import {
+  readJsonQuarantining,
   sessionFilePath,
   sessionKey,
   sessionLockPath,
@@ -22,6 +55,9 @@ import {
 
 const dirs: string[] = []
 afterEach(() => {
+  fsMockState.onOpen = null
+  fsMockState.onRename = null
+  fsMockState.onReadFile = null
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -135,5 +171,112 @@ describe('withLockFile', () => {
       }),
     ).rejects.toThrow(/超时/)
     expect(existsSync(lockPath)).toBe(true)
+  })
+
+  it('does not unlink a lockfile replaced by another holder during execution', async () => {
+    const dir = tmpDir()
+    const lockPath = join(dir, 'owned.lock')
+
+    await withLockFile(lockPath, async () => {
+      const current = JSON.parse(readFileSync(lockPath, 'utf8')) as { token?: string }
+      expect(typeof current.token).toBe('string')
+      expect(current.token!.length).toBeGreaterThan(0)
+      writeFileSync(
+        lockPath,
+        JSON.stringify({ pid: 424242, createdAt: Date.now(), token: 'other-holder' }),
+        'utf8',
+      )
+    })
+
+    expect(existsSync(lockPath)).toBe(true)
+    const remaining = JSON.parse(readFileSync(lockPath, 'utf8')) as { token?: string }
+    expect(remaining.token).toBe('other-holder')
+  })
+
+  it('bounds retries on EPERM/EACCES during stale eviction rename and open without infinite spin', async () => {
+    const dir = tmpDir()
+    const lockPath = join(dir, 'eperm.lock')
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, createdAt: 0, token: 'old' }), 'utf8')
+    const oldTime = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, oldTime, oldTime)
+
+    fsMockState.onRename = () => {
+      const err = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+      return Promise.reject(err)
+    }
+
+    const started = performance.now()
+    await expect(
+      withLockFile(lockPath, async () => 'nope', { staleMs: 1_000, timeoutMs: 80 }),
+    ).rejects.toThrow(/超时/)
+    expect(performance.now() - started).toBeLessThan(1_000)
+
+    fsMockState.onRename = null
+    fsMockState.onOpen = () => {
+      const err = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+      return Promise.reject(err)
+    }
+
+    const openStarted = performance.now()
+    await expect(
+      withLockFile(lockPath, async () => 'nope', { staleMs: 1_000, timeoutMs: 80 }),
+    ).rejects.toThrow(/超时/)
+    expect(performance.now() - openStarted).toBeLessThan(1_000)
+  })
+
+  it('leaves no .evict.* files after stale lock eviction', async () => {
+    const dir = tmpDir()
+    const lockPath = join(dir, 'clean.lock')
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, createdAt: 0, token: 'old' }), 'utf8')
+    const oldTime = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, oldTime, oldTime)
+
+    const result = await withLockFile(
+      lockPath,
+      async () => {
+        const evicts = readdirSync(dir).filter((name) => name.includes('.evict.'))
+        expect(evicts).toEqual([])
+        return 'ok'
+      },
+      { staleMs: 1_000, timeoutMs: 1_000 },
+    )
+
+    expect(result).toBe('ok')
+    expect(existsSync(lockPath)).toBe(false)
+  })
+})
+
+describe('readJsonQuarantining', () => {
+  it('recovers valid JSON written concurrently before quarantine when lockPath is provided', async () => {
+    const dir = tmpDir()
+    const file = join(dir, 'state.json')
+    const lockPath = join(dir, 'state.lock')
+    writeFileSync(file, '{"valid": true}', 'utf8')
+
+    let reads = 0
+    fsMockState.onReadFile = (path) => {
+      if (path === file && reads++ === 0) {
+        return Promise.resolve('{truncated')
+      }
+      return undefined
+    }
+
+    const value = await readJsonQuarantining<{ valid: boolean }>(file, { lockPath })
+    expect(value).toEqual({ valid: true })
+    expect(readdirSync(dir).filter((name) => name.includes('.corrupt-'))).toEqual([])
+    expect(existsSync(lockPath)).toBe(false)
+  })
+
+  it('quarantines persistently corrupt JSON under the lock', async () => {
+    const dir = tmpDir()
+    const file = join(dir, 'bad.json')
+    const lockPath = join(dir, 'bad.lock')
+    writeFileSync(file, '{not-json', 'utf8')
+
+    const value = await readJsonQuarantining(file, { lockPath })
+    expect(value).toBeNull()
+    expect(existsSync(file)).toBe(false)
+    expect(readdirSync(dir).filter((name) => name.startsWith('bad.json.corrupt-'))).toHaveLength(1)
+    expect(existsSync(lockPath)).toBe(false)
   })
 })

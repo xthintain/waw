@@ -22,6 +22,8 @@ use crate::shell;
 const PIPE_DRAIN_GRACE_MS: u64 = 500;
 const CHUNK_KEEP_BYTES: usize = 1 << 20;
 const TAIL_KEEP_CHARS: usize = 131_072;
+const MAX_SETTLED_JOBS: usize = 16;
+const SETTLED_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
 enum StreamKind {
@@ -41,6 +43,8 @@ struct JobState {
     err_dropped: usize,
     tail_out: String,
     tail_err: String,
+    tail_out_chars: usize,
+    tail_err_chars: usize,
     out_total: u64,
     err_total: u64,
     out_chunks: VecDeque<Chunk>,
@@ -51,6 +55,7 @@ struct JobState {
     raw_keep: usize,
     exit_code: Option<i32>,
     settled: bool,
+    settled_at: Option<Instant>,
     timed_out: bool,
 }
 
@@ -140,6 +145,8 @@ impl JobRegistry {
             err_dropped: 0,
             tail_out: String::new(),
             tail_err: String::new(),
+            tail_out_chars: 0,
+            tail_err_chars: 0,
             out_total: 0,
             err_total: 0,
             out_chunks: VecDeque::new(),
@@ -150,6 +157,7 @@ impl JobRegistry {
             raw_keep,
             exit_code: None,
             settled: false,
+            settled_at: None,
             timed_out: false,
         }));
         if let Some(pipe) = stdout {
@@ -163,6 +171,7 @@ impl JobRegistry {
         let state_for_wait = state.clone();
         thread::spawn(move || wait_for_child(child, state_for_wait));
 
+        self.prune_settled(None);
         let id = format!("job-{}", self.next.fetch_add(1, Ordering::SeqCst));
         let job = Arc::new(Job { pid, state });
         if let Ok(mut jobs) = self.jobs.lock() {
@@ -180,39 +189,45 @@ impl JobRegistry {
         tail_bytes: usize,
     ) -> Result<PollOutcome, String> {
         let job = self.job(id)?;
-        let state = job.state.lock().map_err(|_| "job state poisoned")?;
-        let out = shell::cap_head_tail(&shell::decode_shell_output(&state.stdout), max_output);
-        let err = shell::cap_head_tail(&shell::decode_shell_output(&state.stderr), max_output);
-        let note = |dropped: usize| {
-            if dropped > 0 {
-                format!("… [{dropped} chars dropped] …\n")
-            } else {
-                String::new()
+        let outcome = {
+            let state = job.state.lock().map_err(|_| "job state poisoned")?;
+            let out = shell::cap_head_tail(&shell::decode_shell_output(&state.stdout), max_output);
+            let err = shell::cap_head_tail(&shell::decode_shell_output(&state.stderr), max_output);
+            let note = |dropped: usize| {
+                if dropped > 0 {
+                    format!("… [{dropped} chars dropped] …\n")
+                } else {
+                    String::new()
+                }
+            };
+            let (tail_out, out_cut) =
+                shell::tail_cap(&shell::decode_shell_output(&state.tail_out), tail_bytes);
+            let (tail_err, err_cut) =
+                shell::tail_cap(&shell::decode_shell_output(&state.tail_err), tail_bytes);
+            PollOutcome {
+                stdout: format!("{}{}", note(state.out_dropped), out.0),
+                stderr: format!("{}{}", note(state.err_dropped), err.0),
+                exit_code: state.exit_code,
+                timed_out: state.timed_out,
+                truncated: state.out_dropped > 0 || state.err_dropped > 0 || out.1 || err.1,
+                settled: state.settled,
+                tail: TailOut {
+                    stdout: tail_out,
+                    stderr: tail_err,
+                    truncated: out_cut || err_cut,
+                },
+                out: chunks_since(&state.out_chunks, out_since),
+                err: chunks_since(&state.err_chunks, err_since),
+                out_reset: reset_needed(&state.out_chunks, out_since),
+                err_reset: reset_needed(&state.err_chunks, err_since),
+                total_out: state.out_total,
+                total_err: state.err_total,
             }
         };
-        let (tail_out, out_cut) =
-            shell::tail_cap(&shell::decode_shell_output(&state.tail_out), tail_bytes);
-        let (tail_err, err_cut) =
-            shell::tail_cap(&shell::decode_shell_output(&state.tail_err), tail_bytes);
-        Ok(PollOutcome {
-            stdout: format!("{}{}", note(state.out_dropped), out.0),
-            stderr: format!("{}{}", note(state.err_dropped), err.0),
-            exit_code: state.exit_code,
-            timed_out: state.timed_out,
-            truncated: state.out_dropped > 0 || state.err_dropped > 0 || out.1 || err.1,
-            settled: state.settled,
-            tail: TailOut {
-                stdout: tail_out,
-                stderr: tail_err,
-                truncated: out_cut || err_cut,
-            },
-            out: chunks_since(&state.out_chunks, out_since),
-            err: chunks_since(&state.err_chunks, err_since),
-            out_reset: reset_needed(&state.out_chunks, out_since),
-            err_reset: reset_needed(&state.err_chunks, err_since),
-            total_out: state.out_total,
-            total_err: state.err_total,
-        })
+        if outcome.settled {
+            self.prune_settled(Some(id));
+        }
+        Ok(outcome)
     }
 
     pub fn kill(&self, id: &str, reason: &str) -> Result<(), String> {
@@ -223,7 +238,7 @@ impl JobRegistry {
             return Ok(());
         }
         if reason == "abort" {
-            kill_abort(pid);
+            kill_abort(pid, job.state.clone());
         } else {
             shell::kill_tree(Some(pid));
         }
@@ -231,13 +246,101 @@ impl JobRegistry {
     }
 
     pub fn shutdown_all(&self) {
-        let pids: Vec<u32> = self
+        let active: Vec<Arc<Job>> = self
             .jobs
             .lock()
-            .map(|jobs| jobs.values().map(|job| job.pid).collect())
+            .map(|jobs| {
+                jobs.values()
+                    .filter(|job| {
+                        job.state
+                            .lock()
+                            .map(|state| !state.settled)
+                            .unwrap_or(false)
+                    })
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
-        for pid in pids {
-            shell::kill_tree(Some(pid));
+        if active.is_empty() {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            for job in &active {
+                unsafe {
+                    libc::kill(-(job.pid as i32), libc::SIGTERM);
+                }
+            }
+            let deadline = Instant::now() + Duration::from_millis(100);
+            while Instant::now() < deadline {
+                let any_running = active.iter().any(|job| {
+                    job.state
+                        .lock()
+                        .map(|state| !state.settled)
+                        .unwrap_or(false)
+                });
+                if !any_running {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            for job in &active {
+                let still_running = job
+                    .state
+                    .lock()
+                    .map(|state| !state.settled)
+                    .unwrap_or(false);
+                if still_running {
+                    unsafe {
+                        libc::kill(-(job.pid as i32), libc::SIGKILL);
+                    }
+                }
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            for job in &active {
+                let _ = std::process::Command::new("taskkill.exe")
+                    .args(["/PID", &job.pid.to_string(), "/T", "/F"])
+                    .creation_flags(0x0800_0000)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+
+    fn prune_settled(&self, keep_id: Option<&str>) {
+        let now = Instant::now();
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return;
+        };
+        let mut settled: Vec<(String, Instant)> = Vec::new();
+        for (id, job) in jobs.iter() {
+            if let Ok(state) = job.state.lock() {
+                if state.settled {
+                    let at = state.settled_at.unwrap_or(now);
+                    settled.push((id.clone(), at));
+                }
+            }
+        }
+        let mut remaining: Vec<(String, Instant)> = Vec::with_capacity(settled.len());
+        for (id, at) in settled {
+            if keep_id != Some(id.as_str()) && now.saturating_duration_since(at) > SETTLED_TTL {
+                jobs.remove(&id);
+            } else {
+                remaining.push((id, at));
+            }
+        }
+        if remaining.len() > MAX_SETTLED_JOBS {
+            remaining.sort_by_key(|(id, at)| (keep_id == Some(id.as_str()), *at));
+            let to_remove = remaining.len() - MAX_SETTLED_JOBS;
+            for (id, _) in remaining.into_iter().take(to_remove) {
+                if keep_id != Some(id.as_str()) {
+                    jobs.remove(&id);
+                }
+            }
         }
     }
 
@@ -298,7 +401,7 @@ fn append_text(state: &mut JobState, kind: StreamKind, text: &str, bytes: &[u8])
                 text,
                 state.raw_keep,
             );
-            append_tail(&mut state.tail_out, text);
+            append_tail(&mut state.tail_out, &mut state.tail_out_chars, text);
             let offset = state.out_total;
             state.out_total += bytes.len() as u64;
             push_chunk(
@@ -315,7 +418,7 @@ fn append_text(state: &mut JobState, kind: StreamKind, text: &str, bytes: &[u8])
                 text,
                 state.raw_keep,
             );
-            append_tail(&mut state.tail_err, text);
+            append_tail(&mut state.tail_err, &mut state.tail_err_chars, text);
             let offset = state.err_total;
             state.err_total += bytes.len() as u64;
             push_chunk(
@@ -328,11 +431,15 @@ fn append_text(state: &mut JobState, kind: StreamKind, text: &str, bytes: &[u8])
     }
 }
 
-fn append_tail(tail: &mut String, text: &str) {
+fn append_tail(tail: &mut String, char_count: &mut usize, text: &str) {
     tail.push_str(text);
-    let chars: Vec<char> = tail.chars().collect();
-    if chars.len() > TAIL_KEEP_CHARS {
-        *tail = chars[chars.len() - TAIL_KEEP_CHARS..].iter().collect();
+    *char_count += text.chars().count();
+    if *char_count > TAIL_KEEP_CHARS {
+        let drop = *char_count - TAIL_KEEP_CHARS;
+        if let Some((byte_idx, _)) = tail.char_indices().nth(drop) {
+            tail.drain(..byte_idx);
+            *char_count = TAIL_KEEP_CHARS;
+        }
     }
 }
 
@@ -362,16 +469,21 @@ fn wait_for_child(mut child: Child, state: Arc<Mutex<JobState>>) {
     if let Ok(mut state) = state.lock() {
         state.exit_code = code;
         state.settled = true;
+        state.settled_at = Some(Instant::now());
     }
 }
 
 #[cfg(unix)]
-fn kill_abort(pid: u32) {
+fn kill_abort(pid: u32, state: Arc<Mutex<JobState>>) {
     unsafe {
         libc::kill(pid as i32, libc::SIGTERM);
     }
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
+        let settled = state.lock().map(|s| s.settled).unwrap_or(true);
+        if settled {
+            return;
+        }
         unsafe {
             libc::kill(pid as i32, libc::SIGKILL);
         }
@@ -379,9 +491,11 @@ fn kill_abort(pid: u32) {
 }
 
 #[cfg(windows)]
-fn kill_abort(pid: u32) {
+fn kill_abort(pid: u32, _state: Arc<Mutex<JobState>>) {
+    use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill.exe")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x0800_0000)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -434,6 +548,77 @@ mod tests {
         let poll = wait_settled(&registry, &started.id);
         // Unix reports a signal death as `None`; Windows TerminateProcess (via
         // taskkill) surfaces a non-zero code instead of null.
+        #[cfg(unix)]
+        assert_eq!(poll.exit_code, None);
+        #[cfg(windows)]
+        assert_ne!(poll.exit_code, Some(0));
+    }
+
+    #[test]
+    fn shutdown_all_skips_settled_jobs_and_completes_quickly() {
+        let registry = JobRegistry::new();
+        let (cmd, sh) = if cfg!(windows) {
+            ("Write-Output 'ok'", None)
+        } else {
+            ("true", Some("sh"))
+        };
+        for _ in 0..25 {
+            let started = registry.start(cmd, ".", &[], sh, 1024).unwrap();
+            let poll = wait_settled(&registry, &started.id);
+            assert_eq!(poll.exit_code, Some(0));
+        }
+        let len = registry.jobs.lock().unwrap().len();
+        assert!(
+            len <= MAX_SETTLED_JOBS,
+            "expected <= {MAX_SETTLED_JOBS} settled jobs, got {len}"
+        );
+        let started = Instant::now();
+        registry.shutdown_all();
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "shutdown_all took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn append_tail_trims_multibyte_utf8_without_splitting() {
+        let mut tail = String::new();
+        let mut char_count = 0usize;
+        let prefix = "a".repeat(TAIL_KEEP_CHARS - 2);
+        let mid = "😀中";
+        let suffix = "🚀界z";
+        append_tail(&mut tail, &mut char_count, &prefix);
+        append_tail(&mut tail, &mut char_count, mid);
+        append_tail(&mut tail, &mut char_count, suffix);
+
+        let full = format!("{prefix}{mid}{suffix}");
+        let expected: String = full
+            .chars()
+            .skip(full.chars().count() - TAIL_KEEP_CHARS)
+            .collect();
+        assert_eq!(char_count, TAIL_KEEP_CHARS);
+        assert_eq!(tail.chars().count(), TAIL_KEEP_CHARS);
+        assert_eq!(tail, expected);
+        assert!(tail.ends_with(suffix));
+    }
+
+    #[test]
+    fn kill_abort_does_not_panic_and_respects_settled_state() {
+        let registry = JobRegistry::new();
+        let (fast_cmd, sleep_cmd, sh) = if cfg!(windows) {
+            ("Write-Output 'done'", "Start-Sleep -Seconds 5", None)
+        } else {
+            ("true", "sleep 5", Some("sh"))
+        };
+        let fast = registry.start(fast_cmd, ".", &[], sh, 1024).unwrap();
+        let fast_poll = wait_settled(&registry, &fast.id);
+        assert_eq!(fast_poll.exit_code, Some(0));
+        assert!(registry.kill(&fast.id, "abort").is_ok());
+
+        let running = registry.start(sleep_cmd, ".", &[], sh, 1024).unwrap();
+        assert!(registry.kill(&running.id, "abort").is_ok());
+        let poll = wait_settled(&registry, &running.id);
         #[cfg(unix)]
         assert_eq!(poll.exit_code, None);
         #[cfg(windows)]

@@ -24,6 +24,13 @@ import { currentTodo, mustTodos } from './mutations.js'
 import type { PlanService } from './service.js'
 import { stageOfTodo, stageSkillId } from './stages.js'
 
+const VALID_TODO_STATUSES = new Set<PlanTodoStatus>([
+  'pending',
+  'in_progress',
+  'completed',
+  'skipped',
+])
+
 /** Output aligned with web SessionPlanService.summaryForModel. */
 export function summaryForModel(plan: Plan | null): Record<string, unknown> {
   if (!plan) return { plan: null }
@@ -188,7 +195,19 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         const todoId = String(args.todoId ?? '').trim()
         if (!todoId) return jsonResult({ error: 'todoId required' }, true)
         const title = typeof args.title === 'string' ? args.title.trim() : undefined
-        const status = args.status as PlanTodoStatus | undefined
+        let status: PlanTodoStatus | undefined
+        if (args.status !== undefined && args.status !== null && args.status !== '') {
+          const statusRaw = String(args.status)
+          if (!VALID_TODO_STATUSES.has(statusRaw as PlanTodoStatus)) {
+            return jsonResult(
+              {
+                error: `invalid todo status: ${statusRaw} (use pending|in_progress|completed|skipped)`,
+              },
+              true,
+            )
+          }
+          status = statusRaw as PlanTodoStatus
+        }
         const stageRaw = String(args.stage ?? '')
         const stage: PlanStage | undefined =
           stageRaw === 'locate' || stageRaw === 'implement' || stageRaw === 'verify'
@@ -300,7 +319,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
       async (_args, ctx) => {
         const result = await service.clear(ctx.sessionId)
         if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({ ok: true, plan: null, cleared: true })
+        return jsonResult({ ok: true, plan: null, cleared: result.cleared !== false })
       },
     ],
     [

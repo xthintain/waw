@@ -19,7 +19,7 @@
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import type { ContinuationDecision, ContinuationInput } from '../../agent/pipelines.js'
 import { decidePursuit } from './decide.js'
-import { readGoal, writeGoal } from '../goal/store.js'
+import { readGoal, withGoalLock, writeGoal } from '../goal/store.js'
 import { readPlan } from '../plan/store.js'
 
 const PURSUIT_MODULE_ID = 'pursuit'
@@ -57,24 +57,27 @@ export const pursuitPlugin: BundledPlugin = {
           idleRetries.delete(sessionKey)
           return next(input)
         }
-        const [goal, plan] = await Promise.all([
-          readGoal(workspaceRoot, input.sessionId),
-          readPlan(workspaceRoot, input.sessionId),
-        ])
+        const plan = await readPlan(workspaceRoot, input.sessionId)
         // The runner supplies web's two counters; `round` is only a fallback for
         // a caller (a test, a future host) that runs the chain directly.
         const iteration = input.iteration ?? Math.max(0, input.round - 1)
-        const step = decidePursuit({
-          goal,
-          plan,
-          iteration,
-          roundToolCalls: input.iterationToolCalls ?? input.toolCalls,
-          idleRetries: idleRetries.get(sessionKey) ?? 0,
+        const step = await withGoalLock(workspaceRoot, input.sessionId, async () => {
+          const goal = await readGoal(workspaceRoot, input.sessionId, { locked: true })
+          const decided = decidePursuit({
+            goal,
+            plan,
+            iteration,
+            roundToolCalls: input.iterationToolCalls ?? input.toolCalls,
+            idleRetries: idleRetries.get(sessionKey) ?? 0,
+          })
+          if (decided.kind === 'goal') {
+            // Persist BEFORE asking for another round: a crash between the two
+            // would otherwise replay the same phase with a stale counter.
+            await writeGoal(workspaceRoot, decided.goal, input.sessionId)
+          }
+          return decided
         })
         if (step.kind === 'goal') {
-          // Persist BEFORE asking for another round: a crash between the two
-          // would otherwise replay the same phase with a stale counter.
-          await writeGoal(workspaceRoot, step.goal, input.sessionId)
           host.emit({ type: 'goal_updated', goal: step.goal }, input.sessionId)
           // The persisted count survives a resume; the per-run nudge index
           // would restart at zero and make the capsule look reset.

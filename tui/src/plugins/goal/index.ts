@@ -12,7 +12,7 @@
  */
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { GOAL_TOOL_NAMES, goalTools } from './tools.js'
-import { readGoal, writeGoal, type Goal } from './store.js'
+import { readGoal, withGoalLock, writeGoal, type Goal } from './store.js'
 import { registerTools } from '../register-tools.js'
 
 /** What the goal capsule's buttons and other surfaces reach through `feed.moduleApi('goal')`. */
@@ -55,43 +55,46 @@ export const goalPlugin: BundledPlugin = {
       api: {
         async control(action, sessionId) {
           const root = host.paths.workspaceRoot
-          const stored = await readGoal(root, sessionId)
-          const current = stored && stored.status !== 'cleared' ? stored : null
-          if (action === 'clear') {
-            if (!current) return null
-            const cleared: Goal = { ...current, status: 'cleared' }
-            await writeGoal(root, cleared, sessionId)
-            host.emit({ type: 'goal_updated', goal: cleared }, sessionId)
-            return null
-          }
-          if (action === 'pause') {
-            if (!current || current.status === 'paused' || current.status === 'complete')
+          return withGoalLock(root, sessionId, async () => {
+            const stored = await readGoal(root, sessionId, { locked: true })
+            const current = stored && stored.status !== 'cleared' ? stored : null
+            if (action === 'clear') {
+              if (!current) return null
+              const cleared: Goal = { ...current, status: 'cleared' }
+              await writeGoal(root, cleared, sessionId)
+              host.emit({ type: 'goal_updated', goal: cleared }, sessionId)
+              return null
+            }
+            if (action === 'pause') {
+              if (!current || current.status === 'paused' || current.status === 'complete')
+                return current
+              const paused: Goal = { ...current, status: 'paused', pauseReason: 'user' }
+              await writeGoal(root, paused, sessionId)
+              host.emit({ type: 'goal_updated', goal: paused }, sessionId)
+              return paused
+            }
+            // resume | activate
+            if (!current || current.status === 'complete' || current.status === 'cleared')
               return current
-            const paused: Goal = { ...current, status: 'paused', pauseReason: 'user' }
-            await writeGoal(root, paused, sessionId)
-            host.emit({ type: 'goal_updated', goal: paused }, sessionId)
-            return paused
-          }
-          // resume | activate
-          if (!current || current.status === 'complete' || current.status === 'cleared')
-            return current
-          // Web's resume branch: while the goal is still being clarified, "keep
-          // going" means asking for the clarify turn again — the objective is not
-          // confirmed yet, so activating it would let pursuit drive an unapproved
-          // goal. The route starts the clarify prompt off this unchanged status.
-          if (current.status === 'clarifying') return current
-          const resumed: Goal = {
-            ...current,
-            status: 'active',
-            // Web's `activateForResume`: a just-confirmed goal restarts at the
-            // clarify phase so the first continuation is an audit, not a
-            // second "keep going" on top of the pursue prompt.
-            pursuitPhase: current.status === 'awaiting_confirm' ? 'clarify' : current.pursuitPhase,
-          }
-          delete resumed.pauseReason
-          await writeGoal(root, resumed, sessionId)
-          host.emit({ type: 'goal_updated', goal: resumed }, sessionId)
-          return resumed
+            // Web's resume branch: while the goal is still being clarified, "keep
+            // going" means asking for the clarify turn again — the objective is not
+            // confirmed yet, so activating it would let pursuit drive an unapproved
+            // goal. The route starts the clarify prompt off this unchanged status.
+            if (current.status === 'clarifying') return current
+            const resumed: Goal = {
+              ...current,
+              status: 'active',
+              // Web's `activateForResume`: a just-confirmed goal restarts at the
+              // clarify phase so the first continuation is an audit, not a
+              // second "keep going" on top of the pursue prompt.
+              pursuitPhase:
+                current.status === 'awaiting_confirm' ? 'clarify' : current.pursuitPhase,
+            }
+            delete resumed.pauseReason
+            await writeGoal(root, resumed, sessionId)
+            host.emit({ type: 'goal_updated', goal: resumed }, sessionId)
+            return resumed
+          })
         },
         async read(sessionId) {
           return readGoal(host.paths.workspaceRoot, sessionId)
@@ -100,40 +103,44 @@ export const goalPlugin: BundledPlugin = {
           const root = host.paths.workspaceRoot
           const text = objective.trim()
           if (!text) return null
-          // Web's `setObjective`: a typed `/goal <objective>` replaces whatever
-          // came before. Resuming an interrupted goal is `/goal resume`, which is
-          // a different command — silently keeping the old objective made the new
-          // one vanish.
-          const now = new Date().toISOString()
-          const goal: Goal = {
-            objective: text,
-            status: 'clarifying',
-            startedAt: now,
-            updatedAt: now,
-            tokensUsed: 0,
-            timeUsedSeconds: 0,
-            iterationCount: 0,
-            pursuitPhase: 'clarify',
-          }
-          await writeGoal(root, goal, sessionId)
-          host.emit({ type: 'goal_updated', goal }, sessionId)
-          return goal
+          return withGoalLock(root, sessionId, async () => {
+            // Web's `setObjective`: a typed `/goal <objective>` replaces whatever
+            // came before. Resuming an interrupted goal is `/goal resume`, which is
+            // a different command — silently keeping the old objective made the new
+            // one vanish.
+            const now = new Date().toISOString()
+            const goal: Goal = {
+              objective: text,
+              status: 'clarifying',
+              startedAt: now,
+              updatedAt: now,
+              tokensUsed: 0,
+              timeUsedSeconds: 0,
+              iterationCount: 0,
+              pursuitPhase: 'clarify',
+            }
+            await writeGoal(root, goal, sessionId)
+            host.emit({ type: 'goal_updated', goal }, sessionId)
+            return goal
+          })
         },
         async markInterrupted(reason, sessionId) {
           const root = host.paths.workspaceRoot
-          const stored = await readGoal(root, sessionId)
-          if (!stored) return null
-          // Only an `active` goal can stall: it is the only status pursuit drives,
-          // so a turn ending with it still active means nothing will continue it.
-          // A `clarifying` goal ends its turn by design (it hands the clarified
-          // objective to the confirm button), and marking that 异常暂停 — as web's
-          // `markInterrupted` does — turned every ordinary clarify turn, and every
-          // model that ended one without calling `cmd::goal::update`, into a stall.
-          if (stored.status !== 'active') return stored
-          const stalled: Goal = { ...stored, status: 'interrupted', pauseReason: reason }
-          await writeGoal(root, stalled, sessionId)
-          host.emit({ type: 'goal_updated', goal: stalled }, sessionId)
-          return stalled
+          return withGoalLock(root, sessionId, async () => {
+            const stored = await readGoal(root, sessionId, { locked: true })
+            if (!stored) return null
+            // Only an `active` goal can stall: it is the only status pursuit drives,
+            // so a turn ending with it still active means nothing will continue it.
+            // A `clarifying` goal ends its turn by design (it hands the clarified
+            // objective to the confirm button), and marking that 异常暂停 — as web's
+            // `markInterrupted` does — turned every ordinary clarify turn, and every
+            // model that ended one without calling `cmd::goal::update`, into a stall.
+            if (stored.status !== 'active') return stored
+            const stalled: Goal = { ...stored, status: 'interrupted', pauseReason: reason }
+            await writeGoal(root, stalled, sessionId)
+            host.emit({ type: 'goal_updated', goal: stalled }, sessionId)
+            return stalled
+          })
         },
       } satisfies GoalModuleApi,
     })

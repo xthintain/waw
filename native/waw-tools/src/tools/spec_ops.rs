@@ -10,7 +10,7 @@ use chrono::Utc;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use super::file_atomic::{scoped_lock, write_bytes_atomic};
+use super::file_atomic::{scoped_lock, write_bytes_atomic, CrossProcessLock};
 use super::result::arg_string;
 use super::spec_sections::{
     estimate_tokens, find_section, js_slice_range, section_text, split_sections, starts_with_h2,
@@ -156,9 +156,15 @@ fn read_file_at(
     Ok(Value::Object(out))
 }
 
+fn acquire_spec_lock(workspace: &Path) -> Result<CrossProcessLock, String> {
+    let lock_path = fence_write_rel(workspace, &format!("{SPECIFY_DIR}/spec.lock"))?;
+    CrossProcessLock::acquire(&lock_path)
+}
+
 pub fn op_index(args: &Value, workspace: &Path) -> Result<Value, String> {
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let feature = opt_str(args, "feature").filter(|s| !s.is_empty());
     if let Some(f) = feature {
@@ -175,6 +181,7 @@ pub fn op_index(args: &Value, workspace: &Path) -> Result<Value, String> {
 pub fn op_read(args: &Value, workspace: &Path) -> Result<Value, String> {
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let artifact = require_artifact(opt_str(args, "artifact"))?;
     let tdir = templates_dir(args);
@@ -261,6 +268,7 @@ pub fn op_write(
 ) -> Result<Value, String> {
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let artifact = require_artifact(Some(artifact_name))?;
     let content = arg_string(args, "content");
@@ -379,6 +387,7 @@ pub fn op_write(
 pub fn op_create(args: &Value, workspace: &Path) -> Result<Value, String> {
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let tdir = templates_dir(args);
     let name = arg_string(args, "name").trim().to_string();
@@ -426,6 +435,7 @@ pub fn op_create(args: &Value, workspace: &Path) -> Result<Value, String> {
 pub fn op_write_contract(args: &Value, workspace: &Path) -> Result<Value, String> {
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let file = arg_string(args, "file").trim().to_string();
     if !is_valid_contract_file(&file) {
@@ -485,6 +495,7 @@ pub fn op_toggle_task(args: &Value, workspace: &Path) -> Result<Value, String> {
 
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let task_id = arg_string(args, "taskId").trim().to_uppercase();
     let valid_re = VALID_TASK_ID.get_or_init(|| Regex::new(r"^T\d{3,}$").unwrap());
@@ -544,6 +555,7 @@ pub fn op_analyze(args: &Value, workspace: &Path) -> Result<Value, String> {
 
     let _lock = scoped_lock("spec", workspace, "workspace");
     let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = acquire_spec_lock(workspace)?;
     let paths = spec_paths(workspace)?;
     let (id, _) = feature_dir(&paths, opt_str(args, "feature"))?;
     let Some(entry) = scan_feature_entry(&paths, &id)? else {

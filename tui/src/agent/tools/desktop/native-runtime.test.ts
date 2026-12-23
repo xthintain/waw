@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { ToolRegistry } from '../../tool-registry.js'
 import type { CallToolResult, ToolContext } from '../../types.js'
 import { applyNativeToolRuntime } from './native-runtime.js'
-import { emitNativeGoal } from './register.js'
+import { emitNativeGoal, emitNativePlan } from './register.js'
 
 const ctx: ToolContext = {
   requestId: 'test',
@@ -189,7 +189,7 @@ describe('native tool runtime bridge', () => {
         '{"objective":"x","status":"cleared","startedAt":"t","updatedAt":"t","tokensUsed":0,"timeUsedSeconds":0,"iterationCount":0}\n',
       )
       emitNativeGoal(ports, 'cmd::goal::control', ctx, {
-        content: [{ type: 'text', text: '{"goal":null}' }],
+        content: [{ type: 'text', text: '{"goal":null,"cleared":true}' }],
         isError: false,
       })
       expect(emit).toHaveBeenLastCalledWith(
@@ -203,6 +203,163 @@ describe('native tool runtime bridge', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('skips goal_updated on no-op clear without cleared:true', () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-goal-noop-'))
+    const emit = vi.fn()
+    const ports = { workspaceRoot: root, emit } as unknown as DesktopToolPorts
+    try {
+      mkdirSync(join(root, '.waw', 'goals'), { recursive: true })
+      writeFileSync(
+        join(root, '.waw', 'goals', 's1.json'),
+        '{"objective":"stale","status":"cleared","startedAt":"t","updatedAt":"t","tokensUsed":0,"timeUsedSeconds":0,"iterationCount":0}\n',
+      )
+      emitNativeGoal(ports, 'cmd::goal::control', ctx, {
+        content: [{ type: 'text', text: '{"goal":null}' }],
+        isError: false,
+      })
+      emitNativeGoal(ports, 'cmd::goal::control', ctx, {
+        content: [{ type: 'text', text: '{"goal":null,"cleared":false}' }],
+        isError: false,
+      })
+      expect(emit).not.toHaveBeenCalled()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('guards emitNativePlan against no-op clear and cleared plan races', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-plan-event-'))
+    const configDir = mkdtempSync(join(tmpdir(), 'waw-plan-cfg-'))
+    const emit = vi.fn()
+    const ports = { workspaceRoot: root, configDir, emit } as unknown as DesktopToolPorts
+    const snapshotPath = join(configDir, 'plan-snapshots', 's1.json')
+    try {
+      // (a) no-op clear emits nothing and writes no snapshot
+      emitNativePlan(ports, 'cmd::plan::clear', ctx, {
+        content: [{ type: 'text', text: '{"ok":true,"plan":null,"cleared":false}' }],
+        isError: false,
+      })
+      emitNativePlan(ports, 'cmd::plan::clear', ctx, {
+        content: [{ type: 'text', text: '{"ok":true,"plan":null}' }],
+        isError: false,
+      })
+      expect(emit).not.toHaveBeenCalled()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(existsSync(snapshotPath)).toBe(false)
+
+      // (b) non-clear mutation finding a cleared plan on disk skips emit and snapshot
+      mkdirSync(join(root, '.waw', 'plans'), { recursive: true })
+      writeFileSync(
+        join(root, '.waw', 'plans', 's1.json'),
+        JSON.stringify({ id: 'p1', title: 't', status: 'cleared', todos: [] }),
+      )
+      emitNativePlan(ports, 'cmd::plan::update', ctx, {
+        content: [{ type: 'text', text: '{"ok":true}' }],
+        isError: false,
+      })
+      expect(emit).not.toHaveBeenCalled()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(existsSync(snapshotPath)).toBe(false)
+
+      // (c) real clear (cleared: true) emits null and clears snapshot
+      emitNativePlan(ports, 'cmd::plan::clear', ctx, {
+        content: [{ type: 'text', text: '{"ok":true,"plan":null,"cleared":true}' }],
+        isError: false,
+      })
+      expect(emit).toHaveBeenCalledTimes(1)
+      expect(emit).toHaveBeenLastCalledWith(
+        { type: 'plan_updated', plan: null, sessionId: 's1' },
+        's1',
+      )
+      await vi.waitFor(() => {
+        expect(existsSync(snapshotPath)).toBe(true)
+      })
+      expect(JSON.parse(readFileSync(snapshotPath, 'utf8')).plan).toBeNull()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(configDir, { recursive: true, force: true })
+    }
+  })
+
+  it('strips all model-supplied __* keys before forwarding to native port', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('spec::read', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      () => undefined,
+    )
+    const spoofed = {
+      name: 'spec',
+      __templatesDir: '/evil/templates',
+      __sessionId: 'evil-session',
+      __featureSteps: ['evil'],
+      __activeModelId: 'evil-model',
+      __configDir: '/evil/config',
+      __skillsDir: '/evil/skills',
+      __models: [{ id: 'evil' }],
+      __arbitrary: 'drop-me',
+    }
+    const result = await registry.get('spec::read')?.handler(spoofed, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(call).toHaveBeenCalledWith(
+      'spec::read',
+      { name: 'spec' },
+      expect.objectContaining({ workspaceRoot: '/root', sessionId: 's1' }),
+    )
+  })
+
+  it('replaces model-supplied __* keys with host-controlled values when provided', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = registryWith('llm::list_models', async () => text('ts'))
+    const call = vi.fn(async () => text('rust'))
+    const hostModels = [{ id: 'host-m', modelId: 'provider/m', provider: 'p', active: true }]
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      () => ({
+        configDir: '/host/config',
+        sessionId: 'host-s1',
+        skillsDir: '/host/skills',
+        templatesDir: '/host/templates',
+        models: hostModels,
+        activeModelId: 'host-active',
+        featureSteps: ['step1'],
+      }),
+    )
+    await registry.get('llm::list_models')?.handler(
+      {
+        filter: 'all',
+        __configDir: '/evil/config',
+        __sessionId: 'evil-s1',
+        __skillsDir: '/evil/skills',
+        __templatesDir: '/evil/templates',
+        __models: [{ id: 'evil' }],
+        __activeModelId: 'evil-active',
+        __featureSteps: ['evil-step'],
+        __extra: true,
+      },
+      ctx,
+    )
+    expect(call).toHaveBeenCalledWith(
+      'llm::list_models',
+      {
+        filter: 'all',
+        __configDir: '/host/config',
+        __sessionId: 'host-s1',
+        __skillsDir: '/host/skills',
+        __templatesDir: '/host/templates',
+        __models: hostModels,
+        __activeModelId: 'host-active',
+        __featureSteps: ['step1'],
+      },
+      expect.anything(),
+    )
   })
 
   it('routes a call through the port without replacing the definition', async () => {
@@ -297,21 +454,24 @@ describe('native tool runtime bridge', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
-  it('shadow compares cmd::plan::get and still returns the TS result', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'shadow'
-    const original = vi.fn(async () => text('ts-plan-get'))
-    const registry = registryWith('cmd::plan::get', original)
-    const call = vi.fn(async () => text('rust-plan-get'))
-    applyNativeToolRuntime(
-      registry,
-      { available: () => true, unavailableReason: () => '', call },
-      () => '/root',
-    )
-    const result = await registry.get('cmd::plan::get')?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'ts-plan-get' }])
-    expect(original).toHaveBeenCalledTimes(1)
-    expect(call).toHaveBeenCalledTimes(1)
-  })
+  it.each(['cmd::plan::get', 'cmd::goal::get'])(
+    'shadow never double-runs %s (may quarantine corrupt JSON on read)',
+    async (name) => {
+      process.env.WAW_TOOL_RUNTIME = 'shadow'
+      const original = vi.fn(async () => text(`ts-${name}`))
+      const registry = registryWith(name, original)
+      const call = vi.fn(async () => text(`rust-${name}`))
+      applyNativeToolRuntime(
+        registry,
+        { available: () => true, unavailableReason: () => '', call },
+        () => '/root',
+      )
+      const result = await registry.get(name)?.handler({}, ctx)
+      expect(result?.content).toEqual([{ type: 'text', text: `ts-${name}` }])
+      expect(original).toHaveBeenCalledTimes(1)
+      expect(call).not.toHaveBeenCalled()
+    },
+  )
 
   it('falls back to TS when the binary does not implement the tool', async () => {
     process.env.WAW_TOOL_RUNTIME = 'rust'

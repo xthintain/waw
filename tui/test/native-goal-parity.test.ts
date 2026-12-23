@@ -118,7 +118,9 @@ describe.skipIf(!binary)('cmd::goal::* parity', () => {
     await step('cmd::goal::update', { status: 'nope' })
     await step('cmd::goal::control', { action: 'nope' })
     await step('cmd::goal::control', { action: 'pause' })
-    await step('cmd::goal::control', { action: 'clear' })
+    const noopClear = await step('cmd::goal::control', { action: 'clear' })
+    expect(noopClear.ts).toEqual({ goal: null })
+    expect(noopClear.rust).toEqual({ goal: null })
     await step('cmd::goal::get', {})
     await step('cmd::goal::control', { action: 'resume' })
     await step('cmd::goal::control', { action: 'activate' })
@@ -143,7 +145,9 @@ describe.skipIf(!binary)('cmd::goal::* parity', () => {
     await step('cmd::goal::control', { action: 'pause' })
     await step('cmd::goal::control', { action: 'resume' })
     await step('cmd::goal::update', { status: 'complete' })
-    await step('cmd::goal::control', { action: 'clear' })
+    const realClear = await step('cmd::goal::control', { action: 'clear' })
+    expect(realClear.ts).toEqual({ goal: null, cleared: true })
+    expect(realClear.rust).toEqual({ goal: null, cleared: true })
     await step('cmd::goal::update', {
       status: 'awaiting_confirm',
       objective: 'x',
@@ -194,6 +198,80 @@ describe.skipIf(!binary)('cmd::goal::* parity', () => {
     for (const dir of [tsRoot, rustRoot]) {
       const names = readdirSync(join(dir, '.waw', 'goals'))
       expect(names.some((name) => name.startsWith('s1.json.corrupt-'))).toBe(true)
+    }
+  })
+
+  it('serializes concurrent TS and multi-process Rust goal mutations cleanly', async () => {
+    const sharedRoot = join(root, 'shared-concurrent')
+    mkdirSync(sharedRoot, { recursive: true })
+    const sharedHandlers = new Map<string, ToolHandler>()
+    for (const [definition, handler] of goalTools(sharedRoot)) {
+      sharedHandlers.set(definition.name, handler)
+    }
+    const sharedCtx: ToolContext = {
+      requestId: 'goal-concurrent',
+      signal: new AbortController().signal,
+      workspaceRoot: sharedRoot,
+      sessionId: 's1',
+    }
+
+    const secondClient = new WawTools(binary!)
+    try {
+      const seed = await sharedHandlers.get('cmd::goal::update')!(
+        {
+          status: 'awaiting_confirm',
+          objective: 'concurrent goal',
+          clarifiedObjective: 'concurrent goal',
+        },
+        sharedCtx,
+      )
+      expect(seed.isError).not.toBe(true)
+      const activate = await sharedHandlers.get('cmd::goal::control')!(
+        { action: 'activate' },
+        sharedCtx,
+      )
+      expect(activate.isError).not.toBe(true)
+
+      const ops: Array<Promise<CallToolResult>> = []
+      for (let i = 0; i < 6; i += 1) {
+        ops.push(
+          sharedHandlers.get('cmd::goal::control')!(
+            { action: i % 2 === 0 ? 'pause' : 'resume' },
+            sharedCtx,
+          ),
+          sharedHandlers.get('cmd::goal::update')!(
+            { status: 'awaiting_confirm', clarifiedObjective: `ts-${i}` },
+            sharedCtx,
+          ),
+          client!.call(
+            'cmd::goal::control',
+            { action: i % 2 === 0 ? 'resume' : 'pause', __sessionId: 's1' },
+            { workspaceRoot: sharedRoot, timeoutMs: 60_000 },
+          ),
+          secondClient.call(
+            'cmd::goal::update',
+            {
+              status: 'awaiting_confirm',
+              clarifiedObjective: `rust2-${i}`,
+              __sessionId: 's1',
+            },
+            { workspaceRoot: sharedRoot, timeoutMs: 60_000 },
+          ),
+        )
+      }
+      await Promise.all(ops)
+
+      const goalFile = join(sharedRoot, '.waw', 'goals', 's1.json')
+      const parsed = JSON.parse(readFileSync(goalFile, 'utf8')) as Goal
+      expect(['active', 'paused', 'awaiting_confirm']).toContain(parsed.status)
+      expect(parsed.objective).toBe('concurrent goal')
+
+      const names = readdirSync(join(sharedRoot, '.waw', 'goals'))
+      expect(names.filter((name) => name.endsWith('.tmp'))).toEqual([])
+      expect(names.filter((name) => name.endsWith('.lock'))).toEqual([])
+      expect(names.filter((name) => name.includes('.evict.'))).toEqual([])
+    } finally {
+      secondClient.close()
     }
   })
 })

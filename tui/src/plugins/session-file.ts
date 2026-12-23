@@ -8,13 +8,15 @@
  * silently overwritten. Those three things live here; the schemas live with
  * their own domain.
  */
-import { lstat, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { renameWithRetry } from '../local/atomic-rename.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 
 const SAFE_STATE_DIR = /^[a-zA-Z0-9._-]+$/
 const WIN_RESERVED_DEVICE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/
+const TRANSIENT_LOCK_CODES = new Set(['EACCES', 'EPERM', 'EBUSY'])
 const DEFAULT_LOCK_TIMEOUT_MS = 10_000
 const DEFAULT_STALE_LOCK_MS = 30_000
 const LOCK_RETRY_MIN_MS = 10
@@ -24,6 +26,11 @@ let tempSeq = 0
 export interface LockFileOptions {
   timeoutMs?: number
   staleMs?: number
+}
+
+export interface ReadJsonQuarantiningOptions {
+  lockPath?: string
+  locked?: boolean
 }
 
 /**
@@ -90,14 +97,18 @@ export async function withLockFile<T>(
 ): Promise<T> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
   const staleMs = opts.staleMs ?? DEFAULT_STALE_LOCK_MS
-  const deadline = Date.now() + timeoutMs
+  const deadline = performance.now() + timeoutMs
+  const token = `${process.pid}:${Date.now()}:${randomUUID()}`
   await mkdir(dirname(lockPath), { recursive: true })
 
   for (;;) {
     try {
       const handle = await open(lockPath, 'wx')
       try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }), 'utf8')
+        await handle.writeFile(
+          `${JSON.stringify({ pid: process.pid, createdAt: Date.now(), token })}\n`,
+          'utf8',
+        )
       } catch (err) {
         await handle.close().catch(() => {})
         await unlink(lockPath).catch(() => {})
@@ -107,48 +118,63 @@ export async function withLockFile<T>(
       break
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code
-      if (code !== 'EEXIST') throw err
+      if (code !== 'EEXIST' && !(code && TRANSIENT_LOCK_CODES.has(code))) throw err
 
       let evicted = false
-      try {
-        const st = await lstat(lockPath)
-        if (st.isSymbolicLink()) throw new Error(`拒绝使用符号链接锁文件：${lockPath}`)
-        if (Date.now() - st.mtimeMs > staleMs) {
-          await unlink(lockPath).catch((unlinkErr) => {
-            const uCode = (unlinkErr as NodeJS.ErrnoException | null)?.code
-            if (
-              uCode !== 'ENOENT' &&
-              uCode !== 'EPERM' &&
-              uCode !== 'EACCES' &&
-              uCode !== 'EBUSY'
-            ) {
-              throw unlinkErr
+      if (code === 'EEXIST') {
+        try {
+          const st = await lstat(lockPath)
+          if (st.isSymbolicLink()) throw new Error(`拒绝使用符号链接锁文件：${lockPath}`)
+          if (Date.now() - st.mtimeMs > staleMs) {
+            const evictPath = `${lockPath}.evict.${process.pid}.${randomUUID()}`
+            try {
+              await rename(lockPath, evictPath)
+              await unlink(evictPath).catch(() => {})
+              evicted = true
+            } catch (renameErr) {
+              const rCode = (renameErr as NodeJS.ErrnoException | null)?.code
+              if (rCode === 'ENOENT') {
+                evicted = true
+              } else if (!rCode || !TRANSIENT_LOCK_CODES.has(rCode)) {
+                throw renameErr
+              }
             }
-          })
-          evicted = true
-        }
-      } catch (statErr) {
-        if ((statErr as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
-          evicted = true
-        } else {
-          throw statErr
+          }
+        } catch (statErr) {
+          const sCode = (statErr as NodeJS.ErrnoException | null)?.code
+          if (sCode === 'ENOENT') {
+            evicted = true
+          } else if (!sCode || !TRANSIENT_LOCK_CODES.has(sCode)) {
+            throw statErr
+          }
         }
       }
 
-      if (evicted) continue
-      if (Date.now() >= deadline) {
+      if (performance.now() >= deadline) {
         throw new Error(`获取锁超时（${timeoutMs}ms）：${lockPath}`)
       }
-      const delayMs =
-        LOCK_RETRY_MIN_MS + Math.floor(Math.random() * (LOCK_RETRY_MAX_MS - LOCK_RETRY_MIN_MS + 1))
-      await sleep(delayMs)
+      if (evicted) continue
+      const remaining = Math.max(0, deadline - performance.now())
+      const delayMs = Math.min(
+        remaining,
+        LOCK_RETRY_MIN_MS + Math.floor(Math.random() * (LOCK_RETRY_MAX_MS - LOCK_RETRY_MIN_MS + 1)),
+      )
+      if (delayMs > 0) await sleep(delayMs)
     }
   }
 
   try {
     return await fn()
   } finally {
-    await unlink(lockPath).catch(() => {})
+    try {
+      const raw = await readFile(lockPath, 'utf8')
+      const parsed = JSON.parse(raw) as { token?: unknown }
+      if (parsed?.token === token) {
+        await unlink(lockPath).catch(() => {})
+      }
+    } catch {
+      /* lockfile missing, unreadable, or already replaced — never unlink another holder */
+    }
   }
 }
 
@@ -160,8 +186,15 @@ export async function withLockFile<T>(
  * file from another program — and returning `null` alone made the state silently
  * vanish while the next write erased the only copy. Renaming it beside the
  * original keeps that evidence and lets the session continue with "no state".
+ *
+ * When `opts.lockPath` is given and `opts.locked` is not `true`, a parse
+ * failure acquires the lock, re-reads, and quarantines only if still corrupt
+ * inside the lock.
  */
-export async function readJsonQuarantining<T>(file: string): Promise<T | null> {
+export async function readJsonQuarantining<T>(
+  file: string,
+  opts?: ReadJsonQuarantiningOptions,
+): Promise<T | null> {
   let text: string
   try {
     text = await readFile(file, 'utf8')
@@ -171,10 +204,32 @@ export async function readJsonQuarantining<T>(file: string): Promise<T | null> {
   try {
     return JSON.parse(text) as T
   } catch {
-    await renameWithRetry(file, `${file}.corrupt-${Date.now()}`).catch(() => {
-      /* quarantine is best-effort; never fail the read because of it */
-    })
-    return null
+    if (opts?.locked === true || !opts?.lockPath) {
+      await renameWithRetry(file, `${file}.corrupt-${Date.now()}`).catch(() => {
+        /* quarantine is best-effort; never fail the read because of it */
+      })
+      return null
+    }
+    try {
+      return await withLockFile(opts.lockPath, async () => {
+        let reread: string
+        try {
+          reread = await readFile(file, 'utf8')
+        } catch {
+          return null
+        }
+        try {
+          return JSON.parse(reread) as T
+        } catch {
+          await renameWithRetry(file, `${file}.corrupt-${Date.now()}`).catch(() => {
+            /* quarantine is best-effort; never fail the read because of it */
+          })
+          return null
+        }
+      })
+    } catch {
+      return null
+    }
   }
 }
 
@@ -183,12 +238,19 @@ export async function writeJsonAtomic(file: string, value: unknown): Promise<voi
   await assertNotSymlinkTarget(file)
   await mkdir(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${tempSeq++}.tmp`
+  let created = false
   try {
-    await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+    const handle = await open(tmp, 'wx')
+    created = true
+    try {
+      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8')
+    } finally {
+      await handle.close()
+    }
     await assertNotSymlinkTarget(file)
     await renameWithRetry(tmp, file)
   } catch (err) {
-    await unlink(tmp).catch(() => {})
+    if (created) await unlink(tmp).catch(() => {})
     throw err
   }
 }

@@ -7,7 +7,7 @@
  * a symlink out of itself is unreadable rather than leaking.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import type { ServerStatus } from '../types.js'
 
 /** A book file larger than this is refused rather than truncated. */
@@ -64,7 +64,7 @@ export interface SkillTextResult {
 export function readSkillText(req: SkillTextRequest): SkillTextResult {
   const id = req.id.trim()
   if (!isPlainId(id)) throw new Error(`非法的 skill id：${req.id}`)
-  const bookDir = realpathSync(join(req.skillsDir, id))
+  const bookDir = resolveContainedBookDir(req.skillsDir, id)
   if (!req.base) {
     const edited = tryReadBookFile(bookDir, [SKILL_EDIT_DIR, 'SKILL.md'])
     if (edited) return { ...edited, edited: true }
@@ -78,7 +78,7 @@ export function readSkillFile(req: SkillReadRequest): SkillReadResult {
   const file = (req.file ?? 'SKILL.md').trim()
   const segments = splitRelativePath(file)
 
-  const bookDir = realpathSync(join(req.skillsDir, id))
+  const bookDir = resolveContainedBookDir(req.skillsDir, id)
   // Asking for `SKILL.md` means "the book", so it resolves through the override.
   const requestedMain = segments.length === 1 && segments[0] === 'SKILL.md'
   const override = requestedMain ? tryReadBookFile(bookDir, [SKILL_EDIT_DIR, 'SKILL.md']) : null
@@ -96,6 +96,30 @@ export function readSkillFile(req: SkillReadRequest): SkillReadResult {
   }
 }
 
+function isSameDir(a: string, b: string): boolean {
+  const left = process.platform === 'win32' ? a.toLowerCase() : a
+  const right = process.platform === 'win32' ? b.toLowerCase() : b
+  return relative(left, right) === ''
+}
+
+function isInsideDir(parent: string, child: string): boolean {
+  const p = process.platform === 'win32' ? parent.toLowerCase() : parent
+  const c = process.platform === 'win32' ? child.toLowerCase() : child
+  const rel = relative(p, c)
+  if (rel === '') return true
+  if (isAbsolute(rel)) return false
+  return !rel.split(/[\\/]/).some((part) => part === '..')
+}
+
+function resolveContainedBookDir(skillsDir: string, id: string): string {
+  const skillsRoot = realpathSync(skillsDir)
+  const bookDir = realpathSync(join(skillsRoot, id))
+  if (isSameDir(skillsRoot, bookDir) || !isInsideDir(skillsRoot, bookDir)) {
+    throw new Error(`拒绝读取 skill 目录之外的路径：${id}`)
+  }
+  return bookDir
+}
+
 /** The override, when it exists; an absent override is not an error. */
 function tryReadBookFile(bookDir: string, segments: string[]): SkillTextResult | null {
   return existsSync(join(bookDir, ...segments)) ? readBookFile(bookDir, segments) : null
@@ -105,7 +129,7 @@ function tryReadBookFile(bookDir: string, segments: string[]): SkillTextResult |
 function readBookFile(bookDir: string, segments: string[]): SkillTextResult {
   const file = segments.join('/')
   const target = realpathSync(join(bookDir, ...segments))
-  if (target === bookDir || !target.startsWith(`${bookDir}${sep}`)) {
+  if (isSameDir(bookDir, target) || !isInsideDir(bookDir, target)) {
     throw new Error(`拒绝读取 skill 目录之外的路径：${file}`)
   }
 
@@ -210,7 +234,26 @@ export function isPlainId(id: string): boolean {
   return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id)
 }
 
-/** `a/b/c.md` → ['a','b','c.md']; refuses absolute, `..`, backslash and NUL. */
+const WIN_RESERVED_DEVICE =
+  /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|COM(?:[0-9]|[\u00B9\u00B2\u00B3])|LPT(?:[0-9]|[\u00B9\u00B2\u00B3]))$/
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+function isUnsafeSegment(segment: string): boolean {
+  if (hasControlChars(segment)) return true
+  if (segment.includes(':')) return true
+  if (/[ .]$/.test(segment)) return true
+  const stem = segment.split('.')[0]!.replace(/ +$/, '').toUpperCase()
+  return WIN_RESERVED_DEVICE.test(stem)
+}
+
+/** `a/b/c.md` → ['a','b','c.md']; refuses absolute, `..`, backslash, NUL and Win32 alias segments. */
 function splitRelativePath(file: string): string[] {
   if (!file || file.includes('\0') || file.includes('\\')) {
     throw new Error(`非法的 skill 文件路径：${file}`)
@@ -219,7 +262,7 @@ function splitRelativePath(file: string): string[] {
     throw new Error(`skill 文件路径必须是相对路径：${file}`)
   }
   const segments = file.split('/')
-  if (segments.some((s) => s === '' || s === '.' || s === '..')) {
+  if (segments.some((s) => s === '' || s === '.' || s === '..' || isUnsafeSegment(s))) {
     throw new Error(`非法的 skill 文件路径：${file}`)
   }
   return segments

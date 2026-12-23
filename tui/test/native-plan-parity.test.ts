@@ -236,6 +236,10 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
       if (!tsRes.isError) {
         const tsDisk = readDiskPlan(tsWs)
         const rustDisk = readDiskPlan(rustWs)
+        expect(tsDisk.planDir).toMatch(/^\.waw\/plans\/[0-9a-f]{16}$/)
+        expect(rustDisk.planDir).toMatch(/^\.waw\/plans\/[0-9a-f]{16}$/)
+        expect(tsDisk.planDir).not.toContain('\\')
+        expect(rustDisk.planDir).not.toContain('\\')
         expect(normalizePayload(rustDisk)).toEqual(normalizePayload(tsDisk))
         const tsMeta = JSON.parse(readFileSync(join(tsWs, tsDisk.planDir, 'meta.json'), 'utf8'))
         const rustMeta = JSON.parse(
@@ -263,12 +267,14 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
       return { tsRes, rustRes }
     }
 
-    // No active plan errors
+    // No active plan errors & no-op clear reports cleared: false
     await runBoth('cmd::plan::add_todo', { title: 'Orphan' })
     await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'completed' })
     await runBoth('cmd::plan::delete_todo', { todoId: 't1' })
     await runBoth('cmd::plan::update', { status: 'done' })
-    await runBoth('cmd::plan::clear', {})
+    const noopClear = await runBoth('cmd::plan::clear', {})
+    expect(parse(noopClear.tsRes)).toEqual({ ok: true, plan: null, cleared: false })
+    expect(parse(noopClear.rustRes)).toEqual({ ok: true, plan: null, cleared: false })
 
     // Create quick plan (t1, t2, t3)
     await runBoth('cmd::plan::create', { objective: 'Migrate plan writers', weight: 'quick' })
@@ -303,10 +309,14 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
     assertPairParity(tsTooDeep, rustTooDeep)
     expect(rustTooDeep.isError).toBe(true)
 
-    // Group update refusals
+    // Group update refusals & invalid status enum parity
     await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'in_progress' })
     await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'completed' })
     await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'skipped' })
+    const badStatus = await runBoth('cmd::plan::update_todo', { todoId: 't2', status: 'bogus' })
+    expect(badStatus.tsRes.isError).toBe(true)
+    expect(badStatus.rustRes.isError).toBe(true)
+    await runBoth('cmd::plan::update_todo', { todoId: 't2', status: 123 })
     await runBoth('cmd::plan::update_todo', { todoId: '   ', status: 'completed' })
     await runBoth('cmd::plan::update_todo', { todoId: 't2' })
     await runBoth('cmd::plan::update_todo', { todoId: 't2', title: '   ' })
@@ -335,8 +345,13 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
     await runBoth('cmd::plan::add_todo', { title: 'Post-close task', mustComplete: false })
     expect(normalizePayload(readDiskPlan(rustWs))).toEqual(normalizePayload(readDiskPlan(tsWs)))
 
-    // Clear and verify get returns null
-    await runBoth('cmd::plan::clear', {})
+    // Clear reports cleared:true once, cleared:false on repeat, and get returns null
+    const firstClear = await runBoth('cmd::plan::clear', {})
+    expect(parse(firstClear.tsRes)).toEqual({ ok: true, plan: null, cleared: true })
+    expect(parse(firstClear.rustRes)).toEqual({ ok: true, plan: null, cleared: true })
+    const secondClear = await runBoth('cmd::plan::clear', {})
+    expect(parse(secondClear.tsRes)).toEqual({ ok: true, plan: null, cleared: false })
+    expect(parse(secondClear.rustRes)).toEqual({ ok: true, plan: null, cleared: false })
     await runBoth('cmd::plan::get', {})
   })
 

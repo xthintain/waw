@@ -9,6 +9,8 @@ import { createComposition } from '../src/agent/composition.js'
 import type { NativeShellJobPort, NativeToolPort } from '../src/agent/desktop-ports/types.js'
 import type { LlmProvider } from '../src/agent/llm.js'
 import type { RunShellResult, ShellJob } from '../src/agent/run-shell.js'
+import { ToolRegistry } from '../src/agent/tool-registry.js'
+import { applyNativeToolRuntime } from '../src/agent/tools/desktop/native-runtime.js'
 import type { ToolContext } from '../src/agent/types.js'
 import { loadConfig } from '../src/config/index.js'
 import type { AgentEvent } from '../src/feed/events.js'
@@ -108,6 +110,46 @@ describe.skipIf(!binary)('Rust runtime composition wiring', () => {
       expect(calls).toContain('misc::calc')
     } finally {
       composition.bundled.dispose()
+    }
+  })
+
+  it('registers workspaceRoot with real WawTools and rejects unauthorized roots', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const allowedDir = mkdtempSync(join(tmpdir(), 'waw-wiring-allowed-'))
+    const deniedDir = mkdtempSync(join(tmpdir(), 'waw-wiring-denied-'))
+    const realScoped = new WawTools(binary)
+    const composition = createComposition(
+      { ...loadConfig(), workspaceRoot: allowedDir },
+      { mode: 'desktop', nativeTools: realScoped },
+    )
+    const ctx: ToolContext = {
+      requestId: 'wiring-roots',
+      signal: new AbortController().signal,
+      workspaceRoot: allowedDir,
+    }
+    try {
+      const ok = await composition.registry
+        .get('fs::write_file')
+        ?.handler({ path: 'allowed.txt', content: 'ok' }, ctx)
+      expect(ok?.isError).not.toBe(true)
+
+      const denied = await realScoped.call(
+        'fs::stat_path',
+        { path: '.' },
+        { workspaceRoot: deniedDir },
+      )
+      expect(denied.isError).toBe(true)
+      const deniedText = denied.content.find((b) => b.type === 'text')?.text ?? ''
+      expect(deniedText).toContain('workspaceRoot not in allowed roots')
+
+      await expect(
+        realScoped.request('shell.start', { command: 'echo blocked', cwd: deniedDir }),
+      ).rejects.toThrow(/cwd not in allowed roots/)
+    } finally {
+      realScoped.close()
+      composition.bundled.dispose()
+      rmSync(allowedDir, { recursive: true, force: true })
+      rmSync(deniedDir, { recursive: true, force: true })
     }
   })
 })
@@ -321,5 +363,52 @@ describe('TS host wiring (mock ports)', () => {
       composition.bundled.dispose()
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('falls back to the original TS handler when hostFor returns fallbackTs: true in rust mode', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'rust'
+    const registry = new ToolRegistry()
+    const tsHandler = vi.fn(async () => ({
+      content: [{ type: 'text' as const, text: 'from-ts-fallback' }],
+      isError: false,
+    }))
+    registry.register(
+      {
+        name: 'spec::index',
+        description: 'test spec index',
+        inputSchema: { type: 'object', properties: {} },
+        source: 'builtin',
+        category: 'spec',
+      },
+      tsHandler,
+    )
+    const call = vi.fn(async () => ({
+      content: [{ type: 'text' as const, text: 'from-rust' }],
+      isError: false,
+    }))
+    const nativeTools: NativeToolPort = {
+      available: () => true,
+      unavailableReason: () => '',
+      call,
+    }
+    applyNativeToolRuntime(
+      registry,
+      nativeTools,
+      () => '/trusted/root',
+      () => ({ fallbackTs: true }),
+    )
+    const result = await registry.get('spec::index')?.handler(
+      {},
+      {
+        requestId: 'fallback-ts',
+        signal: new AbortController().signal,
+        workspaceRoot: '/trusted/root',
+      },
+    )
+    expect(tsHandler).toHaveBeenCalledTimes(1)
+    expect(call).not.toHaveBeenCalled()
+    expect(result?.content[0]?.type === 'text' ? result.content[0].text : '').toBe(
+      'from-ts-fallback',
+    )
   })
 })

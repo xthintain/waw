@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 
+use super::path_fence::{paths_equal_canonical, validate_target_segments, within_root};
 use super::result::{arg_string, ToolResult};
 
 const MAX_BYTES: u64 = 256 * 1024;
@@ -52,7 +53,11 @@ pub fn read_main_book(skills_dir: &Path, id: &str) -> Option<String> {
     {
         return None;
     }
-    let book = fs::canonicalize(skills_dir.join(trimmed)).ok()?;
+    let skills_root = fs::canonicalize(skills_dir).ok()?;
+    let book = fs::canonicalize(skills_root.join(trimmed)).ok()?;
+    if !within_root(&skills_root, &book) || paths_equal_canonical(&skills_root, &book) {
+        return None;
+    }
     let source = match try_read_book_file(&book, &[".edited", "SKILL.md"]) {
         Ok(Some(source)) => source,
         Ok(None) => read_book_file(&book, &["SKILL.md".to_string()]).ok()?,
@@ -111,18 +116,24 @@ pub fn read(args: &Value, host: Option<&Value>) -> ToolResult {
         .map(clamp_chars)
         .unwrap_or(DEFAULT_CHARS);
 
-    let book = match fs::canonicalize(Path::new(&parsed.skills_dir).join(&id)) {
+    let skills_root = match fs::canonicalize(Path::new(&parsed.skills_dir)) {
         Ok(path) => path,
         Err(err) => {
             return with_files(
-                format!(
-                    "{}",
-                    node_realpath_error(&Path::new(&parsed.skills_dir).join(&id), &err)
-                ),
+                node_realpath_error(Path::new(&parsed.skills_dir), &err),
                 &available,
             )
         }
     };
+    let book = match fs::canonicalize(skills_root.join(&id)) {
+        Ok(path) => path,
+        Err(err) => {
+            return with_files(node_realpath_error(&skills_root.join(&id), &err), &available)
+        }
+    };
+    if !within_root(&skills_root, &book) || paths_equal_canonical(&skills_root, &book) {
+        return with_files(format!("拒绝读取 skill 目录之外的路径：{id}"), &available);
+    }
 
     let requested_main = segments.len() == 1 && segments[0] == "SKILL.md";
     let source = if requested_main {
@@ -218,6 +229,7 @@ fn split_relative_path(file: &str) -> Result<Vec<String>, String> {
     if segments
         .iter()
         .any(|s| s.is_empty() || s == "." || s == "..")
+        || validate_target_segments(file).is_err()
     {
         return Err(format!("非法的 skill 文件路径：{file}"));
     }
@@ -252,7 +264,7 @@ fn read_book_file_owned(book: &Path, joined: &Path, display: &str) -> Result<Sou
         Ok(path) => path,
         Err(err) => return Err(node_realpath_error(joined, &err)),
     };
-    if target == book || !target.starts_with(book) {
+    if !within_root(book, &target) || paths_equal_canonical(book, &target) {
         return Err(format!("拒绝读取 skill 目录之外的路径：{display}"));
     }
     let metadata = match fs::metadata(&target) {
@@ -379,6 +391,28 @@ mod tests {
         let (root, host) = book();
         let escape = read(&json!({"id": "demo", "file": "../outside"}), Some(&host));
         assert!(escape.is_error == Some(true));
+        for bad in [
+            "CON.md",
+            "CONIN$",
+            "COM0",
+            "foo.",
+            "references/foo /a.md",
+            "foo:bar",
+        ] {
+            let res = read(&json!({"id": "demo", "file": bad}), Some(&host));
+            assert!(
+                res.is_error == Some(true),
+                "expected bad skill file to be rejected: {bad:?}"
+            );
+            let text = serde_json::to_value(res).unwrap()["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(
+                text.contains("非法的 skill 文件路径"),
+                "unexpected error for {bad:?}: {text}"
+            );
+        }
         let id_escape = read(&json!({"id": "../outside"}), Some(&host));
         let id_text = serde_json::to_value(id_escape).unwrap()["content"][0]["text"]
             .as_str()
@@ -395,6 +429,61 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(text.contains("disabled"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_linked_book_outside_skills_dir() {
+        let (root, _host) = book();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let outside = std::env::temp_dir().join(format!(
+            "waw-tools-skill-outside-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("SKILL.md"), "leaked").unwrap();
+
+        let link = root.join("escape");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(windows)]
+        {
+            // Junctions work without administrator/developer-mode privileges.
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &link.to_string_lossy(),
+                    &outside.to_string_lossy(),
+                ])
+                .output()
+                .expect("spawn cmd mklink")
+                .status;
+            assert!(status.success(), "failed to create test junction");
+        }
+
+        assert!(read_main_book(&root, "escape").is_none());
+        let host = json!({
+            "skillsDir": root.to_string_lossy(),
+            "skill": { "name": "Escape", "files": ["SKILL.md"], "enabled": true }
+        });
+        let res = read(&json!({"id": "escape"}), Some(&host));
+        assert!(res.is_error == Some(true));
+        let text = serde_json::to_value(res).unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            text.contains("拒绝读取 skill 目录之外的路径"),
+            "unexpected error: {text}"
+        );
+
+        let _ = fs::remove_dir(&link);
+        fs::remove_dir_all(outside).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 

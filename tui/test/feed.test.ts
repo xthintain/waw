@@ -1,8 +1,31 @@
-import { describe, expect, it, afterAll } from 'vitest'
+import { describe, expect, it, afterAll, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
 import { writeFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import type { AgentEvent } from '../src/feed/events.js'
+
+const captured = vi.hoisted(() => ({
+  onEvent: undefined as ((event: AgentEvent, sessionId?: string) => void) | undefined,
+  bundledEmit: undefined as ((event: AgentEvent, sessionId?: string) => void) | undefined,
+}))
+vi.mock('../src/agent/composition.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/agent/composition.js')>()
+  return {
+    ...actual,
+    createComposition: (...args: Parameters<typeof actual.createComposition>) => {
+      captured.onEvent = args[1]?.runtime?.onEvent
+      const kernel = actual.createComposition(...args)
+      const origSetEmit = kernel.bundled.setEmit.bind(kernel.bundled)
+      kernel.bundled.setEmit = (fn) => {
+        captured.bundledEmit = fn ?? undefined
+        origSetEmit(fn)
+      }
+      return kernel
+    },
+  }
+})
+
 import { kernelFeed as createFeed } from '../src/feed/feed.js'
 import { createEchoLlm } from '../src/agent/echo-llm.js'
 
@@ -13,7 +36,6 @@ import { createEchoLlm } from '../src/agent/echo-llm.js'
  */
 const kernelFeed = (config?: Parameters<typeof createFeed>[0]) =>
   createFeed(config, { llm: createEchoLlm() })
-import type { AgentEvent } from '../src/feed/events.js'
 import type { AppConfig } from '../src/config/index.js'
 
 const cfgDir = join(tmpdir(), `tui-feed-${Date.now()}`)
@@ -278,6 +300,66 @@ describe('kernelFeed', () => {
     // A refusal has to be visible: the HTTP route turns `false` into 409 so a
     // client keeps its dialog open instead of closing it over a parked run.
     expect(feed.respond('nope', 'x')).toBe(false)
+  })
+
+  it('emitScoped treats empty sessionId as omitted (preserves event.sessionId or falls back to activeId)', async () => {
+    const events: AgentEvent[] = []
+    const feed = kernelFeed(cfg)
+    let activeId: string | undefined
+    let runRequestId: string | undefined
+    let explicitEvent: AgentEvent | undefined
+    let otherEvent: AgentEvent | undefined
+    let fallbackEvent: AgentEvent | undefined
+
+    feed.subscribe((e) => {
+      events.push(e)
+      if (!runRequestId && e.type === 'state' && e.state === 'run' && e.requestId) {
+        activeId = e.sessionId
+        runRequestId = e.requestId
+        expect(captured.onEvent).toBeTypeOf('function')
+        expect(captured.bundledEmit).toBeTypeOf('function')
+
+        const beforeExplicit = events.length
+        captured.onEvent!({ type: 'task_notice', text: 'explicit', sessionId: activeId! }, '')
+        explicitEvent = events[beforeExplicit]
+
+        const beforeOther = events.length
+        captured.onEvent!({ type: 'task_notice', text: 'other', sessionId: 'other-session' }, '')
+        otherEvent = events[beforeOther]
+
+        const beforeFallback = events.length
+        captured.bundledEmit!({ type: 'task_notice', text: 'fallback' }, '')
+        fallbackEvent = events[beforeFallback]
+      }
+    })
+    feed.run('seed session')
+    await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+
+    expect(activeId).toBeTruthy()
+    expect(runRequestId).toBeTruthy()
+
+    // Empty caller sessionId must preserve explicit event.sessionId and attach requestId.
+    expect(explicitEvent).toMatchObject({
+      type: 'task_notice',
+      text: 'explicit',
+      sessionId: activeId,
+      requestId: runRequestId,
+    })
+
+    // Empty caller sessionId with a different explicit event.sessionId preserves it.
+    expect(otherEvent).toMatchObject({
+      type: 'task_notice',
+      text: 'other',
+      sessionId: 'other-session',
+    })
+
+    // Empty caller sessionId without event.sessionId falls back to activeId and attaches requestId.
+    expect(fallbackEvent).toMatchObject({
+      type: 'task_notice',
+      text: 'fallback',
+      sessionId: activeId,
+      requestId: runRequestId,
+    })
   })
 })
 

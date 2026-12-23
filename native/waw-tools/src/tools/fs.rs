@@ -6,7 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use super::path_fence::{
-    canonicalize_best_effort, reject_symlink_target, validate_target_segments, within_root,
+    canonicalize_best_effort, paths_equal_canonical, reject_symlink_target,
+    validate_target_segments, within_root,
 };
 use super::result::{arg_string, ToolResult};
 
@@ -399,7 +400,15 @@ pub fn remove(args: &Value, workspace_root: &Path) -> ToolResult {
         Ok(path) => path,
         Err(reason) => return ToolResult::json_error(&json!({ "error": reason })),
     };
-    if paths_equal(&root, &resolved) {
+    let is_root = paths_equal(&root, &resolved)
+        || match (
+            canonicalize_best_effort(&root),
+            canonicalize_best_effort(&resolved),
+        ) {
+            (Ok(canon_root), Ok(canon_resolved)) => paths_equal(&canon_root, &canon_resolved),
+            _ => false,
+        };
+    if is_root {
         return ToolResult::json_error(&json!({ "error": "cannot remove workspace root" }));
     }
     let metadata = match fs::symlink_metadata(&resolved) {
@@ -486,18 +495,7 @@ pub fn move_path(args: &Value, workspace_root: &Path) -> ToolResult {
 }
 
 fn paths_equal(a: &Path, b: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        a.components()
-            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
-            .eq(b
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().to_lowercase()))
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
+    paths_equal_canonical(a, b)
 }
 
 #[cfg(test)]
@@ -538,6 +536,13 @@ mod tests {
             "NUL",
             "nested/CON.txt",
             "COM1.log",
+            "CONIN$",
+            "nested/CONOUT$.txt",
+            "CLOCK$",
+            "COM0",
+            "LPT0.log",
+            "COM\u{00B9}",
+            "LPT\u{00B2}.txt",
             "a:b",
             "C:relative",
             "file\0name",
@@ -646,6 +651,16 @@ mod tests {
             &root,
         );
         assert!(result.is_error == Some(true));
+        assert!(root.exists());
+
+        // Passing the canonicalized path (e.g. verbatim `\\?\...` on Windows)
+        // must also be rejected as the workspace root.
+        let canon = fs::canonicalize(&root).unwrap();
+        let result_canon = remove(
+            &serde_json::json!({ "path": canon.to_string_lossy(), "recursive": true }),
+            &root,
+        );
+        assert!(result_canon.is_error == Some(true));
         assert!(root.exists());
         fs::remove_dir_all(&root).unwrap();
     }

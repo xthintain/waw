@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -75,11 +76,24 @@ describe('plan store durability', () => {
     expect(names).not.toContain('sess-1.json')
   })
 
-  it('rejects escaping, absolute, drive, and UNC planDir values', async () => {
+  it('rejects escaping, absolute, drive, UNC, and non-.waw/plans/<id> planDir values', async () => {
     const root = workspace()
     const badDirs = [
       '',
       '   ',
+      '.',
+      '.waw',
+      '.waw/plans',
+      '.waw/plans/',
+      '.waw/goals',
+      '.waw/goals/plan-1',
+      'src',
+      '.waw/plans/a/b',
+      '.waw/plans/a.b',
+      '.waw/plans/.',
+      '.waw/plans/..',
+      './.waw/plans/plan-1',
+      '.waw/plans/plan\0id',
       '../outside',
       '.waw/plans/../../outside',
       join(root, '.waw', 'plans', 'abs'),
@@ -96,6 +110,57 @@ describe('plan store durability', () => {
       await expect(writePlan(root, plan), `planDir=${JSON.stringify(planDir)}`).rejects.toThrow()
     }
     expect(existsSync(join(root, '.waw', 'plans', 'sess-1.json'))).toBe(false)
+  })
+
+  it('rejects intermediate symlinked/junctioned .waw and .waw/plans directories', async () => {
+    const base = workspace()
+    const root = join(base, 'ws')
+    const outside = join(base, 'outside')
+    mkdirSync(root, { recursive: true })
+    mkdirSync(join(outside, 'plans'), { recursive: true })
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+    symlinkSync(outside, join(root, '.waw'), linkType)
+    await expect(writePlan(root, samplePlan())).rejects.toThrow()
+    expect(existsSync(join(outside, 'plans', 'plan-1', 'meta.json'))).toBe(false)
+
+    rmSync(join(root, '.waw'), { recursive: true, force: true })
+    mkdirSync(join(root, '.waw'), { recursive: true })
+    symlinkSync(outside, join(root, '.waw', 'plans'), linkType)
+    await expect(writePlan(root, samplePlan())).rejects.toThrow()
+    expect(existsSync(join(outside, 'plan-1', 'meta.json'))).toBe(false)
+  })
+
+  it('writes to caller sessionId key and leaves session file untouched on mirror failure', async () => {
+    const root = workspace()
+    const plan = samplePlan()
+    plan.sessionId = 'other-session'
+    await writePlan(root, plan, 'caller-session')
+    expect(existsSync(join(root, '.waw', 'plans', 'caller-session.json'))).toBe(true)
+    expect(existsSync(join(root, '.waw', 'plans', 'other-session.json'))).toBe(false)
+
+    const sessionFile = join(root, '.waw', 'plans', 'caller-session.json')
+    const originalContent = readFileSync(sessionFile, 'utf8')
+    const blockerPlan = samplePlan()
+    blockerPlan.planDir = '.waw/plans/blocker'
+    blockerPlan.title = 'should-not-commit'
+    writeFileSync(join(root, '.waw', 'plans', 'blocker'), 'not a directory', 'utf8')
+
+    await expect(writePlan(root, blockerPlan, 'caller-session')).rejects.toThrow()
+    expect(readFileSync(sessionFile, 'utf8')).toBe(originalContent)
+  })
+
+  it('supports locked readPlan quarantine without deadlocking', async () => {
+    const root = workspace()
+    const dir = join(root, '.waw', 'plans')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'sess-1.json'), '{ broken json', 'utf8')
+
+    expect(await readPlan(root, 'sess-1', { locked: true })).toBeNull()
+    const names = readdirSync(dir)
+    expect(names.some((name) => name.startsWith('sess-1.json.corrupt-'))).toBe(true)
+    expect(names).not.toContain('sess-1.json')
+    expect(names.filter((name) => name.endsWith('.lock'))).toEqual([])
   })
 
   it('rejects symlinked/junctioned planDir targets', async () => {

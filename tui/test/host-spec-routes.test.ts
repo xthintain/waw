@@ -6,7 +6,14 @@
  * cases pin that the routes never return a whole plan when a section was asked
  * for, and that a disabled module reads as 503 rather than "no features".
  */
-import { mkdtempSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, type Server } from 'node:http'
@@ -235,5 +242,58 @@ describe('spec writes', () => {
 
     const remote = await harness(spec, false, true)
     expect((await post(remote, '/spec/create', { sessionId: 's1', name: 'x' })).status).toBe(403)
+  })
+
+  it('rejects traversal and symlink escapes across read, write, and create routes', async () => {
+    // Traversal feature id on a clean workspace
+    const cleanBase = await harness(service())
+    expect((await fetch(`${cleanBase}/spec/read?feature=../outside&artifact=spec`)).status).toBe(
+      404,
+    )
+    expect(
+      (
+        await post(cleanBase, '/spec/write', {
+          sessionId: 's1',
+          feature: '../outside',
+          artifact: 'spec',
+          content: 'x',
+        })
+      ).status,
+    ).toBe(400)
+
+    // Symlinked .specify/ and specs/
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+    const ws = mkdtempSync(join(tmpdir(), 'waw-spec-route-fence-'))
+    const outside = mkdtempSync(join(tmpdir(), 'waw-spec-route-outside-'))
+    mkdirSync(join(outside, 'memory'), { recursive: true })
+    writeFileSync(join(outside, 'memory', 'constitution.md'), 'OUTSIDE_CONSTITUTION\n', 'utf8')
+    mkdirSync(join(outside, '001-secret'), { recursive: true })
+    writeFileSync(join(outside, '001-secret', 'spec.md'), '# Secret\n\nOUTSIDE_SECRET\n', 'utf8')
+    symlinkSync(outside, join(ws, '.specify'), linkType)
+    symlinkSync(outside, join(ws, 'specs'), linkType)
+
+    const base = await harness(createSpecService(ws))
+
+    const constRead = await fetch(`${base}/spec/read?artifact=constitution`)
+    expect(constRead.status).toBeGreaterThanOrEqual(400)
+    expect(await constRead.text()).not.toContain('OUTSIDE_CONSTITUTION')
+
+    const secretRead = await fetch(`${base}/spec/read?feature=001-secret&artifact=spec`)
+    expect(secretRead.status).toBeGreaterThanOrEqual(400)
+    expect(await secretRead.text()).not.toContain('OUTSIDE_SECRET')
+
+    const constWrite = await post(base, '/spec/write', {
+      sessionId: 's1',
+      artifact: 'constitution',
+      content: 'TAMPERED',
+    })
+    expect(constWrite.status).toBeGreaterThanOrEqual(400)
+    expect(readFileSync(join(outside, 'memory', 'constitution.md'), 'utf8')).toBe(
+      'OUTSIDE_CONSTITUTION\n',
+    )
+
+    const createRes = await post(base, '/spec/create', { sessionId: 's1', name: 'Injected' })
+    expect(createRes.status).toBeGreaterThanOrEqual(400)
+    expect(existsSync(join(outside, '002-injected'))).toBe(false)
   })
 })

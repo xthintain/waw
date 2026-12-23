@@ -6,8 +6,17 @@
  * index lie. The JSON indexes are written for consumers that cannot parse
  * Markdown (the desktop panel); nothing reads them as truth.
  */
+import { resolve } from 'node:path'
 import { estimateTokens } from '../../agent/context.js'
-import { localSpecIo, type SpecIo } from './io.js'
+import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
+import { withLockFile } from '../session-file.js'
+import {
+  assertNoSymlinkComponents,
+  createLocalSpecIo,
+  isLocalSpecIo,
+  localSpecIo,
+  type SpecIo,
+} from './io.js'
 import { findSection, sectionText, splitSections, type DocSection } from './sections.js'
 import {
   ARTIFACT_ID,
@@ -180,8 +189,49 @@ async function seedConstitution(paths: SpecPaths, io: SpecIo): Promise<void> {
   await io.write(paths.constitution, text)
 }
 
-export function createSpecService(workspaceRoot: string, io: SpecIo = localSpecIo): SpecService {
+const workspaceQueues = new Map<string, Promise<unknown>>()
+
+function normalizeWorkspaceKey(workspaceRoot: string): string {
+  const abs = resolve(workspaceRoot)
+  if (process.platform === 'win32') {
+    let normalized = abs.replace(/\//g, '\\').toLowerCase()
+    while (normalized.length > 3 && normalized.endsWith('\\')) {
+      normalized = normalized.slice(0, -1)
+    }
+    return normalized
+  }
+  return abs
+}
+
+function withWorkspaceQueue<T>(workspaceRoot: string, fn: () => Promise<T>): Promise<T> {
+  const key = normalizeWorkspaceKey(workspaceRoot)
+  const prev = workspaceQueues.get(key) ?? Promise.resolve()
+  const run = prev.catch(() => {}).then(fn)
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  workspaceQueues.set(key, tail)
+  void tail.finally(() => {
+    if (workspaceQueues.get(key) === tail) workspaceQueues.delete(key)
+  })
+  return run
+}
+
+export function createSpecService(workspaceRoot: string, rawIo?: SpecIo): SpecService {
+  const io = rawIo === undefined || rawIo === localSpecIo ? createLocalSpecIo(workspaceRoot) : rawIo
+  const isLocal = isLocalSpecIo(io)
   const paths = specPaths(workspaceRoot, io.join)
+
+  async function withSpecLock<T>(fn: () => Promise<T>): Promise<T> {
+    if (!isLocal) return fn()
+    return withWorkspaceQueue(workspaceRoot, async () => {
+      const fenced = resolvePathAgainstRoots(workspaceRoot, '.specify/spec.lock')
+      if (!fenced.ok) throw new Error(fenced.reason)
+      await assertNoSymlinkComponents(workspaceRoot, fenced.path)
+      return withLockFile(fenced.path, fn)
+    })
+  }
 
   async function featureDir(raw: unknown): Promise<SpecResult<{ id: string; dir: string }>> {
     const id = requireFeature(raw)
@@ -531,12 +581,12 @@ export function createSpecService(workspaceRoot: string, io: SpecIo = localSpecI
 
   return {
     workspaceRoot,
-    index,
-    read,
-    write,
-    create,
-    writeContract,
-    toggleTask,
-    analyze,
+    index: (feature) => withSpecLock(() => index(feature)),
+    read: (input) => withSpecLock(() => read(input)),
+    write: (input) => withSpecLock(() => write(input)),
+    create: (input) => withSpecLock(() => create(input)),
+    writeContract: (input) => withSpecLock(() => writeContract(input)),
+    toggleTask: (input) => withSpecLock(() => toggleTask(input)),
+    analyze: (feature) => withSpecLock(() => analyze(feature)),
   }
 }

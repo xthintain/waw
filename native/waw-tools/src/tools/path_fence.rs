@@ -10,12 +10,27 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Are the components of `target` inside `root`? Windows compares without case.
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with(r"\\?\unc\") {
+        format!(r"\\{}", &raw[8..])
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+/// Are the components of `target` inside `root`? Windows compares without case
+/// and normalizes verbatim prefixes (`\\?\`, `\\?\UNC\`).
 pub fn within_root(root: &Path, target: &Path) -> bool {
     #[cfg(windows)]
     {
-        let mut root_parts = root.components();
-        let mut target_parts = target.components();
+        let root_norm = strip_windows_verbatim(&root.to_string_lossy());
+        let target_norm = strip_windows_verbatim(&target.to_string_lossy());
+        let mut root_parts = Path::new(&root_norm).components();
+        let mut target_parts = Path::new(&target_norm).components();
         loop {
             match (root_parts.next(), target_parts.next()) {
                 (None, _) => return true,
@@ -36,6 +51,11 @@ pub fn within_root(root: &Path, target: &Path) -> bool {
     }
 }
 
+/// Are two paths identical after applying platform case and verbatim rules?
+pub fn paths_equal_canonical(a: &Path, b: &Path) -> bool {
+    within_root(a, b) && within_root(b, a)
+}
+
 /// Does Windows treat this segment (with or without an extension) as a device?
 pub fn is_reserved_windows_device_name(segment: &str) -> bool {
     let stem = segment
@@ -44,14 +64,31 @@ pub fn is_reserved_windows_device_name(segment: &str) -> bool {
         .unwrap_or(segment)
         .trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
-    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) {
         return true;
     }
     if let Some(rest) = upper
         .strip_prefix("COM")
         .or_else(|| upper.strip_prefix("LPT"))
     {
-        return matches!(rest, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9");
+        return matches!(
+            rest,
+            "0" | "1"
+                | "2"
+                | "3"
+                | "4"
+                | "5"
+                | "6"
+                | "7"
+                | "8"
+                | "9"
+                | "\u{00B9}"
+                | "\u{00B2}"
+                | "\u{00B3}"
+        );
     }
     false
 }
@@ -150,5 +187,102 @@ pub fn reject_symlink_target(path: &Path) -> Result<(), String> {
         Ok(_) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(format!("cannot inspect '{}': {err}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_extended_windows_device_names() {
+        for name in [
+            "CON",
+            "PRN",
+            "AUX",
+            "NUL",
+            "CONIN$",
+            "conin$.txt",
+            "CONOUT$",
+            "conout$ .log",
+            "CLOCK$",
+            "clock$.dat",
+            "COM0",
+            "com0.txt",
+            "COM9",
+            "LPT0",
+            "lpt0.prn",
+            "LPT9",
+            "COM\u{00B9}",
+            "com\u{00B9}.log",
+            "COM\u{00B2}",
+            "COM\u{00B3}",
+            "LPT\u{00B9}",
+            "LPT\u{00B2}",
+            "lpt\u{00B3}.txt",
+        ] {
+            assert!(
+                is_reserved_windows_device_name(name),
+                "expected reserved device name: {name:?}"
+            );
+            assert!(
+                validate_target_segments(&format!("nested/{name}")).is_err(),
+                "expected validate_target_segments to reject: {name:?}"
+            );
+        }
+
+        for ok in ["COM10", "LPT10", "CONSOLE", "CONIN", "CLOCK", "normal.txt"] {
+            assert!(
+                !is_reserved_windows_device_name(ok),
+                "expected ordinary filename: {ok:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(strip_windows_verbatim(r"\\?\C:\ws\file"), r"C:\ws\file");
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\UNC\server\share\ws"),
+            r"\\server\share\ws"
+        );
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\unc\server\share\ws"),
+            r"\\server\share\ws"
+        );
+        assert_eq!(strip_windows_verbatim(r"C:\ws\file"), r"C:\ws\file");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn within_root_handles_verbatim_and_non_verbatim_windows_paths() {
+        assert!(within_root(
+            Path::new(r"\\?\C:\ws"),
+            Path::new(r"C:\ws\file.txt")
+        ));
+        assert!(within_root(
+            Path::new(r"C:\ws"),
+            Path::new(r"\\?\C:\WS\sub\file.txt")
+        ));
+        assert!(within_root(
+            Path::new(r"\\?\UNC\server\share\ws"),
+            Path::new(r"\\server\share\WS\file.txt")
+        ));
+        assert!(paths_equal_canonical(
+            Path::new(r"\\?\C:\ws"),
+            Path::new(r"C:\WS\")
+        ));
+        assert!(!within_root(
+            Path::new(r"\\?\C:\ws"),
+            Path::new(r"C:\ws2\file.txt")
+        ));
+        assert!(!within_root(
+            Path::new(r"\\?\C:\ws"),
+            Path::new(r"D:\ws\file.txt")
+        ));
+        assert!(!within_root(
+            Path::new(r"\\?\UNC\server\share\ws"),
+            Path::new(r"\\server\other\ws\file.txt")
+        ));
     }
 }

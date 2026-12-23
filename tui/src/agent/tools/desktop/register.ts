@@ -52,6 +52,7 @@ export function emitNativeGoal(
   if (!parsed || typeof parsed !== 'object' || !('goal' in parsed)) return
   let goal = (parsed as { goal: unknown }).goal
   if (name === 'cmd::goal::control' && goal === null) {
+    if ((parsed as { cleared?: unknown }).cleared !== true) return
     const id = ctx.sessionId
     const key = id && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : 'current'
     try {
@@ -85,6 +86,21 @@ export function emitNativePlan(
   if (result.isError === true) return
   const snapshots = createPlanSnapshotStore(ports.configDir)
   if (name === 'cmd::plan::clear') {
+    const text = result.content.find((block) => block.type === 'text')?.text
+    if (!text) return
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text) as unknown
+    } catch {
+      return
+    }
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      (parsed as { cleared?: unknown }).cleared !== true
+    ) {
+      return
+    }
     ports.emit?.({ type: 'plan_updated', plan: null, sessionId: ctx.sessionId }, ctx.sessionId)
     void snapshots.save(null, ctx.sessionId).catch(() => {})
     return
@@ -99,6 +115,9 @@ export function emitNativePlan(
   } catch {
     return
   }
+  if (!plan || typeof plan !== 'object' || (plan as { status?: unknown }).status === 'cleared') {
+    return
+  }
   ports.emit?.({ type: 'plan_updated', plan, sessionId: ctx.sessionId }, ctx.sessionId)
   void snapshots.save(plan, ctx.sessionId).catch(() => {})
 }
@@ -109,11 +128,19 @@ export function emitNativePlan(
  * `onDemand` is the run surface: the two discovery tools use it so the packs
  * that are registered here but not advertised can still be found and loaded.
  */
+type RootAllowingPort = NonNullable<DesktopToolPorts['nativeTools']> & {
+  allowRoot?: (root: string) => Promise<void>
+}
+
 export function registerDesktopBuiltinTools(
   registry: ToolRegistry,
   ports: DesktopToolPorts,
   onDemand?: OnDemandCatalog,
 ): void {
+  const rootPort = ports.nativeTools as RootAllowingPort | undefined
+  if (rootPort && typeof rootPort.allowRoot === 'function') {
+    void rootPort.allowRoot(ports.workspaceRoot).catch(() => {})
+  }
   registerDesktopMiscTools(registry)
   // Root is read per call (not captured), keyed by the calling conversation: a
   // project is bound per session, so two chats must not share one directory —

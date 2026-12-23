@@ -42,6 +42,10 @@ function sanitizeToolName(raw: string): string | null {
   return n
 }
 
+type RootAllowingPort = NonNullable<DesktopToolPorts['nativeTools']> & {
+  allowRoot?: (root: string) => Promise<void>
+}
+
 export function registerDesktopShellTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
   // The budget runtime is handed in here, not read from the config inside the
   // handler: a test can then register a shell with no tasks at all and keep the
@@ -79,6 +83,21 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       // The conversation's binding is live: a project switch reaches the next
       // call, while a concurrent chat keeps its own root.
       const root = ports.rootFor(ctx.sessionId)
+      const rootPort = ports.nativeTools as RootAllowingPort | undefined
+      if (
+        !getRemoteWorkspace(ctx.sessionId) &&
+        nativeShell &&
+        nativeToolRuntimeMode() === 'rust' &&
+        nativeShell.available() &&
+        rootPort &&
+        typeof rootPort.allowRoot === 'function'
+      ) {
+        try {
+          await rootPort.allowRoot(root)
+        } catch (error) {
+          return textResult(error instanceof Error ? error.message : String(error), true)
+        }
+      }
       // SEC-014: a remote-bound conversation must NEVER take this local proxy
       // path. The inner handler routes the command through the remote agent
       // (and refuses when that transport is missing); running

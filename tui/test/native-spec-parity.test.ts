@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -349,6 +350,208 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
       .map((b) => ('text' in b ? b.text : ''))
       .join('\n')
     expect(readContractText).not.toContain('ORIGINAL_OUTSIDE_CONTRACT')
+  })
+
+  it('fails closed on symlink/junction escapes for .specify and spec.md in both Rust and TS', async () => {
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+    // Case 1: `.specify/` points outside workspace
+    const wsSpecifyLink = makeWorkspace('spec-specify-link')
+    const outsideSpecify = makeWorkspace('outside-specify')
+    mkdirSync(join(outsideSpecify, 'memory'), { recursive: true })
+    writeFileSync(join(outsideSpecify, 'memory', 'constitution.md'), 'OUTSIDE_CONSTITUTION\n')
+    symlinkSync(outsideSpecify, join(wsSpecifyLink, '.specify'), linkType)
+
+    const rustConstRead = await rustCall('spec::read', wsSpecifyLink, { artifact: 'constitution' })
+    expect(rustConstRead.isError).toBe(true)
+    expect(rustConstRead.content.map((b) => ('text' in b ? b.text : '')).join('\n')).not.toContain(
+      'OUTSIDE_CONSTITUTION',
+    )
+    const rustConstWrite = await rustCall('spec::constitution', wsSpecifyLink, {
+      content: '# Tampered\n',
+    })
+    expect(rustConstWrite.isError).toBe(true)
+    expect(readFileSync(join(outsideSpecify, 'memory', 'constitution.md'), 'utf8')).toBe(
+      'OUTSIDE_CONSTITUTION\n',
+    )
+    const rustNewUnderLink = await rustCall('spec::new', wsSpecifyLink, { name: 'Blocked' })
+    expect(rustNewUnderLink.isError).toBe(true)
+
+    const tsSpecify = createSpecService(wsSpecifyLink)
+    await expect(tsSpecify.read({ artifact: 'constitution' })).rejects.toThrow()
+    await expect(
+      tsSpecify.write({ artifact: 'constitution', content: '# Tampered\n' }),
+    ).rejects.toThrow()
+    await expect(tsSpecify.create({ name: 'Blocked' })).rejects.toThrow()
+    expect(readFileSync(join(outsideSpecify, 'memory', 'constitution.md'), 'utf8')).toBe(
+      'OUTSIDE_CONSTITUTION\n',
+    )
+
+    // Case 2: `specs/001-ok/spec.md` file symlink (outside escape + inside write refusal)
+    const wsFileLink = makeWorkspace('spec-file-link')
+    const outsideFileDir = makeWorkspace('outside-file')
+    const outsideSpecFile = join(outsideFileDir, 'secret-spec.md')
+    writeFileSync(outsideSpecFile, '# Secret\n\nOUTSIDE_SPEC_SECRET\n', 'utf8')
+    const insideTarget = join(wsFileLink, 'other.md')
+    writeFileSync(insideTarget, 'INSIDE_TARGET_ORIGINAL\n', 'utf8')
+
+    const created = await rustCall('spec::new', wsFileLink, { name: 'Ok' })
+    expect(created.isError === true).toBe(false)
+    const specMdPath = join(wsFileLink, 'specs', '001-ok', 'spec.md')
+    rmSync(specMdPath)
+
+    let createdFileLink = false
+    try {
+      symlinkSync(outsideSpecFile, specMdPath, 'file')
+      createdFileLink = true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== 'EPERM') throw err
+    }
+
+    if (createdFileLink) {
+      const rustFileRead = await rustCall('spec::read', wsFileLink, {
+        feature: '001-ok',
+        artifact: 'spec',
+      })
+      expect(rustFileRead.isError).toBe(true)
+      expect(rustFileRead.content.map((b) => ('text' in b ? b.text : '')).join('\n')).not.toContain(
+        'OUTSIDE_SPEC_SECRET',
+      )
+      const rustFileWrite = await rustCall('spec::specify', wsFileLink, {
+        feature: '001-ok',
+        mode: 'overwrite',
+        content: '# Overwritten\n',
+      })
+      expect(rustFileWrite.isError).toBe(true)
+      expect(readFileSync(outsideSpecFile, 'utf8')).toBe('# Secret\n\nOUTSIDE_SPEC_SECRET\n')
+
+      const tsFile = createSpecService(wsFileLink)
+      await expect(tsFile.read({ feature: '001-ok', artifact: 'spec' })).rejects.toThrow()
+      await expect(
+        tsFile.write({
+          feature: '001-ok',
+          artifact: 'spec',
+          mode: 'overwrite',
+          content: '# Overwritten\n',
+        }),
+      ).rejects.toThrow()
+      expect(readFileSync(outsideSpecFile, 'utf8')).toBe('# Secret\n\nOUTSIDE_SPEC_SECRET\n')
+
+      // Replace with inside-workspace file symlink: writes must still refuse symlinks.
+      rmSync(specMdPath)
+      symlinkSync(insideTarget, specMdPath, 'file')
+      const rustInsideWrite = await rustCall('spec::specify', wsFileLink, {
+        feature: '001-ok',
+        mode: 'overwrite',
+        content: '# Tamper Inside\n',
+      })
+      expect(rustInsideWrite.isError).toBe(true)
+      await expect(
+        tsFile.write({
+          feature: '001-ok',
+          artifact: 'spec',
+          mode: 'overwrite',
+          content: '# Tamper Inside\n',
+        }),
+      ).rejects.toThrow()
+      expect(readFileSync(insideTarget, 'utf8')).toBe('INSIDE_TARGET_ORIGINAL\n')
+    }
+  })
+
+  it('serializes concurrent TS and multi-process Rust writes without corruption or leftover temp/lock files', async () => {
+    const ws = makeWorkspace('cross-proc-race')
+    const tsService = createSpecService(ws)
+    const created = await tsService.create({ name: 'Race' })
+    if (!created.ok) throw new Error(created.error)
+    const fid = created.feature.id
+
+    const taskList = Array.from({ length: 6 }, (_, i) => `- [ ] T00${i + 1} task ${i + 1}`).join(
+      '\n',
+    )
+    const initTasks = await tsService.write({
+      feature: fid,
+      artifact: 'tasks',
+      mode: 'overwrite',
+      stage: 'tasks',
+      content: `${taskList}\n`,
+    })
+    expect(initTasks.ok).toBe(true)
+
+    const rustA = new WawTools(binary!)
+    const rustB = new WawTools(binary!)
+    try {
+      const results = await Promise.all([
+        tsService.toggleTask({ feature: fid, taskId: 'T001', done: true }),
+        tsService.toggleTask({ feature: fid, taskId: 'T002', done: true }),
+        rustA.call(
+          'spec::implement',
+          { feature: fid, taskId: 'T003', done: true },
+          { workspaceRoot: ws },
+        ),
+        rustA.call(
+          'spec::implement',
+          { feature: fid, taskId: 'T004', done: true },
+          { workspaceRoot: ws },
+        ),
+        rustB.call(
+          'spec::implement',
+          { feature: fid, taskId: 'T005', done: true },
+          { workspaceRoot: ws },
+        ),
+        rustB.call(
+          'spec::implement',
+          { feature: fid, taskId: 'T006', done: true },
+          { workspaceRoot: ws },
+        ),
+        tsService.write({
+          feature: fid,
+          artifact: 'research',
+          mode: 'overwrite',
+          content: '# Research\n\nFrom TS.\n',
+        }),
+        rustA.call(
+          'spec::data-model',
+          { feature: fid, mode: 'overwrite', content: '# Data Model\n\nFrom RustA.\n' },
+          { workspaceRoot: ws },
+        ),
+        rustB.call(
+          'spec::quickstart',
+          { feature: fid, mode: 'overwrite', content: '# Quickstart\n\nFrom RustB.\n' },
+          { workspaceRoot: ws },
+        ),
+      ])
+
+      for (const r of results) {
+        if ('isError' in r) expect(r.isError === true).toBe(false)
+        else expect(r.ok).toBe(true)
+      }
+
+      const finalTasks = readFileSync(join(ws, 'specs', fid, 'tasks.md'), 'utf8')
+      for (let i = 1; i <= 6; i += 1) {
+        expect(finalTasks).toContain(`- [x] T00${i} task ${i}`)
+      }
+      expect(readFileSync(join(ws, 'specs', fid, 'research.md'), 'utf8')).toContain('From TS.')
+      expect(readFileSync(join(ws, 'specs', fid, 'data-model.md'), 'utf8')).toContain('From RustA.')
+      expect(readFileSync(join(ws, 'specs', fid, 'quickstart.md'), 'utf8')).toContain('From RustB.')
+
+      // Both derived indexes must remain valid JSON.
+      const wsIndex = JSON.parse(readFileSync(join(ws, '.specify', 'index.json'), 'utf8')) as {
+        features: Array<{ id: string }>
+      }
+      expect(wsIndex.features.some((f) => f.id === fid)).toBe(true)
+      const featIndex = JSON.parse(readFileSync(join(ws, 'specs', fid, 'index.json'), 'utf8')) as {
+        id: string
+      }
+      expect(featIndex.id).toBe(fid)
+
+      const isTempOrLock = (name: string) =>
+        name.endsWith('.tmp') || name.endsWith('.lock') || name.includes('.evict.')
+      expect(readdirSync(join(ws, 'specs', fid)).filter(isTempOrLock)).toEqual([])
+      expect(readdirSync(join(ws, '.specify')).filter(isTempOrLock)).toEqual([])
+    } finally {
+      rustA.close()
+      rustB.close()
+    }
   })
 
   it('uses custom spec-template.md from __templatesDir when creating a feature', async () => {

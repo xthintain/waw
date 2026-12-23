@@ -6,7 +6,6 @@
  * 里的可选字段。
  */
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
 import { buildTemplateTodos, inferPlanKind, type TemplateRow } from '@waw/plan-core'
 
 /**
@@ -53,7 +52,8 @@ export interface CreatePlanInput {
 }
 
 export type PlanServiceResult =
-  { ok: true; plan: Plan | null; deleted?: number } | { ok: false; error: string }
+  | { ok: true; plan: Plan | null; deleted?: number; cleared?: boolean }
+  | { ok: false; error: string }
 
 export interface PlanService {
   read(sessionId?: string): Promise<Plan | null>
@@ -87,6 +87,8 @@ export function createPlanService(
   options: PlanServiceOptions = {},
 ): PlanService {
   const read = (sessionId?: string): Promise<Plan | null> => readPlan(workspaceRoot, sessionId)
+  const readLocked = (sessionId?: string): Promise<Plan | null> =>
+    readPlan(workspaceRoot, sessionId, { locked: true })
 
   /**
    * Mutations read, then await the disk, then write. Two callers in that window
@@ -114,7 +116,7 @@ export function createPlanService(
   }
 
   const commit = async (plan: Plan, sessionId?: string): Promise<PlanServiceResult> => {
-    await writePlan(workspaceRoot, plan)
+    await writePlan(workspaceRoot, plan, sessionId)
     onChange?.(plan, sessionId)
     return { ok: true, plan }
   }
@@ -123,7 +125,7 @@ export function createPlanService(
     operation: (plan: Plan) => PlanMutation,
     sessionId?: string,
   ): Promise<PlanServiceResult> => {
-    const plan = await read(sessionId)
+    const plan = await readLocked(sessionId)
     if (!plan || plan.status === 'cleared') return { ok: false, error: 'no active plan' }
     const result = operation(plan)
     if (!result.ok) return result
@@ -159,7 +161,7 @@ export function createPlanService(
           objective,
           status: 'active',
           todos: buildTemplateTodos(kind, weight, options.featureSteps?.(sessionId)),
-          planDir: join('.waw', 'plans', id),
+          planDir: `.waw/plans/${id}`,
           createdAt: now,
           updatedAt: now,
         }
@@ -176,12 +178,12 @@ export function createPlanService(
       serialized(sessionId, () => mutate((plan) => setPlanStatus(plan, status), sessionId)),
     clear(sessionId) {
       return serialized(sessionId, async (): Promise<PlanServiceResult> => {
-        const plan = await read(sessionId)
-        if (!plan) return { ok: true, plan: null }
+        const plan = await readLocked(sessionId)
+        if (!plan || plan.status === 'cleared') return { ok: true, plan: null, cleared: false }
         const cleared = { ...plan, status: 'cleared' as PlanStatus }
-        await writePlan(workspaceRoot, cleared)
+        await writePlan(workspaceRoot, cleared, sessionId)
         onChange?.(null, sessionId)
-        return { ok: true, plan: null }
+        return { ok: true, plan: null, cleared: true }
       })
     },
   }

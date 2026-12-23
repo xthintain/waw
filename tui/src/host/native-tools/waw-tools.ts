@@ -219,6 +219,11 @@ export function resolveWawToolsBinary(cwd: string = process.cwd()): string | nul
   return candidates.find((candidate) => existsSync(candidate)) ?? null
 }
 
+export type WawToolsOptions = {
+  /** Initial canonical workspace roots enforced by the sidecar via `hello`. */
+  allowedRoots?: string[]
+}
+
 /**
  * The host-facing port for `native/waw-tools`.
  *
@@ -230,10 +235,43 @@ export class WawTools {
   private rpc: WawToolsRpc | null = null
   private reason = ''
   private readonly binary: string | null
+  private readonly allowedRoots = new Set<string>()
+  private strictRoots: boolean
+  private helloSync: Promise<void> | null = null
 
-  constructor(binary: string | null = resolveWawToolsBinary()) {
+  constructor(binary: string | null = resolveWawToolsBinary(), opts?: WawToolsOptions) {
     this.binary = binary
+    this.strictRoots = opts?.allowedRoots !== undefined
+    if (opts?.allowedRoots) {
+      for (const root of opts.allowedRoots) {
+        const trimmed = root.trim()
+        if (trimmed) this.allowedRoots.add(resolve(trimmed))
+      }
+    }
     if (!binary) this.reason = 'waw-tools binary not found'
+  }
+
+  /**
+   * Register a trusted workspace root with the sidecar. Calling this enables
+   * strict root enforcement on the current child (and every future respawn).
+   */
+  async allowRoot(root: string): Promise<void> {
+    const trimmed = root.trim()
+    if (!trimmed) return
+    this.strictRoots = true
+    const abs = resolve(trimmed)
+    this.allowedRoots.add(abs)
+    const rpc = this.rpc
+    if (!rpc) return
+    const pendingHello = this.helloSync
+    if (pendingHello) await pendingHello
+    // If the sidecar respawned while awaiting hello, the new child's helloSync
+    // already carries `abs` from `this.allowedRoots`.
+    if (this.rpc !== rpc) {
+      if (this.helloSync) await this.helloSync
+      return
+    }
+    await rpc.call('allow_root', { root: abs })
   }
 
   available(): boolean {
@@ -245,7 +283,7 @@ export class WawTools {
   }
 
   supports(_name: string): boolean {
-    // All 39 tools in NATIVE_TOOL_NAMES now have cross-platform parity coverage
+    // All 62 tools in NATIVE_TOOL_NAMES now have cross-platform parity coverage
     // across both POSIX and Windows (pwsh/curl.exe/git/bdy-core.exe).
     return true
   }
@@ -258,6 +296,7 @@ export class WawTools {
     if (!this.binary) throw new Error(this.reason || 'waw-tools unavailable')
     if (opts.signal?.aborted) throw new Error('aborted')
     const rpc = this.ensure()
+    if (this.helloSync) await this.helloSync
     const result = await rpc.call(
       'call',
       {
@@ -282,7 +321,9 @@ export class WawTools {
   ): Promise<unknown> {
     if (!this.binary) throw new Error(this.reason || 'waw-tools unavailable')
     if (signal?.aborted) throw new Error('aborted')
-    return this.ensure().call(method, params, timeoutMs, signal)
+    const rpc = this.ensure()
+    if (this.helloSync) await this.helloSync
+    return rpc.call(method, params, timeoutMs, signal)
   }
 
   close(): void {
@@ -290,6 +331,7 @@ export class WawTools {
     const child = this.child
     this.rpc = null
     this.child = null
+    this.helloSync = null
     if (!rpc && !child) return
     // Kick off the graceful shutdown synchronously (the RPC frame is written
     // before the first await), without blocking the caller's shutdown path.
@@ -313,16 +355,42 @@ export class WawTools {
       this.rpc?.close()
       this.rpc = null
       this.child = null
+      this.helloSync = null
     })
     child.on('exit', (code, signal) => {
       this.reason = `waw-tools exited (${signal ?? code ?? 'unknown'})`
       this.rpc?.close()
       this.rpc = null
       this.child = null
+      this.helloSync = null
     })
+    const rpc = new WawToolsRpc(child.stdin, child.stdout, token)
     this.child = child
-    this.rpc = new WawToolsRpc(child.stdin, child.stdout, token)
-    return this.rpc
+    this.rpc = rpc
+    if (this.strictRoots) {
+      const helloPromise = rpc
+        .call('hello', { allowedRoots: [...this.allowedRoots] })
+        .then(() => undefined)
+      // Fail closed if `hello` rejects so a live sidecar is never left in
+      // permissive mode; callers awaiting `helloSync` still observe the error.
+      helloPromise.catch(() => {
+        if (this.rpc === rpc) {
+          this.rpc = null
+          this.child = null
+          this.helloSync = null
+          rpc.close()
+          try {
+            child.kill()
+          } catch {
+            /* already gone */
+          }
+        }
+      })
+      this.helloSync = helloPromise
+    } else {
+      this.helloSync = null
+    }
+    return rpc
   }
 }
 
