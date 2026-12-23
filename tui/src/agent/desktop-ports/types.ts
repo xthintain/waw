@@ -419,7 +419,7 @@ export type DesktopToolPorts = {
    * the feed's owner injects this; the tree pack uses it to tell the UI that a
    * tool changed a project timeline.
    */
-  emit?: (event: AgentEvent) => void
+  emit?: (event: AgentEvent, sessionId?: string) => void
   /**
    * Feature-plan template rows contributed by an optional capability module
    * (such as `spec`) for the calling session, or `null` for the plain template.

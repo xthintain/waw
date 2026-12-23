@@ -10,17 +10,19 @@ use chrono::Utc;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
+use super::file_atomic::{scoped_lock, write_bytes_atomic};
 use super::result::arg_string;
 use super::spec_sections::{
     estimate_tokens, find_section, js_slice_range, section_text, split_sections, starts_with_h2,
     utf16_len,
 };
 use super::spec_store::{
-    advance_stage, feature_slug, is_spec_stage, is_valid_artifact_id, is_valid_contract_file,
-    is_valid_feature_id, list_feature_ids, load_template, mtime_ms, next_feature_id,
-    now_millis_i64, readdir_names, scan_feature, scan_feature_entry, scan_workspace,
-    seed_constitution, seed_templates, spec_paths, write_feature_index, FeatureEntry, SpecPaths,
-    CONSTITUTION_PATH, SPEC_STAGES,
+    advance_stage, ensure_dir_rel, feature_slug, fence_rel, fence_write_rel, is_spec_stage,
+    is_valid_artifact_id, is_valid_contract_file, is_valid_feature_id, list_feature_ids,
+    load_template, mtime_ms, next_feature_id, now_millis_i64, readdir_names, scan_feature,
+    scan_feature_entry, scan_workspace, seed_constitution, seed_templates, spec_paths,
+    write_feature_index, FeatureEntry, SpecPaths, CONSTITUTION_PATH, SPECIFY_DIR, SPECS_DIR,
+    SPEC_STAGES,
 };
 
 const READ_DEFAULT_CHARS: usize = 32_000;
@@ -69,9 +71,9 @@ fn require_artifact(raw: Option<&str>) -> Result<String, String> {
 
 fn feature_dir(paths: &SpecPaths, raw: Option<&str>) -> Result<(String, PathBuf), String> {
     let id = require_feature(raw)?;
-    let dir = paths.specs_dir.join(&id);
+    let dir = fence_rel(&paths.workspace_root, &format!("{SPECS_DIR}/{id}"))?;
     if !dir.exists() {
-        let known = list_feature_ids(&paths.specs_dir).unwrap_or_default();
+        let known = list_feature_ids(paths).unwrap_or_default();
         let suffix = if known.is_empty() {
             String::new()
         } else {
@@ -155,11 +157,13 @@ fn read_file_at(
 }
 
 pub fn op_index(args: &Value, workspace: &Path) -> Result<Value, String> {
-    let paths = spec_paths(workspace);
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
     let feature = opt_str(args, "feature").filter(|s| !s.is_empty());
     if let Some(f) = feature {
         let (id, _) = feature_dir(&paths, Some(f))?;
-        let Some(entry) = scan_feature_entry(&paths.specs_dir, &id)? else {
+        let Some(entry) = scan_feature_entry(&paths, &id)? else {
             return Err(format!("feature 索引失败：{id}"));
         };
         return Ok(json!({ "ok": true, "index": entry }));
@@ -169,18 +173,22 @@ pub fn op_index(args: &Value, workspace: &Path) -> Result<Value, String> {
 }
 
 pub fn op_read(args: &Value, workspace: &Path) -> Result<Value, String> {
-    let paths = spec_paths(workspace);
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
     let artifact = require_artifact(opt_str(args, "artifact"))?;
     let tdir = templates_dir(args);
 
     if artifact == "constitution" {
         seed_constitution(&paths, tdir)?;
-        return read_file_at(&paths.constitution, "constitution", args, None);
+        let file = fence_rel(&paths.workspace_root, CONSTITUTION_PATH)?;
+        return read_file_at(&file, "constitution", args, None);
     }
 
     if artifact == "contracts" {
-        let (id, dir) = feature_dir(&paths, opt_str(args, "feature"))?;
-        let contracts_dir = dir.join("contracts");
+        let (id, _) = feature_dir(&paths, opt_str(args, "feature"))?;
+        let contracts_rel = format!("{SPECS_DIR}/{id}/contracts");
+        let contracts_dir = fence_rel(&paths.workspace_root, &contracts_rel)?;
         if !contracts_dir.exists() {
             return Err("contracts 目录不存在（先用 spec::contracts 写一个契约）".to_string());
         }
@@ -212,7 +220,7 @@ pub fn op_read(args: &Value, workspace: &Path) -> Result<Value, String> {
         if !is_valid_contract_file(file) {
             return Err(format!("非法的契约文件：{file}（形如 <name>.md）"));
         }
-        let target = contracts_dir.join(file);
+        let target = fence_rel(&paths.workspace_root, &format!("{contracts_rel}/{file}"))?;
         if !target.exists() {
             let mut files = readdir_names(&contracts_dir)?;
             files.sort();
@@ -227,7 +235,7 @@ pub fn op_read(args: &Value, workspace: &Path) -> Result<Value, String> {
     }
 
     let (id, dir) = feature_dir(&paths, opt_str(args, "feature"))?;
-    let file = dir.join(format!("{artifact}.md"));
+    let file = fence_rel(&paths.workspace_root, &format!("{SPECS_DIR}/{id}/{artifact}.md"))?;
     if !file.exists() {
         let dir_files: Vec<String> = readdir_names(&dir)?
             .into_iter()
@@ -251,7 +259,9 @@ pub fn op_write(
     artifact_name: &str,
     stage_opt: Option<&str>,
 ) -> Result<Value, String> {
-    let paths = spec_paths(workspace);
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
     let artifact = require_artifact(Some(artifact_name))?;
     let content = arg_string(args, "content");
     if content.trim().is_empty() {
@@ -264,13 +274,11 @@ pub fn op_write(
     }
 
     if artifact == "constitution" {
-        if let Some(parent) = paths.constitution.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-        }
-        fs::write(&paths.constitution, &content)
-            .map_err(|e| format!("write {}: {e}", paths.constitution.display()))?;
-        let text = fs::read_to_string(&paths.constitution)
-            .map_err(|e| format!("read {}: {e}", paths.constitution.display()))?;
+        ensure_dir_rel(&paths.workspace_root, &format!("{SPECIFY_DIR}/memory"))?;
+        let target = fence_write_rel(&paths.workspace_root, CONSTITUTION_PATH)?;
+        write_bytes_atomic(&target, content.as_bytes())?;
+        let text = fs::read_to_string(&target)
+            .map_err(|e| format!("read {}: {e}", target.display()))?;
         return Ok(json!({
             "ok": true,
             "artifact": "constitution",
@@ -281,8 +289,9 @@ pub fn op_write(
         }));
     }
 
-    let (id, dir) = feature_dir(&paths, opt_str(args, "feature"))?;
-    let file = dir.join(format!("{artifact}.md"));
+    let (id, _) = feature_dir(&paths, opt_str(args, "feature"))?;
+    let dir_rel = format!("{SPECS_DIR}/{id}");
+    let file = fence_write_rel(&paths.workspace_root, &format!("{dir_rel}/{artifact}.md"))?;
     let exists = file.exists();
     let mode = match opt_str(args, "mode") {
         Some("replace") => "replace",
@@ -344,15 +353,15 @@ pub fn op_write(
         content
     };
 
-    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    ensure_dir_rel(&paths.workspace_root, &dir_rel)?;
     let normalized = if next.ends_with('\n') {
         next
     } else {
         format!("{next}\n")
     };
-    fs::write(&file, &normalized).map_err(|e| format!("write {}: {e}", file.display()))?;
+    write_bytes_atomic(&file, normalized.as_bytes())?;
     if let Some(st) = stage_opt {
-        advance_stage(&paths.specs_dir, &id, st)?;
+        advance_stage(&paths, &id, st)?;
     }
     let _ = scan_workspace(workspace)?;
 
@@ -368,7 +377,9 @@ pub fn op_write(
 }
 
 pub fn op_create(args: &Value, workspace: &Path) -> Result<Value, String> {
-    let paths = spec_paths(workspace);
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
     let tdir = templates_dir(args);
     let name = arg_string(args, "name").trim().to_string();
     if name.is_empty() {
@@ -377,11 +388,11 @@ pub fn op_create(args: &Value, workspace: &Path) -> Result<Value, String> {
     seed_templates(&paths, tdir)?;
     seed_constitution(&paths, tdir)?;
 
-    let existing = list_feature_ids(&paths.specs_dir)?;
+    let existing = list_feature_ids(&paths)?;
     let id = format!("{}-{}", next_feature_id(&existing), feature_slug(&name));
-    let dir = paths.specs_dir.join(&id);
-    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
-    let spec_file = dir.join("spec.md");
+    let dir_rel = format!("{SPECS_DIR}/{id}");
+    let dir = ensure_dir_rel(&paths.workspace_root, &dir_rel)?;
+    let spec_file = fence_write_rel(&paths.workspace_root, &format!("{dir_rel}/spec.md"))?;
     if spec_file.exists() {
         return Err(format!("feature 已存在：{id}"));
     }
@@ -391,11 +402,10 @@ pub fn op_create(args: &Value, workspace: &Path) -> Result<Value, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&name);
-    fs::write(
+    write_bytes_atomic(
         &spec_file,
-        fill_spec_template(&template, &id, &name, description),
-    )
-    .map_err(|e| format!("write {}: {e}", spec_file.display()))?;
+        fill_spec_template(&template, &id, &name, description).as_bytes(),
+    )?;
 
     let updated_at = mtime_ms(&dir)
         .map(|(_, ms)| ms)
@@ -406,15 +416,17 @@ pub fn op_create(args: &Value, workspace: &Path) -> Result<Value, String> {
         stage: "specify".to_string(),
         dir: format!("specs/{id}"),
         updated_at,
-        artifacts: scan_feature(&dir)?,
+        artifacts: scan_feature(&paths, &id)?,
     };
-    write_feature_index(&paths.specs_dir, &entry)?;
+    write_feature_index(&paths, &entry)?;
     let _ = scan_workspace(workspace)?;
     Ok(json!({ "ok": true, "feature": entry }))
 }
 
 pub fn op_write_contract(args: &Value, workspace: &Path) -> Result<Value, String> {
-    let paths = spec_paths(workspace);
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
     let file = arg_string(args, "file").trim().to_string();
     if !is_valid_contract_file(&file) {
         return Err(format!("非法的契约文件：{file}（形如 <name>.md）"));
@@ -423,11 +435,10 @@ pub fn op_write_contract(args: &Value, workspace: &Path) -> Result<Value, String
     if content.trim().is_empty() {
         return Err("content required".to_string());
     }
-    let (id, dir) = feature_dir(&paths, opt_str(args, "feature"))?;
-    let contracts_dir = dir.join("contracts");
-    fs::create_dir_all(&contracts_dir)
-        .map_err(|e| format!("mkdir {}: {e}", contracts_dir.display()))?;
-    let target = contracts_dir.join(&file);
+    let (id, _) = feature_dir(&paths, opt_str(args, "feature"))?;
+    let contracts_rel = format!("{SPECS_DIR}/{id}/contracts");
+    ensure_dir_rel(&paths.workspace_root, &contracts_rel)?;
+    let target = fence_write_rel(&paths.workspace_root, &format!("{contracts_rel}/{file}"))?;
     let before = if target.exists() {
         fs::read_to_string(&target).map_err(|e| format!("read {}: {e}", target.display()))?
     } else {
@@ -451,8 +462,8 @@ pub fn op_write_contract(args: &Value, workspace: &Path) -> Result<Value, String
     } else {
         format!("{next}\n")
     };
-    fs::write(&target, &normalized).map_err(|e| format!("write {}: {e}", target.display()))?;
-    advance_stage(&paths.specs_dir, &id, "plan")?;
+    write_bytes_atomic(&target, normalized.as_bytes())?;
+    advance_stage(&paths, &id, "plan")?;
     let _ = scan_workspace(workspace)?;
 
     Ok(json!({
@@ -472,14 +483,16 @@ pub fn op_toggle_task(args: &Value, workspace: &Path) -> Result<Value, String> {
     static OPEN_TASKS: OnceLock<Regex> = OnceLock::new();
     static CHECKBOX: OnceLock<Regex> = OnceLock::new();
 
-    let paths = spec_paths(workspace);
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
     let task_id = arg_string(args, "taskId").trim().to_uppercase();
     let valid_re = VALID_TASK_ID.get_or_init(|| Regex::new(r"^T\d{3,}$").unwrap());
     if !valid_re.is_match(&task_id) {
         return Err(format!("非法的任务 id：{task_id}（形如 T012）"));
     }
-    let (id, dir) = feature_dir(&paths, opt_str(args, "feature"))?;
-    let file = dir.join("tasks.md");
+    let (id, _) = feature_dir(&paths, opt_str(args, "feature"))?;
+    let file = fence_write_rel(&paths.workspace_root, &format!("{SPECS_DIR}/{id}/tasks.md"))?;
     if !file.exists() {
         return Err("tasks.md 不存在（先用 spec::tasks 写任务清单）".to_string());
     }
@@ -508,8 +521,8 @@ pub fn op_toggle_task(args: &Value, workspace: &Path) -> Result<Value, String> {
     let replacement = if done { "[x]" } else { "[ ]" };
     lines[at] = box_re.replace(&lines[at], replacement).into_owned();
     let next = lines.join("\n");
-    fs::write(&file, &next).map_err(|e| format!("write {}: {e}", file.display()))?;
-    advance_stage(&paths.specs_dir, &id, "implement")?;
+    write_bytes_atomic(&file, next.as_bytes())?;
+    advance_stage(&paths, &id, "implement")?;
     let _ = scan_workspace(workspace)?;
 
     let total = all_re.find_iter(&next).count();
@@ -529,18 +542,23 @@ pub fn op_analyze(args: &Value, workspace: &Path) -> Result<Value, String> {
     static ALL_TASKS: OnceLock<Regex> = OnceLock::new();
     static OPEN_TASKS: OnceLock<Regex> = OnceLock::new();
 
-    let paths = spec_paths(workspace);
-    let (id, dir) = feature_dir(&paths, opt_str(args, "feature"))?;
-    let Some(entry) = scan_feature_entry(&paths.specs_dir, &id)? else {
+    let _lock = scoped_lock("spec", workspace, "workspace");
+    let _guard = _lock.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = spec_paths(workspace)?;
+    let (id, _) = feature_dir(&paths, opt_str(args, "feature"))?;
+    let Some(entry) = scan_feature_entry(&paths, &id)? else {
         return Err(format!("feature 索引失败：{id}"));
     };
-    let read_if = |name: &str| -> String {
-        let file = dir.join(name);
-        fs::read_to_string(file).unwrap_or_default()
+    let read_if = |name: &str| -> Result<String, String> {
+        let file = fence_rel(&paths.workspace_root, &format!("{SPECS_DIR}/{id}/{name}"))?;
+        if !file.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(file).map_err(|e| format!("read {name}: {e}"))
     };
-    let spec = read_if("spec.md");
-    let plan = read_if("plan.md");
-    let tasks = read_if("tasks.md");
+    let spec = read_if("spec.md")?;
+    let plan = read_if("plan.md")?;
+    let tasks = read_if("tasks.md")?;
 
     let req_re = REQ_RE.get_or_init(|| Regex::new(r"\b(?:FR|SC)-\d{3}\b").unwrap());
     let mut seen_req = HashSet::new();
@@ -604,4 +622,74 @@ pub fn op_analyze(args: &Value, workspace: &Path) -> Result<Value, String> {
         },
         "findings": findings,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("waw-spec-ops-{tag}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn op_create_accepts_external_templates_dir() {
+        let root = temp_dir("ext-tpl");
+        let ws = root.join("ws");
+        let tpl = root.join("host-templates");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&tpl).unwrap();
+        fs::write(
+            tpl.join("spec-template.md"),
+            "# HOST SPEC: [FEATURE NAME]\nID=[###-feature-name]\nDESC=<用户描述>\n",
+        )
+        .unwrap();
+        let res = op_create(
+            &json!({ "name": "Alpha", "description": "ext test", "__templatesDir": tpl.to_string_lossy() }),
+            &ws,
+        )
+        .unwrap();
+        assert_eq!(res["ok"], true);
+        let spec = fs::read_to_string(ws.join("specs/001-alpha/spec.md")).unwrap();
+        assert!(spec.contains("# HOST SPEC: Alpha"), "got: {spec}");
+        assert!(spec.contains("ID=001-alpha"));
+        assert!(spec.contains("DESC=ext test"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn concurrent_op_toggle_task_preserves_both_updates_without_tmp() {
+        let ws = temp_dir("concurrent");
+        op_create(&json!({ "name": "Race" }), &ws).unwrap();
+        op_write(
+            &json!({ "feature": "001-race", "mode": "overwrite", "content": "- [ ] T001 first\n- [ ] T002 second\n" }),
+            &ws,
+            "tasks",
+            Some("tasks"),
+        )
+        .unwrap();
+        let ws1 = ws.clone();
+        let ws2 = ws.clone();
+        let t1 = thread::spawn(move || op_toggle_task(&json!({ "feature": "001-race", "taskId": "T001", "done": true }), &ws1));
+        let t2 = thread::spawn(move || op_toggle_task(&json!({ "feature": "001-race", "taskId": "T002", "done": true }), &ws2));
+        t1.join().unwrap().unwrap();
+        t2.join().unwrap().unwrap();
+
+        let text = fs::read_to_string(ws.join("specs/001-race/tasks.md")).unwrap();
+        assert!(text.contains("- [x] T001 first"), "got: {text}");
+        assert!(text.contains("- [x] T002 second"), "got: {text}");
+        let has_tmp = fs::read_dir(ws.join("specs/001-race"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("tmp"));
+        assert!(!has_tmp, "leftover .tmp file found");
+        let _ = fs::remove_dir_all(&ws);
+    }
 }

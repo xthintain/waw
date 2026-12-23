@@ -30,7 +30,7 @@ import {
   type PlanStatus,
   type PlanWeight,
 } from './store.js'
-import { sessionKey } from '../session-file.js'
+import { sessionKey, sessionLockPath, withLockFile } from '../session-file.js'
 import {
   addTodo,
   deleteTodo,
@@ -98,8 +98,10 @@ export function createPlanService(
   const queues = new Map<string, Promise<void>>()
   function serialized<T>(sessionId: string | undefined, run: () => Promise<T>): Promise<T> {
     const key = sessionKey(sessionId)
+    const lockedRun = (): Promise<T> =>
+      withLockFile(sessionLockPath(workspaceRoot, 'plans', sessionId), run)
     const previous = queues.get(key) ?? Promise.resolve()
-    const next = previous.then(run, run)
+    const next = previous.then(lockedRun, lockedRun)
     const tail = next.then(
       () => undefined,
       () => undefined,

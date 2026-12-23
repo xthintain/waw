@@ -110,12 +110,6 @@ const SHADOW_SAFE = new Set<string>([
   'mem::open_nodes',
   'cmd::goal::get',
   'llm::list_models',
-  'cmd::plan::create',
-  'cmd::plan::add_todo',
-  'cmd::plan::update_todo',
-  'cmd::plan::delete_todo',
-  'cmd::plan::update',
-  'cmd::plan::clear',
   'cmd::plan::get',
 ])
 

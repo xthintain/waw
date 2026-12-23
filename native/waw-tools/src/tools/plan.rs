@@ -5,15 +5,14 @@
 //! definitions, descriptions, schemas, `plan_updated` events and configDir
 //! snapshots remain in TS (`tui/src/plugins/plan/` + `desktop/register.ts`).
 
-use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Map, Value};
+
+use super::file_atomic::{rename_with_retry, scoped_lock, write_json_atomic, CrossProcessLock};
 
 use super::plan_core::{
     add_todo as mutate_add_todo, delete_todo as mutate_delete_todo, is_closed, js_slice_prefix,
@@ -51,55 +50,59 @@ fn now_millis() -> u128 {
         .unwrap_or(0)
 }
 
-fn session_lock(workspace: &Path, session: Option<&str>) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-    let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = format!("{}\0{}", workspace.display(), session_key(session));
-    let mut guard = table.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .entry(key)
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
-}
-
 fn plan_file_path(workspace: &Path, session: Option<&str>) -> Result<PathBuf, String> {
     let relative = format!(".waw/plans/{}.json", session_key(session));
     super::fs::resolve_against_root(workspace, &relative)
 }
 
-fn rename_with_retry(from: &Path, to: &Path) -> Result<(), String> {
-    let delays: &[u64] = if cfg!(windows) {
-        &[20, 40, 80, 160]
-    } else {
-        &[]
-    };
-    let mut attempt = 0;
-    loop {
-        match fs::rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let Some(delay) = delays.get(attempt) else {
-                    let _ = fs::remove_file(from);
-                    return Err(format!("rename {}: {error}", to.display()));
-                };
-                thread::sleep(Duration::from_millis(*delay));
-                attempt += 1;
-            }
-        }
-    }
+fn plan_lock_path(workspace: &Path, session: Option<&str>) -> Result<PathBuf, String> {
+    let relative = format!(".waw/plans/{}.lock", session_key(session));
+    super::fs::resolve_against_root(workspace, &relative)
 }
 
-fn write_json_atomic(file: &Path, value: &Value) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("mkdir {}: {error}", parent.display()))?;
+fn acquire_cross_lock(workspace: &Path, session: Option<&str>) -> Result<CrossProcessLock, String> {
+    let lock_path = plan_lock_path(workspace, session)?;
+    CrossProcessLock::acquire(&lock_path)
+}
+
+fn fence_plan_dir(workspace: &Path, raw: &str) -> Result<PathBuf, String> {
+    if raw.is_empty() || raw.trim().is_empty() {
+        return Err("planDir must not be empty".to_string());
     }
-    let tmp = PathBuf::from(format!("{}.{}.tmp", file.display(), std::process::id()));
-    let text = serde_json::to_string_pretty(value)
-        .map_err(|error| format!("json encode failed: {error}"))?;
-    fs::write(&tmp, format!("{text}\n"))
-        .map_err(|error| format!("write {}: {error}", tmp.display()))?;
-    rename_with_retry(&tmp, file)
+    let bytes = raw.as_bytes();
+    if raw.starts_with("\\\\")
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    {
+        return Err(format!("invalid planDir (escapes workspace): {raw}"));
+    }
+    if raw.split(['/', '\\']).any(|seg| seg == "..") {
+        return Err(format!("invalid planDir (parent traversal): {raw}"));
+    }
+    let candidate = Path::new(raw);
+    if candidate.is_absolute() || candidate.has_root() {
+        return Err(format!("invalid planDir (absolute path): {raw}"));
+    }
+    for component in candidate.components() {
+        match component {
+            Component::ParentDir | Component::Prefix(_) | Component::RootDir => {
+                return Err(format!("invalid planDir (escapes workspace): {raw}"));
+            }
+            Component::CurDir | Component::Normal(_) => {}
+        }
+    }
+    let dir = super::fs::resolve_against_root(workspace, raw)?;
+    super::path_fence::reject_symlink_target(&dir)?;
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(format!(
+                "invalid planDir (not a regular directory): {}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(dir)
 }
 
 fn read_plan_map(workspace: &Path, session: Option<&str>, quarantine: bool) -> Option<Map<String, Value>> {
@@ -128,6 +131,10 @@ fn read_active_plan(workspace: &Path, session: Option<&str>) -> Option<Map<Strin
 }
 
 fn write_plan(workspace: &Path, plan: &mut Map<String, Value>) -> Result<(), String> {
+    let fenced_dir = match map_str(plan, "planDir") {
+        Some(plan_dir_raw) => Some(fence_plan_dir(workspace, plan_dir_raw)?),
+        None => None,
+    };
     let updated_at = now_iso();
     plan.insert("updatedAt".to_string(), json!(updated_at));
     let session_id = map_str(plan, "sessionId").map(str::to_string);
@@ -135,8 +142,7 @@ fn write_plan(workspace: &Path, plan: &mut Map<String, Value>) -> Result<(), Str
     let plan_value = Value::Object(plan.clone());
     write_json_atomic(&file, &plan_value)?;
 
-    if let Some(plan_dir_raw) = map_str(plan, "planDir") {
-        let dir = workspace.join(plan_dir_raw);
+    if let Some(dir) = fenced_dir {
         let mut meta = Map::new();
         meta.insert(
             "id".to_string(),
@@ -232,8 +238,12 @@ pub fn get(args: &Value, workspace: &Path) -> ToolResult {
 
 pub fn create(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    let lock = session_lock(workspace, session);
+    let lock = scoped_lock("plan", workspace, session_key(session));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = match acquire_cross_lock(workspace, session) {
+        Ok(lock) => lock,
+        Err(error) => return json_err(error),
+    };
 
     let objective = arg_string(args, "objective").trim().to_string();
     if objective.is_empty() {
@@ -296,8 +306,12 @@ pub fn create(args: &Value, workspace: &Path) -> ToolResult {
 
 pub fn add_todo(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    let lock = session_lock(workspace, session);
+    let lock = scoped_lock("plan", workspace, session_key(session));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = match acquire_cross_lock(workspace, session) {
+        Ok(lock) => lock,
+        Err(error) => return json_err(error),
+    };
 
     let title = arg_string(args, "title").trim().to_string();
     let parent_raw = arg_string(args, "parentId");
@@ -345,8 +359,12 @@ pub fn add_todo(args: &Value, workspace: &Path) -> ToolResult {
 
 pub fn update_todo(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    let lock = session_lock(workspace, session);
+    let lock = scoped_lock("plan", workspace, session_key(session));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = match acquire_cross_lock(workspace, session) {
+        Ok(lock) => lock,
+        Err(error) => return json_err(error),
+    };
 
     let todo_id = arg_string(args, "todoId").trim().to_string();
     if todo_id.is_empty() {
@@ -391,8 +409,12 @@ pub fn update_todo(args: &Value, workspace: &Path) -> ToolResult {
 
 pub fn delete_todo(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    let lock = session_lock(workspace, session);
+    let lock = scoped_lock("plan", workspace, session_key(session));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = match acquire_cross_lock(workspace, session) {
+        Ok(lock) => lock,
+        Err(error) => return json_err(error),
+    };
 
     let todo_id = arg_string(args, "todoId").trim().to_string();
     if todo_id.is_empty() {
@@ -416,8 +438,12 @@ pub fn delete_todo(args: &Value, workspace: &Path) -> ToolResult {
 
 pub fn update(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    let lock = session_lock(workspace, session);
+    let lock = scoped_lock("plan", workspace, session_key(session));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = match acquire_cross_lock(workspace, session) {
+        Ok(lock) => lock,
+        Err(error) => return json_err(error),
+    };
 
     let status = arg_string(args, "status");
     if status != "done" && status != "active" {
@@ -475,8 +501,12 @@ pub fn update(args: &Value, workspace: &Path) -> ToolResult {
 
 pub fn clear(args: &Value, workspace: &Path) -> ToolResult {
     let session = str_of(args, "__sessionId");
-    let lock = session_lock(workspace, session);
+    let lock = scoped_lock("plan", workspace, session_key(session));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _xlock = match acquire_cross_lock(workspace, session) {
+        Ok(lock) => lock,
+        Err(error) => return json_err(error),
+    };
 
     if let Some(mut plan) = read_plan_map(workspace, session, true) {
         plan.insert("status".to_string(), json!("cleared"));
@@ -627,5 +657,142 @@ mod tests {
         assert_eq!(text, "{\n  \"plan\": null\n}");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn fence_plan_dir_rejects_traversal_absolute_drive_unc_and_empty() {
+        let root = temp_workspace("fence-lexical");
+        for bad in [
+            "",
+            "   ",
+            "../../outside",
+            ".waw/plans/../../outside",
+            "..\\..\\outside",
+            "/etc/passwd",
+            "\\Windows\\System32",
+            "C:\\temp\\escape",
+            "C:/temp/escape",
+            "D:relative",
+            "\\\\server\\share\\plan",
+        ] {
+            assert!(
+                fence_plan_dir(&root, bad).is_err(),
+                "expected fence_plan_dir to reject {bad:?}"
+            );
+        }
+        let ok = fence_plan_dir(&root, ".waw/plans/abc123").unwrap();
+        assert!(ok.ends_with(Path::new(".waw").join("plans").join("abc123")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fence_plan_dir_rejects_symlink_target() {
+        let root = temp_workspace("fence-symlink-root");
+        let outside = temp_workspace("fence-symlink-outside");
+        fs::create_dir_all(root.join(".waw/plans")).unwrap();
+        let link = root.join(".waw/plans/linked");
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if let Err(err) = std::os::windows::fs::symlink_dir(&outside, &link) {
+                if err.raw_os_error() == Some(1314) {
+                    let _ = fs::remove_dir_all(&root);
+                    let _ = fs::remove_dir_all(&outside);
+                    return;
+                }
+                panic!("failed to create symlink dir for test: {err}");
+            }
+        }
+
+        assert!(fence_plan_dir(&root, ".waw/plans/linked").is_err());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn write_plan_refuses_tampered_plan_dir_without_writing_outside() {
+        let root = temp_workspace("tampered-root");
+        let outside = temp_workspace("tampered-outside");
+        let escaped_rel = format!(
+            "../{}",
+            outside.file_name().unwrap().to_string_lossy()
+        );
+        let mut plan = json!({
+            "id": "p1",
+            "sessionId": "s1",
+            "kind": "problem",
+            "title": "Escape",
+            "objective": "Escape",
+            "status": "active",
+            "planDir": escaped_rel,
+            "todos": []
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        assert!(write_plan(&root, &mut plan).is_err());
+        assert!(!outside.join("meta.json").exists());
+        assert!(!outside.join("todos.json").exists());
+        assert!(!root.join(".waw/plans/s1.json").exists());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn concurrent_add_todo_preserves_every_todo() {
+        let root = temp_workspace("concurrent");
+        let (_, err) = parse_result(&create(
+            &json!({ "__sessionId": "s1", "objective": "Parallel adds", "weight": "quick" }),
+            &root,
+        ));
+        assert!(!err);
+
+        let workers = 6usize;
+        let per_worker = 4usize;
+        let mut handles = Vec::new();
+        for w in 0..workers {
+            let root_clone = root.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..per_worker {
+                    let (_, is_err) = parse_result(&add_todo(
+                        &json!({
+                            "__sessionId": "s1",
+                            "title": format!("worker-{w}-item-{i}")
+                        }),
+                        &root_clone,
+                    ));
+                    assert!(!is_err);
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let stored: Value = serde_json::from_str(
+            &fs::read_to_string(root.join(".waw/plans/s1.json")).unwrap(),
+        )
+        .unwrap();
+        let todos = stored["todos"].as_array().unwrap();
+        // 3 initial quick-template todos + workers * per_worker added todos.
+        assert_eq!(todos.len(), 3 + workers * per_worker);
+        for w in 0..workers {
+            for i in 0..per_worker {
+                let expected = format!("worker-{w}-item-{i}");
+                assert!(
+                    todos.iter().any(|t| t["title"].as_str() == Some(&expected)),
+                    "missing todo {expected}"
+                );
+            }
+        }
+        assert!(!root.join(".waw/plans/s1.lock").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

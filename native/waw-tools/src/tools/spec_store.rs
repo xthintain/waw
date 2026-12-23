@@ -4,7 +4,7 @@
 //! answer directly from disk; `index.json` files are written as derived caches.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,6 +12,8 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::file_atomic::write_bytes_atomic;
+use super::path_fence::reject_symlink_target;
 use super::spec_sections::{
     estimate_tokens, first_heading, split_sections, strip_heading_prefix, utf16_len, DocSection,
 };
@@ -94,20 +96,95 @@ pub struct WorkspaceIndex {
 }
 
 pub struct SpecPaths {
+    pub workspace_root: PathBuf,
     pub specs_dir: PathBuf,
     pub specify_dir: PathBuf,
     pub constitution: PathBuf,
 }
 
-pub fn spec_paths(workspace_root: &Path) -> SpecPaths {
-    SpecPaths {
-        specs_dir: workspace_root.join(SPECS_DIR),
-        specify_dir: workspace_root.join(SPECIFY_DIR),
-        constitution: workspace_root
-            .join(SPECIFY_DIR)
-            .join("memory")
-            .join("constitution.md"),
+fn reject_unsafe_rel(rel: &str) -> Result<(), String> {
+    if rel.trim().is_empty() {
+        return Err("spec path must not be empty".to_string());
     }
+    let bytes = rel.as_bytes();
+    if rel.starts_with("\\\\")
+        || rel.starts_with('/')
+        || rel.starts_with('\\')
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    {
+        return Err(format!("path escapes workspace root: {rel}"));
+    }
+    if rel.split(['/', '\\']).any(|seg| seg == "..") {
+        return Err(format!("path escapes workspace root: {rel}"));
+    }
+    let candidate = Path::new(rel);
+    if candidate.is_absolute() || candidate.has_root() {
+        return Err(format!("path escapes workspace root: {rel}"));
+    }
+    for component in candidate.components() {
+        match component {
+            Component::ParentDir | Component::Prefix(_) | Component::RootDir => {
+                return Err(format!("path escapes workspace root: {rel}"));
+            }
+            Component::CurDir | Component::Normal(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a workspace-relative spec path inside `workspace`, refusing traversal
+/// or symlinks escaping the workspace root.
+pub fn fence_rel(workspace: &Path, rel: &str) -> Result<PathBuf, String> {
+    reject_unsafe_rel(rel)?;
+    super::fs::resolve_against_root(workspace, rel)
+}
+
+/// Resolve a workspace-relative spec write target, also refusing any symlink
+/// component within `rel` (even if its destination stays inside `workspace`).
+pub fn fence_write_rel(workspace: &Path, rel: &str) -> Result<PathBuf, String> {
+    let mut prefix = String::new();
+    for part in rel.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        let resolved = fence_rel(workspace, &prefix)?;
+        reject_symlink_target(&resolved)?;
+    }
+    let target = fence_rel(workspace, rel)?;
+    reject_symlink_target(&target)?;
+    Ok(target)
+}
+
+/// Ensure a workspace-relative spec directory exists without traversing or
+/// creating through symlinks.
+pub fn ensure_dir_rel(workspace: &Path, rel: &str) -> Result<PathBuf, String> {
+    let dir = fence_write_rel(workspace, rel)?;
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "refusing to write through symlink: {}",
+                dir.display()
+            ));
+        }
+        if !meta.is_dir() {
+            return Err(format!("expected directory: {}", dir.display()));
+        }
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+pub fn spec_paths(workspace_root: &Path) -> Result<SpecPaths, String> {
+    Ok(SpecPaths {
+        workspace_root: workspace_root.to_path_buf(),
+        specs_dir: fence_rel(workspace_root, SPECS_DIR)?,
+        specify_dir: fence_rel(workspace_root, SPECIFY_DIR)?,
+        constitution: fence_rel(workspace_root, CONSTITUTION_PATH)?,
+    })
 }
 
 pub fn is_spec_stage(value: &str) -> bool {
@@ -207,10 +284,8 @@ pub fn load_template(
     name: &str,
     templates_dir: Option<&Path>,
 ) -> Result<String, String> {
-    let local = paths
-        .specify_dir
-        .join("templates")
-        .join(format!("{name}-template.md"));
+    let local_rel = format!("{SPECIFY_DIR}/templates/{name}-template.md");
+    let local = fence_rel(&paths.workspace_root, &local_rel)?;
     if local.exists() {
         return fs::read_to_string(&local)
             .map_err(|e| format!("read {}: {e}", local.display()));
@@ -219,34 +294,38 @@ pub fn load_template(
 }
 
 pub fn seed_templates(paths: &SpecPaths, templates_dir: Option<&Path>) -> Result<(), String> {
-    let dir = paths.specify_dir.join("templates");
-    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let dir_rel = format!("{SPECIFY_DIR}/templates");
+    ensure_dir_rel(&paths.workspace_root, &dir_rel)?;
     for name in ["spec", "plan", "tasks", "checklist", "constitution"] {
-        let target = dir.join(format!("{name}-template.md"));
+        let target_rel = format!("{dir_rel}/{name}-template.md");
+        let target = fence_write_rel(&paths.workspace_root, &target_rel)?;
         if target.exists() {
             continue;
         }
         if let Some(text) = shipped_template(name, templates_dir) {
-            fs::write(&target, text).map_err(|e| format!("write {}: {e}", target.display()))?;
+            write_bytes_atomic(&target, text.as_bytes())?;
         }
     }
     Ok(())
 }
 
 pub fn seed_constitution(paths: &SpecPaths, templates_dir: Option<&Path>) -> Result<(), String> {
+    let target = fence_write_rel(&paths.workspace_root, CONSTITUTION_PATH)?;
     if paths.constitution.exists() {
         return Ok(());
     }
     let text = load_template(paths, "constitution", templates_dir)?;
-    if let Some(parent) = paths.constitution.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-    }
-    fs::write(&paths.constitution, text)
-        .map_err(|e| format!("write {}: {e}", paths.constitution.display()))
+    ensure_dir_rel(&paths.workspace_root, &format!("{SPECIFY_DIR}/memory"))?;
+    write_bytes_atomic(&target, text.as_bytes())
 }
 
-fn read_artifact(dir: &Path, file: &str, id: &str) -> Result<Option<ArtifactEntry>, String> {
-    let abs = dir.join(file);
+fn read_artifact(
+    workspace: &Path,
+    dir_rel: &str,
+    file: &str,
+    id: &str,
+) -> Result<Option<ArtifactEntry>, String> {
+    let abs = fence_rel(workspace, &format!("{dir_rel}/{file}"))?;
     let Some((is_dir, _)) = mtime_ms(&abs) else {
         return Ok(None);
     };
@@ -278,50 +357,75 @@ fn read_artifact(dir: &Path, file: &str, id: &str) -> Result<Option<ArtifactEntr
     }))
 }
 
-pub fn scan_feature(dir: &Path) -> Result<Vec<ArtifactEntry>, String> {
+pub fn scan_feature(paths: &SpecPaths, id: &str) -> Result<Vec<ArtifactEntry>, String> {
+    let dir_rel = format!("{SPECS_DIR}/{id}");
+    let dir = fence_rel(&paths.workspace_root, &dir_rel)?;
     let mut entries = Vec::new();
-    for &id in KNOWN_ARTIFACT_ORDER {
-        if let Some(found) = read_artifact(dir, &format!("{id}.md"), id)? {
+    for &artifact_id in KNOWN_ARTIFACT_ORDER {
+        if let Some(found) = read_artifact(
+            &paths.workspace_root,
+            &dir_rel,
+            &format!("{artifact_id}.md"),
+            artifact_id,
+        )? {
             entries.push(found);
         }
     }
-    if let Some((true, _)) = mtime_ms(&dir.join("contracts")) {
-        if let Some(found) = read_artifact(dir, "contracts", "contracts")? {
+    let contracts_abs = fence_rel(&paths.workspace_root, &format!("{dir_rel}/contracts"))?;
+    if let Some((true, _)) = mtime_ms(&contracts_abs) {
+        if let Some(found) = read_artifact(&paths.workspace_root, &dir_rel, "contracts", "contracts")?
+        {
             entries.push(found);
         }
     }
-    let mut names = readdir_names(dir)?;
+    let mut names = readdir_names(&dir)?;
     names.sort();
     for name in names {
         if !name.ends_with(".md") {
             continue;
         }
-        let id = &name[..name.len() - 3];
-        if KNOWN_ARTIFACT_ORDER.contains(&id) {
+        let artifact_id = &name[..name.len() - 3];
+        if KNOWN_ARTIFACT_ORDER.contains(&artifact_id) {
             continue;
         }
-        if let Some(found) = read_artifact(dir, &name, id)? {
+        if let Some(found) = read_artifact(&paths.workspace_root, &dir_rel, &name, artifact_id)? {
             entries.push(found);
         }
     }
     Ok(entries)
 }
 
-fn read_stage(dir: &Path) -> String {
-    let file = dir.join("index.json");
+fn read_stage(workspace: &Path, id: &str) -> Result<String, String> {
+    let file = fence_rel(workspace, &format!("{SPECS_DIR}/{id}/index.json"))?;
     if let Ok(text) = fs::read_to_string(&file) {
         if let Ok(value) = serde_json::from_str::<Value>(&text) {
             if let Some(stage) = value.get("stage").and_then(Value::as_str) {
                 if is_spec_stage(stage) {
-                    return stage.to_string();
+                    return Ok(stage.to_string());
                 }
             }
         }
     }
-    "specify".to_string()
+    Ok("specify".to_string())
 }
 
-pub fn write_feature_index(specs_dir: &Path, entry: &FeatureEntry) -> Result<(), String> {
+fn feature_index_unchanged(existing: &str, expected: &Value) -> bool {
+    let Ok(mut cur) = serde_json::from_str::<Value>(existing) else {
+        return false;
+    };
+    let (Some(cur_obj), Some(exp_obj)) = (cur.as_object_mut(), expected.as_object()) else {
+        return false;
+    };
+    let mut exp_cmp = exp_obj.clone();
+    cur_obj.remove("updatedAt");
+    exp_cmp.remove("updatedAt");
+    cur_obj == &exp_cmp
+}
+
+pub fn write_feature_index(paths: &SpecPaths, entry: &FeatureEntry) -> Result<(), String> {
+    if !is_valid_feature_id(&entry.id) {
+        return Err(format!("invalid feature id: {}", entry.id));
+    }
     let body = json!({
         "version": 1,
         "id": entry.id,
@@ -332,30 +436,40 @@ pub fn write_feature_index(specs_dir: &Path, entry: &FeatureEntry) -> Result<(),
     });
     let text = serde_json::to_string_pretty(&body)
         .map_err(|e| format!("json encode failed: {e}"))?;
-    let target = specs_dir.join(&entry.id).join("index.json");
-    fs::write(&target, format!("{text}\n"))
-        .map_err(|e| format!("write {}: {e}", target.display()))
+    let dir_rel = format!("{SPECS_DIR}/{}", entry.id);
+    ensure_dir_rel(&paths.workspace_root, &dir_rel)?;
+    let target = fence_write_rel(&paths.workspace_root, &format!("{dir_rel}/index.json"))?;
+    let payload = format!("{text}\n");
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            if let Ok(existing) = fs::read_to_string(&target) {
+                if existing == payload || feature_index_unchanged(&existing, &body) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    write_bytes_atomic(&target, payload.as_bytes())
 }
 
 pub fn write_workspace_index(paths: &SpecPaths, index: &WorkspaceIndex) -> Result<(), String> {
-    fs::create_dir_all(&paths.specify_dir)
-        .map_err(|e| format!("mkdir {}: {e}", paths.specify_dir.display()))?;
+    ensure_dir_rel(&paths.workspace_root, SPECIFY_DIR)?;
     let text = serde_json::to_string_pretty(index)
         .map_err(|e| format!("json encode failed: {e}"))?;
     let target = paths.specify_dir.join("index.json");
-    fs::write(&target, format!("{text}\n"))
-        .map_err(|e| format!("write {}: {e}", target.display()))
+    reject_symlink_target(&target)?;
+    write_bytes_atomic(&target, format!("{text}\n").as_bytes())
 }
 
-pub fn scan_feature_entry(specs_dir: &Path, id: &str) -> Result<Option<FeatureEntry>, String> {
+pub fn scan_feature_entry(paths: &SpecPaths, id: &str) -> Result<Option<FeatureEntry>, String> {
     if !is_valid_feature_id(id) {
         return Ok(None);
     }
-    let dir = specs_dir.join(id);
+    let dir = fence_rel(&paths.workspace_root, &format!("{SPECS_DIR}/{id}"))?;
     let Some((_, mtime)) = mtime_ms(&dir) else {
         return Ok(None);
     };
-    let artifacts = scan_feature(&dir)?;
+    let artifacts = scan_feature(paths, id)?;
     let title = artifacts
         .iter()
         .find(|a| a.id == "spec")
@@ -364,37 +478,39 @@ pub fn scan_feature_entry(specs_dir: &Path, id: &str) -> Result<Option<FeatureEn
     let entry = FeatureEntry {
         id: id.to_string(),
         title,
-        stage: read_stage(&dir),
+        stage: read_stage(&paths.workspace_root, id)?,
         dir: format!("{SPECS_DIR}/{id}"),
         updated_at: mtime,
         artifacts,
     };
-    write_feature_index(specs_dir, &entry)?;
+    write_feature_index(paths, &entry)?;
     Ok(Some(entry))
 }
 
-pub fn list_feature_ids(specs_dir: &Path) -> Result<Vec<String>, String> {
+pub fn list_feature_ids(paths: &SpecPaths) -> Result<Vec<String>, String> {
+    let specs_dir = &paths.specs_dir;
     if !specs_dir.exists() {
         return Ok(Vec::new());
     }
-    let mut stamped: Vec<(String, f64)> = readdir_names(specs_dir)?
-        .into_iter()
-        .filter(|name| is_valid_feature_id(name))
-        .map(|id| {
-            let at = mtime_ms(&specs_dir.join(&id)).map(|(_, ms)| ms).unwrap_or(0.0);
-            (id, at)
-        })
-        .collect();
+    let mut stamped: Vec<(String, f64)> = Vec::new();
+    for name in readdir_names(specs_dir)? {
+        if !is_valid_feature_id(&name) {
+            continue;
+        }
+        let dir = fence_rel(&paths.workspace_root, &format!("{SPECS_DIR}/{name}"))?;
+        let at = mtime_ms(&dir).map(|(_, ms)| ms).unwrap_or(0.0);
+        stamped.push((name, at));
+    }
     stamped.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     Ok(stamped.into_iter().map(|(id, _)| id).collect())
 }
 
 pub fn scan_workspace(workspace_root: &Path) -> Result<WorkspaceIndex, String> {
-    let paths = spec_paths(workspace_root);
-    let ids = list_feature_ids(&paths.specs_dir)?;
+    let paths = spec_paths(workspace_root)?;
+    let ids = list_feature_ids(&paths)?;
     let mut features = Vec::new();
     for id in ids {
-        let Some(entry) = scan_feature_entry(&paths.specs_dir, &id)? else {
+        let Some(entry) = scan_feature_entry(&paths, &id)? else {
             continue;
         };
         let tokens: usize = entry.artifacts.iter().map(|a| a.tokens).sum();
@@ -417,8 +533,8 @@ pub fn scan_workspace(workspace_root: &Path) -> Result<WorkspaceIndex, String> {
     Ok(index)
 }
 
-pub fn advance_stage(specs_dir: &Path, id: &str, stage: &str) -> Result<(), String> {
-    let Some(mut entry) = scan_feature_entry(specs_dir, id)? else {
+pub fn advance_stage(paths: &SpecPaths, id: &str, stage: &str) -> Result<(), String> {
+    let Some(mut entry) = scan_feature_entry(paths, id)? else {
         return Ok(());
     };
     let next_idx = SPEC_STAGES.iter().position(|&s| s == stage);
@@ -431,5 +547,162 @@ pub fn advance_stage(specs_dir: &Path, id: &str, stage: &str) -> Result<(), Stri
         return Ok(());
     }
     entry.stage = stage.to_string();
-    write_feature_index(specs_dir, &entry)
+    write_feature_index(paths, &entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_pair(tag: &str) -> (PathBuf, PathBuf) {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!(
+            "waw-spec-store-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        (ws, outside)
+    }
+
+    fn make_dir_link(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).unwrap();
+            true
+        }
+        #[cfg(windows)]
+        {
+            match std::os::windows::fs::symlink_dir(target, link) {
+                Ok(()) => true,
+                Err(err) if err.raw_os_error() == Some(1314) => false,
+                Err(err) => panic!("symlink_dir failed: {err}"),
+            }
+        }
+    }
+
+    fn make_file_link(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).unwrap();
+            true
+        }
+        #[cfg(windows)]
+        {
+            match std::os::windows::fs::symlink_file(target, link) {
+                Ok(()) => true,
+                Err(err) if err.raw_os_error() == Some(1314) => false,
+                Err(err) => panic!("symlink_file failed: {err}"),
+            }
+        }
+    }
+
+    #[test]
+    fn fence_rel_rejects_traversal_and_absolute_paths() {
+        let (ws, _) = temp_pair("reject-rel");
+        for bad in [
+            "",
+            "   ",
+            "../outside",
+            "specs/../../outside",
+            "/etc/passwd",
+            "\\Windows\\System32",
+            "\\\\server\\share\\file",
+            "C:\\Windows\\win.ini",
+            "C:relative",
+        ] {
+            assert!(fence_rel(&ws, bad).is_err(), "expected err for {bad:?}");
+        }
+        let _ = fs::remove_dir_all(ws.parent().unwrap());
+    }
+
+    #[test]
+    fn rejects_symlinked_spec_directories_and_files() {
+        let (ws, outside) = temp_pair("symlinks");
+        let ext_file = outside.join("secret.md");
+        fs::write(&ext_file, "# Secret\n").unwrap();
+
+        // 1. Symlinked specs/
+        if make_dir_link(&outside, &ws.join("specs")) {
+            assert!(spec_paths(&ws).is_err());
+            fs::remove_dir(ws.join("specs")).unwrap();
+        } else {
+            let _ = fs::remove_dir_all(ws.parent().unwrap());
+            return;
+        }
+
+        // 2. Symlinked .specify/
+        assert!(make_dir_link(&outside, &ws.join(".specify")));
+        assert!(spec_paths(&ws).is_err());
+        fs::remove_dir(ws.join(".specify")).unwrap();
+
+        // 3. Symlinked .specify/templates/
+        fs::create_dir_all(ws.join(".specify")).unwrap();
+        assert!(make_dir_link(&outside, &ws.join(".specify/templates")));
+        let paths = spec_paths(&ws).unwrap();
+        assert!(seed_templates(&paths, None).is_err());
+        assert!(load_template(&paths, "spec", None).is_err());
+        fs::remove_dir(ws.join(".specify/templates")).unwrap();
+
+        // 4. Symlinked specs/001-x/
+        fs::create_dir_all(ws.join("specs")).unwrap();
+        assert!(make_dir_link(&outside, &ws.join("specs/001-x")));
+        assert!(scan_feature_entry(&paths, "001-x").is_err());
+        assert!(fence_write_rel(&ws, "specs/001-x/spec.md").is_err());
+        fs::remove_dir(ws.join("specs/001-x")).unwrap();
+
+        // 5. Symlinked specs/001-x/contracts/
+        fs::create_dir_all(ws.join("specs/001-x")).unwrap();
+        assert!(make_dir_link(&outside, &ws.join("specs/001-x/contracts")));
+        assert!(scan_feature(&paths, "001-x").is_err());
+        assert!(ensure_dir_rel(&ws, "specs/001-x/contracts").is_err());
+        fs::remove_dir(ws.join("specs/001-x/contracts")).unwrap();
+
+        // 6. Symlinked specs/001-x/spec.md
+        assert!(make_file_link(&ext_file, &ws.join("specs/001-x/spec.md")));
+        assert!(scan_feature(&paths, "001-x").is_err());
+        assert!(fence_write_rel(&ws, "specs/001-x/spec.md").is_err());
+
+        let _ = fs::remove_dir_all(ws.parent().unwrap());
+    }
+
+    #[test]
+    fn scan_workspace_preserves_order_without_bumping_unchanged_feature_mtime() {
+        let (ws, _) = temp_pair("mtime-order");
+        let f1 = ws.join("specs/001-digest-engine");
+        let f2 = ws.join("specs/002-feature");
+        fs::create_dir_all(&f1).unwrap();
+        fs::write(f1.join("spec.md"), "# Digest Engine\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        fs::create_dir_all(&f2).unwrap();
+        fs::write(f2.join("spec.md"), "# Feature Two\n").unwrap();
+
+        let first = scan_workspace(&ws).unwrap();
+        let first_ids: Vec<_> = first.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(first_ids, vec!["002-feature", "001-digest-engine"]);
+        let f2_mtime_before = fs::metadata(&f2).unwrap().modified().unwrap();
+
+        // Update older feature so 001-digest-engine becomes newest.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let tmp_note = f1.join("plan.md");
+        fs::write(&tmp_note, "# Plan\n").unwrap();
+
+        let second = scan_workspace(&ws).unwrap();
+        let second_ids: Vec<_> = second.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(second_ids, vec!["001-digest-engine", "002-feature"]);
+        let f2_mtime_after = fs::metadata(&f2).unwrap().modified().unwrap();
+        assert_eq!(f2_mtime_before, f2_mtime_after);
+
+        // Rescan again to verify order does not flip.
+        let third = scan_workspace(&ws).unwrap();
+        let third_ids: Vec<_> = third.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(third_ids, vec!["001-digest-engine", "002-feature"]);
+
+        let _ = fs::remove_dir_all(ws.parent().unwrap());
+    }
 }

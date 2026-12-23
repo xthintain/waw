@@ -1,7 +1,15 @@
 // Cross-language parity for all 7 `cmd::plan::*` tools: the TS `planTools`
 // + `createPlanService` is the reference, the sidecar executes against the
 // same `.waw/plans/<session>.json` + `<planDir>/{meta,todos}.json` layout.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -366,5 +374,136 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
     expect(events).toHaveLength(2)
     expect((events[1] as { type: 'plan_updated'; plan: Plan | null }).plan).toBeNull()
     expect(await snapStore.read('s1')).toBeNull()
+  })
+
+  it('serializes concurrent PlanService and Rust sidecar mutations without lost updates', async () => {
+    const ws = writePlanFile(null)
+    const service = createPlanService(ws)
+    const created = await service.create({ objective: 'Concurrency test', weight: 'quick' }, 's1')
+    expect(created.ok).toBe(true)
+    if (!created.ok || !created.plan) throw new Error('failed to seed plan')
+    const planDir = created.plan.planDir
+
+    const expectedTitles: string[] = []
+    const secondClient = new WawTools(binary!)
+    try {
+      const perWriter = 10
+      const tasks: Array<Promise<void>> = []
+
+      tasks.push(
+        service.updateTodo({ todoId: 't1', status: 'completed' }, 's1').then((res) => {
+          expect(res.ok, `TS updateTodo t1 failed: ${res.ok ? '' : res.error}`).toBe(true)
+        }),
+      )
+      tasks.push(
+        rustCall('cmd::plan::update_todo', ws, { todoId: 't2', status: 'in_progress' }).then(
+          (res) => {
+            expect(res.isError === true, `Rust update_todo t2 failed: ${textOf(res)}`).toBe(false)
+          },
+        ),
+      )
+
+      for (let i = 0; i < perWriter; i += 1) {
+        const tsTitle = `TS-${i}`
+        const rust1Title = `RUST1-${i}`
+        const rust2Title = `RUST2-${i}`
+        expectedTitles.push(tsTitle, rust1Title, rust2Title)
+
+        tasks.push(
+          service.addTodo({ title: tsTitle }, 's1').then((res) => {
+            expect(res.ok, `TS addTodo ${tsTitle} failed: ${res.ok ? '' : res.error}`).toBe(true)
+          }),
+        )
+        tasks.push(
+          rustCall('cmd::plan::add_todo', ws, { title: rust1Title }).then((res) => {
+            expect(res.isError === true, `Rust1 add_todo ${rust1Title}: ${textOf(res)}`).toBe(false)
+          }),
+        )
+        tasks.push(
+          secondClient
+            .call(
+              'cmd::plan::add_todo',
+              { title: rust2Title, __sessionId: 's1' },
+              { workspaceRoot: ws },
+            )
+            .then((res) => {
+              expect(res.isError === true, `Rust2 add_todo ${rust2Title}: ${textOf(res)}`).toBe(
+                false,
+              )
+            }),
+        )
+      }
+
+      await Promise.all(tasks)
+    } finally {
+      secondClient.close()
+    }
+
+    const disk = readDiskPlan(ws)
+    expect(disk.todos).toHaveLength(3 + expectedTitles.length)
+    const titles = new Set(disk.todos.map((t) => t.title))
+    for (const title of expectedTitles) {
+      expect(titles.has(title), `missing todo ${title}`).toBe(true)
+    }
+    expect(disk.todos.find((t) => t.id === 't1')?.status).toBe('completed')
+    expect(disk.todos.find((t) => t.id === 't2')?.status).toBe('in_progress')
+
+    const mirrorTodos = JSON.parse(readFileSync(join(ws, planDir, 'todos.json'), 'utf8'))
+    expect(mirrorTodos).toEqual(disk.todos)
+
+    const leftoverPlanDir = readdirSync(join(ws, '.waw', 'plans')).filter(
+      (name) => name.endsWith('.lock') || name.endsWith('.tmp'),
+    )
+    expect(leftoverPlanDir).toEqual([])
+    const leftoverMirrorDir = readdirSync(join(ws, planDir)).filter(
+      (name) => name.endsWith('.lock') || name.endsWith('.tmp'),
+    )
+    expect(leftoverMirrorDir).toEqual([])
+  })
+
+  it('refuses tampered planDir escaping the workspace on both TS and Rust', async () => {
+    const pairRoot = join(root, `tamper-${Math.random().toString(36).slice(2)}`)
+    const outsideDir = join(pairRoot, 'outside')
+    mkdirSync(outsideDir, { recursive: true })
+
+    for (const badPlanDir of ['../outside', outsideDir]) {
+      const ws = join(pairRoot, `ws-${Math.random().toString(36).slice(2)}`)
+      mkdirSync(join(ws, '.waw', 'plans'), { recursive: true })
+      const tampered: Plan = {
+        id: 'p1',
+        sessionId: 's1',
+        kind: 'feature',
+        weight: 'quick',
+        title: 'Tampered',
+        objective: 'Tampered planDir',
+        status: 'active',
+        planDir: badPlanDir,
+        createdAt: '2026-12-12T00:00:00.000Z',
+        updatedAt: '2026-12-12T00:00:00.000Z',
+        todos: [
+          {
+            id: 't1',
+            order: 1,
+            title: 'One',
+            mustComplete: true,
+            status: 'pending',
+            scaffoldStep: 'implement',
+            detailAnchor: '',
+            stage: 'implement',
+          },
+        ],
+      }
+      writeFileSync(join(ws, '.waw', 'plans', 's1.json'), JSON.stringify(tampered), 'utf8')
+
+      const rustRes = await rustCall('cmd::plan::add_todo', ws, { title: 'Rust escape' })
+      expect(rustRes.isError, `Rust should reject planDir=${badPlanDir}`).toBe(true)
+      expect(existsSync(join(outsideDir, 'meta.json'))).toBe(false)
+      expect(existsSync(join(outsideDir, 'todos.json'))).toBe(false)
+
+      const service = createPlanService(ws)
+      await expect(service.addTodo({ title: 'TS escape' }, 's1')).rejects.toThrow()
+      expect(existsSync(join(outsideDir, 'meta.json'))).toBe(false)
+      expect(existsSync(join(outsideDir, 'todos.json'))).toBe(false)
+    }
   })
 })

@@ -30,6 +30,10 @@ function templateDir(): string | null {
   return cachedDir
 }
 
+export function specTemplatesDir(): string | null {
+  return templateDir()
+}
+
 export type TemplateName = 'spec' | 'plan' | 'tasks' | 'checklist' | 'constitution'
 
 /** Template text, or null when this build shipped without the directory. */

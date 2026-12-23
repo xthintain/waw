@@ -55,6 +55,7 @@ import type {
   BdyNetdiskPort,
   DocumentPort,
   HostRestartPort,
+  NativeShellJobPort,
   TreePort,
 } from '../agent/desktop-ports/types.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
@@ -79,6 +80,8 @@ export function kernelFeed(
     bdy?: BdyNetdiskPort
     /** The host's Rust tool runtime; forwarded to the composition. */
     nativeTools?: NativeToolPort
+    /** Native shell jobs for the foreground budget; forwarded to the composition. */
+    nativeShell?: NativeShellJobPort
     /** The host's engineering-tree view; forwarded to the composition. */
     tree?: TreePort
     /** The host's document kernel view; forwarded to the composition. */
@@ -168,16 +171,29 @@ export function kernelFeed(
    */
   let sessionSaveChain: Promise<unknown> = Promise.resolve()
 
-  const emit = (e: AgentEvent, forSession: string | null = activeId, forRequest?: string): void => {
+  const emit = (e: AgentEvent, forSession?: string | null, forRequest?: string): void => {
     // Stamp every event with the conversation/run it belongs to. A run outlives
     // the UI's selection (the user may open another session while it works), so
     // the consumer cannot infer ownership from "whatever is active now".
+    const resolvedSession =
+      forSession !== undefined
+        ? forSession
+        : typeof e.sessionId === 'string' && e.sessionId
+          ? e.sessionId
+          : activeId
     const tagged = {
       ...e,
-      sessionId: forSession || undefined,
+      sessionId: resolvedSession || undefined,
       ...(forRequest ? { requestId: forRequest } : {}),
     } as AgentEvent
     subs.forEach((cb) => cb(tagged))
+  }
+
+  const emitScoped = (event: AgentEvent, sessionId?: string): void => {
+    const explicit =
+      typeof event.sessionId === 'string' && event.sessionId ? event.sessionId : undefined
+    const sid = sessionId ?? explicit ?? activeId
+    emit(event, sid, sid ? states.get(sid)?.checkpoint?.requestId : undefined)
   }
 
   /**
@@ -649,8 +665,7 @@ export function kernelFeed(
     // The same tagging `kernel.bundled.setEmit` gives a mechanism's event: the
     // conversation it names, plus the run currently open on it.
     onEvent: (event, sessionId) => {
-      const sid = sessionId ?? activeId
-      emit(event, sid, sid ? states.get(sid)?.checkpoint?.requestId : undefined)
+      emitScoped(event, sessionId)
     },
   }
   const kernel = createComposition(cfg, {
@@ -659,6 +674,7 @@ export function kernelFeed(
     ...(fixedLlm ? { llm: fixedLlm } : {}),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
     ...(opts.nativeTools ? { nativeTools: opts.nativeTools } : {}),
+    ...(opts.nativeShell ? { nativeShell: opts.nativeShell } : {}),
     ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.document ? { document: opts.document } : {}),
     ...(opts.hostRestart ? { hostRestart: opts.hostRestart } : {}),
@@ -1250,8 +1266,7 @@ export function kernelFeed(
   // run slot, so the feed attaches the conversation and the run open on it —
   // the same tagging every other event gets.
   kernel.bundled.setEmit((event, sessionId) => {
-    const sid = sessionId ?? activeId
-    emit(event, sid, sid ? states.get(sid)?.checkpoint?.requestId : undefined)
+    emitScoped(event, sessionId)
   })
   return api
 }

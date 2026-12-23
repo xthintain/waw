@@ -166,4 +166,27 @@ describe('concurrent edits', () => {
     expect((await service.read('a'))!.todos.some((todo) => todo.title === 'a-1')).toBe(true)
     expect((await service.read('b'))!.todos.some((todo) => todo.title === 'b-1')).toBe(true)
   })
+
+  it('preserves concurrent updates across separate PlanService instances via lockfile', async () => {
+    const root = workspace()
+    const serviceA = createPlanService(root)
+    const serviceB = createPlanService(root)
+    const created = await serviceA.create({ objective: '跨实例并发写', kind: 'feature' }, 's-x')
+    if (!created.ok || !created.plan) throw new Error('plan missing')
+    const first = created.plan.todos[0]!.id
+
+    const [addedA, updatedB, addedB] = await Promise.all([
+      serviceA.addTodo({ title: '实例 A 新增' }, 's-x'),
+      serviceB.updateTodo({ todoId: first, status: 'completed' }, 's-x'),
+      serviceB.addTodo({ title: '实例 B 新增' }, 's-x'),
+    ])
+    expect(addedA.ok).toBe(true)
+    expect(updatedB.ok).toBe(true)
+    expect(addedB.ok).toBe(true)
+
+    const after = await serviceA.read('s-x')
+    expect(after!.todos.some((todo) => todo.title === '实例 A 新增')).toBe(true)
+    expect(after!.todos.some((todo) => todo.title === '实例 B 新增')).toBe(true)
+    expect(after!.todos.find((todo) => todo.id === first)!.status).toBe('completed')
+  })
 })

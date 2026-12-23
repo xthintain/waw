@@ -8,13 +8,23 @@
  * silently overwritten. Those three things live here; the schemas live with
  * their own domain.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { renameWithRetry } from '../local/atomic-rename.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 
 const SAFE_STATE_DIR = /^[a-zA-Z0-9._-]+$/
 const WIN_RESERVED_DEVICE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/
+const DEFAULT_LOCK_TIMEOUT_MS = 10_000
+const DEFAULT_STALE_LOCK_MS = 30_000
+const LOCK_RETRY_MIN_MS = 10
+const LOCK_RETRY_MAX_MS = 40
+let tempSeq = 0
+
+export interface LockFileOptions {
+  timeoutMs?: number
+  staleMs?: number
+}
 
 /**
  * Session ids are UUIDs; fall back to 'current' when a handler is invoked
@@ -45,6 +55,103 @@ export function sessionFilePath(workspaceRoot: string, dir: string, id?: string)
   return fenced.path
 }
 
+/** `.waw/<dir>/<sessionKey>.lock` — cross-process lockfile paired with `sessionFilePath`. */
+export function sessionLockPath(workspaceRoot: string, dir: string, id?: string): string {
+  assertSafeStateDir(dir)
+  const relativePath = `.waw/${dir}/${sessionKey(id)}.lock`
+  const fenced = resolvePathAgainstRoots(workspaceRoot, relativePath)
+  if (!fenced.ok) throw new Error(`非法的会话锁路径：${fenced.reason}`)
+  return fenced.path
+}
+
+async function assertNotSymlinkTarget(file: string): Promise<void> {
+  try {
+    const st = await lstat(file)
+    if (st.isSymbolicLink()) throw new Error(`拒绝通过符号链接写入：${file}`)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
+    throw err
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Acquire a cross-process lockfile via exclusive create (`O_CREAT | O_EXCL`),
+ * write metadata and close the handle immediately (critical on Windows so
+ * stale-lock eviction can unlink without hitting an open-handle sharing error).
+ */
+export async function withLockFile<T>(
+  lockPath: string,
+  fn: () => Promise<T>,
+  opts: LockFileOptions = {},
+): Promise<T> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
+  const staleMs = opts.staleMs ?? DEFAULT_STALE_LOCK_MS
+  const deadline = Date.now() + timeoutMs
+  await mkdir(dirname(lockPath), { recursive: true })
+
+  for (;;) {
+    try {
+      const handle = await open(lockPath, 'wx')
+      try {
+        await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }), 'utf8')
+      } catch (err) {
+        await handle.close().catch(() => {})
+        await unlink(lockPath).catch(() => {})
+        throw err
+      }
+      await handle.close()
+      break
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code
+      if (code !== 'EEXIST') throw err
+
+      let evicted = false
+      try {
+        const st = await lstat(lockPath)
+        if (st.isSymbolicLink()) throw new Error(`拒绝使用符号链接锁文件：${lockPath}`)
+        if (Date.now() - st.mtimeMs > staleMs) {
+          await unlink(lockPath).catch((unlinkErr) => {
+            const uCode = (unlinkErr as NodeJS.ErrnoException | null)?.code
+            if (
+              uCode !== 'ENOENT' &&
+              uCode !== 'EPERM' &&
+              uCode !== 'EACCES' &&
+              uCode !== 'EBUSY'
+            ) {
+              throw unlinkErr
+            }
+          })
+          evicted = true
+        }
+      } catch (statErr) {
+        if ((statErr as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+          evicted = true
+        } else {
+          throw statErr
+        }
+      }
+
+      if (evicted) continue
+      if (Date.now() >= deadline) {
+        throw new Error(`获取锁超时（${timeoutMs}ms）：${lockPath}`)
+      }
+      const delayMs =
+        LOCK_RETRY_MIN_MS + Math.floor(Math.random() * (LOCK_RETRY_MAX_MS - LOCK_RETRY_MIN_MS + 1))
+      await sleep(delayMs)
+    }
+  }
+
+  try {
+    return await fn()
+  } finally {
+    await unlink(lockPath).catch(() => {})
+  }
+}
+
 /**
  * Read and parse a JSON file, quarantining one we cannot parse.
  *
@@ -71,10 +178,17 @@ export async function readJsonQuarantining<T>(file: string): Promise<T | null> {
   }
 }
 
-/** Write through a sibling temp file, so a reader never sees a half file. */
+/** Write through a unique sibling temp file, so a reader never sees a half file. */
 export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
-  await mkdir(join(file, '..'), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-  await renameWithRetry(tmp, file)
+  await assertNotSymlinkTarget(file)
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${tempSeq++}.tmp`
+  try {
+    await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+    await assertNotSymlinkTarget(file)
+    await renameWithRetry(tmp, file)
+  } catch (err) {
+    await unlink(tmp).catch(() => {})
+    throw err
+  }
 }

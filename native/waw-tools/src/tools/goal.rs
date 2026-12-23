@@ -11,12 +11,12 @@
 //! reference implementation and the fallback.
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Map, Value};
 
+use super::file_atomic::{scoped_lock, write_json_atomic};
 use super::result::{arg_string, js_string, ToolResult};
 
 const PLAN_OBJECTIVE_MAX: usize = 4_000;
@@ -36,10 +36,9 @@ fn session_key(id: Option<&str>) -> String {
     }
 }
 
-fn goal_file(root: &Path, id: Option<&str>) -> PathBuf {
-    root.join(".waw")
-        .join("goals")
-        .join(format!("{}.json", session_key(id)))
+fn goal_file(root: &Path, id: Option<&str>) -> Result<PathBuf, String> {
+    let relative = format!(".waw/goals/{}.json", session_key(id));
+    super::fs::resolve_against_root(root, &relative)
 }
 
 fn now_iso() -> String {
@@ -54,7 +53,7 @@ fn now_millis() -> u128 {
 }
 
 fn read_goal(root: &Path, id: Option<&str>) -> Option<Map<String, Value>> {
-    let file = goal_file(root, id);
+    let file = goal_file(root, id).ok()?;
     let text = fs::read_to_string(&file).ok()?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(object)) => Some(object),
@@ -74,38 +73,9 @@ fn read_goal(root: &Path, id: Option<&str>) -> Option<Map<String, Value>> {
 /// `updatedAt` is refreshed here, exactly like the TS `writeGoal`: callers build
 /// the object they want to return and this is the one place the clock is read.
 fn write_goal(root: &Path, goal: &mut Map<String, Value>, id: Option<&str>) -> Result<(), String> {
-    let file = goal_file(root, id);
+    let file = goal_file(root, id)?;
     goal.insert("updatedAt".to_string(), Value::String(now_iso()));
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("mkdir {}: {error}", parent.display()))?;
-    }
-    let tmp = format!("{}.{}.tmp", file.display(), std::process::id());
-    let text = serde_json::to_string_pretty(&Value::Object(goal.clone()))
-        .map_err(|error| format!("json encode failed: {error}"))?;
-    fs::write(&tmp, format!("{text}\n")).map_err(|error| format!("write {tmp}: {error}"))?;
-    // The TS `renameWithRetry` is Windows-only on purpose: a sharing violation
-    // there is transient, while EACCES/EPERM on POSIX is structural. Keep that
-    // distinction instead of retrying every platform.
-    let delays: &[u64] = if cfg!(windows) {
-        &[20, 40, 80, 160]
-    } else {
-        &[]
-    };
-    let mut attempt = 0;
-    loop {
-        match fs::rename(&tmp, &file) {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let Some(delay) = delays.get(attempt) else {
-                    let _ = fs::remove_file(&tmp);
-                    return Err(format!("rename {}: {error}", file.display()));
-                };
-                thread::sleep(Duration::from_millis(*delay));
-                attempt += 1;
-            }
-        }
-    }
+    write_json_atomic(&file, &Value::Object(goal.clone()))
 }
 
 fn current_goal(root: &Path, id: Option<&str>) -> Option<Map<String, Value>> {
@@ -253,6 +223,8 @@ fn update_complete(
 
 pub fn get(args: &Value, root: &Path) -> ToolResult {
     let session = arg_string(args, "__sessionId");
+    let lock = scoped_lock("goal", root, &session_key(Some(&session)));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let goal = current_goal(root, Some(&session));
     let remaining = goal.as_ref().and_then(|goal| {
         let budget = goal.get("tokenBudget")?.as_f64()?;
@@ -268,6 +240,8 @@ pub fn get(args: &Value, root: &Path) -> ToolResult {
 pub fn update(args: &Value, root: &Path) -> ToolResult {
     let status = arg_string(args, "status");
     let session = arg_string(args, "__sessionId");
+    let lock = scoped_lock("goal", root, &session_key(Some(&session)));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let current = current_goal(root, Some(&session));
     if status == "awaiting_confirm" {
         return update_awaiting(root, Some(&session), args, current);
@@ -281,6 +255,8 @@ pub fn update(args: &Value, root: &Path) -> ToolResult {
 pub fn control(args: &Value, root: &Path) -> ToolResult {
     let action = arg_string(args, "action");
     let session = arg_string(args, "__sessionId");
+    let lock = scoped_lock("goal", root, &session_key(Some(&session)));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let current = current_goal(root, Some(&session));
 
     if action == "clear" {
@@ -336,4 +312,140 @@ pub fn control(args: &Value, root: &Path) -> ToolResult {
         return error(message);
     }
     ToolResult::json(&goal_json(Some(&goal), None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
+
+    fn temp_workspace(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "waw-goal-{tag}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn parse_result(result: &ToolResult) -> (Value, bool) {
+        let body = serde_json::to_value(result).unwrap();
+        let text = body["content"][0]["text"].as_str().unwrap();
+        let is_err = body["isError"].as_bool().unwrap_or(false);
+        (
+            serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_string())),
+            is_err,
+        )
+    }
+
+    #[test]
+    fn concurrent_update_and_control_leave_valid_state_and_no_tmp_files() {
+        let root = temp_workspace("concurrent");
+        let (_, is_err) = parse_result(&update(
+            &json!({
+                "__sessionId": "s1",
+                "status": "awaiting_confirm",
+                "objective": "Ship atomic goals",
+                "clarifiedObjective": "Ship atomic goals"
+            }),
+            &root,
+        ));
+        assert!(!is_err);
+        let (_, is_err) = parse_result(&control(
+            &json!({ "__sessionId": "s1", "action": "activate" }),
+            &root,
+        ));
+        assert!(!is_err);
+
+        let mut handles = Vec::new();
+        for i in 0..8 {
+            let root_clone = root.clone();
+            handles.push(thread::spawn(move || {
+                for _ in 0..5 {
+                    let action = if i % 2 == 0 { "pause" } else { "resume" };
+                    let _ = control(
+                        &json!({ "__sessionId": "s1", "action": action }),
+                        &root_clone,
+                    );
+                    let _ = update(
+                        &json!({
+                            "__sessionId": "s1",
+                            "status": "awaiting_confirm",
+                            "clarifiedObjective": format!("refined-{i}")
+                        }),
+                        &root_clone,
+                    );
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let (state, is_err) = parse_result(&get(&json!({ "__sessionId": "s1" }), &root));
+        assert!(!is_err);
+        assert!(state["goal"].is_object());
+        let status = state["goal"]["status"].as_str().unwrap();
+        assert!(matches!(status, "active" | "paused" | "awaiting_confirm"));
+
+        let leftovers: Vec<_> = fs::read_dir(root.join(".waw/goals"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().and_then(|e| e.to_str()) == Some("tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refuses_symlinked_goal_file_outside_workspace() {
+        let root = temp_workspace("symlink-root");
+        let outside = temp_workspace("symlink-outside");
+        fs::create_dir_all(root.join(".waw/goals")).unwrap();
+        let secret = outside.join("s1.json");
+        let original = r#"{"objective":"secret","status":"active"}"#;
+        fs::write(&secret, original).unwrap();
+        let link = root.join(".waw/goals/s1.json");
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&secret, &link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if let Err(err) = std::os::windows::fs::symlink_file(&secret, &link) {
+                if err.raw_os_error() == Some(1314) {
+                    let _ = fs::remove_dir_all(&root);
+                    let _ = fs::remove_dir_all(&outside);
+                    return;
+                }
+                panic!("failed to create symlink for test: {err}");
+            }
+        }
+
+        let (read_out, read_err) = parse_result(&get(&json!({ "__sessionId": "s1" }), &root));
+        assert!(!read_err);
+        assert_eq!(read_out["goal"], Value::Null);
+
+        let (_, write_err) = parse_result(&update(
+            &json!({
+                "__sessionId": "s1",
+                "status": "awaiting_confirm",
+                "objective": "tamper",
+                "clarifiedObjective": "tamper"
+            }),
+            &root,
+        ));
+        assert!(write_err);
+        assert_eq!(fs::read_to_string(&secret).unwrap(), original);
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
 }

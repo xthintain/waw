@@ -174,11 +174,14 @@ describe('native tool runtime bridge', () => {
         isError: false,
       })
       expect(update).toBeUndefined()
-      expect(emit).toHaveBeenLastCalledWith({
-        type: 'goal_updated',
-        goal: { status: 'awaiting_confirm' },
-        sessionId: 's1',
-      })
+      expect(emit).toHaveBeenLastCalledWith(
+        {
+          type: 'goal_updated',
+          goal: { status: 'awaiting_confirm' },
+          sessionId: 's1',
+        },
+        's1',
+      )
 
       mkdirSync(join(root, '.waw', 'goals'), { recursive: true })
       writeFileSync(
@@ -189,11 +192,14 @@ describe('native tool runtime bridge', () => {
         content: [{ type: 'text', text: '{"goal":null}' }],
         isError: false,
       })
-      expect(emit).toHaveBeenLastCalledWith({
-        type: 'goal_updated',
-        goal: expect.objectContaining({ objective: 'x', status: 'cleared' }),
-        sessionId: 's1',
-      })
+      expect(emit).toHaveBeenLastCalledWith(
+        {
+          type: 'goal_updated',
+          goal: expect.objectContaining({ objective: 'x', status: 'cleared' }),
+          sessionId: 's1',
+        },
+        's1',
+      )
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -265,6 +271,45 @@ describe('native tool runtime bridge', () => {
     )
     const result = await registry.get('fs::read_file')?.handler({}, ctx)
     expect(result?.content).toEqual([{ type: 'text', text: 'ts-read' }])
+    expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    'cmd::plan::create',
+    'cmd::plan::add_todo',
+    'cmd::plan::update_todo',
+    'cmd::plan::delete_todo',
+    'cmd::plan::update',
+    'cmd::plan::clear',
+  ])('shadow never double-runs mutating %s', async (name) => {
+    process.env.WAW_TOOL_RUNTIME = 'shadow'
+    const original = vi.fn(async () => text(`ts-${name}`))
+    const registry = registryWith(name, original)
+    const call = vi.fn(async () => text(`rust-${name}`))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+    )
+    const result = await registry.get(name)?.handler({}, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: `ts-${name}` }])
+    expect(original).toHaveBeenCalledTimes(1)
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('shadow compares cmd::plan::get and still returns the TS result', async () => {
+    process.env.WAW_TOOL_RUNTIME = 'shadow'
+    const original = vi.fn(async () => text('ts-plan-get'))
+    const registry = registryWith('cmd::plan::get', original)
+    const call = vi.fn(async () => text('rust-plan-get'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+    )
+    const result = await registry.get('cmd::plan::get')?.handler({}, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'ts-plan-get' }])
+    expect(original).toHaveBeenCalledTimes(1)
     expect(call).toHaveBeenCalledTimes(1)
   })
 

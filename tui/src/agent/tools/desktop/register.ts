@@ -25,6 +25,7 @@ import { applyNativeToolRuntime } from './native-runtime.js'
 import { getRemoteWorkspace } from '../../session-workspace.js'
 import { createPlanSnapshotStore } from '../../../plugins/plan/snapshot.js'
 import type { Plan } from '../../../plugins/plan/store.js'
+import { specTemplatesDir } from '../../../plugins/spec/templates.js'
 
 /**
  * The goal plugin emits `goal_updated` from its TS handler. When the execution
@@ -62,7 +63,10 @@ export function emitNativeGoal(
       // clear the bar even if the cleared record is gone.
     }
   }
-  ports.emit?.({ type: 'goal_updated', goal: goal as never, sessionId: ctx.sessionId })
+  ports.emit?.(
+    { type: 'goal_updated', goal: goal as never, sessionId: ctx.sessionId },
+    ctx.sessionId,
+  )
 }
 
 /**
@@ -81,7 +85,7 @@ export function emitNativePlan(
   if (result.isError === true) return
   const snapshots = createPlanSnapshotStore(ports.configDir)
   if (name === 'cmd::plan::clear') {
-    ports.emit?.({ type: 'plan_updated', plan: null, sessionId: ctx.sessionId })
+    ports.emit?.({ type: 'plan_updated', plan: null, sessionId: ctx.sessionId }, ctx.sessionId)
     void snapshots.save(null, ctx.sessionId).catch(() => {})
     return
   }
@@ -95,7 +99,7 @@ export function emitNativePlan(
   } catch {
     return
   }
-  ports.emit?.({ type: 'plan_updated', plan, sessionId: ctx.sessionId })
+  ports.emit?.({ type: 'plan_updated', plan, sessionId: ctx.sessionId }, ctx.sessionId)
   void snapshots.save(plan, ctx.sessionId).catch(() => {})
 }
 
@@ -171,7 +175,11 @@ export function registerDesktopBuiltinTools(
       }
       if (name.startsWith('spec::')) {
         if (getRemoteWorkspace(ctx.sessionId)) return { fallbackTs: true }
-        return { skillsDir: ports.config.skillsDir }
+        const templatesDir = specTemplatesDir()
+        return {
+          skillsDir: ports.config.skillsDir,
+          ...(templatesDir ? { templatesDir } : {}),
+        }
       }
       if (name === 'llm::list_models') {
         return {

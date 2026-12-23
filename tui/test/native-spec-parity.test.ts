@@ -1,7 +1,15 @@
 // Cross-language parity for all 17 `spec::*` tools: the TS `specTools` +
 // `createSpecService` is the reference, the sidecar executes against the same
 // `<workspace>/specs/` + `.specify/` + `<skillsDir>` files.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -288,5 +296,82 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
 
     // Verify all 15 capability tool names in SPEC_BOOK_BY_TOOL were exercised!
     expect(Object.keys(SPEC_BOOK_BY_TOOL)).toHaveLength(15)
+  })
+
+  it('fails closed on symlink/junction escapes for specs root and contracts dir', async () => {
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+    // Case 1: `specs` root points outside workspace
+    const wsRootLink = makeWorkspace('spec-root-link')
+    const outsideSpecs = makeWorkspace('outside-specs')
+    mkdirSync(join(outsideSpecs, '001-secret'), { recursive: true })
+    writeFileSync(join(outsideSpecs, '001-secret', 'spec.md'), '# Secret\n\nTOP_SECRET_DATA\n')
+    symlinkSync(outsideSpecs, join(wsRootLink, 'specs'), linkType)
+
+    const newRes = await rustCall('spec::new', wsRootLink, { name: 'Injected' })
+    expect(newRes.isError).toBe(true)
+    expect(existsSync(join(outsideSpecs, '002-injected'))).toBe(false)
+
+    const readSecretRes = await rustCall('spec::read', wsRootLink, {
+      feature: '001-secret',
+      artifact: 'spec',
+    })
+    expect(readSecretRes.isError).toBe(true)
+    const readSecretText = readSecretRes.content.map((b) => ('text' in b ? b.text : '')).join('\n')
+    expect(readSecretText).not.toContain('TOP_SECRET_DATA')
+
+    // Case 2: `specs/001-ok/contracts` points outside workspace
+    const wsContractsLink = makeWorkspace('spec-contracts-link')
+    const outsideContracts = makeWorkspace('outside-contracts')
+    writeFileSync(join(outsideContracts, 'api.md'), 'ORIGINAL_OUTSIDE_CONTRACT\n', 'utf8')
+
+    const created = await rustCall('spec::new', wsContractsLink, { name: 'Ok' })
+    expect(created.isError === true).toBe(false)
+    symlinkSync(outsideContracts, join(wsContractsLink, 'specs', '001-ok', 'contracts'), linkType)
+
+    const writeContractRes = await rustCall('spec::contracts', wsContractsLink, {
+      feature: '001-ok',
+      file: 'api.md',
+      content: 'OVERWRITTEN',
+    })
+    expect(writeContractRes.isError).toBe(true)
+    expect(readFileSync(join(outsideContracts, 'api.md'), 'utf8')).toBe(
+      'ORIGINAL_OUTSIDE_CONTRACT\n',
+    )
+
+    const readContractRes = await rustCall('spec::read', wsContractsLink, {
+      feature: '001-ok',
+      artifact: 'contracts',
+      file: 'api.md',
+    })
+    expect(readContractRes.isError).toBe(true)
+    const readContractText = readContractRes.content
+      .map((b) => ('text' in b ? b.text : ''))
+      .join('\n')
+    expect(readContractText).not.toContain('ORIGINAL_OUTSIDE_CONTRACT')
+  })
+
+  it('uses custom spec-template.md from __templatesDir when creating a feature', async () => {
+    const ws = makeWorkspace('custom-tpl-ws')
+    const customTemplates = makeWorkspace('custom-tpl-dir')
+    writeFileSync(
+      join(customTemplates, 'spec-template.md'),
+      '# CUSTOM TEMPLATE: [FEATURE NAME] ([###-feature-name])\n\nDate: [DATE]\n\n<用户描述>\n',
+      'utf8',
+    )
+
+    const res = await rustCall('spec::new', ws, {
+      name: 'Custom Tpl',
+      description: 'override check',
+      __templatesDir: customTemplates,
+    })
+    expect(res.isError === true).toBe(false)
+
+    const createdSpec = readFileSync(join(ws, 'specs', '001-custom-tpl', 'spec.md'), 'utf8')
+    expect(createdSpec).toContain('# CUSTOM TEMPLATE: Custom Tpl (001-custom-tpl)')
+    expect(createdSpec).toContain('override check')
+
+    const seededTpl = readFileSync(join(ws, '.specify', 'templates', 'spec-template.md'), 'utf8')
+    expect(seededTpl).toContain('# CUSTOM TEMPLATE: [FEATURE NAME] ([###-feature-name])')
   })
 })

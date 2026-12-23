@@ -1,6 +1,7 @@
 pub mod apply_patch;
 pub mod bdy;
 pub mod code_map;
+pub mod file_atomic;
 pub mod fs;
 pub mod github;
 pub mod github_http;

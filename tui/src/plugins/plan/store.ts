@@ -12,9 +12,49 @@
  * atomically too.
  */
 import type { Plan } from '@waw/plan-core'
+import { lstatSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
 import { readJsonQuarantining, sessionFilePath, writeJsonAtomic } from '../session-file.js'
+
+const WIN_DRIVE_PREFIX = /^[a-zA-Z]:/
+const WIN_UNC_PREFIX = /^[\\/]{2}/
+
+function rejectSymlink(target: string): void {
+  try {
+    if (lstatSync(target).isSymbolicLink()) {
+      throw new Error(`拒绝通过符号链接写入：${target}`)
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
+    throw err
+  }
+}
+
+function fencePlanDir(workspaceRoot: string, planDir: string): string {
+  if (!planDir || !planDir.trim() || planDir.includes('\0')) {
+    throw new Error(`非法的 planDir：${planDir}`)
+  }
+  if (
+    isAbsolute(planDir) ||
+    planDir.startsWith('/') ||
+    planDir.startsWith('\\') ||
+    WIN_DRIVE_PREFIX.test(planDir) ||
+    WIN_UNC_PREFIX.test(planDir)
+  ) {
+    throw new Error(`非法的 planDir（不允许绝对/盘符/UNC 路径）：${planDir}`)
+  }
+  if (planDir.split(/[\\/]/).some((seg) => seg === '..')) {
+    throw new Error(`非法的 planDir（不允许 .. 路径段）：${planDir}`)
+  }
+  const fenced = resolvePathAgainstRoots(workspaceRoot, planDir)
+  if (!fenced.ok) throw new Error(`非法的 planDir：${fenced.reason}`)
+  rejectSymlink(fenced.path)
+  rejectSymlink(join(fenced.path, 'meta.json'))
+  rejectSymlink(join(fenced.path, 'todos.json'))
+  return fenced.path
+}
 
 export type {
   Plan,
@@ -71,13 +111,13 @@ export async function listPlans(workspaceRoot: string): Promise<Plan[]> {
 }
 
 export async function writePlan(workspaceRoot: string, plan: Plan): Promise<void> {
+  const dir = fencePlanDir(workspaceRoot, plan.planDir)
   plan.updatedAt = new Date().toISOString()
   await writeJsonAtomic(planFilePath(workspaceRoot, plan.sessionId), plan)
   // Web keeps the authoritative copy in .waw/plans/<id>/; mirror the layout so
   // planDir points at a directory that actually exists. Each file is atomic too:
   // a reader (or a crash) must not see a truncated todos.json beside a complete
   // meta.json and conclude the plan changed shape.
-  const dir = join(workspaceRoot, plan.planDir)
   await writeJsonAtomic(join(dir, 'meta.json'), {
     id: plan.id,
     sessionId: plan.sessionId,

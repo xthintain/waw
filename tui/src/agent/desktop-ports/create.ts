@@ -110,7 +110,7 @@ export function createDesktopToolPorts(input: {
     ...(input.nativeShell ? { nativeShell: input.nativeShell } : {}),
     ...(input.tree ? { tree: input.tree } : {}),
     ...(input.hostRestart ? { hostRestart: input.hostRestart } : {}),
-    ...(input.onEvent ? { emit: (event) => input.onEvent?.(event) } : {}),
+    ...(input.onEvent ? { emit: (event, sessionId) => input.onEvent?.(event, sessionId) } : {}),
     ...(input.archivedSessions ? { archivedSessions: input.archivedSessions } : {}),
     ...(input.planFeatureSteps ? { planFeatureSteps: input.planFeatureSteps } : {}),
     models: {

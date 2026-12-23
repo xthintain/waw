@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -65,5 +73,55 @@ describe('plan store durability', () => {
     expect(names.some((name) => name.startsWith('sess-1.json.corrupt-'))).toBe(true)
     // The bad copy is kept, not deleted: it is the evidence a human needs.
     expect(names).not.toContain('sess-1.json')
+  })
+
+  it('rejects escaping, absolute, drive, and UNC planDir values', async () => {
+    const root = workspace()
+    const badDirs = [
+      '',
+      '   ',
+      '../outside',
+      '.waw/plans/../../outside',
+      join(root, '.waw', 'plans', 'abs'),
+      '/abs/plan',
+      '\\abs\\plan',
+      'C:\\outside\\plan',
+      'C:relative',
+      '\\\\server\\share\\plan',
+      '//server/share/plan',
+    ]
+    for (const planDir of badDirs) {
+      const plan = samplePlan()
+      plan.planDir = planDir
+      await expect(writePlan(root, plan), `planDir=${JSON.stringify(planDir)}`).rejects.toThrow()
+    }
+    expect(existsSync(join(root, '.waw', 'plans', 'sess-1.json'))).toBe(false)
+  })
+
+  it('rejects symlinked/junctioned planDir targets', async () => {
+    const base = workspace()
+    const root = join(base, 'ws')
+    const outside = join(base, 'outside')
+    const insideTarget = join(root, 'real-dir')
+    mkdirSync(join(root, '.waw', 'plans'), { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    mkdirSync(insideTarget, { recursive: true })
+
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+    const escapeLink = join(root, '.waw', 'plans', 'escape-link')
+    symlinkSync(outside, escapeLink, linkType)
+    const escapePlan = samplePlan()
+    escapePlan.planDir = join('.waw', 'plans', 'escape-link')
+    await expect(writePlan(root, escapePlan)).rejects.toThrow()
+    expect(existsSync(join(outside, 'meta.json'))).toBe(false)
+    expect(existsSync(join(outside, 'todos.json'))).toBe(false)
+
+    const internalLink = join(root, '.waw', 'plans', 'internal-link')
+    symlinkSync(insideTarget, internalLink, linkType)
+    const internalPlan = samplePlan()
+    internalPlan.planDir = join('.waw', 'plans', 'internal-link')
+    await expect(writePlan(root, internalPlan)).rejects.toThrow()
+    expect(existsSync(join(insideTarget, 'meta.json'))).toBe(false)
   })
 })
