@@ -1,0 +1,9 @@
+# Atomic Tasks Index
+
+| ID   | File                                                                                           | Wave | Depends On               | Owned Paths        | Author Model             | Executor Model         | TypeName   | Workspace | Mode              | Status |
+| :--- | :--------------------------------------------------------------------------------------------- | :--- | :----------------------- | :----------------- | :----------------------- | :--------------------- | :--------- | :-------- | :---------------- | :----- |
+| T001 | [T001-cross-process-locks-atomicity.md](./T001-cross-process-locks-atomicity.md)               | 1    | -                        | `none (READ-ONLY)` | `Gemini Hydrogen (High)` | `Gemini Helium (High)` | `research` | `inherit` | `invoke_subagent` | `DONE` |
+| T002 | [T002-path-fencing-symlinks-win-security.md](./T002-path-fencing-symlinks-win-security.md)     | 1    | -                        | `none (READ-ONLY)` | `Gemini Hydrogen (High)` | `Gemini Helium (High)` | `research` | `inherit` | `invoke_subagent` | `DONE` |
+| T003 | [T003-spec-plan-logic-ts-rust-parity.md](./T003-spec-plan-logic-ts-rust-parity.md)             | 1    | -                        | `none (READ-ONLY)` | `Gemini Hydrogen (High)` | `Gemini Helium (High)` | `research` | `inherit` | `invoke_subagent` | `DONE` |
+| T004 | [T004-host-wiring-nativeshell-shadow-tests.md](./T004-host-wiring-nativeshell-shadow-tests.md) | 1    | -                        | `none (READ-ONLY)` | `Gemini Hydrogen (High)` | `Gemini Helium (High)` | `research` | `inherit` | `invoke_subagent` | `DONE` |
+| T005 | [T005-adversarial-verification-synthesis.md](./T005-adversarial-verification-synthesis.md)     | 2    | `T001, T002, T003, T004` | `none (READ-ONLY)` | `Gemini Hydrogen (High)` | `Gemini Helium (High)` | `research` | `inherit` | `invoke_subagent` | `DONE` |
