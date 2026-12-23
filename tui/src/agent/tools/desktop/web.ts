@@ -1,17 +1,8 @@
 import type { ToolRegistry } from '../../tool-registry.js'
-import { curlBinary, runShell, shellQuote } from '../../run-shell.js'
-import { jsonResult, textResult } from '../_result.js'
-import { resolveDesktopRoot, type DesktopRoot } from './root.js'
-import { allowPrivateFetchFromEnv, validateFetchUrl } from './web-url.js'
+import { rustOnlyHandler } from '../_result.js'
+import type { DesktopRoot } from './root.js'
 
-const BODY_LIMIT = 2000
-const STATUS_MARK = '__HTTP_STATUS__:'
-
-function searxngBaseUrl(): string {
-  return process.env.SEARXNG_URL?.trim() || 'http://127.0.0.1:8888'
-}
-
-export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoot): void {
+export function registerDesktopWebTools(registry: ToolRegistry, _root?: DesktopRoot): void {
   // Contract and output copied from services/agent-service http-fetch.tool.ts:
   // status code on the first line, body truncated to 2000 chars.
   registry.upsert(
@@ -28,36 +19,7 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoo
       source: 'builtin',
       category: 'web',
     },
-    async (args, ctx) => {
-      const rawUrl = String(args.url ?? '').trim()
-      if (!rawUrl) return textResult('url is required', true)
-      const check = validateFetchUrl(rawUrl, allowPrivateFetchFromEnv())
-      if (!check.ok) return textResult(check.error, true)
-      const command =
-        `${curlBinary()} -sS -L --max-time 30 --proto =http,https --proto-redir =http,https ` +
-        `-w '\n${STATUS_MARK}%{http_code}' -- ${shellQuote(check.url)}`
-      const result = await runShell({
-        command,
-        cwd: resolveDesktopRoot(root, ctx.sessionId),
-        signal: ctx.signal,
-        timeoutMs: 35_000,
-        maxOutputBytes: 65_536,
-      })
-      if (result.timedOut) return textResult('fetch failed: timeout', true)
-      if (result.exitCode !== 0 && result.exitCode !== null) {
-        const detail = (result.stderr || result.stdout || `exit ${result.exitCode}`).trim()
-        return textResult(`fetch failed: ${detail}`, true)
-      }
-      const raw = result.stdout
-      const markAt = raw.lastIndexOf(STATUS_MARK)
-      let status = '0'
-      let body = raw
-      if (markAt >= 0) {
-        status = raw.slice(markAt + STATUS_MARK.length).trim()
-        body = raw.slice(0, markAt).replace(/\n$/, '')
-      }
-      return textResult(`${status}\n${body.slice(0, BODY_LIMIT)}`)
-    },
+    rustOnlyHandler('web::fetch'),
   )
 
   registry.upsert(
@@ -78,41 +40,6 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoo
       source: 'builtin',
       category: 'web',
     },
-    async (args, ctx) => {
-      const query = String(args.query ?? '').trim()
-      if (!query) return jsonResult({ error: 'query is required' }, true)
-      const limit = Math.max(1, Math.min(20, typeof args.limit === 'number' ? args.limit : 6))
-      const language = typeof args.language === 'string' ? args.language : 'en'
-      const base = searxngBaseUrl().replace(/\/$/, '')
-      const url = `${base}/search?q=${encodeURIComponent(query)}&format=json&language=${encodeURIComponent(language)}`
-      try {
-        const res = await fetch(url, { signal: ctx.signal })
-        if (!res.ok) throw new Error(`searxng http ${res.status}`)
-        const body = (await res.json()) as {
-          query?: string
-          results?: Array<{ title?: string; url?: string; content?: string }>
-        }
-        const results = (body.results ?? [])
-          .filter((r) => r.title && r.url)
-          .slice(0, limit)
-          .map((r) => ({
-            title: r.title ?? '',
-            url: r.url ?? '',
-            content: r.content ? r.content.slice(0, 300) : undefined,
-          }))
-        if (results.length === 0) {
-          return jsonResult({ query, count: 0, notice: '无结果，可尝试换关键词或英文' })
-        }
-        return jsonResult({ query: body.query ?? query, count: results.length, results })
-      } catch (err) {
-        return jsonResult(
-          {
-            error: `web_search 失败: ${err instanceof Error ? err.message : String(err)}`,
-            hint: '确认 searxng 已运行（SEARXNG_URL）',
-          },
-          true,
-        )
-      }
-    },
+    rustOnlyHandler('web::search'),
   )
 }

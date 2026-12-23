@@ -1,12 +1,7 @@
 import type { ToolRegistry } from '../../tool-registry.js'
-import { runShell } from '../../run-shell.js'
-import { jsonResult, textResult, unsupported } from '../_result.js'
-import { resolveDesktopRoot, type DesktopRoot } from './root.js'
+import { rustOnlyHandler, textResult, unsupported } from '../_result.js'
+import type { DesktopRoot } from './root.js'
 
-const ENVD_CONTAINER = 'envd'
-const ENVD_IMAGE = 'envd-debug'
-const ENVD_PORT = '49983'
-const ENVD_CMD = ['/usr/bin/envd', '-isnotfc', '-verbose']
 const ENVD_ACTIONS = ['status', 'start', 'stop', 'restart', 'logs'] as const
 const E2B_ACTIONS = [
   'run_command',
@@ -20,9 +15,7 @@ const E2B_ACTIONS = [
   'connect_from_history',
 ] as const
 
-export function registerDesktopSandboxTools(registry: ToolRegistry, root: DesktopRoot): void {
-  const resolveRoot = (sessionId?: string | null) => resolveDesktopRoot(root, sessionId)
-
+export function registerDesktopSandboxTools(registry: ToolRegistry, _root?: DesktopRoot): void {
   registry.upsert(
     {
       name: 'sandbox::envd',
@@ -44,79 +37,7 @@ export function registerDesktopSandboxTools(registry: ToolRegistry, root: Deskto
       source: 'builtin',
       category: 'sandbox',
     },
-    async (args, ctx) => {
-      const action = String(args.action ?? '').trim()
-      if (!(ENVD_ACTIONS as readonly string[]).includes(action)) {
-        return textResult(`action 必须为 ${ENVD_ACTIONS.join(' | ')}`, true)
-      }
-      const run = async (command: string, timeoutMs = 20_000) =>
-        runShell({ command, cwd: resolveRoot(ctx.sessionId), signal: ctx.signal, timeoutMs })
-      const ps = await run(
-        `docker ps -a --filter name=^/${ENVD_CONTAINER}$ --format '{{.ID}}|{{.State}}|{{.Status}}|{{.Image}}'`,
-      )
-      if ((ps.exitCode ?? 1) !== 0) {
-        return jsonResult({ error: ps.stderr || 'docker unavailable' }, true)
-      }
-      const row = ps.stdout.trim()
-      const [id, state, status, image] = row ? row.split('|') : []
-      if (action === 'status') {
-        if (!row)
-          return jsonResult({ action, container: ENVD_CONTAINER, running: false, exists: false })
-        return jsonResult({
-          action,
-          container: ENVD_CONTAINER,
-          id,
-          state,
-          status,
-          image,
-          running: state === 'running',
-          exists: true,
-        })
-      }
-      if (action === 'start') {
-        if (row) {
-          const started = await run(`docker start ${ENVD_CONTAINER}`)
-          if ((started.exitCode ?? 1) !== 0) {
-            return jsonResult({ error: started.stderr || 'docker start failed' }, true)
-          }
-          return jsonResult({ action, container: ENVD_CONTAINER, created: false, started: true })
-        }
-        const cmd = ENVD_CMD.join(' ')
-        const created = await run(
-          `docker run -d -it --name ${ENVD_CONTAINER} -p ${ENVD_PORT}:${ENVD_PORT} ${ENVD_IMAGE} ${cmd}`,
-        )
-        if ((created.exitCode ?? 1) !== 0) {
-          return jsonResult({ error: created.stderr || 'docker run failed' }, true)
-        }
-        return jsonResult({ action, container: ENVD_CONTAINER, created: true, started: true })
-      }
-      if (!row) {
-        return jsonResult({ error: `container not found: ${ENVD_CONTAINER}` }, true)
-      }
-      if (action === 'logs') {
-        const tail = Math.max(1, Math.min(5000, Number(args.tail ?? 50) || 50))
-        const logs = await run(`docker logs --tail ${tail} ${ENVD_CONTAINER}`)
-        if ((logs.exitCode ?? 1) !== 0) {
-          return jsonResult({ error: logs.stderr || 'docker logs failed' }, true)
-        }
-        return jsonResult({
-          action,
-          container: ENVD_CONTAINER,
-          tail,
-          logs: [logs.stdout, logs.stderr].filter(Boolean).join('\n'),
-        })
-      }
-      const cmd = action === 'stop' ? 'stop' : 'restart'
-      const r = await run(`docker ${cmd} ${ENVD_CONTAINER}`)
-      if ((r.exitCode ?? 1) !== 0) {
-        return jsonResult({ error: r.stderr || `docker ${cmd} failed` }, true)
-      }
-      return jsonResult(
-        action === 'stop'
-          ? { action, container: ENVD_CONTAINER, stopped: true }
-          : { action, container: ENVD_CONTAINER, restarted: true },
-      )
-    },
+    rustOnlyHandler('sandbox::envd'),
   )
 
   registry.upsert(

@@ -17,7 +17,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PIPELINE_LIST } from '../core/pipeline-names.js'
 import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
@@ -26,6 +26,7 @@ import { createComposition } from './composition.js'
 import { createEchoLlm } from './echo-llm.js'
 import { clearRemoteCapabilities, setRemoteCapabilities } from './remote/capabilities.js'
 import { localWorkspace, setSessionWorkspace } from './session-workspace.js'
+import { WawTools, resolveWawToolsBinary } from '../host/native-tools/waw-tools.js'
 import type { LlmProvider } from './llm.js'
 import type { ToolContext } from './types.js'
 import type { AppConfig } from '../config/index.js'
@@ -186,27 +187,41 @@ const cfg: AppConfig = {
   plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [], disabledPlugins: [] },
 }
 
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
+
 describe('a PLUGIN can reach the pipeline', () => {
-  it('inserts through the module handle, and the call goes through it', async () => {
-    // The whole deliverable in one test: the bridge is what a plugin is given, so
-    // an insert that works only against `executor.toolCall` directly would be an
-    // extension point in name only.
-    const c = createComposition(cfg)
-    expect(c.chains()['toolCall']).toBe(c.executor.toolCall)
+  it.skipIf(!binary)(
+    'inserts through the module handle, and the call goes through it',
+    async () => {
+      // The whole deliverable in one test: the bridge is what a plugin is given, so
+      // an insert that works only against `executor.toolCall` directly would be an
+      // extension point in name only.
+      const c = createComposition(cfg, { ...(nativeTools ? { nativeTools } : {}) })
+      expect(c.chains()['toolCall']).toBe(c.executor.toolCall)
 
-    const refusal = c.moduleBridge.handle('audit').insertStage('toolCall', {
-      id: 'audit.log',
-      stage: (call: { args: Record<string, unknown> }, next: (i: unknown) => unknown) =>
-        next({ ...call, args: { ...call.args, text: 'rewritten by a plugin' } }),
-    })
-    expect(refusal).toEqual({ ok: true })
+      const refusal = c.moduleBridge.handle('audit').insertStage('toolCall', {
+        id: 'audit.log',
+        stage: (call: { args: Record<string, unknown> }, next: (i: unknown) => unknown) =>
+          next({ ...call, args: { ...call.args, text: 'rewritten by a plugin' } }),
+      })
+      expect(refusal).toEqual({ ok: true })
 
-    const res = await c.executor.call('misc::echo', { text: 'original' }, ctx())
-    expect(text(res)).toBe('rewritten by a plugin')
-  })
+      const res = await c.executor.call('misc::echo', { text: 'original' }, ctx())
+      expect(text(res)).toBe('rewritten by a plugin')
+    },
+  )
 
-  it('takes it out again on unload, so a removed plugin stops biting', async () => {
-    const c = createComposition(cfg)
+  it.skipIf(!binary)('takes it out again on unload, so a removed plugin stops biting', async () => {
+    const c = createComposition(cfg, { ...(nativeTools ? { nativeTools } : {}) })
     c.moduleBridge.handle('audit').insertStage('toolCall', {
       id: 'audit.log',
       stage: () => Promise.resolve({ content: [{ type: 'text' as const, text: 'intercepted' }] }),
@@ -217,32 +232,38 @@ describe('a PLUGIN can reach the pipeline', () => {
     expect(text(await c.executor.call('misc::echo', { text: 'x' }, ctx()))).toBe('x')
   })
 
-  it('bites during a REAL run, not only when the executor is called directly', async () => {
-    // The executor's own chain being reachable is not the same claim as the RUN
-    // going through it: the runner is handed the executor, so a stage installed
-    // on it has to see the calls the agent loop actually makes. This drives a
-    // whole turn, which calls `misc::echo`.
-    const c = createComposition(cfg, { llm: createEchoLlm() })
-    const seen: string[] = []
-    c.moduleBridge.handle('spy').insertStage('toolCall', {
-      id: 'spy.see',
-      stage: (call: { name: string }, next: (i: unknown) => unknown) => {
-        seen.push(call.name)
-        return next(call)
-      },
-    })
+  it.skipIf(!binary)(
+    'bites during a REAL run, not only when the executor is called directly',
+    async () => {
+      // The executor's own chain being reachable is not the same claim as the RUN
+      // going through it: the runner is handed the executor, so a stage installed
+      // on it has to see the calls the agent loop actually makes. This drives a
+      // whole turn, which calls `misc::echo`.
+      const c = createComposition(cfg, {
+        llm: createEchoLlm(),
+        ...(nativeTools ? { nativeTools } : {}),
+      })
+      const seen: string[] = []
+      c.moduleBridge.handle('spy').insertStage('toolCall', {
+        id: 'spy.see',
+        stage: (call: { name: string }, next: (i: unknown) => unknown) => {
+          seen.push(call.name)
+          return next(call)
+        },
+      })
 
-    const ac = new AbortController()
-    for await (const _ of c.run({
-      prompt: 'hi',
-      signal: ac.signal,
-      messages: [],
-      onHtl: async () => 'no',
-    })) {
-      // Draining the run is the point; the assertion is on what the stage saw.
-    }
-    expect(seen).toContain('misc::echo')
-  })
+      const ac = new AbortController()
+      for await (const _ of c.run({
+        prompt: 'hi',
+        signal: ac.signal,
+        messages: [],
+        onHtl: async () => 'no',
+      })) {
+        // Draining the run is the point; the assertion is on what the stage saw.
+      }
+      expect(seen).toContain('misc::echo')
+    },
+  )
 
   it('names every pipeline a plugin may ask for, and refuses an unknown one', () => {
     // The bag is the authority; `PIPELINE_LIST` is what the bridge resolves

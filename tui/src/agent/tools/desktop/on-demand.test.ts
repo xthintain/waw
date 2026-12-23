@@ -9,10 +9,22 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../config/index.js'
+import { WawTools, resolveWawToolsBinary } from '../../../host/native-tools/waw-tools.js'
 import { createComposition } from '../../composition.js'
 import type { CallToolResult, ToolContext } from '../../types.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 function text(res: CallToolResult): string {
   const first = res.content[0]
@@ -29,7 +41,10 @@ async function setup(): Promise<{
 }> {
   const dir = await mkdtemp(join(tmpdir(), 'waw-on-demand-'))
   const cfg = { ...loadConfig(), workspaceRoot: dir, configDir: join(dir, '.waw') }
-  const c = createComposition(cfg, { mode: 'desktop' })
+  const c = createComposition(cfg, {
+    mode: 'desktop',
+    ...(nativeTools ? { nativeTools } : {}),
+  })
   return {
     c,
     ctx: { requestId: 'test', signal: new AbortController().signal, workspaceRoot: dir },
@@ -105,7 +120,9 @@ describe('desktop on-demand packs', () => {
     const wire = c.toolsOpenAi().find((t) => t.function.name === 'misc::calc')
     expect(wire?.function.description).toContain('用法：')
     expect(wire?.function.description).toContain('不要在正文手算')
-    expect(text(await c.executor.call('misc::calc', { a: 2, op: 'mul', b: 3 }, ctx))).toBe('6')
+    if (binary) {
+      expect(text(await c.executor.call('misc::calc', { a: 2, op: 'mul', b: 3 }, ctx))).toBe('6')
+    }
     c.bundled.dispose()
   })
 

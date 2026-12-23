@@ -1,7 +1,7 @@
-// Cross-language parity for `cmd::goal::*`. The TS handlers are registered
-// against their own workspace and the sidecar against another; results and the
-// resulting `.waw/goals/<session>.json` files are compared after normalizing
-// the two timestamps the handlers generate at call time.
+// Direct Rust contract tests for `cmd::goal::*`. Asserts the full goal state
+// machine, first-update seeding, length cap, cleared/remainingTokens handling,
+// corrupt-file quarantine, `.waw/goals/<session>.json` disk schema, and
+// cross-process concurrency locking directly against `waw-tools`.
 import {
   existsSync,
   mkdirSync,
@@ -14,37 +14,14 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { CallToolResult, ToolContext, ToolHandler } from '../src/agent/types.js'
+import type { CallToolResult } from '../src/agent/types.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
-import type { Goal } from '../src/plugins/goal/store.js'
-import { goalTools } from '../src/plugins/goal/tools.js'
+import { writeGoal, type Goal } from '../src/plugins/goal/store.js'
 
 const binary = resolveWawToolsBinary()
 const root = mkdtempSync(join(tmpdir(), 'waw-goal-'))
-const tsRoot = join(root, 'ts')
 const rustRoot = join(root, 'rust')
 let client: WawTools | null = null
-const handlers = new Map<string, ToolHandler>()
-
-const ctx: ToolContext = {
-  requestId: 'goal-parity',
-  signal: new AbortController().signal,
-  workspaceRoot: tsRoot,
-  sessionId: 's1',
-}
-
-function normalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(normalize)
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, child]) => [
-        key,
-        key === 'startedAt' || key === 'updatedAt' ? '<ts>' : normalize(child),
-      ]),
-    )
-  }
-  return value
-}
 
 function parse(result: CallToolResult): unknown {
   const text = result.content.find((block) => block.type === 'text')?.text
@@ -53,52 +30,27 @@ function parse(result: CallToolResult): unknown {
   return JSON.parse(text) as unknown
 }
 
-function file(rootDir: string): string | null {
+function readDiskGoal(rootDir: string): Goal | null {
   const path = join(rootDir, '.waw', 'goals', 's1.json')
   if (!existsSync(path)) return null
-  const raw = readFileSync(path, 'utf8')
-  return raw.replace(/"(startedAt|updatedAt)": "[^"]+"/g, '"$1": "<ts>"')
+  return JSON.parse(readFileSync(path, 'utf8')) as Goal
 }
 
-function resultText(result: CallToolResult): string {
-  const text = result.content.find((block) => block.type === 'text')?.text ?? ''
-  return text.replace(/"?(startedAt|updatedAt)"?: ?"[^"]+"/g, '"$1":"<ts>"')
-}
-
-async function tsCall(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
-  const handler = handlers.get(name)
-  if (!handler) throw new Error(`missing TS handler ${name}`)
-  return handler(args, ctx)
-}
-
-async function rustCall(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+async function rustCall(
+  name: string,
+  args: Record<string, unknown>,
+  workspace = rustRoot,
+): Promise<CallToolResult> {
   if (!client) throw new Error('waw-tools binary not built')
   return client.call(
     name,
     { ...args, __sessionId: 's1' },
-    { workspaceRoot: rustRoot, timeoutMs: 60_000 },
+    { workspaceRoot: workspace, timeoutMs: 60_000 },
   )
 }
 
-async function step(
-  name: string,
-  args: Record<string, unknown>,
-): Promise<{ ts: unknown; rust: unknown }> {
-  const ts = await tsCall(name, args)
-  const rust = await rustCall(name, args)
-  expect(normalize(parse(rust)), `${name} result`).toEqual(normalize(parse(ts)))
-  expect(resultText(rust), `${name} result text`).toBe(resultText(ts))
-  expect(rust.isError, `${name} isError`).toBe(ts.isError)
-  expect(file(rustRoot), `${name} file`).toEqual(file(tsRoot))
-  return { ts: parse(ts), rust: parse(rust) }
-}
-
 beforeAll(() => {
-  mkdirSync(tsRoot, { recursive: true })
   mkdirSync(rustRoot, { recursive: true })
-  for (const [definition, handler] of goalTools(tsRoot)) {
-    handlers.set(definition.name, handler)
-  }
   client = binary ? new WawTools(binary) : null
 })
 
@@ -107,56 +59,115 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-describe.skipIf(!binary)('cmd::goal::* parity', () => {
-  it('matches the full clarify → confirm → active → complete lifecycle', async () => {
-    await step('cmd::goal::get', {})
-    await step('cmd::goal::update', { status: 'awaiting_confirm' })
-    await step('cmd::goal::control', { action: 'activate' })
-    await step('cmd::goal::update', { status: 'complete' })
-    await step('cmd::goal::get', {})
-    await step('cmd::goal::update', { status: 'complete' })
-    await step('cmd::goal::update', { status: 'nope' })
-    await step('cmd::goal::control', { action: 'nope' })
-    await step('cmd::goal::control', { action: 'pause' })
-    const noopClear = await step('cmd::goal::control', { action: 'clear' })
-    expect(noopClear.ts).toEqual({ goal: null })
-    expect(noopClear.rust).toEqual({ goal: null })
-    await step('cmd::goal::get', {})
-    await step('cmd::goal::control', { action: 'resume' })
-    await step('cmd::goal::control', { action: 'activate' })
-    await step('cmd::goal::get', {})
+describe.skipIf(!binary)('cmd::goal::* contract', () => {
+  it('enforces error transitions when no goal exists yet', async () => {
+    expect(parse(await rustCall('cmd::goal::get', {}))).toEqual({ goal: null })
+
+    const noClarify = await rustCall('cmd::goal::update', { status: 'awaiting_confirm' })
+    expect(noClarify.isError).toBe(true)
+    expect(parse(noClarify)).toBe('awaiting_confirm requires clarifiedObjective')
+
+    const noActivate = await rustCall('cmd::goal::control', { action: 'activate' })
+    expect(noActivate.isError).toBe(true)
+    expect(parse(noActivate)).toBe('activate requires an existing goal (clarify first)')
+
+    const noComplete = await rustCall('cmd::goal::update', { status: 'complete' })
+    expect(noComplete.isError).toBe(true)
+    expect(parse(noComplete)).toBe('no active goal to complete')
+
+    const badStatus = await rustCall('cmd::goal::update', { status: 'nope' })
+    expect(badStatus.isError).toBe(true)
+    expect(parse(badStatus)).toBe('invalid status: nope (use awaiting_confirm|complete)')
+
+    const badAction = await rustCall('cmd::goal::control', { action: 'nope' })
+    expect(badAction.isError).toBe(true)
+    expect(parse(badAction)).toBe('invalid action: nope (use pause|resume|activate|clear)')
+
+    const noPause = await rustCall('cmd::goal::control', { action: 'pause' })
+    expect(noPause.isError).toBe(true)
+    expect(parse(noPause)).toBe('no running goal to pause')
+
+    const noopClear = await rustCall('cmd::goal::control', { action: 'clear' })
+    expect(noopClear.isError).not.toBe(true)
+    expect(parse(noopClear)).toEqual({ goal: null })
+
+    const noResume = await rustCall('cmd::goal::control', { action: 'resume' })
+    expect(noResume.isError).toBe(true)
+    expect(parse(noResume)).toBe('no goal to resume')
+
+    expect(parse(await rustCall('cmd::goal::get', {}))).toEqual({ goal: null })
+    expect(readDiskGoal(rustRoot)).toBeNull()
   })
 
-  it('seeds a goal on first update and caps the clarified objective', async () => {
-    rmSync(join(tsRoot, '.waw'), { recursive: true, force: true })
+  it('seeds a goal on first update, runs full lifecycle, clears, and caps clarifiedObjective', async () => {
     rmSync(join(rustRoot, '.waw'), { recursive: true, force: true })
-    // The handlers capture their roots; only fresh files are needed here.
-    const seeded = await step('cmd::goal::update', {
+
+    const seededRes = await rustCall('cmd::goal::update', {
       status: 'awaiting_confirm',
       objective: '  ship it  ',
       clarifiedObjective: '  ship it with tests  ',
     })
-    expect((seeded.ts as { goal: { objective: string } }).goal.objective).toBe('ship it')
-    await step('cmd::goal::control', { action: 'activate' })
-    await step('cmd::goal::update', {
+    expect(seededRes.isError).not.toBe(true)
+    const seeded = parse(seededRes) as { goal: Goal }
+    expect(seeded.goal).toMatchObject({
+      objective: 'ship it',
+      clarifiedObjective: 'ship it with tests',
+      status: 'awaiting_confirm',
+      tokensUsed: 0,
+      timeUsedSeconds: 0,
+      iterationCount: 0,
+    })
+    expect(readDiskGoal(rustRoot)).toEqual(seeded.goal)
+
+    const activatedRes = await rustCall('cmd::goal::control', { action: 'activate' })
+    expect(activatedRes.isError).not.toBe(true)
+    expect((parse(activatedRes) as { goal: Goal }).goal).toMatchObject({
+      status: 'active',
+      pursuitPhase: 'audit',
+    })
+
+    const reClarified = await rustCall('cmd::goal::update', {
       status: 'awaiting_confirm',
       clarifiedObjective: '  refined  ',
     })
-    await step('cmd::goal::control', { action: 'pause' })
-    await step('cmd::goal::control', { action: 'resume' })
-    await step('cmd::goal::update', { status: 'complete' })
-    const realClear = await step('cmd::goal::control', { action: 'clear' })
-    expect(realClear.ts).toEqual({ goal: null, cleared: true })
-    expect(realClear.rust).toEqual({ goal: null, cleared: true })
-    await step('cmd::goal::update', {
+    expect(reClarified.isError).not.toBe(true)
+    expect((parse(reClarified) as { goal: Goal }).goal).toMatchObject({
+      status: 'awaiting_confirm',
+      clarifiedObjective: 'refined',
+    })
+
+    const paused = await rustCall('cmd::goal::control', { action: 'pause' })
+    expect(paused.isError).not.toBe(true)
+    expect((parse(paused) as { goal: Goal }).goal).toMatchObject({
+      status: 'paused',
+      pauseReason: 'user',
+    })
+
+    const resumed = await rustCall('cmd::goal::control', { action: 'resume' })
+    expect(resumed.isError).not.toBe(true)
+    const resumedGoal = (parse(resumed) as { goal: Goal }).goal
+    expect(resumedGoal.status).toBe('active')
+    expect(resumedGoal.pauseReason).toBeUndefined()
+
+    const completed = await rustCall('cmd::goal::update', { status: 'complete' })
+    expect(completed.isError).not.toBe(true)
+    expect((parse(completed) as { goal: Goal }).goal.status).toBe('complete')
+
+    const realClear = await rustCall('cmd::goal::control', { action: 'clear' })
+    expect(realClear.isError).not.toBe(true)
+    expect(parse(realClear)).toEqual({ goal: null, cleared: true })
+    expect(readDiskGoal(rustRoot)?.status).toBe('cleared')
+
+    const tooLong = await rustCall('cmd::goal::update', {
       status: 'awaiting_confirm',
       objective: 'x',
       clarifiedObjective: 'y'.repeat(4001),
     })
+    expect(tooLong.isError).toBe(true)
+    expect(parse(tooLong)).toBe('clarifiedObjective must be at most 4000 characters')
   })
 
-  it('returns no goal for cleared files and reports remaining tokens', async () => {
-    rmSync(join(tsRoot, '.waw'), { recursive: true, force: true })
+  it('returns no goal for cleared files and reports remainingTokens', async () => {
     rmSync(join(rustRoot, '.waw'), { recursive: true, force: true })
     const goal: Goal = {
       objective: 'budgeted',
@@ -168,84 +179,56 @@ describe.skipIf(!binary)('cmd::goal::* parity', () => {
       tokenBudget: 100,
       iterationCount: 2,
     }
-    for (const dir of [tsRoot, rustRoot]) {
-      mkdirSync(join(dir, '.waw', 'goals'), { recursive: true })
-      // Use the handler's own writer so both sides start from their schema.
-      const write = await import('../src/plugins/goal/store.js')
-      await write.writeGoal(dir, structuredClone(goal), 's1')
-    }
-    const { ts } = await step('cmd::goal::get', {})
-    expect(ts).toMatchObject({
+    mkdirSync(join(rustRoot, '.waw', 'goals'), { recursive: true })
+    await writeGoal(rustRoot, structuredClone(goal), 's1')
+
+    const active = await rustCall('cmd::goal::get', {})
+    expect(active.isError).not.toBe(true)
+    expect(parse(active)).toMatchObject({
       goal: expect.objectContaining({ ...goal, updatedAt: expect.any(String) }),
       remainingTokens: 70,
     })
 
-    for (const dir of [tsRoot, rustRoot]) {
-      const write = await import('../src/plugins/goal/store.js')
-      await write.writeGoal(dir, { ...goal, status: 'cleared' }, 's1')
-    }
-    await step('cmd::goal::get', {})
+    await writeGoal(rustRoot, { ...goal, status: 'cleared' }, 's1')
+    expect(parse(await rustCall('cmd::goal::get', {}))).toEqual({ goal: null })
   })
 
   it('quarantines an unreadable goal file and reports no goal', async () => {
-    for (const dir of [tsRoot, rustRoot]) {
-      rmSync(join(dir, '.waw'), { recursive: true, force: true })
-      mkdirSync(join(dir, '.waw', 'goals'), { recursive: true })
-      writeFileSync(join(dir, '.waw', 'goals', 's1.json'), '{ broken')
-    }
-    const { ts } = await step('cmd::goal::get', {})
-    expect(ts).toEqual({ goal: null })
-    for (const dir of [tsRoot, rustRoot]) {
-      const names = readdirSync(join(dir, '.waw', 'goals'))
-      expect(names.some((name) => name.startsWith('s1.json.corrupt-'))).toBe(true)
-    }
+    rmSync(join(rustRoot, '.waw'), { recursive: true, force: true })
+    mkdirSync(join(rustRoot, '.waw', 'goals'), { recursive: true })
+    writeFileSync(join(rustRoot, '.waw', 'goals', 's1.json'), '{ broken')
+
+    const res = await rustCall('cmd::goal::get', {})
+    expect(res.isError).not.toBe(true)
+    expect(parse(res)).toEqual({ goal: null })
+    const names = readdirSync(join(rustRoot, '.waw', 'goals'))
+    expect(names.some((name) => name.startsWith('s1.json.corrupt-'))).toBe(true)
   })
 
-  it('serializes concurrent TS and multi-process Rust goal mutations cleanly', async () => {
+  it('serializes concurrent multi-process Rust goal mutations cleanly', async () => {
     const sharedRoot = join(root, 'shared-concurrent')
     mkdirSync(sharedRoot, { recursive: true })
-    const sharedHandlers = new Map<string, ToolHandler>()
-    for (const [definition, handler] of goalTools(sharedRoot)) {
-      sharedHandlers.set(definition.name, handler)
-    }
-    const sharedCtx: ToolContext = {
-      requestId: 'goal-concurrent',
-      signal: new AbortController().signal,
-      workspaceRoot: sharedRoot,
-      sessionId: 's1',
-    }
-
     const secondClient = new WawTools(binary!)
     try {
-      const seed = await sharedHandlers.get('cmd::goal::update')!(
+      const seed = await rustCall(
+        'cmd::goal::update',
         {
           status: 'awaiting_confirm',
           objective: 'concurrent goal',
           clarifiedObjective: 'concurrent goal',
         },
-        sharedCtx,
+        sharedRoot,
       )
       expect(seed.isError).not.toBe(true)
-      const activate = await sharedHandlers.get('cmd::goal::control')!(
-        { action: 'activate' },
-        sharedCtx,
-      )
+      const activate = await rustCall('cmd::goal::control', { action: 'activate' }, sharedRoot)
       expect(activate.isError).not.toBe(true)
 
       const ops: Array<Promise<CallToolResult>> = []
       for (let i = 0; i < 6; i += 1) {
         ops.push(
-          sharedHandlers.get('cmd::goal::control')!(
-            { action: i % 2 === 0 ? 'pause' : 'resume' },
-            sharedCtx,
-          ),
-          sharedHandlers.get('cmd::goal::update')!(
-            { status: 'awaiting_confirm', clarifiedObjective: `ts-${i}` },
-            sharedCtx,
-          ),
           client!.call(
             'cmd::goal::control',
-            { action: i % 2 === 0 ? 'resume' : 'pause', __sessionId: 's1' },
+            { action: i % 2 === 0 ? 'pause' : 'resume', __sessionId: 's1' },
             { workspaceRoot: sharedRoot, timeoutMs: 60_000 },
           ),
           secondClient.call(
@@ -257,14 +240,28 @@ describe.skipIf(!binary)('cmd::goal::* parity', () => {
             },
             { workspaceRoot: sharedRoot, timeoutMs: 60_000 },
           ),
+          client!.call(
+            'cmd::goal::control',
+            { action: i % 2 === 0 ? 'resume' : 'pause', __sessionId: 's1' },
+            { workspaceRoot: sharedRoot, timeoutMs: 60_000 },
+          ),
+          secondClient.call(
+            'cmd::goal::update',
+            {
+              status: 'awaiting_confirm',
+              clarifiedObjective: `rust1-${i}`,
+              __sessionId: 's1',
+            },
+            { workspaceRoot: sharedRoot, timeoutMs: 60_000 },
+          ),
         )
       }
       await Promise.all(ops)
 
-      const goalFile = join(sharedRoot, '.waw', 'goals', 's1.json')
-      const parsed = JSON.parse(readFileSync(goalFile, 'utf8')) as Goal
-      expect(['active', 'paused', 'awaiting_confirm']).toContain(parsed.status)
-      expect(parsed.objective).toBe('concurrent goal')
+      const parsed = readDiskGoal(sharedRoot)
+      expect(parsed).not.toBeNull()
+      expect(['active', 'paused', 'awaiting_confirm']).toContain(parsed!.status)
+      expect(parsed!.objective).toBe('concurrent goal')
 
       const names = readdirSync(join(sharedRoot, '.waw', 'goals'))
       expect(names.filter((name) => name.endsWith('.tmp'))).toEqual([])

@@ -816,10 +816,11 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
 
 桌面端把「工作区文件 + 当时那段对话」存成同一个节点，项目行下给出一条可折叠的时间线。宿主
 （`tui/src/host/bdy/`）默认**直接 spawn** `native/bdy-core`，不经 gateway / agent-service，语义与
-web 工程树一致。默认 `WAW_TOOL_RUNTIME=rust` 时改为 `native/waw-tools` 的 `BdyHost` **单宿主持有**
-（`bdy.rpc` / `bdy.stop`），TS 时间线与 `bdy::*` 原生工具复用同一子进程；Windows 与 `WAW_TOOL_RUNTIME=ts`
-模式仍走 TS 直连。（`WAW_TOOL_RUNTIME` 默认 `rust`，`ts` 即时回退，`shadow` 只对无副作用工具双跑并记录差异；
-`native/waw-tools` 已迁 62 个工具，定义/schema 仍全在 TS 并以 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结。）
+web 工程树一致。P5 Rust-only 收口后，当 `native/waw-tools` 可用时（POSIX 与 Windows 均适用）由
+`native/waw-tools` 的 `BdyHost` **单宿主持有**（`bdy.rpc` / `bdy.stop`），TS 时间线与 `bdy::*` 原生工具
+复用同一子进程；仅在 `waw-tools` 二进制不可用时 `bdyCoreFor` 才无 `NativeBdyTransport` 直连 `bdy-core`。
+（`WAW_TOOL_RUNTIME=ts|shadow` 已在 P5 移除；62 个已迁工具为 Rust-only、缺失二进制 fail-closed，定义/schema
+仍全在 TS 并以 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结。）
 
 - **构建**：`pnpm build:bdy-core`（产物 `native/bdy-core/dist/bdy-core`，`BDY_CORE_BIN` 可覆盖）；
   宿主 cwd 是 `<repo>/tui`，默认候选 `../native/bdy-core/dist/bdy-core[.exe]`。缺失时 `/tree/*`

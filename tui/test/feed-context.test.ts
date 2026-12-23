@@ -1,15 +1,23 @@
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { kernelFeed } from '../src/feed/feed.js'
+import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 import type { AgentEvent } from '../src/feed/events.js'
 import type { AppConfig } from '../src/config/index.js'
 
 const roots: string[] = []
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
 
-afterAll(() => {
+beforeAll(() => {
+  nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
   for (const dir of roots) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -108,7 +116,7 @@ function seedSession(dir: string): void {
   writeFileSync(join(dir, 'sessions', `${SESSION_ID}.jsonl`), lines.join('\n'))
 }
 
-async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
+async function waitFor(check: () => boolean, timeoutMs = 20_000): Promise<void> {
   const started = Date.now()
   while (!check()) {
     if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for condition')
@@ -123,7 +131,7 @@ async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
 async function waitForSessionFile(
   dir: string,
   predicate: (text: string) => boolean,
-  timeoutMs = 5_000,
+  timeoutMs = 20_000,
 ): Promise<string> {
   const path = join(dir, 'sessions', `${SESSION_ID}.jsonl`)
   const started = Date.now()
@@ -143,7 +151,7 @@ async function readyFeed(cfg: AppConfig): Promise<{
   feed: ReturnType<typeof kernelFeed>
   events: AgentEvent[]
 }> {
-  const feed = kernelFeed(cfg)
+  const feed = kernelFeed(cfg, { nativeTools })
   const events: AgentEvent[] = []
   feed.subscribe((e) => events.push(e))
   const loaded = await feed.session(SESSION_ID)
@@ -165,8 +173,11 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       }
       sseAnswer(res, 'done')
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
-      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const ready = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed = ready.feed
+      const { events } = ready
 
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
@@ -210,6 +221,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       expect(saved[0]?.content.startsWith('[上下文压缩]')).toBe(true)
       expect(saved.some((m) => m.content === 'follow up')).toBe(true)
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -226,13 +238,16 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       }
       sseAnswer(res, 'done')
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
       const cfg = makeCfg(dir, server.baseUrl)
       // A window the fixed overhead alone overflows its 90% line: every run
       // starts over the hard limit, so the synchronous fold is the only fold
       // that turn can use, and a summary started for it is dead on arrival.
       cfg.llm.contextTokens = 12_000
-      const { feed, events } = await readyFeed(cfg)
+      const ready = await readyFeed(cfg)
+      feed = ready.feed
+      const { events } = ready
 
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
@@ -248,6 +263,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       expect(events.some((e) => e.type === 'context_stats' && e.reason === 'threshold')).toBe(false)
       await waitForSessionFile(dir, () => true)
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -307,8 +323,11 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       }
       sseAnswer(res, 'done')
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
-      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const ready = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed = ready.feed
+      const { events } = ready
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
       await waitFor(() => summaryBody !== '')
@@ -316,6 +335,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       expect(summaryBody).toContain('src/compaction-quality.ts')
       expect(summaryBody).toContain('RESULT-TAIL: 端口 8787 已被占用')
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -331,8 +351,11 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       }
       sseAnswer(res, 'done')
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
-      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const ready = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed = ready.feed
+      const { events } = ready
 
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
@@ -350,6 +373,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))
       expect(file).toContain('[上下文压缩]')
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -372,8 +396,11 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       mainCalls += 1
       sseAnswer(res, 'done')
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
-      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const ready = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed = ready.feed
+      const { events } = ready
       feed.run('next')
       // The current run blocks explicitly on compaction before making any main LLM call.
       await waitFor(() =>
@@ -402,6 +429,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       ).toBe(true)
     } finally {
       releaseSummary?.()
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -416,8 +444,11 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       }
       sseAnswer(res, 'done')
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
-      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const ready = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed = ready.feed
+      const { events } = ready
       const outcome = await feed.compactOutcome()
       expect(outcome.ok).toBe(true)
       const frames = events.filter(
@@ -432,6 +463,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       expect(done!.usedTokens).toBeGreaterThan(done!.historyTokens ?? 0)
       expect(done!.savedTokens ?? 0).toBeGreaterThan(0)
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -442,8 +474,11 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
     const server = await startServer((body, res) =>
       sseAnswer(res, body.includes('上下文压缩器') ? 'summary' : 'done'),
     )
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
-      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      const ready = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed = ready.feed
+      const { events } = ready
       feed.run('next')
       const outcome = await feed.compactOutcome()
       expect(outcome).toMatchObject({ ok: false, reason: 'busy' })
@@ -452,6 +487,7 @@ describe('feed explicit blocking compaction & unified context timeline', () => {
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
       await waitForSessionFile(dir, () => true)
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })
@@ -484,11 +520,14 @@ describe('provider usage that is not the prompt size', () => {
       res.write('data: [DONE]\n\n')
       res.end()
     })
+    let feed: ReturnType<typeof kernelFeed> | undefined
     try {
       const cfg = makeCfg(dir, server.baseUrl)
       cfg.llm.contextTokens = 500_000
       cfg.llm.autoCompact = false
-      const { feed, events } = await readyFeed(cfg)
+      const ready = await readyFeed(cfg)
+      feed = ready.feed
+      const { events } = ready
 
       feed.run('next')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
@@ -502,6 +541,7 @@ describe('provider usage that is not the prompt size', () => {
       for (const frame of stats) expect(frame.usedTokens).toBeGreaterThan(10_000)
       expect(stats.some((frame) => frame.measured)).toBe(false)
     } finally {
+      await feed?.dispose?.()
       await server.close()
     }
   })

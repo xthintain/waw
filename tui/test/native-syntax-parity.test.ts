@@ -1,6 +1,6 @@
-// Cross-language parity for `code::syntax`: same files, same args, whole
-// CallToolResult must match. Lua is deliberately excluded here because the TS
-// side uses luaparse; the native runtime falls back to the TS handler for it.
+// Rust contract and regression tests for `code::syntax`, plus the end-to-end
+// fallback check that Lua files route through `NATIVE_SYNTAX_FALLBACK` to the
+// TS `luaparse` handler in `desktop/code.ts`.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,12 +14,9 @@ import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-to
 const binary = resolveWawToolsBinary()
 const root = mkdtempSync(join(tmpdir(), 'waw-syntax-parity-'))
 const client = binary ? new WawTools(binary) : null
-const previousMode = process.env.WAW_TOOL_RUNTIME
 
 afterAll(() => {
   client?.close()
-  if (previousMode == null) delete process.env.WAW_TOOL_RUNTIME
-  else process.env.WAW_TOOL_RUNTIME = previousMode
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -57,28 +54,47 @@ write('tree/readme.txt', 'not source\n')
 write('empty/readme.txt', 'not source\n')
 for (let i = 0; i < 41; i++) write(`many/f${String(i).padStart(2, '0')}.rs`, 'fn ok() {}\n')
 
-function tsCall(args: Record<string, unknown>): Promise<CallToolResult> {
-  const registry = new ToolRegistry()
-  registerDesktopCodeTools(registry, root)
-  const handler = registry.get('code::syntax')?.handler
-  if (!handler) throw new Error('missing code::syntax')
-  return handler(args, ctx)
-}
-
 async function rustCall(args: Record<string, unknown>): Promise<CallToolResult> {
   if (!client) throw new Error('waw-tools binary not built')
   return client.call('code::syntax', args, { workspaceRoot: root, timeoutMs: 30_000 })
 }
 
-async function expectParity(args: Record<string, unknown>): Promise<void> {
-  const [ts, rust] = await Promise.all([tsCall(args), rustCall(args)])
-  expect(rust).toEqual(ts)
+function textOf(result: CallToolResult): string {
+  const block = result.content[0]
+  if (!block || block.type !== 'text') throw new Error('expected text content block')
+  return block.text
 }
 
-describe.skipIf(!binary)('code::syntax parity', () => {
-  it('matches valid and broken files in every native grammar', async () => {
+function jsonOf(result: CallToolResult): {
+  ok: boolean
+  filesChecked: number
+  truncated?: boolean
+  error?: string
+  diagnostics: Array<{
+    file: string
+    line: number
+    column: number
+    severity: string
+    message: string
+    source: string
+    backend: string
+  }>
+} {
+  return JSON.parse(textOf(result))
+}
+
+describe.skipIf(!binary)('Rust code::syntax contract', () => {
+  it('validates and reports syntax errors across every native grammar', async () => {
+    const valid = await rustCall({ path: 'valid.rs' })
+    expect(valid.isError).not.toBe(true)
+    expect(jsonOf(valid)).toEqual({
+      ok: true,
+      filesChecked: 1,
+      truncated: false,
+      diagnostics: [],
+    })
+
     for (const file of [
-      'valid.rs',
       'bad.rs',
       'bad.go',
       'bad.py',
@@ -91,42 +107,114 @@ describe.skipIf(!binary)('code::syntax parity', () => {
       'bad.c',
       'bad.cs',
     ]) {
-      await expectParity({ path: file })
+      const res = await rustCall({ path: file })
+      expect(res.isError, file).toBe(true)
+      const payload = jsonOf(res)
+      expect(payload.ok, file).toBe(false)
+      expect(payload.filesChecked, file).toBe(1)
+      expect(payload.diagnostics.length, file).toBeGreaterThan(0)
+      expect(payload.diagnostics[0], file).toMatchObject({
+        severity: 'error',
+        source: 'tree-sitter',
+        backend: 'parser',
+      })
     }
   })
 
-  it('matches forced language, .h and directory walking', async () => {
-    await expectParity({ path: 'header.h', language: 'cpp' })
-    await expectParity({ path: 'tree', language: 'rust' })
-    await expectParity({ path: 'tree' })
+  it('supports forced language, .h as cpp, and filtered directory walking', async () => {
+    const header = await rustCall({ path: 'header.h', language: 'cpp' })
+    expect(header.isError).toBe(true)
+    expect(jsonOf(header).filesChecked).toBe(1)
+    expect(jsonOf(header).diagnostics.length).toBeGreaterThan(0)
+
+    const rustOnly = await rustCall({ path: 'tree', language: 'rust' })
+    expect(rustOnly.isError).not.toBe(true)
+    expect(jsonOf(rustOnly)).toEqual({
+      ok: true,
+      filesChecked: 1,
+      truncated: false,
+      diagnostics: [],
+    })
+
+    const all = await rustCall({ path: 'tree' })
+    expect(all.isError).toBe(true)
+    const payload = jsonOf(all)
+    expect(payload.filesChecked).toBe(2)
+    expect(payload.diagnostics.every((d) => d.file.endsWith('bad.go'))).toBe(true)
+    expect(payload.diagnostics.some((d) => d.file.includes('node_modules'))).toBe(false)
+    expect(payload.diagnostics.some((d) => d.file.includes('.hidden'))).toBe(false)
   })
 
-  it('matches truncation and the no-supported-files payload', async () => {
-    await expectParity({ path: 'many' })
-    await expectParity({ path: 'empty' })
+  it('truncates directories at 40 files and reports empty directories', async () => {
+    const many = await rustCall({ path: 'many' })
+    expect(many.isError).not.toBe(true)
+    expect(jsonOf(many)).toEqual({
+      ok: true,
+      filesChecked: 40,
+      truncated: true,
+      diagnostics: [],
+    })
+
+    const empty = await rustCall({ path: 'empty' })
+    expect(empty.isError).toBe(true)
+    expect(jsonOf(empty)).toMatchObject({
+      ok: false,
+      filesChecked: 0,
+      diagnostics: [],
+    })
+    expect(jsonOf(empty).error).toContain('no supported source files')
   })
 
-  it('matches argument, path-fence and missing-path failures', async () => {
-    await expectParity({})
-    await expectParity({ path: 'valid.rs', language: 'cobol' })
-    await expectParity({ path: '../outside' })
-    await expectParity({ path: 'missing.rs' })
+  it('enforces argument validation, path fences and missing-path errors', async () => {
+    const missingArg = await rustCall({})
+    expect(missingArg.isError).toBe(true)
+    expect(textOf(missingArg)).toBe('path required')
+
+    const badLang = await rustCall({ path: 'valid.rs', language: 'cobol' })
+    expect(badLang.isError).toBe(true)
+    expect(textOf(badLang)).toContain('unsupported language: cobol')
+
+    const escape = await rustCall({ path: '../outside' })
+    expect(escape.isError).toBe(true)
+    expect(textOf(escape)).toContain('path escapes workspace root')
+
+    const missingFile = await rustCall({ path: 'missing.rs' })
+    expect(missingFile.isError).toBe(true)
+    expect(textOf(missingFile)).toContain('ENOENT')
   })
 
-  it('falls back to the TS handler for Lua through the native wrapper', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
-    try {
-      const registry = new ToolRegistry()
-      registerDesktopCodeTools(registry, root)
-      applyNativeToolRuntime(registry, client!, () => root)
-      const handler = registry.get('code::syntax')?.handler
-      if (!handler) throw new Error('missing code::syntax')
-      const result = await handler({ path: 'lua.lua' }, ctx)
-      const expected = await tsCall({ path: 'lua.lua' })
-      expect(result).toEqual(expected)
-    } finally {
-      if (previousMode == null) delete process.env.WAW_TOOL_RUNTIME
-      else process.env.WAW_TOOL_RUNTIME = previousMode
+  it('falls back to the TS luaparse handler for Lua through the native wrapper', async () => {
+    const registry = new ToolRegistry()
+    registerDesktopCodeTools(registry, root)
+    const directTs = await registry.get('code::syntax')!.handler({ path: 'lua.lua' }, ctx)
+    expect(directTs.isError).toBe(true)
+    const directPayload = jsonOf(directTs)
+    expect(directPayload.ok).toBe(false)
+    expect(directPayload.diagnostics.some((d) => d.source === 'luaparse')).toBe(true)
+
+    let sawFallbackMarker = false
+    const spyClient = {
+      available: () => client!.available(),
+      unavailableReason: () => client!.unavailableReason(),
+      call: async (
+        name: string,
+        args: Record<string, unknown>,
+        opts: Parameters<NonNullable<typeof client>['call']>[2],
+      ) => {
+        const res = await client!.call(name, args, opts)
+        if (
+          name === 'code::syntax' &&
+          res.content[0]?.type === 'text' &&
+          res.content[0].text === '__waw_native_syntax_ts_fallback__'
+        ) {
+          sawFallbackMarker = true
+        }
+        return res
+      },
     }
+    applyNativeToolRuntime(registry, spyClient, () => root)
+    const wrapped = await registry.get('code::syntax')!.handler({ path: 'lua.lua' }, ctx)
+    expect(sawFallbackMarker).toBe(true)
+    expect(wrapped).toEqual(directTs)
   })
 })

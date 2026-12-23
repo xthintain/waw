@@ -1,6 +1,9 @@
-// Cross-language parity for all 7 `cmd::plan::*` tools: the TS `planTools`
-// + `createPlanService` is the reference, the sidecar executes against the
-// same `.waw/plans/<session>.json` + `<planDir>/{meta,todos}.json` layout.
+// Direct Rust contract tests for all 7 `cmd::plan::*` tools: executes directly
+// against the `waw-tools` sidecar and verifies summaryForModel output,
+// featureSteps injection, nested group promotion, done gate, disk mirrors
+// (`.waw/plans/<session>.json` + `<planDir>/{meta,todos}.json`),
+// `emitNativePlan` event/snapshot replay, cross-process locking with
+// `PlanService`, and path-escape refusal.
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { TemplateRow } from '@waw/plan-core'
-import type { CallToolResult, ToolContext, ToolHandler } from '../src/agent/types.js'
+import type { CallToolResult, ToolContext } from '../src/agent/types.js'
 import type { DesktopToolPorts } from '../src/agent/desktop-ports/types.js'
 import type { AgentEvent } from '../src/feed/events.js'
 import { emitNativePlan } from '../src/agent/tools/desktop/register.js'
@@ -22,14 +25,14 @@ import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-to
 import { createPlanService } from '../src/plugins/plan/service.js'
 import { createPlanSnapshotStore } from '../src/plugins/plan/snapshot.js'
 import type { Plan } from '../src/plugins/plan/store.js'
-import { planTools, summaryForModel } from '../src/plugins/plan/tools.js'
+import { summaryForModel } from '../src/plugins/plan/tools.js'
 
 const binary = resolveWawToolsBinary()
 const root = mkdtempSync(join(tmpdir(), 'waw-plan-'))
 let client: WawTools | null = null
 
 const CTX: ToolContext = {
-  requestId: 'req-plan-parity',
+  requestId: 'req-plan-contract',
   sessionId: 's1',
   signal: new AbortController().signal,
 }
@@ -72,48 +75,8 @@ async function rustCall(
   return client.call(name, { ...args, __sessionId: 's1' }, { workspaceRoot: workspace })
 }
 
-function makeTsHandlers(
-  workspace: string,
-  featureSteps?: readonly TemplateRow[],
-): Map<string, ToolHandler> {
-  const service = createPlanService(
-    workspace,
-    undefined,
-    featureSteps ? { featureSteps: () => featureSteps } : {},
-  )
-  return new Map(planTools(service).map(([def, handler]) => [def.name, handler]))
-}
-
-/** Normalize random plan/todo IDs, planDir and timestamps for structural comparison. */
-function normalizePayload(value: unknown): unknown {
-  if (!value || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map(normalizePayload)
-  const out: Record<string, unknown> = {}
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    if (key === 'id' && typeof val === 'string' && /^[0-9a-f]{16}$/.test(val)) {
-      out[key] = '<PLAN_ID>'
-    } else if (key === 'id' && typeof val === 'string' && /^t[0-9a-f]{8}$/.test(val)) {
-      out[key] = '<TODO_ID>'
-    } else if (key === 'parentId' && typeof val === 'string' && /^t[0-9a-f]{8}$/.test(val)) {
-      out[key] = '<TODO_ID>'
-    } else if (key === 'planDir' && typeof val === 'string') {
-      out[key] = val.replace(/[0-9a-f]{16}$/, '<PLAN_ID>')
-    } else if ((key === 'createdAt' || key === 'updatedAt') && typeof val === 'string') {
-      out[key] = '<ISO>'
-    } else {
-      out[key] = normalizePayload(val)
-    }
-  }
-  return out
-}
-
 function readDiskPlan(workspace: string): Plan {
   return JSON.parse(readFileSync(join(workspace, '.waw', 'plans', 's1.json'), 'utf8')) as Plan
-}
-
-function assertPairParity(tsRes: CallToolResult, rustRes: CallToolResult): void {
-  expect(rustRes.isError === true).toBe(tsRes.isError === true)
-  expect(normalizePayload(parse(rustRes))).toEqual(normalizePayload(parse(tsRes)))
 }
 
 beforeAll(() => {
@@ -125,7 +88,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-describe.skipIf(!binary)('cmd::plan::* parity', () => {
+describe.skipIf(!binary)('cmd::plan::* contract', () => {
   it('cmd::plan::get matches summaryForModel for an active nested plan', async () => {
     const plan: Plan = {
       id: 'p1',
@@ -200,159 +163,228 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
     expect(parse(await rustCall('cmd::plan::get', clearedWs))).toEqual({ plan: null })
   })
 
-  it('cmd::plan::create matches TS across kinds, weights, featureSteps, disk mirrors and validation', async () => {
+  it('cmd::plan::create supports kinds, weights, featureSteps injection, disk mirrors and validation', async () => {
     const specSteps: TemplateRow[] = [
       { scaffoldStep: 'specify', title: '明确需求写 spec', stage: 'locate' },
       { scaffoldStep: 'spec-plan', title: '设计方案', stage: 'locate' },
       { scaffoldStep: 'spec-implement', title: '按任务实现', stage: 'implement' },
       { scaffoldStep: 'spec-verify', title: '验收核对', stage: 'verify' },
     ]
-    const cases: Array<{
-      args: Record<string, unknown>
-      featureSteps?: readonly TemplateRow[]
-    }> = [
-      { args: { objective: 'Fix crash on startup', weight: 'quick' } },
-      { args: { objective: '初始化项目脚手架', weight: 'standard' } },
-      { args: { objective: 'Add export pipeline', kind: 'feature', weight: 'deep' } },
-      {
-        args: { objective: 'Add spec-driven widget', weight: 'deep', title: 'Widget' },
-        featureSteps: specSteps,
-      },
-      { args: { objective: '   ' } },
-      { args: { objective: 'a'.repeat(4001) } },
-    ]
 
-    for (const c of cases) {
-      const tsWs = writePlanFile(null)
-      const rustWs = writePlanFile(null)
-      const ts = makeTsHandlers(tsWs, c.featureSteps)
-      const tsRes = await ts.get('cmd::plan::create')!(c.args, CTX)
-      const rustRes = await rustCall('cmd::plan::create', rustWs, {
-        ...c.args,
-        ...(c.featureSteps ? { __featureSteps: c.featureSteps } : {}),
+    const quickWs = writePlanFile(null)
+    const quickRes = await rustCall('cmd::plan::create', quickWs, {
+      objective: 'Fix crash on startup',
+      weight: 'quick',
+    })
+    expect(quickRes.isError).not.toBe(true)
+    const quickDisk = readDiskPlan(quickWs)
+    expect(quickDisk.weight).toBe('quick')
+    expect(quickDisk.todos).toHaveLength(3)
+    expect(quickDisk.planDir).toMatch(/^\.waw\/plans\/[0-9a-f]{16}$/)
+    expect(quickDisk.planDir).not.toContain('\\')
+    expect(parse(quickRes)).toMatchObject({ ok: true, ...summaryForModel(quickDisk) })
+
+    const projectWs = writePlanFile(null)
+    const projectRes = await rustCall('cmd::plan::create', projectWs, {
+      objective: '初始化项目脚手架',
+      weight: 'standard',
+    })
+    expect(projectRes.isError).not.toBe(true)
+    expect(readDiskPlan(projectWs).kind).toBe('project')
+
+    const deepWs = writePlanFile(null)
+    const deepRes = await rustCall('cmd::plan::create', deepWs, {
+      objective: 'Add export pipeline',
+      kind: 'feature',
+      weight: 'deep',
+    })
+    expect(deepRes.isError).not.toBe(true)
+    const deepDisk = readDiskPlan(deepWs)
+    expect(deepDisk.kind).toBe('feature')
+    expect(deepDisk.weight).toBe('deep')
+    expect(deepDisk.todos.length).toBeGreaterThan(3)
+
+    const customWs = writePlanFile(null)
+    const customRes = await rustCall('cmd::plan::create', customWs, {
+      objective: 'Add spec-driven widget',
+      weight: 'deep',
+      title: 'Widget',
+      __featureSteps: specSteps,
+    })
+    expect(customRes.isError).not.toBe(true)
+    const customDisk = readDiskPlan(customWs)
+    expect(customDisk.title).toBe('Widget')
+    expect(customDisk.todos.map((t) => t.scaffoldStep)).toEqual([
+      'specify',
+      'spec-plan',
+      'blast-radius',
+      'spec-implement',
+      'observability',
+      'rollback',
+      'spec-verify',
+    ])
+
+    // Verify mirror files `<planDir>/{meta,todos}.json` match disk plan.
+    for (const ws of [quickWs, projectWs, deepWs, customWs]) {
+      const disk = readDiskPlan(ws)
+      const meta = JSON.parse(readFileSync(join(ws, disk.planDir, 'meta.json'), 'utf8')) as Record<
+        string,
+        unknown
+      >
+      expect(meta).toMatchObject({
+        id: disk.id,
+        sessionId: disk.sessionId,
+        kind: disk.kind,
+        weight: disk.weight,
+        title: disk.title,
+        objective: disk.objective,
+        status: disk.status,
       })
-      assertPairParity(tsRes, rustRes)
-
-      if (!tsRes.isError) {
-        const tsDisk = readDiskPlan(tsWs)
-        const rustDisk = readDiskPlan(rustWs)
-        expect(tsDisk.planDir).toMatch(/^\.waw\/plans\/[0-9a-f]{16}$/)
-        expect(rustDisk.planDir).toMatch(/^\.waw\/plans\/[0-9a-f]{16}$/)
-        expect(tsDisk.planDir).not.toContain('\\')
-        expect(rustDisk.planDir).not.toContain('\\')
-        expect(normalizePayload(rustDisk)).toEqual(normalizePayload(tsDisk))
-        const tsMeta = JSON.parse(readFileSync(join(tsWs, tsDisk.planDir, 'meta.json'), 'utf8'))
-        const rustMeta = JSON.parse(
-          readFileSync(join(rustWs, rustDisk.planDir, 'meta.json'), 'utf8'),
-        )
-        expect(normalizePayload(rustMeta)).toEqual(normalizePayload(tsMeta))
-        const tsTodos = JSON.parse(readFileSync(join(tsWs, tsDisk.planDir, 'todos.json'), 'utf8'))
-        const rustTodos = JSON.parse(
-          readFileSync(join(rustWs, rustDisk.planDir, 'todos.json'), 'utf8'),
-        )
-        expect(normalizePayload(rustTodos)).toEqual(normalizePayload(tsTodos))
-      }
+      const todos = JSON.parse(readFileSync(join(ws, disk.planDir, 'todos.json'), 'utf8'))
+      expect(todos).toEqual(disk.todos)
     }
+
+    const blankRes = await rustCall('cmd::plan::create', writePlanFile(null), {
+      objective: '   ',
+    })
+    expect(blankRes.isError).toBe(true)
+
+    const tooLongRes = await rustCall('cmd::plan::create', writePlanFile(null), {
+      objective: 'a'.repeat(4001),
+    })
+    expect(tooLongRes.isError).toBe(true)
   })
 
-  it('matches TS through full add_todo, update_todo, delete_todo, update and clear lifecycle', async () => {
-    const tsWs = writePlanFile(null)
-    const rustWs = writePlanFile(null)
-    const ts = makeTsHandlers(tsWs)
-
-    const runBoth = async (name: string, args: Record<string, unknown> = {}) => {
-      const tsRes = await ts.get(name)!(args, CTX)
-      const rustRes = await rustCall(name, rustWs, args)
-      assertPairParity(tsRes, rustRes)
-      return { tsRes, rustRes }
-    }
+  it('runs the full add_todo, update_todo, delete_todo, update and clear lifecycle', async () => {
+    const ws = writePlanFile(null)
 
     // No active plan errors & no-op clear reports cleared: false
-    await runBoth('cmd::plan::add_todo', { title: 'Orphan' })
-    await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'completed' })
-    await runBoth('cmd::plan::delete_todo', { todoId: 't1' })
-    await runBoth('cmd::plan::update', { status: 'done' })
-    const noopClear = await runBoth('cmd::plan::clear', {})
-    expect(parse(noopClear.tsRes)).toEqual({ ok: true, plan: null, cleared: false })
-    expect(parse(noopClear.rustRes)).toEqual({ ok: true, plan: null, cleared: false })
+    expect((await rustCall('cmd::plan::add_todo', ws, { title: 'Orphan' })).isError).toBe(true)
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: 't1', status: 'completed' })).isError,
+    ).toBe(true)
+    expect((await rustCall('cmd::plan::delete_todo', ws, { todoId: 't1' })).isError).toBe(true)
+    expect((await rustCall('cmd::plan::update', ws, { status: 'done' })).isError).toBe(true)
+    const noopClear = await rustCall('cmd::plan::clear', ws, {})
+    expect(noopClear.isError).not.toBe(true)
+    expect(parse(noopClear)).toEqual({ ok: true, plan: null, cleared: false })
 
     // Create quick plan (t1, t2, t3)
-    await runBoth('cmd::plan::create', { objective: 'Migrate plan writers', weight: 'quick' })
+    const created = await rustCall('cmd::plan::create', ws, {
+      objective: 'Migrate plan writers',
+      weight: 'quick',
+    })
+    expect(created.isError).not.toBe(true)
+    expect(readDiskPlan(ws).todos.map((t) => t.id)).toEqual(['t1', 't2', 't3'])
 
-    // Add child under t1 (turns t1 into group and advances current to child)
-    await runBoth('cmd::plan::add_todo', { title: 'Child A', parentId: 't1' })
-    const tsChildA = readDiskPlan(tsWs).todos.find((t) => t.title === 'Child A')!
-    const rustChildA = readDiskPlan(rustWs).todos.find((t) => t.title === 'Child A')!
-    expect(normalizePayload(readDiskPlan(rustWs))).toEqual(normalizePayload(readDiskPlan(tsWs)))
+    // Add child under t1 (turns t1 into group and advances current to next open leaf)
+    const addChild = await rustCall('cmd::plan::add_todo', ws, {
+      title: 'Child A',
+      parentId: 't1',
+    })
+    expect(addChild.isError).not.toBe(true)
+    const childA = readDiskPlan(ws).todos.find((t) => t.title === 'Child A')!
+    expect(childA.parentId).toBe('t1')
+    expect((parse(addChild) as { plan: { currentTodo: { id: string } } }).plan.currentTodo.id).toBe(
+      't2',
+    )
 
     // Add grandchild (depth 2 — allowed), then great-grandchild (depth 3 — refused)
-    const tsGrandRes = await ts.get('cmd::plan::add_todo')!(
-      { title: 'Grandchild', parentId: tsChildA.id },
-      CTX,
-    )
-    const rustGrandRes = await rustCall('cmd::plan::add_todo', rustWs, {
+    const grandRes = await rustCall('cmd::plan::add_todo', ws, {
       title: 'Grandchild',
-      parentId: rustChildA.id,
+      parentId: childA.id,
     })
-    assertPairParity(tsGrandRes, rustGrandRes)
+    expect(grandRes.isError).not.toBe(true)
+    const grand = readDiskPlan(ws).todos.find((t) => t.title === 'Grandchild')!
+    expect(grand.parentId).toBe(childA.id)
 
-    const tsGrand = readDiskPlan(tsWs).todos.find((t) => t.title === 'Grandchild')!
-    const rustGrand = readDiskPlan(rustWs).todos.find((t) => t.title === 'Grandchild')!
-    const tsTooDeep = await ts.get('cmd::plan::add_todo')!(
-      { title: 'Too deep', parentId: tsGrand.id },
-      CTX,
-    )
-    const rustTooDeep = await rustCall('cmd::plan::add_todo', rustWs, {
+    const tooDeep = await rustCall('cmd::plan::add_todo', ws, {
       title: 'Too deep',
-      parentId: rustGrand.id,
+      parentId: grand.id,
     })
-    assertPairParity(tsTooDeep, rustTooDeep)
-    expect(rustTooDeep.isError).toBe(true)
+    expect(tooDeep.isError).toBe(true)
 
-    // Group update refusals & invalid status enum parity
-    await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'in_progress' })
-    await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'completed' })
-    await runBoth('cmd::plan::update_todo', { todoId: 't1', status: 'skipped' })
-    const badStatus = await runBoth('cmd::plan::update_todo', { todoId: 't2', status: 'bogus' })
-    expect(badStatus.tsRes.isError).toBe(true)
-    expect(badStatus.rustRes.isError).toBe(true)
-    await runBoth('cmd::plan::update_todo', { todoId: 't2', status: 123 })
-    await runBoth('cmd::plan::update_todo', { todoId: '   ', status: 'completed' })
-    await runBoth('cmd::plan::update_todo', { todoId: 't2' })
-    await runBoth('cmd::plan::update_todo', { todoId: 't2', title: '   ' })
+    // Group update refusals & invalid status enum checks
+    for (const status of ['in_progress', 'completed', 'skipped']) {
+      expect((await rustCall('cmd::plan::update_todo', ws, { todoId: 't1', status })).isError).toBe(
+        true,
+      )
+    }
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: 't2', status: 'bogus' })).isError,
+    ).toBe(true)
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: 't2', status: 123 })).isError,
+    ).toBe(true)
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: '   ', status: 'completed' }))
+        .isError,
+    ).toBe(true)
+    expect((await rustCall('cmd::plan::update_todo', ws, { todoId: 't2' })).isError).toBe(true)
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: 't2', title: '   ' })).isError,
+    ).toBe(true)
 
     // Rename + stage change
-    await runBoth('cmd::plan::update_todo', {
+    const renamed = await rustCall('cmd::plan::update_todo', ws, {
       todoId: 't2',
+      title: 'Implement Rust handlers',
+      stage: 'implement',
+    })
+    expect(renamed.isError).not.toBe(true)
+    expect(readDiskPlan(ws).todos.find((t) => t.id === 't2')).toMatchObject({
       title: 'Implement Rust handlers',
       stage: 'implement',
     })
 
     // Cascade delete t1 (removes t1 + Child A + Grandchild = 3) and renumbers t2, t3
-    await runBoth('cmd::plan::delete_todo', { todoId: 't1' })
-    expect(normalizePayload(readDiskPlan(rustWs))).toEqual(normalizePayload(readDiskPlan(tsWs)))
+    const deleted = await rustCall('cmd::plan::delete_todo', ws, { todoId: 't1' })
+    expect(deleted.isError).not.toBe(true)
+    const afterDelete = readDiskPlan(ws).todos
+    expect(afterDelete.map((t) => [t.id, t.order])).toEqual([
+      ['t2', 1],
+      ['t3', 2],
+    ])
 
-    // Closing blocked by open todos (exact openTodos list parity)
-    await runBoth('cmd::plan::update', { status: 'done' })
-    await runBoth('cmd::plan::update', { status: 'paused' })
+    // Closing blocked by open todos
+    const blockedDone = await rustCall('cmd::plan::update', ws, { status: 'done' })
+    expect(blockedDone.isError).toBe(true)
+    const blockedPayload = parse(blockedDone) as { openTodos?: Array<{ id: string }> }
+    expect(blockedPayload.openTodos?.map((t) => t.id)).toEqual(['t2', 't3'])
 
-    // Complete remaining two todos (t2, t3), then close, then reopen, then add_todo to reopen
-    await runBoth('cmd::plan::update_todo', { todoId: 't2', status: 'completed' })
-    await runBoth('cmd::plan::update_todo', { todoId: 't3', status: 'skipped' })
-    await runBoth('cmd::plan::update', { status: 'done' })
-    await runBoth('cmd::plan::update', { status: 'active' })
-    await runBoth('cmd::plan::update', { status: 'done' })
-    await runBoth('cmd::plan::add_todo', { title: 'Post-close task', mustComplete: false })
-    expect(normalizePayload(readDiskPlan(rustWs))).toEqual(normalizePayload(readDiskPlan(tsWs)))
+    const paused = await rustCall('cmd::plan::update', ws, { status: 'paused' })
+    expect(paused.isError).toBe(true)
+    expect(parse(paused)).toEqual({ error: 'status must be "done" or "active"' })
+    expect(readDiskPlan(ws).status).toBe('active')
+
+    // Complete remaining two todos (t2, t3), then close, reopen, close, add_todo to reopen
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: 't2', status: 'completed' })).isError,
+    ).not.toBe(true)
+    expect(
+      (await rustCall('cmd::plan::update_todo', ws, { todoId: 't3', status: 'skipped' })).isError,
+    ).not.toBe(true)
+    expect((await rustCall('cmd::plan::update', ws, { status: 'done' })).isError).not.toBe(true)
+    expect(readDiskPlan(ws).status).toBe('done')
+
+    expect((await rustCall('cmd::plan::update', ws, { status: 'active' })).isError).not.toBe(true)
+    expect(readDiskPlan(ws).status).toBe('active')
+
+    expect((await rustCall('cmd::plan::update', ws, { status: 'done' })).isError).not.toBe(true)
+    const postCloseAdd = await rustCall('cmd::plan::add_todo', ws, {
+      title: 'Post-close task',
+      mustComplete: false,
+    })
+    expect(postCloseAdd.isError).not.toBe(true)
+    expect(readDiskPlan(ws).status).toBe('active')
+    expect(readDiskPlan(ws).todos.some((t) => t.title === 'Post-close task')).toBe(true)
 
     // Clear reports cleared:true once, cleared:false on repeat, and get returns null
-    const firstClear = await runBoth('cmd::plan::clear', {})
-    expect(parse(firstClear.tsRes)).toEqual({ ok: true, plan: null, cleared: true })
-    expect(parse(firstClear.rustRes)).toEqual({ ok: true, plan: null, cleared: true })
-    const secondClear = await runBoth('cmd::plan::clear', {})
-    expect(parse(secondClear.tsRes)).toEqual({ ok: true, plan: null, cleared: false })
-    expect(parse(secondClear.rustRes)).toEqual({ ok: true, plan: null, cleared: false })
-    await runBoth('cmd::plan::get', {})
+    const firstClear = await rustCall('cmd::plan::clear', ws, {})
+    expect(parse(firstClear)).toEqual({ ok: true, plan: null, cleared: true })
+    const secondClear = await rustCall('cmd::plan::clear', ws, {})
+    expect(parse(secondClear)).toEqual({ ok: true, plan: null, cleared: false })
+    expect(parse(await rustCall('cmd::plan::get', ws, {}))).toEqual({ plan: null })
   })
 
   it('emitNativePlan broadcasts plan_updated and persists configDir snapshots', async () => {
@@ -391,7 +423,7 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
     expect(await snapStore.read('s1')).toBeNull()
   })
 
-  it('serializes concurrent PlanService and Rust sidecar mutations without lost updates', async () => {
+  it('serializes concurrent PlanService and multi-process Rust sidecar mutations without lost updates', async () => {
     const ws = writePlanFile(null)
     const service = createPlanService(ws)
     const created = await service.create({ objective: 'Concurrency test', weight: 'quick' }, 's1')
@@ -476,7 +508,7 @@ describe.skipIf(!binary)('cmd::plan::* parity', () => {
     expect(leftoverMirrorDir).toEqual([])
   })
 
-  it('refuses tampered planDir escaping the workspace on both TS and Rust', async () => {
+  it('refuses tampered planDir escaping the workspace on both Rust and PlanService', async () => {
     const pairRoot = join(root, `tamper-${Math.random().toString(36).slice(2)}`)
     const outsideDir = join(pairRoot, 'outside')
     mkdirSync(outsideDir, { recursive: true })

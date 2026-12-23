@@ -615,7 +615,11 @@ export function sessionApi(
           timer.unref?.()
         }),
       ])
-      return Promise.all([ctx.kernel.plugins.dispose(), flush]).then(() => undefined)
+      return Promise.all([ctx.kernel.plugins.dispose(), flush])
+        .finally(() => {
+          ctx.disposeNativeTools?.()
+        })
+        .then(() => undefined)
     },
     currentSessionId() {
       return ctx.activeId

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { runShell, shellQuote } from '../../run-shell.js'
-import { jsonResult, textResult } from '../_result.js'
+import { jsonResult, rustOnlyHandler, textResult } from '../_result.js'
 
 const isWin = process.platform === 'win32'
 const MAX_SCRIPT_CHARS = 100_000
@@ -109,20 +109,6 @@ export function registerDesktopBrowserUiLlmTools(
         '派发 cmd::subagent 前先调用，用返回的 `id` 填 `task.modelId`（Hub UUID）。也可用上游 `modelId` 名，但 id 最稳。',
       source: 'builtin',
     },
-    async () => {
-      const models = ports.models.list().map((m) => ({
-        id: m.id,
-        modelId: m.modelId,
-        label: null,
-        providerId: 'tui',
-        providerName: m.provider,
-        active: m.active,
-      }))
-      return jsonResult({
-        activeModelId: ports.config.llm.model,
-        count: models.length,
-        models,
-      })
-    },
+    rustOnlyHandler('llm::list_models'),
   )
 }

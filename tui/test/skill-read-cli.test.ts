@@ -10,14 +10,26 @@
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config/index.js'
 import { createComposition } from '../src/agent/composition.js'
 import {
   ensureBuiltinSkillBooks,
   resolveBuiltinSkillsSource,
 } from '../src/plugin-hub/skill-book/index.js'
+import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 import type { CallToolResult, ToolContext } from '../src/agent/types.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 function text(res: CallToolResult): string {
   const first = res.content[0]
@@ -25,7 +37,7 @@ function text(res: CallToolResult): string {
 }
 
 describe('skill::read in CLI mode', () => {
-  it('reads a shipped stage book from the skills dir', async () => {
+  it.skipIf(!binary)('reads a shipped stage book from the skills dir', async () => {
     const source = resolveBuiltinSkillsSource()
     if (!source) throw new Error('the repo must ship tui/skills')
 
@@ -44,7 +56,7 @@ describe('skill::read in CLI mode', () => {
       skillsDir,
       plugins: { ...base.plugins, storePath, servers: [], autoLoad: [] },
     }
-    const c = createComposition(cfg, { mode: 'cli' })
+    const c = createComposition(cfg, { mode: 'cli', ...(nativeTools ? { nativeTools } : {}) })
 
     // Both halves of the method's promise exist in this composition.
     expect(c.registry.get('skill::read')).toBeDefined()
@@ -66,7 +78,7 @@ describe('skill::read in CLI mode', () => {
     expect(text(unknown)).toContain('waw-workflow')
   })
 
-  it('refuses an unknown book id with a readable error', async () => {
+  it.skipIf(!binary)('refuses an unknown book id with a readable error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-skill-cli-'))
     const configDir = join(dir, '.waw')
     mkdirSync(configDir, { recursive: true })
@@ -83,7 +95,7 @@ describe('skill::read in CLI mode', () => {
         autoLoad: [],
       },
     }
-    const c = createComposition(cfg, { mode: 'cli' })
+    const c = createComposition(cfg, { mode: 'cli', ...(nativeTools ? { nativeTools } : {}) })
     const ctx: ToolContext = {
       requestId: 'test',
       signal: new AbortController().signal,

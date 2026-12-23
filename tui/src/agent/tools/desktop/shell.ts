@@ -7,7 +7,6 @@ import { runShell } from '../../run-shell.js'
 import { execShellWithBudget } from '../shell-budget.js'
 import { evaluateShellPolicy } from '../../shell-policy.js'
 import { resolveShellTarget } from '../../shell-target.js'
-import { nativeToolRuntimeMode } from './native-runtime.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import { getRemoteWorkspace } from '../../session-workspace.js'
 
@@ -55,7 +54,7 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
     ? {
         tasks: ports.tasks,
         foregroundMs: (ports.config.tasks ?? DEFAULT_TASKS).foregroundMs,
-        ...(nativeShell && nativeToolRuntimeMode() === 'rust' && nativeShell.available()
+        ...(nativeShell && nativeShell.available()
           ? {
               spawnJob: (options: Parameters<typeof nativeShell.spawn>[0]) =>
                 nativeShell.spawn(options),
@@ -87,7 +86,6 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       if (
         !getRemoteWorkspace(ctx.sessionId) &&
         nativeShell &&
-        nativeToolRuntimeMode() === 'rust' &&
         nativeShell.available() &&
         rootPort &&
         typeof rootPort.allowRoot === 'function'

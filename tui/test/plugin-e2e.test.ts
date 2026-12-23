@@ -10,13 +10,25 @@
  * `tool::search` to find it, call `tool::load` to admit it, and then — and only
  * then — it is callable and present in the model's tools[].
  */
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createComposition } from '../src/agent/composition.js'
 import { PluginHub } from '../src/plugin-hub/hub.js'
 import { createToolHandle } from '../src/plugin/tool-handle.js'
+import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 import type { AppConfig } from '../src/config/index.js'
 import type { McpConnection } from '../src/plugin-hub/mcp-client.js'
 import type { ToolContext } from '../src/agent/types.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 const cfg = (over: Partial<AppConfig> = {}): AppConfig =>
   ({
@@ -75,7 +87,7 @@ function compose(
   ],
 ) {
   const hub = new PluginHub({ servers, connect: () => fakeConn('get_weather') })
-  const c = createComposition(cfg(), { plugins: hub })
+  const c = createComposition(cfg(), { plugins: hub, ...(nativeTools ? { nativeTools } : {}) })
   return { c, hub }
 }
 
@@ -156,14 +168,17 @@ describe('plugin ecosystem — the full flow through the real composition', () =
     expect(body.hits[0]).not.toHaveProperty('inputSchema')
   })
 
-  it('a built-in still works with the ecosystem loaded (no mutual interference)', async () => {
-    const { c } = compose()
-    await c.executor.call('tool::load', { names: ['get_weather'] }, ctx())
-    const r = await c.executor.call('misc::echo', { text: 'hi' }, ctx())
-    expect(r.isError).toBeFalsy()
-  })
+  it.skipIf(!binary)(
+    'a built-in still works with the ecosystem loaded (no mutual interference)',
+    async () => {
+      const { c } = compose()
+      await c.executor.call('tool::load', { names: ['get_weather'] }, ctx())
+      const r = await c.executor.call('misc::echo', { text: 'hi' }, ctx())
+      expect(r.isError).toBeFalsy()
+    },
+  )
 
-  it('a broken plugin does not stop the built-ins', async () => {
+  it.skipIf(!binary)('a broken plugin does not stop the built-ins', async () => {
     const hub = new PluginHub({
       servers: [{ id: 'bad', name: 'bad', transport: 'stdio', command: 'x', origin: 'config' }],
       connect: () =>
@@ -177,7 +192,7 @@ describe('plugin ecosystem — the full flow through the real composition', () =
           close: async () => {},
         }) as unknown as McpConnection,
     })
-    const c = createComposition(cfg(), { plugins: hub })
+    const c = createComposition(cfg(), { plugins: hub, ...(nativeTools ? { nativeTools } : {}) })
     const load = await c.executor.call('tool::load', { names: ['whatever'] }, ctx())
     expect(load.isError).toBe(true)
     // The built-in path is untouched.
@@ -197,7 +212,7 @@ describe('plugin ecosystem — the full flow through the real composition', () =
           },
         }) as unknown as McpConnection,
     })
-    const c = createComposition(cfg(), { plugins: hub })
+    const c = createComposition(cfg(), { plugins: hub, ...(nativeTools ? { nativeTools } : {}) })
     await c.executor.call('tool::load', { names: ['get_weather'] }, ctx())
     await c.plugins.dispose()
     expect(closed).toBe(1)

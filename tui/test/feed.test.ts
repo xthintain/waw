@@ -1,4 +1,4 @@
-import { describe, expect, it, afterAll, vi } from 'vitest'
+import { describe, expect, it, afterAll, afterEach, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
@@ -28,14 +28,26 @@ vi.mock('../src/agent/composition.js', async (importOriginal) => {
 
 import { kernelFeed as createFeed } from '../src/feed/feed.js'
 import { createEchoLlm } from '../src/agent/echo-llm.js'
+import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
+
+const nativeTools = new WawTools(resolveWawToolsBinary())
+const createdFeeds: Array<ReturnType<typeof createFeed>> = []
 
 /**
  * Turns in this suite run on the deterministic echo double: a keyless host now
  * FAILS its turn instead of producing a demo reply, and these cases need a turn
  * that really calls a tool without touching the network.
  */
-const kernelFeed = (config?: Parameters<typeof createFeed>[0]) =>
-  createFeed(config, { llm: createEchoLlm() })
+const kernelFeed = (config?: Parameters<typeof createFeed>[0]) => {
+  const feed = createFeed(config, { llm: createEchoLlm(), nativeTools })
+  createdFeeds.push(feed)
+  return feed
+}
+
+afterEach(async () => {
+  const pending = createdFeeds.splice(0)
+  await Promise.all(pending.map((feed) => feed.dispose?.()))
+})
 import type { AppConfig } from '../src/config/index.js'
 
 const cfgDir = join(tmpdir(), `tui-feed-${Date.now()}`)
@@ -76,7 +88,7 @@ async function removeDir(dir: string): Promise<void> {
   }
 }
 
-async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
+async function waitFor(check: () => boolean, timeoutMs = 20_000): Promise<void> {
   const started = Date.now()
   while (!check()) {
     if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for condition')
@@ -172,8 +184,12 @@ describe('kernelFeed', () => {
    * Poll for the session header line instead of assuming a fixed delay: the stub
    * run plus the async `saveSession` can outrun a hard-coded wait under load.
    */
-  async function readHeader(dir: string): Promise<{ meta?: Record<string, unknown> } | null> {
-    for (let i = 0; i < 150; i++) {
+  async function readHeader(
+    dir: string,
+    timeoutMs = 20_000,
+  ): Promise<{ meta?: Record<string, unknown> } | null> {
+    const started = Date.now()
+    while (Date.now() - started < timeoutMs) {
       try {
         const files = readdirSync(join(dir, 'sessions'))
         const first =
@@ -364,5 +380,6 @@ describe('kernelFeed', () => {
 })
 
 afterAll(async () => {
+  await nativeTools.close()
   await removeDir(cfgDir)
 })

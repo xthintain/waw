@@ -1,14 +1,12 @@
-// Cross-language parity for `web::fetch` without touching the network: a fake
-// `curl` on PATH prints the body/status the TS and Rust handlers must parse.
+// Rust contract and regression tests for `web::fetch` and `web::search`,
+// including all SSRF validation cases migrated from the removed `web-url.test.ts`.
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { CallToolResult, ToolContext } from '../src/agent/types.js'
-import { ToolRegistry } from '../src/agent/tool-registry.js'
-import { registerDesktopWebTools } from '../src/agent/tools/desktop/web.js'
+import type { CallToolResult } from '../src/agent/types.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 
 const binary = resolveWawToolsBinary()
@@ -17,6 +15,8 @@ const binDir = join(root, 'bin')
 const originalPath = process.env.PATH
 const originalSearxng = process.env.SEARXNG_URL
 const originalNoProxy = process.env.NO_PROXY
+const originalNoProxyLower = process.env.no_proxy
+const originalAllowPrivate = process.env.WAW_ALLOW_PRIVATE_FETCH
 mkdirSync(binDir, { recursive: true })
 let client = binary ? new WawTools(binary) : null
 let server: Server | null = null
@@ -30,6 +30,10 @@ afterAll(() => {
   else process.env.SEARXNG_URL = originalSearxng
   if (originalNoProxy == null) delete process.env.NO_PROXY
   else process.env.NO_PROXY = originalNoProxy
+  if (originalNoProxyLower == null) delete process.env.no_proxy
+  else process.env.no_proxy = originalNoProxyLower
+  if (originalAllowPrivate == null) delete process.env.WAW_ALLOW_PRIVATE_FETCH
+  else process.env.WAW_ALLOW_PRIVATE_FETCH = originalAllowPrivate
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -43,35 +47,6 @@ function fakeCurl(name: string, body: string): void {
 function restartClient(): void {
   client?.close()
   client = binary ? new WawTools(binary) : null
-}
-
-const ctx: ToolContext = {
-  requestId: 'web-parity',
-  signal: new AbortController().signal,
-  workspaceRoot: root,
-}
-
-function tsRegistry(): ToolRegistry {
-  const registry = new ToolRegistry()
-  registerDesktopWebTools(registry, root)
-  return registry
-}
-
-async function tsCallNamed(
-  name: string,
-  args: Record<string, unknown>,
-  signal: AbortSignal = ctx.signal,
-): Promise<CallToolResult> {
-  const handler = tsRegistry().get(name)?.handler
-  if (!handler) throw new Error(`missing ${name}`)
-  return handler(args, { ...ctx, signal })
-}
-
-async function tsCall(
-  args: Record<string, unknown>,
-  signal: AbortSignal = ctx.signal,
-): Promise<CallToolResult> {
-  return tsCallNamed('web::fetch', args, signal)
 }
 
 async function rustCallNamed(
@@ -90,85 +65,138 @@ async function rustCall(
   return rustCallNamed('web::fetch', args, signal)
 }
 
-async function expectParity(args: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
-  const [ts, rust] = await Promise.all([tsCall(args, signal), rustCall(args, signal)])
-  expect(rust).toEqual(ts)
+function textOf(result: CallToolResult): string {
+  const block = result.content[0]
+  if (!block || block.type !== 'text') throw new Error('expected text content block')
+  return block.text
 }
 
-describe.skipIf(!binary)('web::fetch parity', () => {
+describe.skipIf(!binary)('Rust web::fetch contract & SSRF gates', () => {
   // `fakeCurl` shadows bare `curl` on PATH. Windows invokes `curl.exe`
   // explicitly, which PATH cannot shadow, so those cases would hit the network.
   const canShadowCurl = process.platform !== 'win32'
 
-  it.runIf(canShadowCurl)('returns status and a truncated body', async () => {
+  it.runIf(canShadowCurl)('returns status and body for public URLs', async () => {
     fakeCurl('curl', '#!/bin/sh\nprintf "hello body\\n"\nprintf "\\n__HTTP_STATUS__:200"\n')
     restartClient()
-    await expectParity({ url: 'https://example.com/a?b=c' })
-    await expectParity({ url: 'https://example.com/a b' })
+    const a = await rustCall({ url: 'https://example.com/a?b=c' })
+    expect(a.isError).not.toBe(true)
+    expect(textOf(a)).toBe('200\nhello body\n')
+
+    const b = await rustCall({ url: '  https://example.com/a b  ' })
+    expect(b.isError).not.toBe(true)
+    expect(textOf(b)).toBe('200\nhello body\n')
   })
 
   it.runIf(canShadowCurl)('truncates to 2000 characters, not bytes', async () => {
     fakeCurl('curl', "#!/bin/sh\nyes '中' | head -c 12000\nprintf '\\n__HTTP_STATUS__:200'\n")
     restartClient()
-    await expectParity({ url: 'https://example.com/cjk' })
+    const res = await rustCall({ url: 'https://example.com/cjk' })
+    expect(res.isError).not.toBe(true)
+    const [status, ...rest] = textOf(res).split('\n')
+    expect(status).toBe('200')
+    expect(rest.join('\n').length).toBe(2000)
   })
 
   it.runIf(canShadowCurl)('reports a missing marker as status 0', async () => {
     fakeCurl('curl', '#!/bin/sh\nprintf "body only\\n"\n')
     restartClient()
-    await expectParity({ url: 'https://example.com/no-status' })
+    const res = await rustCall({ url: 'https://example.com/no-status' })
+    expect(res.isError).not.toBe(true)
+    expect(textOf(res)).toBe('0\nbody only\n')
   })
 
   it.runIf(canShadowCurl)('reports a non-zero curl with its stderr', async () => {
     fakeCurl('curl', '#!/bin/sh\necho out\necho err >&2\nexit 7\n')
     restartClient()
-    await expectParity({ url: 'https://example.com/fail' })
+    const res = await rustCall({ url: 'https://example.com/fail' })
+    expect(res.isError).toBe(true)
+    expect(textOf(res)).toBe('fetch failed: err')
   })
 
-  it('requires a url', async () => {
-    await expectParity({})
-  })
+  it('rejects missing, empty, dash-prefixed and malformed URLs', async () => {
+    const missing = await rustCall({})
+    expect(missing.isError).toBe(true)
+    expect(textOf(missing)).toBe('url is required')
 
-  it('rejects unsafe URLs identically before running curl', async () => {
-    for (const url of [
-      '   ',
-      '-o/tmp/x',
-      '--config /tmp/cfg',
-      'not a url',
-      'file:///etc/passwd',
-      'ftp://example.com/a',
-      'http://localhost/',
-      'http://127.0.0.1/',
-      'http://2130706433/',
-      'http://0x7f.1/',
-      'http://10.0.0.1/',
-      'http://172.16.0.1/',
-      'http://192.168.1.1/',
-      'http://169.254.169.254/latest/meta-data/',
-      'http://[::1]/',
-      'http://[fc00::1]/',
-      'http://[fe80::1]/',
-      'http://[::ffff:127.0.0.1]/',
-      'http://metadata.google.internal/',
-    ]) {
-      await expectParity({ url })
+    const blank = await rustCall({ url: '   ' })
+    expect(blank.isError).toBe(true)
+    expect(textOf(blank)).toBe('url is required')
+
+    for (const url of ['-o/tmp/x', '--config /tmp/cfg']) {
+      const res = await rustCall({ url })
+      expect(res.isError, url).toBe(true)
+      expect(textOf(res), url).toBe("fetch rejected: URL must not start with '-'")
+    }
+
+    for (const url of ['not a url', 'http://example.com/\nfoo']) {
+      const res = await rustCall({ url })
+      expect(res.isError, url).toBe(true)
+      expect(textOf(res), url).toBe('fetch rejected: invalid URL')
     }
   })
 
-  it.runIf(canShadowCurl)('turns an abort into the same timeout result', async () => {
+  it('allows only http and https schemes', async () => {
+    for (const url of [
+      'file:///etc/passwd',
+      'ftp://example.com/a',
+      'gopher://example.com/',
+      'data:text/plain,hi',
+    ]) {
+      const res = await rustCall({ url })
+      expect(res.isError, url).toBe(true)
+      expect(textOf(res), url).toBe('fetch rejected: only http and https URLs are allowed')
+    }
+  })
+
+  it.each([
+    'http://localhost/',
+    'http://localhost:8080/',
+    'http://foo.localhost/',
+    'http://127.0.0.1/',
+    'http://127.1/',
+    'http://2130706433/',
+    'http://0x7f000001/',
+    'http://0177.0.0.1/',
+    'http://0x7f.1/',
+    'http://0.0.0.0/',
+    'http://10.0.0.1/',
+    'http://172.16.0.1/',
+    'http://172.31.255.255/',
+    'http://192.168.1.1/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://100.64.0.1/',
+    'http://[::1]/',
+    'http://[::]/',
+    'http://[fc00::1]/',
+    'http://[fd12:3456::1]/',
+    'http://[fe80::1]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:192.168.0.1]/',
+    'http://metadata.google.internal/',
+    'http://printer.local/',
+    'http://api.internal/',
+  ])('rejects loopback/private/metadata host %s before running curl', async (url) => {
+    const res = await rustCall({ url })
+    expect(res.isError, url).toBe(true)
+    expect(textOf(res), url).toBe('fetch rejected: private or loopback host is not allowed')
+  })
+
+  it.runIf(canShadowCurl)('turns an abort into a timeout result', async () => {
     fakeCurl('curl', '#!/bin/sh\nsleep 5\necho late\n')
     restartClient()
     const controller = new AbortController()
-    const result = expectParity({ url: 'https://example.com/slow' }, controller.signal)
+    const pending = rustCall({ url: 'https://example.com/slow' }, controller.signal)
     setTimeout(() => controller.abort(), 150)
-    await result
+    const res = await pending
+    expect(res.isError).toBe(true)
+    expect(textOf(res)).toBe('fetch failed: timeout')
   })
 })
 
-describe.skipIf(!binary)('web::fetch live loopback parity (cross-platform)', () => {
+describe.skipIf(!binary)('Rust web::fetch live loopback & WAW_ALLOW_PRIVATE_FETCH', () => {
   let fetchServer: Server | null = null
   let base = ''
-  const originalAllowPrivate = process.env.WAW_ALLOW_PRIVATE_FETCH
 
   beforeAll(async () => {
     fetchServer = createServer((req, res) => {
@@ -193,11 +221,9 @@ describe.skipIf(!binary)('web::fetch live loopback parity (cross-platform)', () 
     await new Promise<void>((resolve) => fetchServer?.listen(0, '127.0.0.1', resolve))
     const address = fetchServer?.address() as AddressInfo
     base = `http://127.0.0.1:${address.port}`
-    process.env.WAW_ALLOW_PRIVATE_FETCH = '1'
     process.env.NO_PROXY = '127.0.0.1,localhost'
     process.env.no_proxy = '127.0.0.1,localhost'
     process.env.PATH = originalPath ?? ''
-    restartClient()
   })
 
   afterAll(() => {
@@ -206,18 +232,54 @@ describe.skipIf(!binary)('web::fetch live loopback parity (cross-platform)', () 
     else process.env.WAW_ALLOW_PRIVATE_FETCH = originalAllowPrivate
   })
 
-  it('matches 200 body, 2000-char CJK truncation, 500 status, and abort via real curl', async () => {
-    await expectParity({ url: `${base}/ok?a=1&b=2` })
-    await expectParity({ url: `${base}/cjk` })
-    await expectParity({ url: `${base}/err500` })
+  it('rejects loopback when WAW_ALLOW_PRIVATE_FETCH is unset or 0', async () => {
+    delete process.env.WAW_ALLOW_PRIVATE_FETCH
+    restartClient()
+    const unsetRes = await rustCall({ url: `${base}/ok` })
+    expect(unsetRes.isError).toBe(true)
+    expect(textOf(unsetRes)).toBe('fetch rejected: private or loopback host is not allowed')
+
+    process.env.WAW_ALLOW_PRIVATE_FETCH = '0'
+    restartClient()
+    const zeroRes = await rustCall({ url: `${base}/ok` })
+    expect(zeroRes.isError).toBe(true)
+    expect(textOf(zeroRes)).toBe('fetch rejected: private or loopback host is not allowed')
+  })
+
+  it('allows loopback when WAW_ALLOW_PRIVATE_FETCH=1 while still rejecting unsafe schemes/options', async () => {
+    process.env.WAW_ALLOW_PRIVATE_FETCH = '1'
+    restartClient()
+
+    const fileRes = await rustCall({ url: 'file:///etc/passwd' })
+    expect(fileRes.isError).toBe(true)
+    expect(textOf(fileRes)).toBe('fetch rejected: only http and https URLs are allowed')
+
+    const dashRes = await rustCall({ url: '-o/tmp/x' })
+    expect(dashRes.isError).toBe(true)
+    expect(textOf(dashRes)).toBe("fetch rejected: URL must not start with '-'")
+
+    const ok = await rustCall({ url: `${base}/ok?a=1&b=2` })
+    expect(ok.isError).not.toBe(true)
+    expect(textOf(ok)).toBe('200\nhello loopback body')
+
+    const cjk = await rustCall({ url: `${base}/cjk` })
+    expect(cjk.isError).not.toBe(true)
+    expect(textOf(cjk)).toBe(`200\n${'中'.repeat(2000)}`)
+
+    const err500 = await rustCall({ url: `${base}/err500` })
+    expect(err500.isError).not.toBe(true)
+    expect(textOf(err500)).toBe('500\nserver boom')
+
     const controller = new AbortController()
-    const pending = expectParity({ url: `${base}/slow` }, controller.signal)
+    const pending = rustCall({ url: `${base}/slow` }, controller.signal)
     setTimeout(() => controller.abort(), 150)
-    await pending
+    const aborted = await pending
+    expect(aborted.isError).toBe(true)
+    expect(textOf(aborted)).toBe('fetch failed: timeout')
   })
 })
 
-describe.skipIf(!binary)('web::search parity', () => {
+describe.skipIf(!binary)('Rust web::search contract', () => {
   let base = ''
 
   beforeAll(async () => {
@@ -260,37 +322,54 @@ describe.skipIf(!binary)('web::search parity', () => {
     restartClient()
   })
 
-  async function expectSearchParity(
-    args: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const [ts, rust] = await Promise.all([
-      tsCallNamed('web::search', args, signal),
-      rustCallNamed('web::search', args, signal),
-    ])
-    expect(rust).toEqual(ts)
-  }
-
-  it('returns the same shaped hits and content cap', async () => {
-    await expectSearchParity({ query: 'hello world', limit: 2, language: 'zh' })
+  it('returns shaped hits and caps content at 300 characters', async () => {
+    const res = await rustCallNamed('web::search', {
+      query: 'hello world',
+      limit: 2,
+      language: 'zh',
+    })
+    expect(res.isError).not.toBe(true)
+    expect(JSON.parse(textOf(res))).toEqual({
+      query: 'hello world',
+      count: 2,
+      results: [
+        { title: 'One', url: 'https://one.example', content: 'x'.repeat(300) },
+        { title: 'Two', url: 'https://two.example' },
+      ],
+    })
   })
 
   it('returns the no-results notice', async () => {
-    await expectSearchParity({ query: 'none' })
+    const res = await rustCallNamed('web::search', { query: 'none' })
+    expect(res.isError).not.toBe(true)
+    expect(JSON.parse(textOf(res))).toEqual({
+      query: 'none',
+      count: 0,
+      notice: '无结果，可尝试换关键词或英文',
+    })
   })
 
   it('reports a non-2xx SearXNG response', async () => {
-    await expectSearchParity({ query: 'status500' })
+    const res = await rustCallNamed('web::search', { query: 'status500' })
+    expect(res.isError).toBe(true)
+    const payload = JSON.parse(textOf(res)) as { error: string; hint: string }
+    expect(payload.error).toContain('searxng http 500')
+    expect(payload.hint).toContain('SEARXNG_URL')
   })
 
   it('requires a query', async () => {
-    await expectSearchParity({})
+    const res = await rustCallNamed('web::search', {})
+    expect(res.isError).toBe(true)
+    expect(JSON.parse(textOf(res))).toEqual({ error: 'query is required' })
   })
 
-  it('turns an abort into the same fetch error', async () => {
+  it('turns an abort into an aborted fetch error', async () => {
     const controller = new AbortController()
-    const result = expectSearchParity({ query: 'slow' }, controller.signal)
+    const pending = rustCallNamed('web::search', { query: 'slow' }, controller.signal)
     setTimeout(() => controller.abort(), 150)
-    await result
+    const res = await pending
+    expect(res.isError).toBe(true)
+    const payload = JSON.parse(textOf(res)) as { error: string }
+    expect(payload.error).toContain('aborted')
   })
 })

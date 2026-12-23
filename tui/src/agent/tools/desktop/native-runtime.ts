@@ -1,20 +1,17 @@
-// Routes a small, explicitly listed set of desktop tools through the Rust
-// sidecar while leaving every definition untouched.
+// Routes the listed desktop and plugin tools through the Rust `waw-tools`
+// sidecar while leaving every frozen ToolDefinition untouched.
 //
 // Why a wrapper instead of editing each registrar: the tool NAME, description,
-// usage, schema, source/scope/category and the TS handler all live in the
-// family file. Wrapping after registration means a Rust build can never change
-// what the model sees — it can only change where the call executes. The TS
-// handler stays in place as the reference implementation and the fallback.
-//
-// Modes (WAW_TOOL_RUNTIME):
-//   rust    default; call Rust, fall back to TS only when the binary is unavailable
-//   ts      no Rust call
-//   shadow  call TS, also call Rust for side-effect-free tools, log any diff,
-//           and return the TS result
+// usage, schema, source/scope/category live in the family file. Wrapping after
+// registration ensures the Rust runtime cannot change what the model sees — it
+// only owns execution. Missing binaries or missing native tools return an
+// explicit error instead of silently falling back to TS; only remote
+// `spec::*` (`host.fallbackTs`) and Lua `code::syntax` (`NATIVE_SYNTAX_FALLBACK`)
+// delegate back to the original handler.
 import type { CallToolResult, ToolContext } from '../../types.js'
 import type { NativeToolPort } from '../../desktop-ports/types.js'
 import type { ToolRegistry } from '../../tool-registry.js'
+import { rustOnlyResult } from '../_result.js'
 import { sanitizeApplyPatchArgs } from '../apply-patch-text.js'
 import { parsePatchFileEdits } from '../patch-edits.js'
 
@@ -88,30 +85,7 @@ export const NATIVE_TOOL_NAMES = [
   'spec::constitution',
 ] as const
 
-/**
- * Shadow mode must never run a destructive tool twice. These names are
- * side-effect-free; everything else is simply not double-run.
- */
-const SHADOW_SAFE = new Set<string>([
-  'misc::echo',
-  'misc::calc',
-  'fs::read_file',
-  'fs::stat_path',
-  'fs::list_dir',
-  'skill::read',
-  'code::map',
-  'code::syntax',
-  'github::inspect',
-  'github::search',
-  'web::fetch',
-  'web::search',
-  'mem::read_graph',
-  'mem::search_nodes',
-  'mem::open_nodes',
-  'llm::list_models',
-])
-
-type RuntimeMode = 'ts' | 'rust' | 'shadow'
+type RuntimeMode = 'rust'
 
 type RootAllowingPort = NativeToolPort & {
   allowRoot?: (root: string) => Promise<void>
@@ -119,16 +93,9 @@ type RootAllowingPort = NativeToolPort & {
 
 export type { RuntimeMode }
 
-function runtimeMode(): RuntimeMode {
-  const raw = (process.env.WAW_TOOL_RUNTIME ?? '').trim().toLowerCase()
-  if (raw === 'ts') return 'ts'
-  if (raw === 'shadow') return 'shadow'
-  return 'rust'
-}
-
-/** Shell execution uses the native job only in `rust`, never in `shadow`. */
+/** Native tool execution is Rust-only. */
 export function nativeToolRuntimeMode(): RuntimeMode {
-  return runtimeMode()
+  return 'rust'
 }
 
 function errorResult(error: unknown): CallToolResult {
@@ -151,29 +118,6 @@ function isNativeFallback(result: CallToolResult): boolean {
   return result.content.some(
     (block) => block.type === 'text' && block.text === NATIVE_SYNTAX_FALLBACK,
   )
-}
-
-function comparable(result: CallToolResult): string {
-  // list_dir order is filesystem order; sort it so a real difference is not
-  // hidden behind (or invented by) readdir ordering.
-  const content = result.content.map((block) => {
-    if (block.type !== 'text') return block
-    try {
-      const value = JSON.parse(block.text) as unknown
-      if (
-        value &&
-        typeof value === 'object' &&
-        Array.isArray((value as { entries?: unknown }).entries)
-      ) {
-        const entries = (value as { entries: Array<{ name?: string }> }).entries
-        entries.sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')))
-      }
-      return { ...block, text: JSON.stringify(value) }
-    } catch {
-      return block
-    }
-  })
-  return JSON.stringify({ content, isError: result.isError === true })
 }
 
 /**
@@ -210,10 +154,13 @@ export function applyNativeToolRuntime(
     ctx: ToolContext,
     result: CallToolResult,
   ) => void,
+  beforeCall?: (
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+  ) => Promise<CallToolResult | undefined> | CallToolResult | undefined,
 ): void {
   if (!port) return
-  const mode = runtimeMode()
-  if (mode === 'ts') return
   const names = new Set<string>(NATIVE_TOOL_NAMES)
   for (const tool of registry.list()) {
     if (!names.has(tool.name)) continue
@@ -222,9 +169,13 @@ export function applyNativeToolRuntime(
     if (!original) continue
     const name = tool.name
     registry.setHandler(name, async (args, ctx) => {
-      if (!port.available()) return original(args, ctx)
       const host = hostFor ? hostFor(name, args, ctx) : undefined
       if (host && host.fallbackTs === true) return original(args, ctx)
+      if (!port.available()) return rustOnlyResult(name, port.unavailableReason())
+      if (beforeCall) {
+        const gate = await beforeCall(name, args, ctx)
+        if (gate !== undefined) return gate
+      }
       // Internal fields are not part of the model-facing schema: configDir
       // carries the token path, and goal tools need the raw session id for
       // `<workspace>/.waw/goals/<sessionKey>.json`.
@@ -265,42 +216,19 @@ export function applyNativeToolRuntime(
           signal: ctx.signal,
         })
       }
-      if (mode === 'rust') {
-        try {
-          const result = withPatchEdits(name, args, await invoke())
-          if (isNativeFallback(result)) return original(args, ctx)
-          if (isMissingNativeTool(result)) {
-            // A stale binary (or a build without this family) must not turn a
-            // working TS tool into an error. Say so once per call on stderr;
-            // the model still gets the reference implementation.
-            process.stderr.write(`[waw-tools] ${name} is not in this binary; using TS\n`)
-            return original(args, ctx)
-          }
-          onNativeResult?.(name, args, ctx, result)
-          return result
-        } catch (error) {
-          // A transport/tool-runtime failure is a tool failure, not a reason to
-          // silently reroute to a second implementation whose state may differ.
-          return errorResult(error)
-        }
-      }
-      // shadow: the reference result wins. Side-effect-free calls are compared;
-      // destructive ones are not executed twice.
-      const reference = await original(args, ctx).catch((error: unknown) => errorResult(error))
-      if (!SHADOW_SAFE.has(name)) return reference
       try {
-        const native = await invoke()
-        if (isNativeFallback(native)) return reference
-        if (comparable(reference) !== comparable(native)) {
-          process.stderr.write(
-            `[waw-tools] shadow mismatch ${name}: ts=${comparable(reference).slice(0, 500)} rust=${comparable(native).slice(0, 500)}\n`,
-          )
+        const result = withPatchEdits(name, args, await invoke())
+        if (isNativeFallback(result)) return original(args, ctx)
+        if (isMissingNativeTool(result)) {
+          return rustOnlyResult(name, '当前 waw-tools 二进制未包含该工具，请重新构建')
         }
+        onNativeResult?.(name, args, ctx, result)
+        return result
       } catch (error) {
-        const text = error instanceof Error ? error.message : String(error)
-        process.stderr.write(`[waw-tools] shadow call failed ${name}: ${text}\n`)
+        // A transport/tool-runtime failure is a tool failure, not a reason to
+        // silently reroute to a second implementation whose state may differ.
+        return errorResult(error)
       }
-      return reference
     })
   }
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,13 +36,8 @@ function text(text: string): CallToolResult {
   return { content: [{ type: 'text', text }], isError: false }
 }
 
-afterEach(() => {
-  delete process.env.WAW_TOOL_RUNTIME
-})
-
 describe('native tool runtime bridge', () => {
   it('passes the host config dir to github::inspect without changing the schema', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('github::inspect', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
@@ -60,7 +55,6 @@ describe('native tool runtime bridge', () => {
     )
   })
   it('passes the host config dir to github::search without changing the schema', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('github::search', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
@@ -78,7 +72,6 @@ describe('native tool runtime bridge', () => {
     )
   })
   it('passes the host model catalogue to llm::list_models', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('llm::list_models', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     const models = [
@@ -100,7 +93,6 @@ describe('native tool runtime bridge', () => {
     )
   })
   it('passes the host config dir to mem::read_graph without changing the schema', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('mem::read_graph', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
@@ -118,7 +110,6 @@ describe('native tool runtime bridge', () => {
     )
   })
   it('passes the session and fixed workspace root to cmd::goal::*', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('cmd::goal::get', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
@@ -144,7 +135,6 @@ describe('native tool runtime bridge', () => {
   })
 
   it('notifies the result observer only after a successful native call', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('cmd::goal::control', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     const observe = vi.fn()
@@ -284,7 +274,6 @@ describe('native tool runtime bridge', () => {
   })
 
   it('strips all model-supplied __* keys before forwarding to native port', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('spec::read', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
@@ -314,7 +303,6 @@ describe('native tool runtime bridge', () => {
   })
 
   it('replaces model-supplied __* keys with host-controlled values when provided', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const registry = registryWith('llm::list_models', async () => text('ts'))
     const call = vi.fn(async () => text('rust'))
     const hostModels = [{ id: 'host-m', modelId: 'provider/m', provider: 'p', active: true }]
@@ -363,7 +351,6 @@ describe('native tool runtime bridge', () => {
   })
 
   it('routes a call through the port without replacing the definition', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts'))
     const registry = registryWith('fs::read_file', original)
     const before = registry.get('fs::read_file')?.definition
@@ -386,9 +373,9 @@ describe('native tool runtime bridge', () => {
     )
   })
 
-  it('falls back to TS when the binary is unavailable', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
-    const registry = registryWith('fs::read_file', async () => text('ts'))
+  it('returns an explicit waw-tools error without calling TS when the binary is unavailable', async () => {
+    const original = vi.fn(async () => text('ts'))
+    const registry = registryWith('fs::read_file', original)
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
       registry,
@@ -396,85 +383,18 @@ describe('native tool runtime bridge', () => {
       () => '/root',
     )
     const result = await registry.get('fs::read_file')?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'ts' }])
+    expect(result?.isError).toBe(true)
+    expect(result?.content[0]).toEqual(
+      expect.objectContaining({
+        type: 'text',
+        text: expect.stringContaining('waw-tools'),
+      }),
+    )
+    expect(original).not.toHaveBeenCalled()
     expect(call).not.toHaveBeenCalled()
   })
 
-  it('shadow never double-runs a destructive tool', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'shadow'
-    const original = vi.fn(async () => text('ts-write'))
-    const registry = registryWith('fs::write_file', original)
-    const call = vi.fn(async () => text('rust-write'))
-    applyNativeToolRuntime(
-      registry,
-      { available: () => true, unavailableReason: () => '', call },
-      () => '/root',
-    )
-    const result = await registry.get('fs::write_file')?.handler({ path: 'a', content: 'x' }, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'ts-write' }])
-    expect(original).toHaveBeenCalledTimes(1)
-    expect(call).not.toHaveBeenCalled()
-  })
-
-  it('shadow compares a read-only tool and still returns the TS result', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'shadow'
-    const original = vi.fn(async () => text('ts-read'))
-    const registry = registryWith('fs::read_file', original)
-    const call = vi.fn(async () => text('rust-read'))
-    applyNativeToolRuntime(
-      registry,
-      { available: () => true, unavailableReason: () => '', call },
-      () => '/root',
-    )
-    const result = await registry.get('fs::read_file')?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'ts-read' }])
-    expect(call).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([
-    'cmd::plan::create',
-    'cmd::plan::add_todo',
-    'cmd::plan::update_todo',
-    'cmd::plan::delete_todo',
-    'cmd::plan::update',
-    'cmd::plan::clear',
-  ])('shadow never double-runs mutating %s', async (name) => {
-    process.env.WAW_TOOL_RUNTIME = 'shadow'
-    const original = vi.fn(async () => text(`ts-${name}`))
-    const registry = registryWith(name, original)
-    const call = vi.fn(async () => text(`rust-${name}`))
-    applyNativeToolRuntime(
-      registry,
-      { available: () => true, unavailableReason: () => '', call },
-      () => '/root',
-    )
-    const result = await registry.get(name)?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: `ts-${name}` }])
-    expect(original).toHaveBeenCalledTimes(1)
-    expect(call).not.toHaveBeenCalled()
-  })
-
-  it.each(['cmd::plan::get', 'cmd::goal::get'])(
-    'shadow never double-runs %s (may quarantine corrupt JSON on read)',
-    async (name) => {
-      process.env.WAW_TOOL_RUNTIME = 'shadow'
-      const original = vi.fn(async () => text(`ts-${name}`))
-      const registry = registryWith(name, original)
-      const call = vi.fn(async () => text(`rust-${name}`))
-      applyNativeToolRuntime(
-        registry,
-        { available: () => true, unavailableReason: () => '', call },
-        () => '/root',
-      )
-      const result = await registry.get(name)?.handler({}, ctx)
-      expect(result?.content).toEqual([{ type: 'text', text: `ts-${name}` }])
-      expect(original).toHaveBeenCalledTimes(1)
-      expect(call).not.toHaveBeenCalled()
-    },
-  )
-
-  it('falls back to TS when the binary does not implement the tool', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
+  it('returns an explicit waw-tools error without calling TS when the binary does not implement the tool', async () => {
     const original = vi.fn(async () => text('ts'))
     const registry = registryWith('fs::read_file', original)
     const call = vi.fn(async () => ({
@@ -492,43 +412,88 @@ describe('native tool runtime bridge', () => {
       () => '/root',
     )
     const result = await registry.get('fs::read_file')?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'ts' }])
-    expect(original).toHaveBeenCalledTimes(1)
+    expect(result?.isError).toBe(true)
+    expect(result?.content[0]).toEqual(
+      expect.objectContaining({
+        type: 'text',
+        text: expect.stringContaining('waw-tools'),
+      }),
+    )
+    expect(original).not.toHaveBeenCalled()
   })
 
-  it('leaves the registry untouched in ts mode', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'ts'
-    const original = vi.fn(async () => text('ts'))
-    const registry = registryWith('fs::read_file', original)
+  it('delegates to TS when host.fallbackTs is true even if the binary is unavailable', async () => {
+    const original = vi.fn(async () => text('remote-ts'))
+    const registry = registryWith('spec::read', original)
     const call = vi.fn(async () => text('rust'))
     applyNativeToolRuntime(
       registry,
-      { available: () => true, unavailableReason: () => '', call },
+      { available: () => false, unavailableReason: () => 'missing', call },
       () => '/root',
+      () => ({ fallbackTs: true }),
     )
-    const result = await registry.get('fs::read_file')?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'ts' }])
+    const result = await registry.get('spec::read')?.handler({}, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'remote-ts' }])
+    expect(original).toHaveBeenCalledTimes(1)
     expect(call).not.toHaveBeenCalled()
   })
 
-  it('uses the native runtime when WAW_TOOL_RUNTIME is unset', async () => {
-    delete process.env.WAW_TOOL_RUNTIME
-    const original = vi.fn(async () => text('ts'))
-    const registry = registryWith('fs::read_file', original)
-    const call = vi.fn(async () => text('rust'))
+  it('delegates to TS when the native sidecar requests NATIVE_SYNTAX_FALLBACK', async () => {
+    const original = vi.fn(async () => text('lua-ts'))
+    const registry = registryWith('code::syntax', original)
+    const call = vi.fn(async () => text('__waw_native_syntax_ts_fallback__'))
     applyNativeToolRuntime(
       registry,
       { available: () => true, unavailableReason: () => '', call },
       () => '/root',
     )
-    const result = await registry.get('fs::read_file')?.handler({}, ctx)
-    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
-    expect(original).not.toHaveBeenCalled()
+    const result = await registry.get('code::syntax')?.handler({ path: 'a.lua' }, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'lua-ts' }])
+    expect(original).toHaveBeenCalledTimes(1)
     expect(call).toHaveBeenCalledTimes(1)
   })
 
+  it('returns early from beforeCall without invoking port.call or original', async () => {
+    const original = vi.fn(async () => text('ts'))
+    const registry = registryWith('bdy::rm', original)
+    const call = vi.fn(async () => text('rust'))
+    const beforeCall = vi.fn(async () => text('needs-confirm'))
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      undefined,
+      undefined,
+      beforeCall,
+    )
+    const result = await registry.get('bdy::rm')?.handler({ path: '/a' }, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'needs-confirm' }])
+    expect(beforeCall).toHaveBeenCalledWith('bdy::rm', { path: '/a' }, ctx)
+    expect(call).not.toHaveBeenCalled()
+    expect(original).not.toHaveBeenCalled()
+  })
+
+  it('continues to port.call when beforeCall returns undefined', async () => {
+    const original = vi.fn(async () => text('ts'))
+    const registry = registryWith('bdy::rm', original)
+    const call = vi.fn(async () => text('rust'))
+    const beforeCall = vi.fn(async () => undefined)
+    applyNativeToolRuntime(
+      registry,
+      { available: () => true, unavailableReason: () => '', call },
+      () => '/root',
+      undefined,
+      undefined,
+      beforeCall,
+    )
+    const result = await registry.get('bdy::rm')?.handler({ path: '/a' }, ctx)
+    expect(result?.content).toEqual([{ type: 'text', text: 'rust' }])
+    expect(beforeCall).toHaveBeenCalledTimes(1)
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(original).not.toHaveBeenCalled()
+  })
+
   it('keeps a platform-unsupported tool on the TS handler', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts-map'))
     const registry = registryWith('code::map', original)
     const call = vi.fn(async () => text('rust-map'))
@@ -549,7 +514,6 @@ describe('native tool runtime bridge', () => {
   })
 
   it('attaches the patch ledger to a Rust apply_patch result', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const original = vi.fn(async () => text('ts-patch'))
     const registry = registryWith('cmd::apply_patch', original)
     const call = vi.fn(async () => text('rust-patch'))

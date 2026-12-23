@@ -6,20 +6,13 @@
  * Visible and toggleable in `/modules` like every other mechanism plugin.
  */
 import type { BundledPlugin } from '../../plugin/bundled.js'
-import type { ToolDefinition, ToolHandler } from '../../agent/types.js'
-import { jsonResult, textResult } from '../../agent/tools/_result.js'
-import {
-  inspectGithubRepo,
-  searchGithubDiscover,
-  setDefaultGithubConfigDir,
-  type DiscoverKind,
-} from '../../github-discover/index.js'
+import type { ToolDefinition } from '../../agent/types.js'
+import { rustOnlyHandler } from '../../agent/tools/_result.js'
+import { setDefaultGithubConfigDir } from '../../github-discover/index.js'
 
 export const GITHUB_DISCOVER_MODULE_ID = 'github-discover'
 export const GITHUB_SEARCH_TOOL = 'github::search'
 export const GITHUB_INSPECT_TOOL = 'github::inspect'
-
-const VALID_KINDS = new Set<DiscoverKind>(['all', 'skill', 'mcp', 'plugin', 'project'])
 
 const SEARCH_USAGE = `用多路模糊搜索引擎在 GitHub 查找插件、MCP Server、Skill（SKILL.md）与相关开源项目。
 比直接 web::search 或原生 GitHub 搜索更强：自动中英扩展、拼写纠错、多路并行召回（含令牌驱动的 SKILL.md / MCP 代码检索）、本地模糊重排并压制高星杂烩噪声。
@@ -108,87 +101,8 @@ export const githubDiscoverPlugin: BundledPlugin = {
       owns: { tools: [GITHUB_SEARCH_TOOL, GITHUB_INSPECT_TOOL] },
     })
 
-    const searchHandler: ToolHandler = async (args) => {
-      const query = String(args.query ?? '').trim()
-      if (!query) return textResult('query is required', true)
-
-      const rawKind = String(args.kind ?? 'all')
-        .trim()
-        .toLowerCase() as DiscoverKind
-      const kind: DiscoverKind = VALID_KINDS.has(rawKind) ? rawKind : 'all'
-      const language = typeof args.language === 'string' ? args.language.trim() : undefined
-      const limit = Math.min(Math.max(1, Number(args.limit ?? 8) || 8), 20)
-      const includeCode = typeof args.includeCode === 'boolean' ? args.includeCode : undefined
-
-      try {
-        const result = await searchGithubDiscover({
-          query,
-          kind,
-          language,
-          limit,
-          includeCode,
-          configDir: host.paths.configDir,
-        })
-
-        // Return a concise, token-efficient projection tailored for LLM reasoning.
-        return jsonResult({
-          query: result.query,
-          kind: result.kind,
-          authMode: result.authMode,
-          cached: result.cached,
-          elapsedMs: result.elapsedMs,
-          ...(result.corrections.length > 0 ? { corrections: result.corrections } : {}),
-          ...(result.translations.length > 0 ? { translations: result.translations } : {}),
-          lanes: result.lanesRun.map((l) => ({
-            id: l.id,
-            api: l.api,
-            q: l.q,
-            count: l.count,
-            ...(l.error ? { error: l.error } : {}),
-          })),
-          rateLimited: result.rateLimited,
-          ...(result.rateLimit ? { rateLimit: result.rateLimit } : {}),
-          ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
-          hits: result.hits.map((h) => ({
-            fullName: h.fullName,
-            kind: h.kind,
-            ...(h.secondaryKinds.length > 0 ? { secondaryKinds: h.secondaryKinds } : {}),
-            score: h.score,
-            stars: h.stars,
-            language: h.language || undefined,
-            updatedAt: h.updatedAt ? h.updatedAt.slice(0, 10) : undefined,
-            description: h.description.slice(0, 220),
-            matchReasons: h.matchReasons,
-            installKind: h.installKind,
-            installRef: h.installRef,
-            ...(h.skillSubdir ? { skillSubdir: h.skillSubdir } : {}),
-            ...(h.signals.skillPaths.length > 0 ? { skillPaths: h.signals.skillPaths } : {}),
-            url: h.url,
-          })),
-        })
-      } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
-      }
-    }
-
-    const inspectHandler: ToolHandler = async (args) => {
-      const repo = String(args.repo ?? '').trim()
-      if (!repo) return textResult('repo is required', true)
-      const subdir = typeof args.subdir === 'string' ? args.subdir.trim() : undefined
-      const includeReadme = typeof args.includeReadme === 'boolean' ? args.includeReadme : true
-
-      try {
-        const detail = await inspectGithubRepo({
-          repo,
-          subdir,
-          includeReadme,
-          configDir: host.paths.configDir,
-        })
-        return jsonResult(detail)
-      } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
-      }
-    }
+    const searchHandler = rustOnlyHandler(GITHUB_SEARCH_TOOL)
+    const inspectHandler = rustOnlyHandler(GITHUB_INSPECT_TOOL)
 
     const r1 = host.tools.register(searchDefinition, searchHandler)
     if (!r1.ok) {

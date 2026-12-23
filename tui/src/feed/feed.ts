@@ -13,6 +13,7 @@ import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
 import type { NativeToolPort } from '../agent/desktop-ports/types.js'
+import { WawTools } from '../host/native-tools/waw-tools.js'
 import { parseReasoningDialect } from '@waw/llm-compat'
 import {
   deleteSessionFile,
@@ -670,12 +671,14 @@ export function kernelFeed(
       emitScoped(event, sessionId)
     },
   }
+  const ownedNativeTools = opts.nativeTools ? null : new WawTools()
+  const nativeTools = opts.nativeTools ?? ownedNativeTools ?? undefined
   const kernel = createComposition(cfg, {
     mode: opts.mode ?? 'cli',
     reasoningEffort: () => effort,
     ...(fixedLlm ? { llm: fixedLlm } : {}),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
-    ...(opts.nativeTools ? { nativeTools: opts.nativeTools } : {}),
+    ...(nativeTools ? { nativeTools } : {}),
     ...(opts.nativeShell ? { nativeShell: opts.nativeShell } : {}),
     ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.document ? { document: opts.document } : {}),
@@ -1042,6 +1045,9 @@ export function kernelFeed(
     },
     get kernel() {
       return kernel
+    },
+    get disposeNativeTools() {
+      return ownedNativeTools ? () => ownedNativeTools.close() : undefined
     },
     get EMPTY_STATE() {
       return EMPTY_STATE

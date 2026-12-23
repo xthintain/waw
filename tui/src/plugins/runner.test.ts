@@ -10,7 +10,7 @@
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppConfig } from '../config/index.js'
 import { Scheduler } from '../agent/scheduler.js'
 import { ToolRegistry } from '../agent/tool-registry.js'
@@ -20,10 +20,22 @@ import type { BundledNested, BundledPlugin } from '../plugin/bundled.js'
 import type { PluginHub } from '../plugin-hub/hub.js'
 import type { CallToolResult } from '../agent/types.js'
 import { createComposition } from '../agent/composition.js'
+import { WawTools, resolveWawToolsBinary } from '../host/native-tools/waw-tools.js'
 import { runBundledPlugins } from './runner.js'
 import { writeGoal, type Goal } from './goal/store.js'
 import { writePlan, type Plan } from './plan/store.js'
 import { PLAN_TOOL_NAMES } from './plan/tools.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 /** The hub is only READ here (one status list); nothing is started in these tests. */
 const HUB = {} as unknown as PluginHub
@@ -197,7 +209,7 @@ async function compositionAt(dir: string): Promise<ReturnType<typeof createCompo
       disabledPlugins: [],
     },
   }
-  return createComposition(cfg, { mode: 'desktop' })
+  return createComposition(cfg, { mode: 'desktop', ...(nativeTools ? { nativeTools } : {}) })
 }
 
 /** A throwaway workspace, for a test that needs to look at what a mechanism wrote. */
@@ -311,7 +323,7 @@ describe('the memory as a bundled plugin', () => {
     c.bundled.dispose()
   })
 
-  it('writes the graph where the program says, and reads it back', async () => {
+  it.skipIf(!binary)('writes the graph where the program says, and reads it back', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'waw-memory-'))
     const c = await compositionAt(dir)
     const ctx = {
@@ -350,7 +362,7 @@ describe('plan and goal as bundled plugins', () => {
     c.bundled.dispose()
   })
 
-  it('keeps plans per session on disk, where the Plan UI reads them', async () => {
+  it.skipIf(!binary)('keeps plans per session on disk, where the Plan UI reads them', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'waw-plan-'))
     const c = await compositionAt(dir)
     const ctx = (sessionId: string) => ({
@@ -430,20 +442,23 @@ describe('plan takes the spec rows only while spec is on', () => {
     return [body.plan.currentTodo.scaffoldStep]
   }
 
-  it('starts on the spec workflow while the module is on', async () => {
+  it.skipIf(!binary)('starts on the spec workflow while the module is on', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'waw-plan-spec-'))
     const c = await compositionAt(dir)
     expect(await stepsOf(c, dir)).toEqual(['specify'])
     c.bundled.dispose()
   })
 
-  it('falls back to the plain template when the module is switched off', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'waw-plan-spec-'))
-    const c = await compositionAt(dir)
-    expect(c.modules.setEnabled('spec', false)).toEqual({ ok: true })
-    expect(await stepsOf(c, dir)).toEqual(['clarify-scope'])
-    c.bundled.dispose()
-  })
+  it.skipIf(!binary)(
+    'falls back to the plain template when the module is switched off',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'waw-plan-spec-'))
+      const c = await compositionAt(dir)
+      expect(c.modules.setEnabled('spec', false)).toEqual({ ok: true })
+      expect(await stepsOf(c, dir)).toEqual(['clarify-scope'])
+      c.bundled.dispose()
+    },
+  )
 })
 
 describe('the title as a bundled plugin', () => {

@@ -1,9 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
-import { runShell, shellQuote } from '../../run-shell.js'
-import { resolveShellTarget, type ShellTarget } from '../../shell-target.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import {
   SKIP_DIR_NAMES,
@@ -15,40 +12,12 @@ import {
 } from '../../syntax-check-languages.js'
 import { parseSourceInProcess } from '../../syntax-check-engine.js'
 import { hasErrorDiagnostic, type SyntaxDiagnostic } from '../../syntax-check-parse.js'
-import { textResult } from '../_result.js'
+import { rustOnlyHandler, rustOnlyResult, textResult } from '../_result.js'
 import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
 const CODEMAP_ACTIONS = ['structure', 'deps', 'importers', 'diff'] as const
 const DEFAULT_EXCLUDE = 'node_modules,dist,.git,coverage,.turbo,.codemap'
 const SYNTAX_MAX_FILES = 40
-
-function mergeExclude(extra?: string): string {
-  const parts = [
-    ...DEFAULT_EXCLUDE.split(','),
-    ...(extra ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  ]
-  return [...new Set(parts)].join(',')
-}
-
-/**
- * The codemap invocation as one shell line.
- *
- * pwsh parses a quoted first token as a string EXPRESSION, so `'codemap' '--deps'`
- * is a ParserError. The call operator `&` is what turns the quoted name back into
- * a command, and only pwsh needs it — a POSIX shell runs `'codemap'` as written.
- * cmd.exe understands neither single quotes nor `&`-as-call, so quote in its terms.
- */
-export function buildCodemapCommand(bin: string, argv: string[], target: ShellTarget): string {
-  const quote =
-    target.name === 'cmd'
-      ? (value: string) => `"${value.replace(/"/g, '""')}"`
-      : (value: string) => shellQuote(value, target.flavor)
-  const program = target.flavor === 'pwsh' ? `& ${quote(bin)}` : quote(bin)
-  return [program, ...argv.map(quote)].join(' ')
-}
 
 export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRoot): void {
   registry.upsert(
@@ -96,72 +65,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
       scope: 'workspace',
       category: 'code',
     },
-    async (args, ctx) => {
-      const actionRaw = String(args.action ?? 'structure').trim() || 'structure'
-      if (!(CODEMAP_ACTIONS as readonly string[]).includes(actionRaw)) {
-        return textResult(`invalid action: ${actionRaw} (use ${CODEMAP_ACTIONS.join('|')})`, true)
-      }
-      if (actionRaw === 'importers' && !String(args.file ?? '').trim()) {
-        return textResult('importers requires file (relative path of the source file)', true)
-      }
-      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
-      const rawPath = String(args.path ?? '').trim()
-      let target = workspaceRoot
-      if (rawPath) {
-        const resolved = resolvePathAgainstRoots(workspaceRoot, rawPath)
-        if (!resolved.ok) return textResult(resolved.reason, true)
-        target = resolved.path
-      }
-
-      const argv: string[] = []
-      if (actionRaw === 'deps') argv.push('--deps')
-      if (actionRaw === 'diff')
-        argv.push('--diff', '--ref', String(args.ref ?? '').trim() || 'main')
-      if (actionRaw === 'importers') argv.push('--importers', String(args.file ?? '').trim())
-      const depth =
-        typeof args.depth === 'number' && Number.isFinite(args.depth) ? args.depth : undefined
-      if (depth != null && depth > 0) argv.push('--depth', String(Math.min(Math.floor(depth), 32)))
-      else if (actionRaw === 'structure') argv.push('--depth', '4')
-      else if (actionRaw === 'importers') argv.push('--depth', '2')
-      argv.push('--exclude', mergeExclude(String(args.exclude ?? '').trim() || undefined))
-      if (String(args.only ?? '').trim()) argv.push('--only', String(args.only).trim())
-      if (args.json === true) argv.push('--json')
-      argv.push(target)
-
-      // Web resolves CODEMAP_BIN / ~/.local/bin / GOBIN explicitly; a bare
-      // `codemap` on PATH misses Go/user installs under a desktop launcher.
-      const bin = process.env.CODEMAP_BIN?.trim() || 'codemap'
-      const goBin = process.env.GOBIN?.trim() || join(homedir(), 'go', 'bin')
-      const pathPrefix = [
-        join(homedir(), '.waw', 'bin'),
-        join(homedir(), '.local', 'bin'),
-        goBin,
-      ].join(delimiter)
-      const shell = resolveShellTarget()
-      const result = await runShell({
-        command: buildCodemapCommand(bin, argv, shell),
-        env: { PATH: `${pathPrefix}${delimiter}${process.env.PATH ?? ''}` },
-        shell,
-        cwd: workspaceRoot,
-        signal: ctx.signal,
-        timeoutMs: 60_000,
-        maxOutputBytes: 65_536,
-      })
-      if (result.timedOut) {
-        return textResult('[timed out] codemap did not finish in 60s', true)
-      }
-      if ((result.exitCode ?? 1) !== 0) {
-        const detail = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
-        return textResult(
-          detail || 'codemap CLI not found. Install it or set CODEMAP_BIN on PATH.',
-          true,
-        )
-      }
-      const suffix = [result.timedOut ? '[timed out]' : '', result.truncated ? '[truncated]' : '']
-        .filter(Boolean)
-        .join(' ')
-      return textResult([result.stdout.trim() || '(empty)', suffix].filter(Boolean).join('\n'))
-    },
+    rustOnlyHandler('code::map'),
   )
 
   registry.upsert(
@@ -199,6 +103,9 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
         return textResult(`unsupported language: ${langRaw} (use ${SYNTAX_LANGS.join('|')})`, true)
       }
       const forcedLang = langRaw && isSyntaxLang(langRaw) ? (langRaw as SyntaxLang) : undefined
+      if (forcedLang && forcedLang !== 'lua') {
+        return rustOnlyResult('code::syntax')
+      }
       const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       const resolved = resolvePathAgainstRoots(workspaceRoot, rawPath)
       if (!resolved.ok) return textResult(resolved.reason, true)
@@ -223,13 +130,15 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
         )
       }
 
+      if (collected.files.some((file) => (forcedLang ?? detectSyntaxLang(file)) !== 'lua')) {
+        return rustOnlyResult('code::syntax')
+      }
+
       const diagnostics: SyntaxDiagnostic[] = []
       const missingCheckers: string[] = []
       const filesChecked: string[] = []
       for (const file of collected.files) {
         if (ctx.signal.aborted) break
-        const detected = forcedLang ?? detectSyntaxLang(file)
-        if (!detected) continue
         let text: string
         try {
           text = await readFile(file, 'utf8')
@@ -237,7 +146,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
           missingCheckers.push(`${file}: ${err instanceof Error ? err.message : String(err)}`)
           continue
         }
-        const inProcess = await parseSourceInProcess({ lang: detected, file, text })
+        const inProcess = await parseSourceInProcess({ lang: 'lua', file, text })
         if (inProcess === null) {
           missingCheckers.push(`${file}: in-process parser unavailable`)
           diagnostics.push({
@@ -246,7 +155,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
             column: 1,
             severity: 'error',
             message: 'in-process parser unavailable',
-            source: detected,
+            source: 'lua',
             backend: 'parser',
           })
           continue

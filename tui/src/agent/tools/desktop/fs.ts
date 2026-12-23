@@ -1,66 +1,8 @@
-import { spawn } from 'node:child_process'
-import { readFile, writeFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
-import type { CallToolResult } from '../../types.js'
 import type { ToolRegistry } from '../../tool-registry.js'
-import { resolvePathAgainstRoots } from '../resolve-path.js'
-import {
-  applyCodexPatch,
-  looksLikeCodexPatch,
-  sanitizeApplyPatchArgs,
-} from '../apply-patch-text.js'
-import { parsePatchFileEdits } from '../patch-edits.js'
-import { jsonResult, textResult } from '../_result.js'
-import { sliceReadFileContent } from '../read-file-slice.js'
-import { resolveDesktopRoot, type DesktopRoot } from './root.js'
+import { rustOnlyHandler } from '../_result.js'
+import type { DesktopRoot } from './root.js'
 
-const MAX_PATCH_BYTES = 2 * 1024 * 1024
-
-function errText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
-
-/** Run `git apply` with the patch on stdin (unified diff path). */
-async function runGitApply(
-  root: string,
-  patch: string,
-  signal: AbortSignal,
-  extra: string[] = [],
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return await new Promise((resolve, reject) => {
-    const child = spawn('git', ['apply', '--whitespace=nowarn', ...extra, '-'], {
-      cwd: root,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      signal,
-      windowsHide: true,
-    })
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
-    child.on('error', reject)
-    child.on('close', (code) =>
-      resolve({
-        code,
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
-      }),
-    )
-    child.stdin.end(patch)
-  })
-}
-
-function hintOnInvalidPatch(gitOutput: string): string {
-  return [
-    gitOutput,
-    'cmd::apply_patch 只有 patch 一个参数：标准 unified diff，或 Codex *** Begin Patch。',
-    'JSON 参数里换行必须是真正的换行，不要写成两个字符 \\n。没有 --allow-empty。',
-  ]
-    .filter(Boolean)
-    .join('\n')
-}
-
-export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot): void {
+export function registerDesktopFsTools(registry: ToolRegistry, _root?: DesktopRoot): void {
   registry.upsert(
     {
       name: 'fs::read_file',
@@ -94,19 +36,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       category: 'fs',
       readOnly: true,
     },
-    async (args, ctx) => {
-      const target = String(args.path ?? '')
-      if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
-      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      try {
-        const content = await readFile(resolved.path, 'utf8')
-        const sliced = sliceReadFileContent(content, args)
-        return jsonResult({ path: resolved.path, ...sliced })
-      } catch (err) {
-        return jsonResult({ error: errText(err), path: resolved.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::read_file'),
   )
 
   registry.upsert(
@@ -127,20 +57,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       scope: 'workspace',
       category: 'fs',
     },
-    async (args, ctx) => {
-      const target = String(args.path ?? '')
-      const content = String(args.content ?? '')
-      if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
-      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      try {
-        if (args.mkdir !== false) await mkdir(dirname(resolved.path), { recursive: true })
-        await writeFile(resolved.path, content, 'utf8')
-        return jsonResult({ path: resolved.path, bytes: Buffer.byteLength(content, 'utf8') })
-      } catch (err) {
-        return jsonResult({ error: errText(err), path: resolved.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::write_file'),
   )
 
   registry.upsert(
@@ -159,24 +76,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       category: 'fs',
       readOnly: true,
     },
-    async (args, ctx) => {
-      const target = String(args.path ?? '')
-      if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
-      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      try {
-        const s = await stat(resolved.path)
-        return jsonResult({
-          path: resolved.path,
-          size: s.size,
-          isDir: s.isDirectory(),
-          mode: s.mode.toString(8),
-          modTime: s.mtime.toISOString(),
-        })
-      } catch (err) {
-        return jsonResult({ error: errText(err), path: resolved.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::stat_path'),
   )
 
   registry.upsert(
@@ -200,34 +100,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       category: 'fs',
       readOnly: true,
     },
-    async (args, ctx) => {
-      const target = typeof args.path === 'string' && args.path ? args.path : '.'
-      const includeHidden = args.includeHidden === true
-      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
-      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      try {
-        const names = await readdir(resolved.path)
-        const entries = []
-        for (const name of names) {
-          if (name === '.' || name === '..' || (!includeHidden && name.startsWith('.'))) continue
-          const full = join(resolved.path, name)
-          try {
-            const s = await stat(full)
-            entries.push({
-              name,
-              isDir: s.isDirectory(),
-              size: s.size,
-              modTime: s.mtime.toISOString(),
-            })
-          } catch {
-            entries.push({ name, isDir: false })
-          }
-        }
-        return jsonResult({ path: resolved.path, entries })
-      } catch (err) {
-        return jsonResult({ error: errText(err), path: resolved.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::list_dir'),
   )
 
   registry.upsert(
@@ -244,18 +117,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       scope: 'workspace',
       category: 'fs',
     },
-    async (args, ctx) => {
-      const target = String(args.path ?? '')
-      if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
-      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      try {
-        await mkdir(resolved.path, { recursive: true })
-        return jsonResult({ path: resolved.path })
-      } catch (err) {
-        return jsonResult({ error: errText(err), path: resolved.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::mkdir'),
   )
 
   registry.upsert(
@@ -276,33 +138,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       scope: 'workspace',
       category: 'fs',
     },
-    async (args, ctx) => {
-      const target = String(args.path ?? '')
-      // Strict boolean: a provider that fails to honour the JSON schema may send
-      // the string "false"; truthiness would then delete a whole tree.
-      const recursive = args.recursive === true
-      if (!target) return jsonResult({ error: 'path is required' }, true)
-      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
-      const resolved = resolvePathAgainstRoots(workspaceRoot, target)
-      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
-      // Canonical comparison: a raw `===` misses `d:/workspace/waw` vs the
-      // resolved `D:\workspace\waw` (case-insensitive Windows paths), and a
-      // caller-controlled case change would then recurse-delete the root.
-      // `relative` normalizes separators and compares case-insensitively on
-      // win32; "" means the target IS the root.
-      const base = resolve(workspaceRoot)
-      const targetAbs = resolve(resolved.path)
-      const relToRoot = relative(base, targetAbs)
-      if (relToRoot === '') {
-        return jsonResult({ error: 'cannot remove workspace root' }, true)
-      }
-      try {
-        await rm(resolved.path, { recursive, force: false })
-        return jsonResult({ path: resolved.path })
-      } catch (err) {
-        return jsonResult({ error: errText(err), path: resolved.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::remove'),
   )
 
   registry.upsert(
@@ -322,23 +158,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       scope: 'workspace',
       category: 'fs',
     },
-    async (args, ctx) => {
-      const from = String(args.from ?? '')
-      const to = String(args.to ?? '')
-      if (!from || !to) return jsonResult({ error: 'from and to are required' }, true)
-      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
-      const src = resolvePathAgainstRoots(workspaceRoot, from)
-      if (!src.ok) return jsonResult({ error: src.reason }, true)
-      const dst = resolvePathAgainstRoots(workspaceRoot, to)
-      if (!dst.ok) return jsonResult({ error: dst.reason }, true)
-      try {
-        await mkdir(dirname(dst.path), { recursive: true })
-        await rename(src.path, dst.path)
-        return jsonResult({ from: src.path, to: dst.path })
-      } catch (err) {
-        return jsonResult({ error: errText(err), from: src.path, to: dst.path }, true)
-      }
-    },
+    rustOnlyHandler('fs::move'),
   )
 
   registry.upsert(
@@ -363,46 +183,6 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       scope: 'workspace',
       category: 'cmd',
     },
-    async (rawArgs, ctx): Promise<CallToolResult> => {
-      const args = sanitizeApplyPatchArgs(rawArgs) as Record<string, unknown>
-      let patch = String(args.patch ?? '')
-      if (!patch.trim()) return textResult('patch is required', true)
-      if (Buffer.byteLength(patch, 'utf8') > MAX_PATCH_BYTES) {
-        return textResult(`patch exceeds ${MAX_PATCH_BYTES} bytes`, true)
-      }
-      if (!patch.endsWith('\n')) patch += '\n'
-      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
-      // The patch knows every file it touches; report them so the run's edit
-      // ledger does not attribute a multi-file patch to its first header.
-      const withEdits = (result: CallToolResult): CallToolResult => {
-        const edits = parsePatchFileEdits(patch)
-        return edits.length > 0 && !result.isError ? { ...result, edits } : result
-      }
-      try {
-        if (looksLikeCodexPatch(patch)) {
-          const done = applyCodexPatch(workspaceRoot, patch)
-          return withEdits(textResult(done.join('\n') || 'patch applied successfully'))
-        }
-        let applied = await runGitApply(workspaceRoot, patch, ctx.signal)
-        if (applied.code !== 0) {
-          applied = await runGitApply(workspaceRoot, patch, ctx.signal, ['-p0'])
-        }
-        const output = [applied.stdout.trim(), applied.stderr.trim()].filter(Boolean).join('\n')
-        if (applied.code !== 0) {
-          const noValid = /no valid patches in input/i.test(output)
-          if (noValid && /^\*\*\*/m.test(patch)) {
-            const done = applyCodexPatch(workspaceRoot, patch)
-            return withEdits(textResult(done.join('\n') || 'patch applied successfully'))
-          }
-          return textResult(
-            hintOnInvalidPatch(output || `apply_patch failed with exit code ${applied.code}`),
-            true,
-          )
-        }
-        return withEdits(textResult(output || 'patch applied successfully'))
-      } catch (err) {
-        return textResult(`apply_patch failed: ${errText(err)}`, true)
-      }
-    },
+    rustOnlyHandler('cmd::apply_patch'),
   )
 }

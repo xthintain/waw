@@ -8,14 +8,18 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FileEditLedger } from './file-edit-ledger.js'
 import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { registerDesktopFsTools } from './tools/desktop/fs.js'
+import { applyNativeToolRuntime } from './tools/desktop/native-runtime.js'
+import { WawTools, resolveWawToolsBinary } from '../host/native-tools/waw-tools.js'
 import type { CallToolResult, ToolContext } from './types.js'
 
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
 let root = ''
 
 function ctx(): ToolContext {
@@ -30,6 +34,8 @@ function ctx(): ToolContext {
 function fsExecutor(ledger: FileEditLedger): ToolExecutor {
   const tools = new ToolRegistry()
   registerDesktopFsTools(tools, root)
+  if (!nativeTools && binary) nativeTools = new WawTools(binary)
+  applyNativeToolRuntime(tools, nativeTools, () => root)
   const executor = new ToolExecutor(tools, new RunToolSurface(tools))
   executor.setEditLedger(ledger)
   return executor
@@ -54,7 +60,11 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-describe('the real apply_patch tool', () => {
+afterAll(async () => {
+  await nativeTools?.close()
+})
+
+describe.skipIf(!binary)('the real apply_patch tool', () => {
   it('reports each file of a multi-file patch, including the deletion', async () => {
     writeFileSync(join(root, 'a.txt'), 'one\n')
     writeFileSync(join(root, 'c.txt'), 'gone\n')

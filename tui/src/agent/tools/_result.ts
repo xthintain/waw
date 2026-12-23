@@ -1,4 +1,4 @@
-import type { CallToolResult } from '../types.js'
+import type { CallToolResult, ToolHandler } from '../types.js'
 
 export function textResult(text: string, isError = false): CallToolResult {
   return { content: [{ type: 'text', text }], isError }
@@ -19,4 +19,16 @@ export function unsupported(name: string, detail?: string): CallToolResult {
     ].join('\n'),
     true,
   )
+}
+
+export function rustOnlyResult(name: string, reason?: string): CallToolResult {
+  const detail = reason?.trim() ? `：${reason.trim()}` : ''
+  return textResult(
+    `工具 ${name} 依赖 waw-tools 原生运行时，当前不可用${detail}（请先运行 pnpm build:waw-tools）`,
+    true,
+  )
+}
+
+export function rustOnlyHandler(name: string): ToolHandler {
+  return async () => rustOnlyResult(name)
 }

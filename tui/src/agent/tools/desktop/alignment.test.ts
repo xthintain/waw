@@ -1,12 +1,24 @@
 import { mkdtemp, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../config/index.js'
 import { PRESENT_RULE, REPORT_RULE } from '../../system-prompt.js'
 import { createComposition } from '../../composition.js'
 import { clearSessionWorkspaces, setSessionWorkspace } from '../../session-workspace.js'
+import { WawTools, resolveWawToolsBinary } from '../../../host/native-tools/waw-tools.js'
 import type { CallToolResult, ToolContext, ToolDefinition } from '../../types.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 function text(res: CallToolResult): string {
   const first = res.content[0]
@@ -33,7 +45,7 @@ async function setup(): Promise<{
   await mkdir(cfgDir, { recursive: true })
   const base = loadConfig()
   const cfg = { ...base, workspaceRoot: dir, configDir: cfgDir }
-  const c = createComposition(cfg, { mode: 'desktop' })
+  const c = createComposition(cfg, { mode: 'desktop', ...(nativeTools ? { nativeTools } : {}) })
   // These tests exercise HANDLERS, not the disclosure policy: admit every
   // registered name so an on-demand pack can be called directly, exactly as it
   // would be after tool::load.
@@ -52,7 +64,7 @@ async function setup(): Promise<{
 }
 
 describe('desktop tool contracts match web-agent', () => {
-  it('misc::calc uses a/op/b, not an expression string', async () => {
+  it.skipIf(!binary)('misc::calc uses a/op/b, not an expression string', async () => {
     const { c, ctx, def } = await setup()
     expect(def('misc::calc').inputSchema).toMatchObject({
       required: ['a', 'op', 'b'],
@@ -68,14 +80,17 @@ describe('desktop tool contracts match web-agent', () => {
     )
   })
 
-  it('misc::echo returns the text unchanged and misc::now returns an ISO string', async () => {
-    const { c, ctx, def } = await setup()
-    expect(text(await c.executor.call('misc::echo', { text: 'hi' }, ctx))).toBe('hi')
-    expect(def('misc::now').inputSchema).toEqual({ type: 'object', properties: {} })
-    expect(text(await c.executor.call('misc::now', {}, ctx))).toMatch(
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
-    )
-  })
+  it.skipIf(!binary)(
+    'misc::echo returns the text unchanged and misc::now returns an ISO string',
+    async () => {
+      const { c, ctx, def } = await setup()
+      expect(text(await c.executor.call('misc::echo', { text: 'hi' }, ctx))).toBe('hi')
+      expect(def('misc::now').inputSchema).toEqual({ type: 'object', properties: {} })
+      expect(text(await c.executor.call('misc::now', {}, ctx))).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      )
+    },
+  )
 
   it('misc::ask_human requires `prompt`, not `question`', async () => {
     const { def } = await setup()
@@ -125,7 +140,7 @@ describe('desktop tool contracts match web-agent', () => {
     }
   })
 
-  it('fs tools use the web schemas and output envelopes', async () => {
+  it.skipIf(!binary)('fs tools use the web schemas and output envelopes', async () => {
     const { c, ctx, dir, def } = await setup()
     expect(def('fs::write_file').inputSchema.properties).toHaveProperty('mkdir')
     expect(def('fs::stat_path').inputSchema).toMatchObject({
@@ -180,7 +195,7 @@ describe('desktop tool contracts match web-agent', () => {
     })
   })
 
-  it('cmd::apply_patch takes patch only and applies Codex patches', async () => {
+  it.skipIf(!binary)('cmd::apply_patch takes patch only and applies Codex patches', async () => {
     const { c, ctx, dir, def } = await setup()
     expect(def('cmd::apply_patch').inputSchema).toMatchObject({
       required: ['patch'],
@@ -199,68 +214,71 @@ describe('desktop tool contracts match web-agent', () => {
     expect(await readFile(join(dir, 'note.txt'), 'utf8')).toBe('created by patch\n')
   })
 
-  it('memory store applies the web semantics (dedupe, relations, missing entity)', async () => {
-    const { c, ctx, cfgDir } = await setup()
-    const created = JSON.parse(
-      text(
-        await c.executor.call(
-          'mem::create_entities',
-          { entities: [{ name: 'A', entityType: 't', observations: ['x'] }] },
-          ctx,
+  it.skipIf(!binary)(
+    'memory store applies the web semantics (dedupe, relations, missing entity)',
+    async () => {
+      const { c, ctx, cfgDir } = await setup()
+      const created = JSON.parse(
+        text(
+          await c.executor.call(
+            'mem::create_entities',
+            { entities: [{ name: 'A', entityType: 't', observations: ['x'] }] },
+            ctx,
+          ),
         ),
-      ),
-    ) as unknown[]
-    expect(created).toHaveLength(1)
+      ) as unknown[]
+      expect(created).toHaveLength(1)
 
-    const again = JSON.parse(
-      text(
-        await c.executor.call(
-          'mem::create_entities',
-          { entities: [{ name: 'A', entityType: 't', observations: ['x'] }] },
-          ctx,
+      const again = JSON.parse(
+        text(
+          await c.executor.call(
+            'mem::create_entities',
+            { entities: [{ name: 'A', entityType: 't', observations: ['x'] }] },
+            ctx,
+          ),
         ),
-      ),
-    ) as unknown[]
-    expect(again).toHaveLength(0)
+      ) as unknown[]
+      expect(again).toHaveLength(0)
 
-    const rel = JSON.parse(
-      text(
-        await c.executor.call(
-          'mem::create_relations',
-          { relations: [{ from: 'A', to: 'A', relationType: 'self' }] },
-          ctx,
+      const rel = JSON.parse(
+        text(
+          await c.executor.call(
+            'mem::create_relations',
+            { relations: [{ from: 'A', to: 'A', relationType: 'self' }] },
+            ctx,
+          ),
         ),
-      ),
-    ) as unknown[]
-    expect(rel).toHaveLength(1)
-    // A second identical call is deduplicated against the stored graph.
-    const relAgain = JSON.parse(
-      text(
-        await c.executor.call(
-          'mem::create_relations',
-          { relations: [{ from: 'A', to: 'A', relationType: 'self' }] },
-          ctx,
+      ) as unknown[]
+      expect(rel).toHaveLength(1)
+      // A second identical call is deduplicated against the stored graph.
+      const relAgain = JSON.parse(
+        text(
+          await c.executor.call(
+            'mem::create_relations',
+            { relations: [{ from: 'A', to: 'A', relationType: 'self' }] },
+            ctx,
+          ),
         ),
-      ),
-    ) as unknown[]
-    expect(relAgain).toHaveLength(0)
+      ) as unknown[]
+      expect(relAgain).toHaveLength(0)
 
-    const missing = await c.executor.call(
-      'mem::add_observations',
-      { observations: [{ entityName: 'Z', contents: ['y'] }] },
-      ctx,
-    )
-    expect(missing.isError).toBe(true)
+      const missing = await c.executor.call(
+        'mem::add_observations',
+        { observations: [{ entityName: 'Z', contents: ['y'] }] },
+        ctx,
+      )
+      expect(missing.isError).toBe(true)
 
-    const search = json(await c.executor.call('mem::search_nodes', { query: 'a' }, ctx))
-    expect(search.entities).toHaveLength(1)
-    expect(search.relations).toHaveLength(1)
+      const search = json(await c.executor.call('mem::search_nodes', { query: 'a' }, ctx))
+      expect(search.entities).toHaveLength(1)
+      expect(search.relations).toHaveLength(1)
 
-    // JSONL on disk, aligned with web.
-    expect(await readFile(join(cfgDir, 'memory.jsonl'), 'utf8')).toContain('"type":"entity"')
-  })
+      // JSONL on disk, aligned with web.
+      expect(await readFile(join(cfgDir, 'memory.jsonl'), 'utf8')).toContain('"type":"entity"')
+    },
+  )
 
-  it('plan and workflow tools expose the web schemas', async () => {
+  it.skipIf(!binary)('plan and workflow tools expose the web schemas', async () => {
     const { c, ctx, def } = await setup()
     expect(def('cmd::plan::create').inputSchema).toMatchObject({
       required: ['objective'],
@@ -359,7 +377,7 @@ describe('desktop tool contracts match web-agent', () => {
     expect(def('shell::list').inputSchema).toEqual({ type: 'object', properties: {} })
   })
 
-  it('plan and goal state are scoped to the run session', async () => {
+  it.skipIf(!binary)('plan and goal state are scoped to the run session', async () => {
     const { c, ctx } = await setup()
     await c.executor.call(
       'cmd::plan::create',
@@ -386,50 +404,56 @@ describe('desktop tool contracts match web-agent', () => {
     expect(afterClear.isError).toBe(true)
   })
 
-  it('workspace::switch requires confirmation and redirects fs tools after approval', async () => {
-    const { c, ctx, dir } = await setup()
-    await mkdir(join(dir, 'next'), { recursive: true })
-    const canonical = await realpath(join(dir, 'next'))
-    const asked = await c.executor.call('workspace::switch', { path: 'next' }, ctx)
-    expect(asked.isError).toBeFalsy()
-    const payload = json(asked)
-    expect(payload).toMatchObject({
-      __waw_tool_confirm_required__: true,
-      tool: 'workspace::switch',
-    })
-    expect(String(payload.prompt)).toContain(canonical)
-    // Not switched yet: a write still lands in the previous root.
-    await c.executor.call('fs::write_file', { path: 'before.txt', content: 'old' }, ctx)
-    await expect(readFile(join(dir, 'before.txt'), 'utf8')).resolves.toBe('old')
+  it.skipIf(!binary)(
+    'workspace::switch requires confirmation and redirects fs tools after approval',
+    async () => {
+      const { c, ctx, dir } = await setup()
+      await mkdir(join(dir, 'next'), { recursive: true })
+      const canonical = await realpath(join(dir, 'next'))
+      const asked = await c.executor.call('workspace::switch', { path: 'next' }, ctx)
+      expect(asked.isError).toBeFalsy()
+      const payload = json(asked)
+      expect(payload).toMatchObject({
+        __waw_tool_confirm_required__: true,
+        tool: 'workspace::switch',
+      })
+      expect(String(payload.prompt)).toContain(canonical)
+      // Not switched yet: a write still lands in the previous root.
+      await c.executor.call('fs::write_file', { path: 'before.txt', content: 'old' }, ctx)
+      await expect(readFile(join(dir, 'before.txt'), 'utf8')).resolves.toBe('old')
 
-    const approved = { ...ctx, confirmApproved: true }
-    expect(
-      json(await c.executor.call('workspace::switch', { path: 'next' }, approved)),
-    ).toMatchObject({ ok: true, workspaceRoot: canonical })
-    expect(
-      json(await c.executor.call('fs::write_file', { path: 'x.txt', content: 'x' }, ctx)),
-    ).toMatchObject({ path: join(canonical, 'x.txt') })
-    // The old root must not receive the file.
-    await expect(readFile(join(dir, 'x.txt'), 'utf8')).rejects.toThrow()
-  })
+      const approved = { ...ctx, confirmApproved: true }
+      expect(
+        json(await c.executor.call('workspace::switch', { path: 'next' }, approved)),
+      ).toMatchObject({ ok: true, workspaceRoot: canonical })
+      expect(
+        json(await c.executor.call('fs::write_file', { path: 'x.txt', content: 'x' }, ctx)),
+      ).toMatchObject({ path: join(canonical, 'x.txt') })
+      // The old root must not receive the file.
+      await expect(readFile(join(dir, 'x.txt'), 'utf8')).rejects.toThrow()
+    },
+  )
 
-  it('workspace::switch rejects home and filesystem root even when approved', async () => {
-    const { c, ctx, dir } = await setup()
-    const approved = { ...ctx, confirmApproved: true }
-    const home = await c.executor.call('workspace::switch', { path: homedir() }, approved)
-    expect(home.isError).toBe(true)
-    expect(text(home)).toContain('refusing to switch workspace')
-    const root = await c.executor.call('workspace::switch', { path: parse(dir).root }, approved)
-    expect(root.isError).toBe(true)
-    expect(text(root)).toContain('filesystem root')
-    // The workspace root must not have moved.
-    const written = json(
-      await c.executor.call('fs::write_file', { path: 'stays.txt', content: 'ok' }, ctx),
-    )
-    expect(written).toMatchObject({ path: join(dir, 'stays.txt') })
-  })
+  it.skipIf(!binary)(
+    'workspace::switch rejects home and filesystem root even when approved',
+    async () => {
+      const { c, ctx, dir } = await setup()
+      const approved = { ...ctx, confirmApproved: true }
+      const home = await c.executor.call('workspace::switch', { path: homedir() }, approved)
+      expect(home.isError).toBe(true)
+      expect(text(home)).toContain('refusing to switch workspace')
+      const root = await c.executor.call('workspace::switch', { path: parse(dir).root }, approved)
+      expect(root.isError).toBe(true)
+      expect(text(root)).toContain('filesystem root')
+      // The workspace root must not have moved.
+      const written = json(
+        await c.executor.call('fs::write_file', { path: 'stays.txt', content: 'ok' }, ctx),
+      )
+      expect(written).toMatchObject({ path: join(dir, 'stays.txt') })
+    },
+  )
 
-  it('workspace::switch moves only the conversation that asked', async () => {
+  it.skipIf(!binary)('workspace::switch moves only the conversation that asked', async () => {
     const { c, ctx, dir } = await setup()
     await mkdir(join(dir, 'next'), { recursive: true })
     const canonical = await realpath(join(dir, 'next'))
@@ -449,22 +473,25 @@ describe('desktop tool contracts match web-agent', () => {
     }
   })
 
-  it('a locally bound conversation runs its fs tools in that directory', async () => {
-    const { c, ctx, dir } = await setup()
-    await mkdir(join(dir, 'project'), { recursive: true })
-    const bound = { ...ctx, sessionId: 'local-conv' }
-    setSessionWorkspace('local-conv', { kind: 'local', root: join(dir, 'project') })
-    try {
-      const written = json(
-        await c.executor.call('fs::write_file', { path: 'note.txt', content: 'hi' }, bound),
-      )
-      expect(written).toMatchObject({ path: join(dir, 'project', 'note.txt') })
-      // The process-default root must not receive it.
-      await expect(readFile(join(dir, 'note.txt'), 'utf8')).rejects.toThrow()
-    } finally {
-      clearSessionWorkspaces()
-    }
-  })
+  it.skipIf(!binary)(
+    'a locally bound conversation runs its fs tools in that directory',
+    async () => {
+      const { c, ctx, dir } = await setup()
+      await mkdir(join(dir, 'project'), { recursive: true })
+      const bound = { ...ctx, sessionId: 'local-conv' }
+      setSessionWorkspace('local-conv', { kind: 'local', root: join(dir, 'project') })
+      try {
+        const written = json(
+          await c.executor.call('fs::write_file', { path: 'note.txt', content: 'hi' }, bound),
+        )
+        expect(written).toMatchObject({ path: join(dir, 'project', 'note.txt') })
+        // The process-default root must not receive it.
+        await expect(readFile(join(dir, 'note.txt'), 'utf8')).rejects.toThrow()
+      } finally {
+        clearSessionWorkspaces()
+      }
+    },
+  )
 
   it('workspace::switch refuses a remotely bound conversation instead of lying', async () => {
     const { c, ctx, dir } = await setup()
@@ -480,16 +507,19 @@ describe('desktop tool contracts match web-agent', () => {
     }
   })
 
-  it('fs::remove refuses the workspace root even with a trailing separator', async () => {
-    const { c, ctx, dir } = await setup()
-    const res = await c.executor.call('fs::remove', { path: `${dir}/`, recursive: true }, ctx)
-    expect(res.isError).toBe(true)
-    expect(text(res)).toContain('cannot remove workspace root')
-  })
+  it.skipIf(!binary)(
+    'fs::remove refuses the workspace root even with a trailing separator',
+    async () => {
+      const { c, ctx, dir } = await setup()
+      const res = await c.executor.call('fs::remove', { path: `${dir}/`, recursive: true }, ctx)
+      expect(res.isError).toBe(true)
+      expect(text(res)).toContain('cannot remove workspace root')
+    },
+  )
 
   // Only Windows resolves `d:/workspace/waw` and `D:\workspace\waw` to the same
   // directory; on POSIX the differently-cased path is a distinct nonexistent one.
-  it.skipIf(process.platform !== 'win32')(
+  it.skipIf(process.platform !== 'win32' || !binary)(
     'fs::remove refuses the workspace root when the drive letter case differs',
     async () => {
       const { c, ctx, dir } = await setup()

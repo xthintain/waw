@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { NO_PLAN_HINT, createPlanNudgeStage } from './nudge.js'
-import { planTools } from './tools.js'
 import { createPlanService } from './service.js'
 import type { CallToolResult, ToolContext } from '../../agent/types.js'
 import type { ToolCall } from '../../agent/tool-executor.js'
@@ -67,10 +66,7 @@ describe('createPlanNudgeStage', () => {
 
   it('stays quiet while a plan is active', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-nudge-'))
-    const create = planTools(createPlanService(dir)).find(
-      ([def]) => def.name === 'cmd::plan::create',
-    )![1]
-    await create({ objective: 'x' }, ctx(dir))
+    await createPlanService(dir).create({ objective: 'x' })
     const nudge = createPlanNudgeStage(dir)
     const res = await nudge.stage(call('fs::write_file', dir), nextWith(ok()))
     expect(JSON.stringify(res)).not.toContain('文件改动没有建计划')

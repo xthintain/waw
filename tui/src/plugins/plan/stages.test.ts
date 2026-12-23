@@ -20,19 +20,19 @@ import {
   stageOfTodo,
   stageSkillId,
 } from './stages.js'
-import { planTools } from './tools.js'
+import { summaryForModel } from './tools.js'
 import { DEEP_ROWS, PLAN_TEMPLATES, QUICK_TEMPLATE, createPlanService } from './service.js'
-import { readPlan, type Plan } from './store.js'
+import {
+  readPlan,
+  type Plan,
+  type PlanKind,
+  type PlanTodoStatus,
+  type PlanWeight,
+} from './store.js'
 import { SPEC_PLAN_STEPS } from '../spec/plan-steps.js'
 import { existsSync } from 'node:fs'
 import { resolveBuiltinSkillsSource } from '../../plugin-hub/skill-book/builtin.js'
-import type { CallToolResult, ToolContext } from '../../agent/types.js'
-
-const ctx = (workspaceRoot: string): ToolContext => ({
-  requestId: 'test',
-  signal: new AbortController().signal,
-  workspaceRoot,
-})
+import type { CallToolResult } from '../../agent/types.js'
 
 function text(res: CallToolResult): string {
   const first = res.content[0]
@@ -53,13 +53,29 @@ async function setup(opts: { spec?: boolean } = {}): Promise<{
   const service = createPlanService(dir, undefined, {
     featureSteps: () => (opts.spec ? SPEC_PLAN_STEPS : null),
   })
-  const tools = new Map(planTools(service).map(([def, handler]) => [def.name, handler]))
   return {
     dir,
-    call: (name, args) => {
-      const handler = tools.get(name)
-      if (!handler) throw new Error(`missing tool: ${name}`)
-      return handler(args, ctx(dir))
+    call: async (name, args) => {
+      if (name === 'cmd::plan::create') {
+        const res = await service.create({
+          objective: String(args.objective ?? ''),
+          ...(args.kind ? { kind: args.kind as PlanKind } : {}),
+          ...(args.weight ? { weight: args.weight as PlanWeight } : {}),
+          ...(typeof args.title === 'string' ? { title: args.title } : {}),
+        })
+        if (!res.ok) return { content: [{ type: 'text', text: res.error }], isError: true }
+        return { content: [{ type: 'text', text: JSON.stringify(summaryForModel(res.plan)) }] }
+      }
+      if (name === 'cmd::plan::update_todo') {
+        const res = await service.updateTodo({
+          todoId: String(args.todoId ?? ''),
+          ...(args.status ? { status: args.status as PlanTodoStatus } : {}),
+          ...(typeof args.title === 'string' ? { title: args.title } : {}),
+        })
+        if (!res.ok) return { content: [{ type: 'text', text: res.error }], isError: true }
+        return { content: [{ type: 'text', text: JSON.stringify(summaryForModel(res.plan)) }] }
+      }
+      throw new Error(`unexpected tool: ${name}`)
     },
   }
 }

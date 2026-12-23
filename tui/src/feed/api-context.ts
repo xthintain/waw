@@ -77,6 +77,7 @@ export interface FeedCtx {
   readonly setSessionTitle: (state: SessionState, title: string) => void
   readonly runtime: RuntimeConfig
   readonly kernel: ReturnType<typeof createComposition>
+  readonly disposeNativeTools?: () => void
   readonly EMPTY_STATE: SessionState
   readonly llmForRun: (
     state: SessionState,

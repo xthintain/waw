@@ -42,11 +42,11 @@ pnpm build:waw-tools                                                       # Rus
 
 提交前最低门禁：`pnpm lint`（含模块边界检查）+ 受影响包的测试；前端 / 交互 / 布局改动还要在 8787 真实浏览器验证（见下节）。
 
-## Rust 工具运行时（waw-tools，渐进迁移）
+## Rust 工具运行时（waw-tools，P5 Rust-only 收口）
 
 - `native/waw-tools` 是工具**执行层**的 Rust sidecar（stdio 4 字节大端长度 + JSON，和 bdy-core 同协议），一个宿主一个子进程；工具定义、描述、schema、审批 / 黑名单 / 路径策略仍全部在 TS，Rust 不读配置、不做权限判断。
-- 开关：`WAW_TOOL_RUNTIME=rust`（默认；二进制缺失时自动回退 TS）/ `ts`（即时回退，不调 Rust）/ `shadow`（TS 结果为准，只对无副作用工具双跑并打印差异）。二进制：`WAW_TOOLS_BIN` → 仓库 `dist` → `target/release` → `$WAW_EXTRAS_DIR/bin`。
-- 已迁 62 个工具（`tui/src/agent/tools/desktop/native-runtime.ts` 的 `NATIVE_TOOL_NAMES`，POSIX 与 Windows 全量启用）：`misc::{echo,calc,now}`、`fs::*` 7 个、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::*` 7 个、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::*` 9 个、`spec::*` 17 个（远端工作区自动回退 TS `remoteSpecIo`）；`shell::exec` 的原生 job 仅在 POSIX + `rust` 模式启用。其余机制/宿主族仍在 TS。
+- **Rust-only**：已移除 `WAW_TOOL_RUNTIME=ts|shadow` 运行时切换（`nativeToolRuntimeMode()` 固定返回 `'rust'`）；二进制缺失或原生工具未实现时 fail-closed 返回明确错误，不再静默回退 TS。CLI / `stdio-host` 经 `kernelFeed` 与 `http-host` 统一注入 `WawTools`。二进制查找顺序：`WAW_TOOLS_BIN` → 仓库 `dist` → `target/release` → `$WAW_EXTRAS_DIR/bin`。
+- 已迁 62 个工具（`tui/src/agent/tools/desktop/native-runtime.ts` 的 `NATIVE_TOOL_NAMES`，POSIX 与 Windows 全量启用）：`misc::{echo,calc,now}`、`fs::*` 7 个、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::*` 7 个、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`、`mem::*` 9 个、`spec::*` 17 个。**显式保留例外**：远端工作区 `fs::*`/`cmd::apply_patch` 经 `remote/adapters.ts`、`spec::*` 经 `host.fallbackTs` → `remoteSpecIo`；`code::syntax` 对 Lua 经 `NATIVE_SYNTAX_FALLBACK` 走 `luaparse`；`shell::exec` 原生 job 仅 POSIX（Windows 走 `shell-exec.ts`）；`bdy::{rm,cp,mv}` HITL 确认在 TS（`bdyConfirmGate` 经 `register.ts` 的 `beforeCall` 挂载）。其余机制/宿主族仍在 TS。
 - 定义冻结：`tui/test/tool-catalog.snapshot.test.ts` 对 121 个工具的 name/description/usage/schema/source/scope/category 做摘要（以 fixture 与快照测试为准，当前 HEAD 为 121）；改定义必须显式更新 fixture，不能在迁移里顺带改。
 - 构建 / 测试：`pnpm build:waw-tools`（Windows 用 `native/waw-tools/build.ps1`）、`pnpm test:waw-tools`；`install-extras.mjs` 已把 `waw-tools` 纳入 extras。
 

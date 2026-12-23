@@ -1,22 +1,21 @@
-// Cross-language parity for `github::inspect`. GitHub itself is replaced by a
-// local HTTP server through GITHUB_API_BASE; both sides use the same token,
-// metadata, tree and contents responses.
-import { createServer, type Server } from 'node:http'
+// Direct Rust contract tests for `github::inspect`. GitHub itself is replaced
+// by a local HTTP server through GITHUB_API_BASE; tests assert metadata, tree
+// inspection, README sanitization/truncation, MCP hints, subdir selection,
+// error handling, URL parsing, and host configDir token loading.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { CallToolResult } from '../src/agent/types.js'
-import { inspectGithubRepo } from '../src/github-discover/repo-inspector.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
-import { jsonResult, textResult } from '../src/agent/tools/_result.js'
 
 const binary = resolveWawToolsBinary()
 const root = mkdtempSync(join(tmpdir(), 'waw-github-inspect-'))
 const configDir = join(root, 'config')
 let client: WawTools | null = null
 let server: Server
-let base = ''
+let lastAuthHeader: string | undefined
 const oldApiBase = process.env.GITHUB_API_BASE
 const oldToken = process.env.GITHUB_TOKEN
 
@@ -70,54 +69,55 @@ function b64(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64')
 }
 
-function sendJson(res: import('node:http').ServerResponse, status: number, value: unknown): void {
+function sendJson(res: ServerResponse, status: number, value: unknown): void {
   const body = JSON.stringify(value)
-  res.writeHead(status, { 'content-type': 'application/json', 'content-length': ByteLength(body) })
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'content-length': Buffer.byteLength(body),
+  })
   res.end(body)
 }
 
-function ByteLength(value: string): number {
-  return Buffer.byteLength(value)
+function defaultHandler(req: IncomingMessage, res: ServerResponse): void {
+  lastAuthHeader = req.headers.authorization
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (url.pathname === '/repos/acme/skills') {
+    sendJson(res, 200, meta)
+    return
+  }
+  if (url.pathname === '/repos/acme/skills/git/trees/main') {
+    sendJson(res, 200, { tree })
+    return
+  }
+  if (url.pathname === '/repos/acme/skills/contents/README.md') {
+    sendJson(res, 200, { content: b64(readme), encoding: 'base64' })
+    return
+  }
+  if (url.pathname === '/repos/acme/skills/contents/package.json') {
+    sendJson(res, 200, { content: b64(packageJson), encoding: 'base64' })
+    return
+  }
+  if (url.pathname === '/repos/acme/skills/contents/readme.md') {
+    sendJson(res, 404, { message: 'Not Found' })
+    return
+  }
+  if (url.pathname === '/repos/acme/missing') {
+    sendJson(res, 404, { message: 'Not Found' })
+    return
+  }
+  if (url.pathname === '/repos/acme/boom') {
+    sendJson(res, 500, { message: 'boom' })
+    return
+  }
+  sendJson(res, 404, { message: 'Not Found' })
 }
 
 beforeAll(async () => {
-  server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/repos/acme/skills') {
-      sendJson(res, 200, meta)
-      return
-    }
-    if (url.pathname === '/repos/acme/skills/git/trees/main') {
-      sendJson(res, 200, { tree })
-      return
-    }
-    if (url.pathname === '/repos/acme/skills/contents/README.md') {
-      sendJson(res, 200, { content: b64(readme), encoding: 'base64' })
-      return
-    }
-    if (url.pathname === '/repos/acme/skills/contents/package.json') {
-      sendJson(res, 200, { content: b64(packageJson), encoding: 'base64' })
-      return
-    }
-    if (url.pathname === '/repos/acme/skills/contents/readme.md') {
-      sendJson(res, 404, { message: 'Not Found' })
-      return
-    }
-    if (url.pathname === '/repos/acme/missing') {
-      sendJson(res, 404, { message: 'Not Found' })
-      return
-    }
-    if (url.pathname === '/repos/acme/boom') {
-      sendJson(res, 500, { message: 'boom' })
-      return
-    }
-    sendJson(res, 404, { message: 'Not Found' })
-  })
+  server = createServer(defaultHandler)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('server did not bind')
-  base = `http://127.0.0.1:${address.port}`
-  process.env.GITHUB_API_BASE = base
+  process.env.GITHUB_API_BASE = `http://127.0.0.1:${address.port}`
   process.env.GITHUB_TOKEN = 'test-token'
   mkdirSync(configDir, { recursive: true })
   client = binary ? new WawTools(binary) : null
@@ -133,21 +133,6 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-async function tsCall(args: Record<string, unknown>): Promise<CallToolResult> {
-  if (!String(args.repo ?? '').trim()) return textResult('repo is required', true)
-  try {
-    const detail = await inspectGithubRepo({
-      repo: String(args.repo ?? ''),
-      subdir: typeof args.subdir === 'string' ? args.subdir : undefined,
-      includeReadme: args.includeReadme !== false,
-      configDir,
-    })
-    return jsonResult(detail)
-  } catch (error) {
-    return textResult(error instanceof Error ? error.message : String(error), true)
-  }
-}
-
 async function rustCall(args: Record<string, unknown>): Promise<CallToolResult> {
   if (!client) throw new Error('waw-tools binary not built')
   return client.call(
@@ -157,35 +142,107 @@ async function rustCall(args: Record<string, unknown>): Promise<CallToolResult> 
   )
 }
 
-async function expectParity(args: Record<string, unknown>): Promise<void> {
-  const [ts, rust] = await Promise.all([tsCall(args), rustCall(args)])
-  expect(rust).toEqual(ts)
+function textOf(result: CallToolResult): string {
+  return result.content[0]?.type === 'text' ? result.content[0].text : ''
 }
 
-describe.skipIf(!binary)('github::inspect parity', () => {
-  it('matches metadata, tree, README, MCP hints and suggestions', async () => {
-    await expectParity({ repo: 'acme/skills' })
+function jsonOf(result: CallToolResult): Record<string, unknown> {
+  return JSON.parse(textOf(result)) as Record<string, unknown>
+}
+
+describe.skipIf(!binary)('github::inspect contract', () => {
+  it('returns metadata, tree, cleaned README, MCP hints and install suggestions', async () => {
+    const res = await rustCall({ repo: 'acme/skills' })
+    expect(res.isError).not.toBe(true)
+    const detail = jsonOf(res)
+
+    expect(detail).toMatchObject({
+      fullName: 'acme/skills',
+      url: 'https://github.com/acme/skills',
+      description: 'Agent skills for Claude and WAW',
+      topics: ['agent-skills', 'mcp'],
+      stars: 42,
+      forks: 5,
+      language: 'TypeScript',
+      license: 'MIT',
+      defaultBranch: 'main',
+      kind: 'skill',
+      skillPaths: ['skills/pdf/SKILL.md', 'skills/docx/SKILL.md'],
+      pluginFiles: ['plugin.json'],
+      readmeTruncated: false,
+    })
+
+    const rootFiles = detail.rootFiles as string[]
+    expect(rootFiles).toContain('package.json')
+    expect(rootFiles).toContain('plugin.json')
+    expect(rootFiles).toContain('README.md')
+
+    const excerpt = String(detail.readmeExcerpt ?? '')
+    expect(excerpt).toContain('# Acme skills')
+    expect(excerpt).toContain('npx -y @acme/mcp-server')
+    expect(excerpt).not.toContain('img.shields.io')
+    expect(excerpt).not.toContain('<img')
+    expect(excerpt).not.toContain('hero.png')
+
+    const mcpConfigs = (detail.mcpConfigs ?? []) as Array<Record<string, unknown>>
+    expect(mcpConfigs.some((c) => c.packageName === '@acme/mcp-package')).toBe(true)
+    expect(
+      mcpConfigs.some((c) => c.command === 'npx' && c.packageName === '@acme/mcp-server'),
+    ).toBe(true)
+    expect(mcpConfigs.some((c) => c.command === 'uvx' && c.packageName === 'acme-tool')).toBe(true)
+
+    const suggestions = (detail.installSuggestions ?? []) as Array<Record<string, unknown>>
+    expect(suggestions.some((s) => s.kind === 'skill')).toBe(true)
+    expect(suggestions.some((s) => s.kind === 'mcp-stdio')).toBe(true)
+    expect(suggestions.some((s) => s.kind === 'plugin')).toBe(true)
   })
 
-  it('matches subdir selection and includeReadme=false', async () => {
-    await expectParity({ repo: 'acme/skills', subdir: 'skills/docx' })
-    await expectParity({ repo: 'acme/skills', includeReadme: false })
+  it('handles subdir selection and includeReadme=false', async () => {
+    const subdirRes = await rustCall({ repo: 'acme/skills', subdir: 'skills/docx' })
+    expect(subdirRes.isError).not.toBe(true)
+    const subdirDetail = jsonOf(subdirRes)
+    expect(subdirDetail.fullName).toBe('acme/skills')
+    const skillPaths = subdirDetail.skillPaths as string[]
+    expect(skillPaths).toContain('skills/docx/SKILL.md')
+
+    const subdirSuggestions = (subdirDetail.installSuggestions ?? []) as Array<
+      Record<string, unknown>
+    >
+    expect(subdirSuggestions.some((s) => s.kind === 'skill' && s.subdir === 'skills/docx')).toBe(
+      true,
+    )
+
+    const noReadmeRes = await rustCall({ repo: 'acme/skills', includeReadme: false })
+    expect(noReadmeRes.isError).not.toBe(true)
+    const noReadmeDetail = jsonOf(noReadmeRes)
+    expect(noReadmeDetail.readmeExcerpt).toBe('')
+    expect(noReadmeDetail.readmeTruncated).toBe(false)
   })
 
-  it('matches URL input, 404 and metadata failures', async () => {
-    await expectParity({ repo: 'https://github.com/acme/skills/tree/main' })
-    await expectParity({ repo: 'acme/missing' })
-    await expectParity({ repo: 'acme/boom' })
-    await expectParity({ repo: 'not-a-repo' })
-    await expectParity({})
+  it('parses GitHub URLs and fails cleanly on 404, 500, invalid repo and missing arg', async () => {
+    const fromUrl = await rustCall({ repo: 'https://github.com/acme/skills/tree/main' })
+    expect(fromUrl.isError).not.toBe(true)
+    expect(jsonOf(fromUrl).fullName).toBe('acme/skills')
+
+    const missing = await rustCall({ repo: 'acme/missing' })
+    expect(missing.isError).toBe(true)
+    expect(textOf(missing)).toBe('仓库不存在或无权限访问：acme/missing')
+
+    const boom = await rustCall({ repo: 'acme/boom' })
+    expect(boom.isError).toBe(true)
+    expect(textOf(boom)).toMatch(/500|boom/i)
+
+    const invalid = await rustCall({ repo: 'not-a-repo' })
+    expect(invalid.isError).toBe(true)
+    expect(textOf(invalid).length).toBeGreaterThan(0)
+
+    const empty = await rustCall({})
+    expect(empty.isError).toBe(true)
+    expect(textOf(empty)).toBe('repo is required')
   })
 
-  it('matches a truncated README', async () => {
+  it('truncates oversized READMEs and marks readmeTruncated=true', async () => {
     const long = `${readme}\n\n${'line of readme\n'.repeat(400)}`
-    const original = server.listeners('request')[0] as (
-      req: import('node:http').IncomingMessage,
-      res: import('node:http').ServerResponse,
-    ) => void
     server.removeAllListeners('request')
     server.on('request', (req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -193,17 +250,37 @@ describe.skipIf(!binary)('github::inspect parity', () => {
         sendJson(res, 200, { content: b64(long), encoding: 'base64' })
         return
       }
-      original(req, res)
+      defaultHandler(req, res)
     })
-    await expectParity({ repo: 'acme/skills' })
-    server.removeAllListeners('request')
-    server.on('request', original)
+    try {
+      const res = await rustCall({ repo: 'acme/skills' })
+      expect(res.isError).not.toBe(true)
+      const detail = jsonOf(res)
+      expect(detail.readmeTruncated).toBe(true)
+      const excerpt = String(detail.readmeExcerpt ?? '')
+      expect(excerpt.length).toBeGreaterThan(0)
+      expect(excerpt.length).toBeLessThan(long.length)
+    } finally {
+      server.removeAllListeners('request')
+      server.on('request', defaultHandler)
+    }
   })
 
-  it('reads a token from the host configDir', async () => {
+  it('reads a token from the host configDir when GITHUB_TOKEN is unset', async () => {
     process.env.GITHUB_TOKEN = ''
+    client?.close()
+    client = binary ? new WawTools(binary) : null
     writeFileSync(join(configDir, 'github.json'), JSON.stringify({ token: 'file-token' }), 'utf8')
-    await expectParity({ repo: 'acme/skills' })
-    process.env.GITHUB_TOKEN = 'test-token'
+    lastAuthHeader = undefined
+    try {
+      const res = await rustCall({ repo: 'acme/skills' })
+      expect(res.isError).not.toBe(true)
+      expect(jsonOf(res).fullName).toBe('acme/skills')
+      expect(lastAuthHeader).toBe('Bearer file-token')
+    } finally {
+      process.env.GITHUB_TOKEN = 'test-token'
+      client?.close()
+      client = binary ? new WawTools(binary) : null
+    }
   })
 })

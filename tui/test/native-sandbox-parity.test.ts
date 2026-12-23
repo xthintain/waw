@@ -1,20 +1,17 @@
-// Cross-language parity for sandbox::envd. A fake docker CLI keeps the test
-// offline and records only what the handler does with its output.
+// Rust contract and regression tests for `sandbox::envd`. A fake docker CLI
+// keeps the test offline and verifies every subcommand and error JSON shape.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import type { CallToolResult, ToolContext } from '../src/agent/types.js'
-import { ToolRegistry } from '../src/agent/tool-registry.js'
-import { registerDesktopSandboxTools } from '../src/agent/tools/desktop/sandbox.js'
+import type { CallToolResult } from '../src/agent/types.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 import { writeFakeBin } from './fake-bin.js'
 
 const binary = resolveWawToolsBinary()
 const base = mkdtempSync(join(tmpdir(), 'waw-sandbox-parity-'))
 const binDir = join(base, 'bin')
-const tsRoot = join(base, 'ts')
-const rustRoot = join(base, 'rust')
+const root = join(base, 'ws')
 const originalPath = process.env.PATH
 mkdirSync(binDir, { recursive: true })
 writeFakeBin(binDir, 'docker', {
@@ -77,86 +74,125 @@ afterAll(() => {
 })
 
 function reset(): void {
-  for (const dir of [tsRoot, rustRoot]) {
-    rmSync(dir, { recursive: true, force: true })
-    mkdirSync(dir, { recursive: true })
-  }
+  rmSync(root, { recursive: true, force: true })
+  mkdirSync(root, { recursive: true })
 }
 
 function fixture(files: string[]): void {
-  for (const dir of [tsRoot, rustRoot]) {
-    for (const name of files) writeFileSync(join(dir, name), '')
-  }
+  for (const name of files) writeFileSync(join(root, name), '')
 }
 
-function registry(): ToolRegistry {
-  const result = new ToolRegistry()
-  registerDesktopSandboxTools(result, tsRoot)
-  return result
+function textOf(result: CallToolResult): string {
+  const block = result.content[0]
+  if (!block || block.type !== 'text') throw new Error('expected text content block')
+  return block.text
 }
 
-function context(): ToolContext {
-  return {
-    requestId: 'sandbox-parity',
-    signal: new AbortController().signal,
-    workspaceRoot: tsRoot,
-  }
+function jsonOf(result: CallToolResult): Record<string, unknown> {
+  return JSON.parse(textOf(result)) as Record<string, unknown>
 }
 
-function comparable(result: CallToolResult, root: string): unknown {
-  const content = result.content.map((block) =>
-    block.type === 'text' ? { ...block, text: block.text.replaceAll(root, '<root>') } : block,
-  )
-  return { content, isError: result.isError === true }
-}
-
-async function expectParity(
+async function rustCall(
   args: Record<string, unknown>,
   files: string[] = [],
 ): Promise<CallToolResult> {
   reset()
   fixture(files)
-  const handler = registry().get('sandbox::envd')?.handler
-  if (!handler) throw new Error('missing sandbox::envd')
   if (!client) throw new Error('waw-tools binary not built')
-  const ts = await handler(args, context())
-  const rust = await client.call('sandbox::envd', args, { workspaceRoot: rustRoot })
-  expect(comparable(rust, rustRoot)).toEqual(comparable(ts, tsRoot))
-  return ts
+  return client.call('sandbox::envd', args, { workspaceRoot: root })
 }
 
-describe.skipIf(!binary)('sandbox::envd parity', () => {
+describe.skipIf(!binary)('Rust sandbox::envd contract', () => {
   beforeEach(reset)
 
   it('reports a running container', async () => {
-    const result = await expectParity({ action: 'status' })
-    expect(result.isError).not.toBe(true)
-    expect(JSON.stringify(result.content)).toContain('id123')
+    const res = await rustCall({ action: 'status' })
+    expect(res.isError).not.toBe(true)
+    expect(jsonOf(res)).toEqual({
+      action: 'status',
+      container: 'envd',
+      id: 'id123',
+      state: 'running',
+      status: 'Up 1 minute',
+      image: 'envd-debug',
+      running: true,
+      exists: true,
+    })
   })
 
   it('reports a missing container', async () => {
-    await expectParity({ action: 'status' }, ['no-container'])
+    const res = await rustCall({ action: 'status' }, ['no-container'])
+    expect(res.isError).not.toBe(true)
+    expect(jsonOf(res)).toEqual({
+      action: 'status',
+      container: 'envd',
+      running: false,
+      exists: false,
+    })
   })
 
   it('starts an existing container', async () => {
-    await expectParity({ action: 'start' })
+    const res = await rustCall({ action: 'start' })
+    expect(res.isError).not.toBe(true)
+    expect(jsonOf(res)).toEqual({
+      action: 'start',
+      container: 'envd',
+      created: false,
+      started: true,
+    })
   })
 
   it('creates a container when absent', async () => {
-    await expectParity({ action: 'start' }, ['no-container'])
+    const res = await rustCall({ action: 'start' }, ['no-container'])
+    expect(res.isError).not.toBe(true)
+    expect(jsonOf(res)).toEqual({
+      action: 'start',
+      container: 'envd',
+      created: true,
+      started: true,
+    })
   })
 
-  it('stops and restarts', async () => {
-    await expectParity({ action: 'stop' })
-    await expectParity({ action: 'restart' })
+  it('stops and restarts an existing container', async () => {
+    const stop = await rustCall({ action: 'stop' })
+    expect(stop.isError).not.toBe(true)
+    expect(jsonOf(stop)).toEqual({
+      action: 'stop',
+      container: 'envd',
+      stopped: true,
+    })
+
+    const restart = await rustCall({ action: 'restart' })
+    expect(restart.isError).not.toBe(true)
+    expect(jsonOf(restart)).toEqual({
+      action: 'restart',
+      container: 'envd',
+      restarted: true,
+    })
   })
 
-  it('tails logs with the same joined output and number', async () => {
-    await expectParity({ action: 'logs', tail: 2 })
+  it('tails logs with joined stdout and stderr', async () => {
+    const res = await rustCall({ action: 'logs', tail: 2 })
+    expect(res.isError).not.toBe(true)
+    expect(jsonOf(res)).toEqual({
+      action: 'logs',
+      container: 'envd',
+      tail: 2,
+      logs: 'line1\nerr1',
+    })
   })
 
-  it('reports docker failure and rejects bad actions', async () => {
-    await expectParity({ action: 'status' }, ['fail-docker'])
-    await expectParity({ action: 'nope' })
+  it('reports docker failure, missing container errors and bad actions', async () => {
+    const dockerDown = await rustCall({ action: 'status' }, ['fail-docker'])
+    expect(dockerDown.isError).toBe(true)
+    expect(String(jsonOf(dockerDown).error)).toContain('docker daemon down')
+
+    const missingStop = await rustCall({ action: 'stop' }, ['no-container'])
+    expect(missingStop.isError).toBe(true)
+    expect(jsonOf(missingStop)).toEqual({ error: 'container not found: envd' })
+
+    const badAction = await rustCall({ action: 'nope' })
+    expect(badAction.isError).toBe(true)
+    expect(textOf(badAction)).toContain('action 必须为')
   })
 })

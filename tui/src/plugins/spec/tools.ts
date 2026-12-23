@@ -12,7 +12,8 @@
  * `spec::index` / `spec::read` stay generic because they are navigation, not
  * capabilities: reading one section of any artifact does not have a method.
  */
-import { jsonResult, textResult } from '../../agent/tools/_result.js'
+import { getRemoteWorkspace } from '../../agent/session-workspace.js'
+import { jsonResult, rustOnlyResult, textResult } from '../../agent/tools/_result.js'
 import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 import type { SpecService } from './service.js'
 import type { SpecStage } from './store.js'
@@ -142,6 +143,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
       source: 'builtin',
     },
     async (args, ctx): Promise<CallToolResult> => {
+      if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult('spec::index')
       const svc = service(ctx)
       if (!svc.ok) return fail(svc.error)
       const feature = typeof args.feature === 'string' ? args.feature : undefined
@@ -176,6 +178,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
       source: 'builtin',
     },
     async (args, ctx): Promise<CallToolResult> => {
+      if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult('spec::read')
       const svc = service(ctx)
       if (!svc.ok) return fail(svc.error)
       const result = await svc.service.read({
@@ -211,6 +214,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
         source: 'builtin',
       },
       async (args, ctx): Promise<CallToolResult> => {
+        if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult(input.tool)
         const svc = service(ctx)
         if (!svc.ok) return withMethod(input.tool, { ok: false, error: svc.error }, true)
         const result = await svc.service.write({
@@ -241,6 +245,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
       source: 'builtin',
     },
     async (args, ctx): Promise<CallToolResult> => {
+      if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult('spec::new')
       const svc = service(ctx)
       if (!svc.ok) return withMethod('spec::new', { ok: false, error: svc.error }, true)
       const result = await svc.service.create({
@@ -271,6 +276,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
       source: 'builtin',
     },
     async (args, ctx): Promise<CallToolResult> => {
+      if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult('spec::contracts')
       const svc = service(ctx)
       if (!svc.ok) return withMethod('spec::contracts', { ok: false, error: svc.error }, true)
       const mode =
@@ -304,6 +310,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
       source: 'builtin',
     },
     async (args, ctx): Promise<CallToolResult> => {
+      if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult('spec::implement')
       const svc = service(ctx)
       if (!svc.ok) return withMethod('spec::implement', { ok: false, error: svc.error }, true)
       const result = await svc.service.toggleTask({
@@ -330,6 +337,7 @@ export function specTools(deps: SpecToolDeps): Array<[ToolDefinition, ToolHandle
       source: 'builtin',
     },
     async (args, ctx): Promise<CallToolResult> => {
+      if (!getRemoteWorkspace(ctx.sessionId)) return rustOnlyResult('spec::analyze')
       const svc = service(ctx)
       if (!svc.ok) return withMethod('spec::analyze', { ok: false, error: svc.error }, true)
       const result = await svc.service.analyze(

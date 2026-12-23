@@ -1,16 +1,15 @@
-// Cross-language parity for `github::search`. The planner, ranker, lanes and
-// projection must all match; GitHub is replaced by a local HTTP server via
-// GITHUB_API_BASE. Timing and cache flags are excluded from the comparison.
-import { createServer, type Server } from 'node:http'
+// Direct Rust contract tests for `github::search`. GitHub is replaced by a
+// local HTTP server via GITHUB_API_BASE; tests assert planner lanes, Chinese
+// expansion, typo correction, ranking order/scores, rate-limit headers, empty
+// results, anonymous warnings, and model-facing projection fields.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { CallToolResult } from '../src/agent/types.js'
-import { searchGithubDiscover } from '../src/github-discover/github-client.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
-import { jsonResult, textResult } from '../src/agent/tools/_result.js'
 
 const binary = resolveWawToolsBinary()
 const root = mkdtempSync(join(tmpdir(), 'waw-github-search-'))
@@ -71,7 +70,47 @@ const repos = [
   },
 ]
 
-function sendJson(res: import('node:http').ServerResponse, value: unknown): void {
+interface LaneView {
+  id: string
+  api: string
+  q: string
+  count: number
+  error?: string
+}
+
+interface HitView {
+  fullName: string
+  kind: string
+  secondaryKinds?: string[]
+  score: number
+  stars: number
+  language?: string
+  updatedAt?: string
+  description: string
+  matchReasons: string[]
+  installKind: string
+  installRef: string
+  skillSubdir?: string
+  skillPaths?: string[]
+  url: string
+}
+
+interface SearchView {
+  query: string
+  kind: string
+  authMode: string
+  cached: boolean
+  elapsedMs: number
+  corrections?: Array<{ from: string; to: string }>
+  translations?: Array<{ from: string; to: string }>
+  lanes: LaneView[]
+  rateLimited: boolean
+  rateLimit?: { limit: number; remaining: number; resetAt: string }
+  warnings?: string[]
+  hits: HitView[]
+}
+
+function sendJson(res: ServerResponse, value: unknown): void {
   const body = JSON.stringify(value)
   res.writeHead(200, {
     'content-type': 'application/json',
@@ -83,66 +122,31 @@ function sendJson(res: import('node:http').ServerResponse, value: unknown): void
   res.end(body)
 }
 
-function tsProjection(result: Awaited<ReturnType<typeof searchGithubDiscover>>): CallToolResult {
-  return jsonResult({
-    query: result.query,
-    kind: result.kind,
-    authMode: result.authMode,
-    cached: result.cached,
-    elapsedMs: result.elapsedMs,
-    ...(result.corrections.length > 0 ? { corrections: result.corrections } : {}),
-    ...(result.translations.length > 0 ? { translations: result.translations } : {}),
-    lanes: result.lanesRun.map((lane) => ({
-      id: lane.id,
-      api: lane.api,
-      q: lane.q,
-      count: lane.count,
-      ...(lane.error ? { error: lane.error } : {}),
-    })),
-    rateLimited: result.rateLimited,
-    ...(result.rateLimit ? { rateLimit: result.rateLimit } : {}),
-    ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
-    hits: result.hits.map((hit) => ({
-      fullName: hit.fullName,
-      kind: hit.kind,
-      ...(hit.secondaryKinds.length > 0 ? { secondaryKinds: hit.secondaryKinds } : {}),
-      score: hit.score,
-      stars: hit.stars,
-      language: hit.language || undefined,
-      updatedAt: hit.updatedAt ? hit.updatedAt.slice(0, 10) : undefined,
-      description: hit.description.slice(0, 220),
-      matchReasons: hit.matchReasons,
-      installKind: hit.installKind,
-      installRef: hit.installRef,
-      ...(hit.skillSubdir ? { skillSubdir: hit.skillSubdir } : {}),
-      ...(hit.signals.skillPaths.length > 0 ? { skillPaths: hit.signals.skillPaths } : {}),
-      url: hit.url,
-    })),
-  })
-}
-
-async function tsCall(query: string, extra: Record<string, unknown> = {}): Promise<CallToolResult> {
-  try {
-    const result = await searchGithubDiscover({
-      query,
-      kind: (extra.kind ?? 'mcp') as 'all' | 'skill' | 'mcp' | 'plugin' | 'project',
-      language: typeof extra.language === 'string' ? extra.language : undefined,
-      limit: typeof extra.limit === 'number' ? extra.limit : 8,
-      includeCode: extra.includeCode !== false,
-      configDir,
-    })
-    return tsProjection(result)
-  } catch (error) {
-    return textResult(error instanceof Error ? error.message : String(error), true)
+function defaultHandler(req: IncomingMessage, res: ServerResponse): void {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (url.pathname === '/repos/acme/mcp-server') {
+    sendJson(res, repos[0])
+    return
   }
+  if (url.pathname === '/search/repositories') {
+    sendJson(res, { items: repos })
+    return
+  }
+  if (url.pathname === '/search/code') {
+    sendJson(res, {
+      items: [
+        { path: 'package.json', repository: repos[0] },
+        { path: 'skills/pdf/SKILL.md', repository: repos[1] },
+      ],
+    })
+    return
+  }
+  sendJson(res, { message: 'not found' })
 }
 
-async function rustCall(
-  query: string,
-  extra: Record<string, unknown> = {},
-): Promise<CallToolResult> {
+async function rustCall(query: string, extra: Record<string, unknown> = {}): Promise<SearchView> {
   if (!client) throw new Error('waw-tools binary not built')
-  return client.call(
+  const res: CallToolResult = await client.call(
     'github::search',
     {
       query,
@@ -154,37 +158,13 @@ async function rustCall(
     },
     { workspaceRoot: root, timeoutMs: 60_000 },
   )
-}
-
-function normalize(result: CallToolResult): unknown {
-  const parsed = JSON.parse(result.content[0]?.type === 'text' ? result.content[0].text : '{}')
-  delete parsed.elapsedMs
-  delete parsed.cached
-  return parsed
+  expect(res.isError).not.toBe(true)
+  const text = res.content[0]?.type === 'text' ? res.content[0].text : '{}'
+  return JSON.parse(text) as SearchView
 }
 
 beforeAll(async () => {
-  server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/repos/acme/mcp-server') {
-      sendJson(res, repos[0])
-      return
-    }
-    if (url.pathname === '/search/repositories') {
-      sendJson(res, { items: repos })
-      return
-    }
-    if (url.pathname === '/search/code') {
-      sendJson(res, {
-        items: [
-          { path: 'package.json', repository: repos[0] },
-          { path: 'skills/pdf/SKILL.md', repository: repos[1] },
-        ],
-      })
-      return
-    }
-    sendJson(res, { message: 'not found' })
-  })
+  server = createServer(defaultHandler)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('server did not bind')
@@ -203,64 +183,105 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-describe.skipIf(!binary)('github::search parity', () => {
-  it('matches the mcp lanes and projected hits', async () => {
+describe.skipIf(!binary)('github::search contract', () => {
+  it('runs mcp lanes and returns sorted projected hits with rate limit info', async () => {
     const query = `database mcp ${randomUUID()}`
-    const [ts, rust] = await Promise.all([tsCall(query), rustCall(query)])
-    expect(normalize(rust)).toEqual(normalize(ts))
+    const data = await rustCall(query)
+
+    expect(data.query).toBe(query)
+    expect(data.kind).toBe('mcp')
+    expect(data.rateLimited).toBe(false)
+    expect(data.rateLimit).toMatchObject({ limit: 30, remaining: 29 })
+    expect(typeof data.elapsedMs).toBe('number')
+    expect(typeof data.cached).toBe('boolean')
+    expect(data.lanes.length).toBeGreaterThanOrEqual(2)
+    expect(data.lanes.some((lane) => lane.api === 'repos')).toBe(true)
+    expect(data.lanes.some((lane) => lane.api === 'code')).toBe(true)
+
+    expect(data.hits.length).toBeGreaterThanOrEqual(1)
+    expect(data.hits.length).toBeLessThanOrEqual(8)
+    for (let i = 1; i < data.hits.length; i += 1) {
+      expect(data.hits[i - 1]!.score).toBeGreaterThanOrEqual(data.hits[i]!.score)
+    }
+
+    const top = data.hits.find((hit) => hit.fullName === 'acme/mcp-server')
+    expect(top).toBeDefined()
+    expect(top).toMatchObject({
+      fullName: 'acme/mcp-server',
+      kind: 'mcp',
+      stars: 120,
+      language: 'TypeScript',
+      updatedAt: '2026-02-01',
+      description: 'MCP server for databases',
+      url: 'https://github.com/acme/mcp-server',
+    })
+    expect(Array.isArray(top!.matchReasons)).toBe(true)
+    expect(top!.matchReasons.length).toBeGreaterThan(0)
+    expect(typeof top!.installKind).toBe('string')
+    expect(typeof top!.installRef).toBe('string')
   })
 
-  it('matches a skill query without code search', async () => {
+  it('omits code search lanes when includeCode=false on a skill query', async () => {
     const query = `pdf skill ${randomUUID()}`
-    const [ts, rust] = await Promise.all([
-      tsCall(query, { kind: 'skill', includeCode: false }),
-      rustCall(query, { kind: 'skill', includeCode: false }),
-    ])
-    expect(normalize(rust)).toEqual(normalize(ts))
+    const data = await rustCall(query, { kind: 'skill', includeCode: false })
+
+    expect(data.kind).toBe('skill')
+    expect(data.lanes.length).toBeGreaterThan(0)
+    expect(data.lanes.every((lane) => lane.api !== 'code')).toBe(true)
+    expect(data.hits.every((hit) => hit.description.length <= 220)).toBe(true)
   })
 
-  it('matches an mcp query with Chinese expansion', async () => {
+  it('expands Chinese terms via translations on mcp queries', async () => {
     const query = `数据库 mcp ${randomUUID()}`
-    const [ts, rust] = await Promise.all([tsCall(query), rustCall(query)])
-    expect(normalize(rust)).toEqual(normalize(ts))
+    const data = await rustCall(query)
+
+    expect(data.translations).toBeDefined()
+    expect(data.translations!.some((item) => item.from === '数据库')).toBe(true)
+    expect(data.lanes.length).toBeGreaterThan(0)
+    expect(data.hits.length).toBeGreaterThan(0)
   })
 
-  it('matches typo correction and the all lanes', async () => {
+  it('applies typo correction and fans out across all lanes', async () => {
     const query = `playwrigt ${randomUUID()}`
-    const [ts, rust] = await Promise.all([
-      tsCall(query, { kind: 'all' }),
-      rustCall(query, { kind: 'all' }),
-    ])
-    expect(normalize(rust)).toEqual(normalize(ts))
+    const data = await rustCall(query, { kind: 'all' })
+
+    expect(data.kind).toBe('all')
+    expect(data.corrections).toBeDefined()
+    expect(
+      data.corrections!.some((item) => item.from === 'playwrigt' && item.to === 'playwright'),
+    ).toBe(true)
+    expect(data.lanes.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('matches plugin and project lanes, language and limit', async () => {
+  it('supports plugin and project lanes with language filter and limit cap', async () => {
     for (const [kind, query] of [
       ['plugin', `waw plugin ${randomUUID()}`],
       ['project', `database tools ${randomUUID()}`],
     ] as const) {
-      const [ts, rust] = await Promise.all([
-        tsCall(query, { kind, language: 'TypeScript', limit: 3 }),
-        rustCall(query, { kind, language: 'TypeScript', limit: 3 }),
-      ])
-      expect(normalize(rust)).toEqual(normalize(ts))
+      const data = await rustCall(query, { kind, language: 'TypeScript', limit: 3 })
+      expect(data.kind).toBe(kind)
+      expect(data.lanes.length).toBeGreaterThan(0)
+      expect(data.lanes.some((lane) => lane.q.includes('language:TypeScript'))).toBe(true)
+      expect(data.hits.length).toBeLessThanOrEqual(3)
     }
   })
 
-  it('matches a direct repository lookup', async () => {
-    const [ts, rust] = await Promise.all([
-      tsCall('acme/mcp-server', { kind: 'mcp' }),
-      rustCall('acme/mcp-server', { kind: 'mcp' }),
-    ])
-    expect(normalize(rust)).toEqual(normalize(ts))
+  it('handles direct repository lookup without multi-lane fanout', async () => {
+    const data = await rustCall('acme/mcp-server', { kind: 'mcp' })
+    expect(data.hits).toHaveLength(1)
+    expect(data.hits[0]).toMatchObject({
+      fullName: 'acme/mcp-server',
+      stars: 120,
+      language: 'TypeScript',
+      updatedAt: '2026-02-01',
+      url: 'https://github.com/acme/mcp-server',
+    })
   })
 
-  it('matches rate limiting and the anonymous quota warning', async () => {
+  it('surfaces rate limiting status, headers and warning on HTTP 403', async () => {
     const query = `rate-limit-${randomUUID()}`
-    const rateHandler = (
-      _req: import('node:http').IncomingMessage,
-      res: import('node:http').ServerResponse,
-    ): void => {
+    server.removeAllListeners('request')
+    server.on('request', (_req, res) => {
       res.writeHead(403, {
         'content-type': 'application/json',
         'x-ratelimit-limit': '10',
@@ -268,39 +289,21 @@ describe.skipIf(!binary)('github::search parity', () => {
         'x-ratelimit-reset': '1700000000',
       })
       res.end(JSON.stringify({ message: 'API rate limit exceeded' }))
-    }
-    server.removeAllListeners('request')
-    server.on('request', rateHandler)
+    })
     try {
-      const [ts, rust] = await Promise.all([tsCall(query), rustCall(query)])
-      expect(normalize(rust)).toEqual(normalize(ts))
+      const data = await rustCall(query)
+      expect(data.rateLimited).toBe(true)
+      expect(data.rateLimit).toMatchObject({ limit: 10, remaining: 0 })
+      expect(data.hits).toEqual([])
+      expect(data.warnings).toBeDefined()
+      expect(data.warnings!.length).toBeGreaterThan(0)
     } finally {
       server.removeAllListeners('request')
-      server.on('request', (req, res) => {
-        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-        if (url.pathname === '/repos/acme/mcp-server') {
-          sendJson(res, repos[0])
-          return
-        }
-        if (url.pathname === '/search/repositories') {
-          sendJson(res, { items: repos })
-          return
-        }
-        if (url.pathname === '/search/code') {
-          sendJson(res, {
-            items: [
-              { path: 'package.json', repository: repos[0] },
-              { path: 'skills/pdf/SKILL.md', repository: repos[1] },
-            ],
-          })
-          return
-        }
-        sendJson(res, { message: 'not found' })
-      })
+      server.on('request', defaultHandler)
     }
   })
 
-  it('matches an empty result with the no-token warning', async () => {
+  it('reports anonymous authMode and no-token warning on empty results', async () => {
     process.env.GITHUB_TOKEN = ''
     client?.close()
     client = binary ? new WawTools(binary) : null
@@ -314,11 +317,16 @@ describe.skipIf(!binary)('github::search parity', () => {
       })
       res.end(body)
     })
-    const [ts, rust] = await Promise.all([
-      tsCall(query, { kind: 'skill' }),
-      rustCall(query, { kind: 'skill' }),
-    ])
-    expect(normalize(rust)).toEqual(normalize(ts))
-    process.env.GITHUB_TOKEN = 'test-token'
+    try {
+      const data = await rustCall(query, { kind: 'skill' })
+      expect(data.authMode).toBe('anonymous')
+      expect(data.hits).toEqual([])
+      expect(data.warnings).toBeDefined()
+      expect(data.warnings!.some((w) => /token|匿名|限额|GITHUB_TOKEN/i.test(w))).toBe(true)
+    } finally {
+      server.removeAllListeners('request')
+      server.on('request', defaultHandler)
+      process.env.GITHUB_TOKEN = 'test-token'
+    }
   })
 })

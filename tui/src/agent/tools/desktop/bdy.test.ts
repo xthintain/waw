@@ -1,5 +1,5 @@
 /**
- * The `bdy::*` handlers.
+ * The `bdy::*` handlers and HITL confirmation gate.
  *
  * Three failure modes have to read differently, because they send the user to
  * three different places: no port (this host has no bdy-core), no binary (run
@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ToolRegistry } from '../../tool-registry.js'
 import type { BdyNetdiskPort } from '../../desktop-ports/types.js'
 import type { CallToolResult, ToolContext } from '../../types.js'
-import { netdiskErrorText, registerDesktopBdyTools } from './bdy.js'
+import { bdyConfirmGate, netdiskErrorText, registerDesktopBdyTools } from './bdy.js'
 
 function text(res: CallToolResult): string {
   const first = res.content[0]
@@ -84,84 +84,42 @@ describe('bdy::* handlers', () => {
     expect(text(res)).toContain('bdy-core not built')
   })
 
-  it('forwards each command with the params it documents', async () => {
+  it('returns rustOnlyResult for safe or approved calls without executing via the TS port', async () => {
     const p = port()
     const registry = build(p)
-    await registry.get('bdy::ls')!.handler({ path: 'logs', space: 'cmd' }, ctx)
-    expect(p.ls).toHaveBeenCalledWith({ path: 'logs', space: 'cmd' })
 
-    await registry.get('bdy::search')!.handler({ key: 'report' }, ctx)
-    expect(p.search).toHaveBeenCalledWith({ key: 'report' })
+    for (const [name, args, callCtx] of [
+      ['bdy::ls', { path: 'logs', space: 'cmd' }, ctx],
+      ['bdy::search', { key: 'report' }, ctx],
+      ['bdy::mkdir', { path: 'x', parents: false }, ctx],
+      ['bdy::rm', { paths: ['a', 'b'] }, approved],
+      ['bdy::cp', { from: 'a', to: 'b/' }, ctx],
+      ['bdy::mv', { from: 'a', to: 'b' }, ctx],
+    ] as const) {
+      const res = await registry.get(name)!.handler(args, callCtx)
+      expect(res.isError).toBe(true)
+      expect(text(res)).toContain('waw-tools 原生运行时')
+      expect(text(res)).toContain(name)
+    }
 
-    await registry.get('bdy::mkdir')!.handler({ path: 'x', parents: false }, ctx)
-    expect(p.mkdir).toHaveBeenCalledWith({ path: 'x', parents: false })
-
-    await registry.get('bdy::rm')!.handler({ paths: ['a', 'b'] }, approved)
-    expect(p.rm).toHaveBeenCalledWith({ paths: ['a', 'b'] })
-
-    await registry.get('bdy::cp')!.handler({ from: 'a', to: 'b/' }, ctx)
-    expect(p.cp).toHaveBeenCalledWith({ from: 'a', to: 'b/' })
-
-    await registry.get('bdy::mv')!.handler({ from: 'a', to: 'b' }, ctx)
-    expect(p.mv).toHaveBeenCalledWith({ from: 'a', to: 'b' })
-  })
-
-  it('returns the listing intact, because the desktop renders it as a file list', async () => {
-    const p = port({
-      ls: async () => ({
-        path: '/apps/baiduyunStorage/logs',
-        entries: [{ path: '/apps/x', name: 'x', size: 3, isDir: false, mtime: 1_700_000_000 }],
-      }),
-    })
-    const registry = build(p)
-    const res = await registry.get('bdy::ls')!.handler({ path: 'logs' }, ctx)
-    expect(res.isError).toBeFalsy()
-    expect(json(res)).toMatchObject({
-      path: '/apps/baiduyunStorage/logs',
-      entries: [{ name: 'x', isDir: false }],
-    })
-  })
-
-  it('refuses an empty required argument instead of asking the cloud', async () => {
-    const p = port()
-    const registry = build(p)
-    expect((await registry.get('bdy::search')!.handler({}, ctx)).isError).toBe(true)
-    expect((await registry.get('bdy::mkdir')!.handler({}, ctx)).isError).toBe(true)
-    expect((await registry.get('bdy::rm')!.handler({}, ctx)).isError).toBe(true)
-    expect((await registry.get('bdy::cp')!.handler({ from: 'a' }, ctx)).isError).toBe(true)
     expect(p.search).not.toHaveBeenCalled()
+    expect(p.mkdir).not.toHaveBeenCalled()
     expect(p.rm).not.toHaveBeenCalled()
+    expect(p.cp).not.toHaveBeenCalled()
+    expect(p.mv).not.toHaveBeenCalled()
   })
 
-  it('turns a login refusal into the instruction that fixes it', async () => {
-    const p = port({
-      ls: async () => {
-        throw new Error('waiting for netdisk credentials')
-      },
-      search: async () => {
-        throw new Error('netdisk credentials expired')
-      },
-      mkdir: async () => {
-        throw new Error('netdisk request timeout: context deadline exceeded')
-      },
-      rm: async () => {
-        throw new Error('cmd space path must be under /apps/baiduyunStorage')
-      },
-    })
+  it('refuses an empty required argument instead of asking for confirmation', async () => {
+    const p = port()
     const registry = build(p)
-
-    const notLoggedIn = json(await registry.get('bdy::ls')!.handler({}, ctx))
-    expect(String(notLoggedIn.error)).toContain('设置 → 百度网盘')
-
-    const expired = json(await registry.get('bdy::search')!.handler({ key: 'a' }, ctx))
-    expect(String(expired.error)).toContain('重新扫码登录')
-
-    const timedOut = json(await registry.get('bdy::mkdir')!.handler({ path: 'x' }, ctx))
-    expect(String(timedOut.error)).toContain('未确认是否已生效')
-
-    // Everything else keeps Go's words: they name the path that was wrong.
-    const badPath = json(await registry.get('bdy::rm')!.handler({ path: '/etc' }, approved))
-    expect(String(badPath.error)).toContain('/apps/baiduyunStorage')
+    const rmRes = await registry.get('bdy::rm')!.handler({}, ctx)
+    const cpRes = await registry.get('bdy::cp')!.handler({ from: 'a' }, ctx)
+    expect(rmRes.isError).toBe(true)
+    expect(text(rmRes)).toContain('path or paths is required')
+    expect(cpRes.isError).toBe(true)
+    expect(text(cpRes)).toContain('from and to are required')
+    expect(p.rm).not.toHaveBeenCalled()
+    expect(p.cp).not.toHaveBeenCalled()
   })
 
   it('asks for confirmation before bdy::rm and does not call the port', async () => {
@@ -209,9 +167,13 @@ describe('bdy::* handlers', () => {
     expect(overwrite).toMatchObject({ __waw_tool_confirm_required__: true, tool: 'bdy::cp' })
     expect(p.cp).not.toHaveBeenCalled()
 
-    // Approved calls proceed with the original transfer params.
-    await registry.get('bdy::cp')!.handler({ from: 'a', to: 'b', overwrite: true }, approved)
-    expect(p.cp).toHaveBeenCalledWith({ from: 'a', to: 'b' })
+    // Approved calls pass the gate and fall through to rustOnlyResult.
+    const afterApproval = await registry
+      .get('bdy::cp')!
+      .handler({ from: 'a', to: 'b', overwrite: true }, approved)
+    expect(afterApproval.isError).toBe(true)
+    expect(text(afterApproval)).toContain('waw-tools 原生运行时')
+    expect(p.cp).not.toHaveBeenCalled()
   })
 
   it('does not ask for a safe copy to a fresh destination', async () => {
@@ -222,12 +184,54 @@ describe('bdy::* handlers', () => {
     })
     const registry = build(p)
     const res = await registry.get('bdy::cp')!.handler({ from: 'a', to: 'fresh' }, ctx)
-    expect(res.isError).toBeFalsy()
-    expect(p.cp).toHaveBeenCalledWith({ from: 'a', to: 'fresh' })
+    expect(res.isError).toBe(true)
+    expect(text(res)).not.toContain('__waw_tool_confirm_required__')
+    expect(text(res)).toContain('waw-tools 原生运行时')
+    expect(p.cp).not.toHaveBeenCalled()
+  })
+})
+
+describe('bdyConfirmGate', () => {
+  it('ignores non-bdy tools and returns undefined for ready safe/approved calls', async () => {
+    const p = port()
+    expect(await bdyConfirmGate('fs::read_file', {}, ctx)).toBeUndefined()
+    expect(await bdyConfirmGate('bdy::ls', {}, ctx, p)).toBeUndefined()
+    expect(await bdyConfirmGate('bdy::rm', { path: 'a' }, approved, p)).toBeUndefined()
+    expect(
+      await bdyConfirmGate('bdy::cp', { from: 'a', to: 'b', space: 'home' }, approved, p),
+    ).toBeUndefined()
+  })
+
+  it('blocks unwired or unavailable ports', async () => {
+    const unwired = await bdyConfirmGate('bdy::ls', {}, ctx)
+    expect(unwired?.isError).toBe(true)
+    expect(text(unwired!)).toContain('未接线 bdy-core')
+
+    const missing = await bdyConfirmGate(
+      'bdy::rm',
+      { path: 'a' },
+      ctx,
+      port({ available: () => false }),
+    )
+    expect(missing?.isError).toBe(true)
+    expect(text(missing!)).toContain('bdy-core not built')
   })
 })
 
 describe('netdiskErrorText', () => {
+  it('turns login and timeout refusals into actionable instructions', () => {
+    expect(netdiskErrorText('bdy::ls', 'waiting for netdisk credentials')).toContain(
+      '设置 → 百度网盘',
+    )
+    expect(netdiskErrorText('bdy::search', 'netdisk credentials expired')).toContain('重新扫码登录')
+    expect(
+      netdiskErrorText('bdy::mkdir', 'netdisk request timeout: context deadline exceeded'),
+    ).toContain('未确认是否已生效')
+    expect(netdiskErrorText('bdy::rm', 'cmd space path must be under /apps/baiduyunStorage')).toBe(
+      'bdy::rm：cmd space path must be under /apps/baiduyunStorage',
+    )
+  })
+
   it('leaves an unrecognised message alone', () => {
     expect(netdiskErrorText('bdy::ls', 'boom')).toBe('bdy::ls：boom')
   })

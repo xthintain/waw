@@ -1,12 +1,10 @@
-// Parity for `skill::read`: the TS implementation owns the hub lookup, Rust
-// owns the fenced file read. The test hands both the same resolved book.
+// Rust contract and regression tests for `skill::read`: the control plane
+// passes resolved skill metadata via `host`, and Rust owns the fenced file read.
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import type { CallToolResult, ToolContext } from '../src/agent/types.js'
-import { createSkillReadHandler } from '../src/agent/tools/skill-read.js'
-import type { PluginServer, ServerStatus } from '../src/plugin-hub/types.js'
+import type { CallToolResult } from '../src/agent/types.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 
 const binary = resolveWawToolsBinary()
@@ -24,160 +22,154 @@ writeFileSync(join(bookDir, 'references', 'forms.md'), 'forms\n')
 writeFileSync(join(outsideDir, 'SKILL.md'), 'leaked\n')
 symlinkSync(outsideDir, escapeLink, process.platform === 'win32' ? 'junction' : 'dir')
 
-const server = {
-  id: 'demo',
-  name: 'Demo Book',
-  transport: 'file',
-  origin: 'builtin',
-  skill: { files: ['SKILL.md', 'references/forms.md'] },
-} as unknown as PluginServer
-const enabled = {
-  id: 'demo',
-  name: 'Demo Book',
-  state: 'running',
-  transport: 'file',
-  toolCount: 0,
-  pids: [],
-  enabled: true,
-  origin: 'builtin',
-  skill: { files: ['SKILL.md', 'references/forms.md'] },
-} as unknown as ServerStatus
-const disabled = { ...enabled, enabled: false }
-
 const client = binary ? new WawTools(binary) : null
 afterAll(() => {
   client?.close()
   rmSync(root, { recursive: true, force: true })
 })
 
-const ctx: ToolContext = {
-  requestId: 'skill-parity',
-  signal: new AbortController().signal,
-  workspaceRoot: root,
-}
-
-function hostFor(status: ServerStatus, found = true): Record<string, unknown> {
+function hostFor(
+  options: {
+    enabled?: boolean
+    found?: boolean
+    id?: string
+    name?: string
+    files?: string[]
+  } = {},
+): Record<string, unknown> {
+  const {
+    enabled = true,
+    found = true,
+    id = 'demo',
+    name = 'Demo Book',
+    files = ['SKILL.md', 'references/forms.md'],
+  } = options
   return {
     skillsDir,
     skill: found
       ? {
-          id: 'demo',
-          name: 'Demo Book',
-          files: ['SKILL.md', 'references/forms.md'],
-          enabled: status.enabled !== false,
+          id,
+          name,
+          files,
+          enabled,
         }
       : null,
   }
 }
 
-function tsHandler(status: ServerStatus, found = true) {
-  return createSkillReadHandler({
-    skillsDir,
-    hub: {
-      listServers: () => (found ? [server] : []),
-      status: () => [status],
-    },
-  })
-}
-
-async function compare(
+async function rustRead(
   args: Record<string, unknown>,
-  status: ServerStatus = enabled,
-  found = true,
-): Promise<void> {
+  host: Record<string, unknown> = hostFor(),
+): Promise<CallToolResult> {
   if (!client) throw new Error('waw-tools binary not built')
-  const ts = await tsHandler(status, found)(args, ctx)
-  const rust = await client.call('skill::read', args, {
-    workspaceRoot: root,
-    host: hostFor(status, found),
-  })
-  expect(normalized(rust), JSON.stringify(args)).toEqual(normalized(ts))
+  return client.call('skill::read', args, { workspaceRoot: root, host })
 }
 
-function normalized(result: CallToolResult): CallToolResult {
-  return {
-    content: result.content,
-    ...(result.isError === undefined ? {} : { isError: result.isError }),
-  }
+function textOf(result: CallToolResult): string {
+  const block = result.content[0]
+  if (!block || block.type !== 'text') throw new Error('expected text content block')
+  return block.text
 }
 
-describe.skipIf(!binary)('Rust skill::read parity', () => {
-  it('matches the main file, the edited override and a nested file', async () => {
-    await compare({ id: 'demo' })
-    await compare({ id: 'demo', file: 'SKILL.md' })
-    await compare({ id: 'demo', file: 'references/forms.md' })
+function jsonOf(result: CallToolResult): Record<string, unknown> {
+  return JSON.parse(textOf(result)) as Record<string, unknown>
+}
+
+describe.skipIf(!binary)('Rust skill::read contract', () => {
+  it('reads the main file via .edited override and nested references directly', async () => {
+    const implicitMain = await rustRead({ id: 'demo' })
+    expect(implicitMain.isError).not.toBe(true)
+    expect(jsonOf(implicitMain)).toEqual({
+      id: 'demo',
+      name: 'Demo Book',
+      file: 'SKILL.md',
+      content: 'edited 😀 text\n',
+      truncated: false,
+      files: ['SKILL.md', 'references/forms.md'],
+    })
+
+    const explicitMain = await rustRead({ id: 'demo', file: 'SKILL.md' })
+    expect(explicitMain.isError).not.toBe(true)
+    expect(jsonOf(explicitMain)).toEqual({
+      id: 'demo',
+      name: 'Demo Book',
+      file: 'SKILL.md',
+      content: 'edited 😀 text\n',
+      truncated: false,
+      files: ['SKILL.md', 'references/forms.md'],
+    })
+
+    const nested = await rustRead({ id: 'demo', file: 'references/forms.md' })
+    expect(nested.isError).not.toBe(true)
+    expect(jsonOf(nested)).toEqual({
+      id: 'demo',
+      name: 'Demo Book',
+      file: 'references/forms.md',
+      content: 'forms\n',
+      truncated: false,
+      files: ['SKILL.md', 'references/forms.md'],
+    })
   })
 
-  it('matches UTF-16 truncation', async () => {
-    await compare({ id: 'demo', maxChars: 3 })
-    await compare({ id: 'demo', maxChars: 0 })
-    await compare({ id: 'demo', maxChars: 999_999 })
+  it('truncates by UTF-16 code units without splitting surrogate pairs', async () => {
+    const short = await rustRead({ id: 'demo', maxChars: 3 })
+    expect(short.isError).not.toBe(true)
+    expect(jsonOf(short)).toMatchObject({ content: 'edi', truncated: true })
+
+    // 'edited ' is 7 UTF-16 units; '😀' is 2 units (total 9). At 8, drop the emoji.
+    const boundary = await rustRead({ id: 'demo', maxChars: 8 })
+    expect(boundary.isError).not.toBe(true)
+    expect(jsonOf(boundary)).toMatchObject({ content: 'edited ', truncated: true })
+
+    const zero = await rustRead({ id: 'demo', maxChars: 0 })
+    expect(zero.isError).not.toBe(true)
+    expect(jsonOf(zero)).toMatchObject({ content: 'edited 😀 text\n', truncated: false })
+
+    const clamped = await rustRead({ id: 'demo', maxChars: 999_999 })
+    expect(clamped.isError).not.toBe(true)
+    expect(jsonOf(clamped)).toMatchObject({ content: 'edited 😀 text\n', truncated: false })
   })
 
-  it('matches refusal, missing and disabled paths', async () => {
-    await compare({ id: 'demo', file: '../outside' })
-    await compare({ id: 'demo', file: '/etc/passwd' })
-    await compare({ id: 'demo', file: 'missing.md' })
-    await compare({ id: 'nope' }, enabled, false)
-    await compare({ id: 'demo' }, disabled)
-    await compare({})
+  it('rejects escapes, missing files, unknown/disabled books and missing id', async () => {
+    const escape = await rustRead({ id: 'demo', file: '../outside' })
+    expect(escape.isError).toBe(true)
+    expect(textOf(escape)).toContain('非法的 skill 文件路径')
+
+    const abs = await rustRead({ id: 'demo', file: '/etc/passwd' })
+    expect(abs.isError).toBe(true)
+    expect(textOf(abs)).toContain('相对路径')
+
+    const missing = await rustRead({ id: 'demo', file: 'missing.md' })
+    expect(missing.isError).toBe(true)
+    expect(textOf(missing)).toContain('ENOENT')
+
+    const unknown = await rustRead({ id: 'nope' }, hostFor({ found: false }))
+    expect(unknown.isError).toBe(true)
+    expect(textOf(unknown)).toContain('unknown skill: nope')
+
+    const disabled = await rustRead({ id: 'demo' }, hostFor({ enabled: false }))
+    expect(disabled.isError).toBe(true)
+    expect(textOf(disabled)).toContain('disabled')
+
+    const emptyId = await rustRead({})
+    expect(emptyId.isError).toBe(true)
+    expect(textOf(emptyId)).toBe('id is required')
   })
 
   it('rejects Win32 reserved and alias segments in file', async () => {
     for (const bad of ['CON.md', 'CONIN$', 'COM0', 'foo.', 'references/bar /a.md', 'foo:bar']) {
-      if (!client) throw new Error('waw-tools binary not built')
-      const ts = await tsHandler(enabled, true)({ id: 'demo', file: bad }, ctx)
-      const rust = await client.call(
-        'skill::read',
-        { id: 'demo', file: bad },
-        { workspaceRoot: root, host: hostFor(enabled, true) },
-      )
-      expect(ts.isError, bad).toBe(true)
-      expect(normalized(rust), bad).toEqual(normalized(ts))
+      const rust = await rustRead({ id: 'demo', file: bad })
+      expect(rust.isError, bad).toBe(true)
+      expect(textOf(rust), bad).toContain('非法的 skill 文件路径')
     }
   })
 
   it('refuses a symlinked/junctioned skill book escaping skillsDir', async () => {
-    if (!client) throw new Error('waw-tools binary not built')
-    const escapeServer = {
-      id: 'escape',
-      name: 'Escape Book',
-      transport: 'file',
-      origin: 'builtin',
-      skill: { files: ['SKILL.md'] },
-    } as unknown as PluginServer
-    const escapeStatus = {
-      id: 'escape',
-      name: 'Escape Book',
-      state: 'running',
-      transport: 'file',
-      toolCount: 0,
-      pids: [],
-      enabled: true,
-      origin: 'builtin',
-      skill: { files: ['SKILL.md'] },
-    } as unknown as ServerStatus
-    const ts = await createSkillReadHandler({
-      skillsDir,
-      hub: {
-        listServers: () => [escapeServer],
-        status: () => [escapeStatus],
-      },
-    })({ id: 'escape' }, ctx)
-    const rust = await client.call(
-      'skill::read',
+    const rust = await rustRead(
       { id: 'escape' },
-      {
-        workspaceRoot: root,
-        host: {
-          skillsDir,
-          skill: { id: 'escape', name: 'Escape Book', files: ['SKILL.md'], enabled: true },
-        },
-      },
+      hostFor({ id: 'escape', name: 'Escape Book', files: ['SKILL.md'], enabled: true }),
     )
-    expect(ts.isError).toBe(true)
     expect(rust.isError).toBe(true)
-    expect(JSON.stringify(ts)).toContain('拒绝读取 skill 目录之外的路径')
-    expect(normalized(rust)).toEqual(normalized(ts))
+    expect(textOf(rust)).toContain('拒绝读取 skill 目录之外的路径')
   })
 })

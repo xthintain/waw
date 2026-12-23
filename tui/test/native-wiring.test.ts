@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createComposition } from '../src/agent/composition.js'
 import type { NativeShellJobPort, NativeToolPort } from '../src/agent/desktop-ports/types.js'
 import type { LlmProvider } from '../src/agent/llm.js'
@@ -32,14 +32,9 @@ const port: NativeToolPort | undefined = real
     }
   : undefined
 
-afterEach(() => {
-  delete process.env.WAW_TOOL_RUNTIME
-})
-
 afterAll(() => {
   real?.close()
   rmSync(root, { recursive: true, force: true })
-  delete process.env.WAW_TOOL_RUNTIME
 })
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -83,7 +78,6 @@ function immediateShellJob(result: RunShellResult): ShellJob {
 
 describe.skipIf(!binary)('Rust runtime composition wiring', () => {
   it('routes fs and misc calls through the port by default', async () => {
-    delete process.env.WAW_TOOL_RUNTIME
     const composition = createComposition(
       { ...loadConfig(), workspaceRoot: root },
       { mode: 'desktop', ...(port ? { nativeTools: port } : {}) },
@@ -114,7 +108,6 @@ describe.skipIf(!binary)('Rust runtime composition wiring', () => {
   })
 
   it('registers workspaceRoot with real WawTools and rejects unauthorized roots', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const allowedDir = mkdtempSync(join(tmpdir(), 'waw-wiring-allowed-'))
     const deniedDir = mkdtempSync(join(tmpdir(), 'waw-wiring-denied-'))
     const realScoped = new WawTools(binary)
@@ -155,8 +148,7 @@ describe.skipIf(!binary)('Rust runtime composition wiring', () => {
 })
 
 describe('TS host wiring (mock ports)', () => {
-  it('kernelFeed forwards nativeShell into shell::exec in rust mode', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
+  it('kernelFeed forwards nativeShell into shell::exec', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-wiring-shell-'))
     const configDir = join(dir, 'cfg')
     const workspaceRoot = join(dir, 'ws')
@@ -215,7 +207,6 @@ describe('TS host wiring (mock ports)', () => {
   })
 
   it('routes plan_updated and goal_updated to the calling session even when another session is active', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const dir = mkdtempSync(join(tmpdir(), 'waw-wiring-dual-'))
     const configDir = join(dir, 'cfg')
     const workspaceRoot = join(dir, 'ws')
@@ -330,7 +321,6 @@ describe('TS host wiring (mock ports)', () => {
   })
 
   it('passes __templatesDir pointing to spec-template.md for spec::* native calls', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const dir = mkdtempSync(join(tmpdir(), 'waw-wiring-spec-'))
     let capturedArgs: Record<string, unknown> | undefined
     let capturedHost: Record<string, unknown> | undefined
@@ -365,8 +355,7 @@ describe('TS host wiring (mock ports)', () => {
     }
   })
 
-  it('falls back to the original TS handler when hostFor returns fallbackTs: true in rust mode', async () => {
-    process.env.WAW_TOOL_RUNTIME = 'rust'
+  it('falls back to the original TS handler when hostFor returns fallbackTs: true', async () => {
     const registry = new ToolRegistry()
     const tsHandler = vi.fn(async () => ({
       content: [{ type: 'text' as const, text: 'from-ts-fallback' }],

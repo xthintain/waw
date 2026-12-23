@@ -10,26 +10,12 @@
  * the desktop's `/plan/todo` route applies the SAME rules, so a child task
  * created from the UI advances and completes exactly like one the model added.
  */
-import { jsonResult } from '../../agent/tools/_result.js'
+import { rustOnlyHandler } from '../../agent/tools/_result.js'
 import type { ToolDefinition, ToolHandler } from '../../agent/types.js'
-import {
-  PLAN_WEIGHTS,
-  type Plan,
-  type PlanKind,
-  type PlanStage,
-  type PlanTodoStatus,
-  type PlanWeight,
-} from './store.js'
+import type { Plan } from './store.js'
 import { currentTodo, mustTodos } from './mutations.js'
 import type { PlanService } from './service.js'
 import { stageOfTodo, stageSkillId } from './stages.js'
-
-const VALID_TODO_STATUSES = new Set<PlanTodoStatus>([
-  'pending',
-  'in_progress',
-  'completed',
-  'skipped',
-])
 
 /** Output aligned with web SessionPlanService.summaryForModel. */
 export function summaryForModel(plan: Plan | null): Record<string, unknown> {
@@ -67,9 +53,7 @@ export function summaryForModel(plan: Plan | null): Record<string, unknown> {
 }
 
 /** The tools `cmd::plan::*` — one module owns all of them. */
-export function planTools(service: PlanService): Array<[ToolDefinition, ToolHandler]> {
-  const read = (sessionId?: string) => service.read(sessionId)
-
+export function planTools(_service: PlanService): Array<[ToolDefinition, ToolHandler]> {
   return [
     [
       {
@@ -96,32 +80,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (args, ctx) => {
-        const objective = String(args.objective ?? '').trim()
-        const kindRaw = String(args.kind ?? '')
-        const kind: PlanKind | undefined =
-          kindRaw === 'project' || kindRaw === 'feature' || kindRaw === 'problem'
-            ? kindRaw
-            : undefined
-        const weightRaw = String(args.weight ?? '')
-        const weight: PlanWeight | undefined = (PLAN_WEIGHTS as readonly string[]).includes(
-          weightRaw,
-        )
-          ? (weightRaw as PlanWeight)
-          : undefined
-        const title = String(args.title ?? '').trim() || undefined
-        const result = await service.create(
-          {
-            objective,
-            ...(kind ? { kind } : {}),
-            ...(weight ? { weight } : {}),
-            ...(title ? { title } : {}),
-          },
-          ctx.sessionId,
-        )
-        if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({ ok: true, ...summaryForModel(result.plan), created: true })
-      },
+      rustOnlyHandler('cmd::plan::create'),
     ],
     [
       {
@@ -148,29 +107,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (args, ctx) => {
-        const title = String(args.title ?? '').trim()
-        const parentId = String(args.parentId ?? '').trim() || undefined
-        const kind = args.kind === 'group' ? 'group' : args.kind === 'task' ? 'task' : undefined
-        const stageRaw = String(args.stage ?? '')
-        const stage: PlanStage | undefined =
-          stageRaw === 'locate' || stageRaw === 'implement' || stageRaw === 'verify'
-            ? stageRaw
-            : undefined
-        const mustComplete = typeof args.mustComplete === 'boolean' ? args.mustComplete : undefined
-        const result = await service.addTodo(
-          {
-            title,
-            ...(parentId ? { parentId } : {}),
-            ...(kind ? { kind } : {}),
-            ...(stage ? { stage } : {}),
-            ...(mustComplete !== undefined ? { mustComplete } : {}),
-          },
-          ctx.sessionId,
-        )
-        if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({ ok: true, ...summaryForModel(result.plan), added: true })
-      },
+      rustOnlyHandler('cmd::plan::add_todo'),
     ],
     [
       {
@@ -191,43 +128,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (args, ctx) => {
-        const todoId = String(args.todoId ?? '').trim()
-        if (!todoId) return jsonResult({ error: 'todoId required' }, true)
-        const title = typeof args.title === 'string' ? args.title.trim() : undefined
-        let status: PlanTodoStatus | undefined
-        if (args.status !== undefined && args.status !== null && args.status !== '') {
-          const statusRaw = String(args.status)
-          if (!VALID_TODO_STATUSES.has(statusRaw as PlanTodoStatus)) {
-            return jsonResult(
-              {
-                error: `invalid todo status: ${statusRaw} (use pending|in_progress|completed|skipped)`,
-              },
-              true,
-            )
-          }
-          status = statusRaw as PlanTodoStatus
-        }
-        const stageRaw = String(args.stage ?? '')
-        const stage: PlanStage | undefined =
-          stageRaw === 'locate' || stageRaw === 'implement' || stageRaw === 'verify'
-            ? stageRaw
-            : undefined
-        if (title === undefined && status === undefined && stage === undefined) {
-          return jsonResult({ error: 'provide title, status and/or stage' }, true)
-        }
-        const result = await service.updateTodo(
-          {
-            todoId,
-            ...(title ? { title } : {}),
-            ...(status ? { status } : {}),
-            ...(stage ? { stage } : {}),
-          },
-          ctx.sessionId,
-        )
-        if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({ ok: true, ...summaryForModel(result.plan) })
-      },
+      rustOnlyHandler('cmd::plan::update_todo'),
     ],
     [
       {
@@ -242,17 +143,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (args, ctx) => {
-        const todoId = String(args.todoId ?? '').trim()
-        if (!todoId) return jsonResult({ error: 'todoId required' }, true)
-        const result = await service.deleteTodo(todoId, ctx.sessionId)
-        if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({
-          ok: true,
-          ...summaryForModel(result.plan),
-          ...(result.deleted !== undefined ? { deleted: result.deleted } : {}),
-        })
-      },
+      rustOnlyHandler('cmd::plan::delete_todo'),
     ],
     [
       {
@@ -274,38 +165,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (args, ctx) => {
-        const status = String(args.status ?? '')
-        if (status !== 'done' && status !== 'active') {
-          return jsonResult({ error: 'status must be "done" or "active"' }, true)
-        }
-        const plan = await read(ctx.sessionId)
-        if (!plan || plan.status === 'cleared') return jsonResult({ error: 'no active plan' }, true)
-        // Ending is only honest when nothing is left open. The check lives here,
-        // on the model's path, so a model that wants to "wrap up" cannot leave
-        // unfinished items behind; the user's own /plan done is not gated.
-        if (status === 'done') {
-          const open = mustTodos(plan.todos).filter(
-            (todo) => todo.status !== 'completed' && todo.status !== 'skipped',
-          )
-          if (open.length > 0) {
-            return jsonResult(
-              {
-                error: `${open.length} must-complete todo(s) are still open; close or skip them before ending the plan`,
-                openTodos: open.map((todo) => ({
-                  id: todo.id,
-                  title: todo.title,
-                  status: todo.status,
-                })),
-              },
-              true,
-            )
-          }
-        }
-        const result = await service.setStatus(status, ctx.sessionId)
-        if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({ ok: true, ...summaryForModel(result.plan), ended: status === 'done' })
-      },
+      rustOnlyHandler('cmd::plan::update'),
     ],
     [
       {
@@ -316,11 +176,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (_args, ctx) => {
-        const result = await service.clear(ctx.sessionId)
-        if (!result.ok) return jsonResult({ error: result.error }, true)
-        return jsonResult({ ok: true, plan: null, cleared: result.cleared !== false })
-      },
+      rustOnlyHandler('cmd::plan::clear'),
     ],
     [
       {
@@ -331,10 +187,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
         source: 'builtin',
         category: 'cmd',
       },
-      async (_args, ctx) => {
-        const plan = await read(ctx.sessionId)
-        return jsonResult(summaryForModel(plan && plan.status !== 'cleared' ? plan : null))
-      },
+      rustOnlyHandler('cmd::plan::get'),
     ],
   ]
 }

@@ -9,14 +9,27 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToolRegistry } from '../src/agent/tool-registry.js'
 import type { DesktopToolPorts } from '../src/agent/desktop-ports/types.js'
 import type { ToolContext } from '../src/agent/types.js'
 import { registerDesktopPluginTools } from '../src/agent/tools/desktop/plugin.js'
 import { registerDesktopSkillTools } from '../src/agent/tools/desktop/skill.js'
+import { applyNativeToolRuntime } from '../src/agent/tools/desktop/native-runtime.js'
+import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
 import type { PluginServer, ServerStatus } from '../src/plugin-hub/types.js'
 import { buildZip } from './helpers/zip-fixture.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 const SKILL_MD = '---\nname: pdf\ndescription: Work with PDFs\n---\n\n# PDF\n'
 
@@ -330,15 +343,53 @@ describe('plugin::list / plugin::uninstall / skill::read', () => {
     expect(hub.h.servers).toEqual([])
   })
 
-  it('reads SKILL.md for the model', async () => {
+  function wrapSkillNative(): void {
+    applyNativeToolRuntime(
+      registry,
+      nativeTools,
+      () => skillsDir,
+      (name, args) => {
+        if (name !== 'skill::read') return undefined
+        const id = String(args.id ?? '').trim()
+        const statuses = hub.api.status()
+        const servers = hub.api.listServers()
+        const server = servers.find((s) => s.id === id)
+        const status = statuses.find((s) => s.id === id)
+        const available = servers
+          .filter((s) => s.transport === 'file')
+          .filter((s) => {
+            const st = statuses.find((x) => x.id === s.id)
+            return !st || st.enabled !== false
+          })
+          .map((s) => s.id)
+        return {
+          skillsDir,
+          available,
+          skill:
+            server && server.transport === 'file'
+              ? {
+                  id: server.id,
+                  name: server.name,
+                  files: server.skill?.files ?? [],
+                  enabled: status ? status.enabled !== false : true,
+                }
+              : null,
+        }
+      },
+    )
+  }
+
+  it.skipIf(!binary)('reads SKILL.md for the model', async () => {
     installBook()
+    wrapSkillNative()
     const { json } = await run('skill::read', { id: 'pdf' })
     expect(json).toMatchObject({ id: 'pdf', name: 'pdf', file: 'SKILL.md', truncated: false })
     expect((json as { content: string }).content).toContain('# PDF')
   })
 
-  it('refuses a disabled book and an unknown id', async () => {
+  it.skipIf(!binary)('refuses a disabled book and an unknown id', async () => {
     installBook()
+    wrapSkillNative()
     hub.api.setEnabled('pdf', false)
     const disabled = await run('skill::read', { id: 'pdf' })
     expect(disabled.result.isError).toBe(true)
@@ -346,6 +397,13 @@ describe('plugin::list / plugin::uninstall / skill::read', () => {
     const unknown = await run('skill::read', { id: 'ghost' })
     expect(unknown.result.isError).toBe(true)
     expect(unknown.text).toContain('unknown skill')
+  })
+
+  it('returns a Rust-only error when skill::read is called without native runtime', async () => {
+    installBook()
+    const unwrapped = await run('skill::read', { id: 'pdf' })
+    expect(unwrapped.result.isError).toBe(true)
+    expect(unwrapped.text).toContain('waw-tools')
   })
 })
 

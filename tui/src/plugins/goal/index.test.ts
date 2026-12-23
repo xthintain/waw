@@ -10,18 +10,30 @@
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../../config/index.js'
 import { createComposition } from '../../agent/composition.js'
+import { WawTools, resolveWawToolsBinary } from '../../host/native-tools/waw-tools.js'
 import type { CallToolResult, ToolContext } from '../../agent/types.js'
 import type { GoalModuleApi } from './index.js'
+
+const binary = resolveWawToolsBinary()
+let nativeTools: WawTools | undefined
+
+beforeAll(() => {
+  if (binary) nativeTools = new WawTools(binary)
+})
+
+afterAll(async () => {
+  await nativeTools?.close()
+})
 
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), 'waw-goal-control-'))
   const cfgDir = join(dir, '.waw')
   await mkdir(cfgDir, { recursive: true })
   const cfg = { ...loadConfig(), workspaceRoot: dir, configDir: cfgDir }
-  const c = createComposition(cfg, { mode: 'desktop' })
+  const c = createComposition(cfg, { mode: 'desktop', ...(nativeTools ? { nativeTools } : {}) })
   const ctx: ToolContext = {
     requestId: 'test',
     sessionId: 's1',
@@ -108,7 +120,7 @@ describe('goal control', () => {
     expect(await api.control('clear', 'missing')).toBeNull()
   })
 
-  it('the model-side tool applies the same state machine', async () => {
+  it.skipIf(!binary)('the model-side tool applies the same state machine', async () => {
     const { c, ctx, dir } = await setup()
     const { writeGoal, readGoal } = await import('./store.js')
     await writeGoal(

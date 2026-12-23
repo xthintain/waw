@@ -1,10 +1,15 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { clearSessionWorkspaces, setSessionWorkspace } from '../../agent/session-workspace.js'
 import type { CallToolResult, ToolContext } from '../../agent/types.js'
 import { createSpecService } from './service.js'
 import { SPEC_BOOK_BY_TOOL, specTools } from './tools.js'
+
+afterEach(() => {
+  clearSessionWorkspaces()
+})
 
 const BOOKS: Record<string, string> = {
   'waw-spec-specify': '# 写 spec\n只写用户故事与 FR/SC。',
@@ -26,6 +31,7 @@ function harness(root = mkdtempSync(join(tmpdir(), 'waw-spec-tools-'))): {
       method: (id) => BOOKS[id] ?? null,
     }).map(([def, handler]) => [def.name, handler]),
   )
+  setSessionWorkspace('s1', { kind: 'remote', sshHost: 'h', root })
   const ctx: ToolContext = {
     requestId: 'spec-test',
     signal: new AbortController().signal,
@@ -159,6 +165,7 @@ describe('spec tools', () => {
   })
 
   it('refuses instead of writing when the conversation is remote', async () => {
+    setSessionWorkspace('r1', { kind: 'remote', sshHost: 'h', root: '/tmp' })
     const tools = new Map(
       specTools({
         serviceFor: () => ({ ok: false, error: 'spec 只作用于本地工作区' }),
@@ -172,10 +179,35 @@ describe('spec tools', () => {
         requestId: 'r',
         signal: new AbortController().signal,
         workspaceRoot: '/tmp',
+        sessionId: 'r1',
       },
     )
     expect(result.isError).toBe(true)
     expect(methodText(result)).toContain('未找到')
+  })
+
+  it('returns a Rust-only error when invoked directly for a local workspace', async () => {
+    const tools = new Map(
+      specTools({
+        serviceFor: () => ({
+          ok: true,
+          service: createSpecService(mkdtempSync(join(tmpdir(), 'waw-spec-local-'))),
+        }),
+        method: () => null,
+      }).map(([def, handler]) => [def.name, handler]),
+    )
+    const handler = tools.get('spec::index')!
+    const result = await handler(
+      {},
+      {
+        requestId: 'r-local',
+        signal: new AbortController().signal,
+        workspaceRoot: '/tmp',
+        sessionId: 'local-1',
+      },
+    )
+    expect(result.isError).toBe(true)
+    expect(methodText(result)).toContain('waw-tools')
   })
 
   it('refuses nonsense instead of writing outside specs/', async () => {

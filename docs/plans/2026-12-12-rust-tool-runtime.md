@@ -1,6 +1,6 @@
 # Rust 工具运行时（waw-tools）迁移计划
 
-> 状态：**P0–P3 全部完成**。P0 + P1/P2（`misc::{echo,calc,now}`、`fs::*` 7、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`）加上全部 P3 状态文件族（`mem::*` 9、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::*` 7、`spec::*` 17），共 **62** 个已落地并在 POSIX 与 Windows 全量启用（`WawTools.supports()` 放行全部 62 项）；`shell::exec` 的**执行/job 层**已接入 Rust（策略、审批、预算与任务采纳仍在 TS）；`bdy-core` 已在 POSIX 与 Windows 均改为 Rust sidecar 单宿主，TS 时间线通过 `bdy.rpc` 复用同一子进程。本文只定方向、边界与顺序。
+> 状态：**P0–P3 & P5 Rust-only 收口全部完成**。P0 + P1/P2（`misc::{echo,calc,now}`、`fs::*` 7、`skill::read`、`code::{map,syntax}`、`github::{inspect,search}`、`web::{fetch,search}`、`cmd::apply_patch`、`sandbox::envd`、`bdy::{ls,search,mkdir,rm,cp,mv}`）加上全部 P3 状态文件族（`mem::*` 9、`cmd::goal::{get,update,control}`、`llm::list_models`、`cmd::plan::*` 7、`spec::*` 17），共 **62** 个已落地并在 POSIX 与 Windows 全量启用（`WawTools.supports()` 放行全部 62 项）；P5 已移除 `WAW_TOOL_RUNTIME=ts|shadow` 并掏空本机 TS 执行体为 `rustOnlyHandler` / `rustOnlyResult`（缺失二进制 fail-closed）；`shell::exec` 的**执行/job 层**在 POSIX 接入 Rust（策略、审批、预算、任务采纳与 Windows `shell-exec.ts` 仍在 TS）；`bdy-core` 已在 POSIX 与 Windows 均改为 Rust sidecar 单宿主，TS 时间线通过 `bdy.rpc` 复用同一子进程。本文只定方向、边界与顺序。
 >
 > 硬约束：**工具立意完全不变**——工具名、中文描述、`usage`、JSON Schema、结果形状、审批/黑名单/作用域语义、落盘格式逐项保持；Rust 只替换执行层，不借迁移改产品行为。
 
@@ -224,3 +224,13 @@ native/waw-tools（Rust，一 host 一进程）
 - **Wave 2（`cmd::plan::*` 剩余 6 个写工具，`6c6f21f6`、`a3896f91`）**：拆分 `native/waw-tools/src/tools/{plan_core,plan_templates,plan}.rs`，复刻 `@waw/plan-core` 不变量、3 级嵌套/分组提升、重编号、done 门禁、per-session 互斥锁、原子写与 `<planDir>/{meta,todos}.json` 镜像；TS 侧新增 `DesktopToolPorts.planFeatureSteps` 与 `emitNativePlan`（回放 `plan_updated` 与 `<configDir>/plan-snapshots/`）；`tui/test/native-plan-parity.test.ts` 全量 7 工具 + 磁盘 + 事件对拍通过。
 - **Wave 3（`spec::*` 全部 17 个工具，`7f665203`）**：新增 `native/waw-tools/src/tools/{spec_sections,spec_store,spec_ops,spec}.rs`，实现 17 个工具、UTF-16 切片与 token 估算、`##` 分节与锚点、`specs/<NNN>-<slug>/` 与 `.specify/` 索引、内置 5 份 spec-kit 模板回退、方法书（含 `.edited/SKILL.md`）双块返回；`native-runtime.ts` 支持 `host.fallbackTs` 让远端工作区透明继续走 `remoteSpecIo`；`tui/test/native-spec-parity.test.ts` 17 工具全链路与落盘字节对拍通过。
 - **当前总计**：**62 / 121** 工具已迁至 Rust 并在 POSIX / Windows 双平台运行（剩余 59 项为 `P4` 宿主/UI/图引擎/插件/会话机制族，按设计默认保留在 TS）。
+
+## 13. P5 收口记录
+
+- **Rust-only 切换**：移除 `WAW_TOOL_RUNTIME=ts|shadow` 分支、`SHADOW_SAFE` 与 `comparable()`；`nativeToolRuntimeMode()` 固定返回 `'rust'`（兼容未触碰的 `http-host.ts`）。二进制缺失或原生工具缺失均 fail-closed 返回 `rustOnlyResult`（不再静默回退 TS）。`kernelFeed()`（CLI 与 `stdio-host`）默认创建并注入 `WawTools`，并在 `dispose()` 时关闭 sidecar。
+- **死文件删除与 TS 执行体掏空**：
+  - 已删除：`tui/src/agent/tools/skill-read.ts`（冻结定义 `SKILL_READ_DEF` 迁入 `desktop/skill.ts`）、`tui/src/agent/tools/desktop/web-url.ts`、`tui/src/agent/tools/desktop/web-url.test.ts`（SSRF 边界用例并入 `tui/test/native-web-parity.test.ts`）。
+  - 掏空为 `rustOnlyHandler` / `rustOnlyResult`：`misc`、`skill`、`web`、`sandbox::envd`、`llm::list_models`、`fs` + `cmd::apply_patch`、`code`（保留 Lua `luaparse` 分支）、`bdy`（抽出 `bdyConfirmGate`）、`memory`、`github-discover`、`goal`、`plan`、`spec`（本机工作区掏空，远端工作区保留 `remoteSpecIo`）。
+  - 按调用方核实保留：`echo.ts`、`apply-patch-text.ts`、`patch-edits.ts`、`read-file-slice.ts`、`text-file-encoding.ts`、`resolve-path.ts`、`syntax-check-*.ts`、`shell-exec.ts`、`github-discover/*` 及 `plugins/{goal,plan,spec}` 的宿主/路由/服务文件。
+- **显式保留例外**：远端工作区 `fs::*`/`cmd::apply_patch` 经 `remote/adapters.ts`、`spec::*` 经 `host.fallbackTs` → `remoteSpecIo`（前置在 `!port.available()` 检查之前）；`code::syntax` 对 Lua 经 `NATIVE_SYNTAX_FALLBACK` 走 `luaparse`；`shell::exec` 原生 job 仅 POSIX（Windows 走 `shell-exec.ts`）；`bdy::{rm,cp,mv}` HITL 确认由 `bdyConfirmGate` 经 `register.ts` 的 `beforeCall` 挂载到 `applyNativeToolRuntime`。
+- **对拍测试转契约测试**：8 个桌面 parity 测试 + `native-wiring.test.ts` 与 6 个插件 parity 测试转为直接针对 Rust sidecar 的契约/金样/落盘测试（覆盖 SSRF、编码、并发、状态机、事件桥接与失败语义）；121 项工具定义快照保持冻结。

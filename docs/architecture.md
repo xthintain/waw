@@ -51,20 +51,21 @@
 
 边界由 `scripts/check-boundaries.mjs` + 根 ESLint 按目录规则共同约束；`scripts/boundaries-baseline.json` 是**存量债务**清单，**只减不增**（P7 起为 0 条）。
 
-| 区域                                     | 允许依赖                           | 禁止依赖                                                        |
-| ---------------------------------------- | ---------------------------------- | --------------------------------------------------------------- |
-| `packages/shared-types`                  | 无（契约叶子）                     | 任何 `@waw/*` 包、services/web/tui/desktop                      |
-| 其他 `packages/*`                        | 其他 packages、第三方库            | services / web / tui / desktop                                  |
-| `services/*`                             | packages、共享基础设施             | web / tui / desktop；其他服务的源码包                           |
-| `web` / `tui`                            | packages、自己的 `src`             | services / desktop / 对方源码                                   |
-| `desktop/agent-desktop`                  | packages、自己的 `src`             | services / web / tui 源码（唯一例外：工具能力字典的可比性测试） |
-| desktop `components/` `main/` `sidebar/` | `agent/tui-host-api`（分组入口）   | `agent/tui-host-transport`、单个 `tui-host-api/*` 域模块        |
-| agent-service `api/`                     | business、shared、config、workflow | 直接使用 Prisma（`db/`）                                        |
-| agent-service `business/`                | business、shared、config、workflow | `api/`、`agents/`（逆向依赖）                                   |
-| agent-service `shared/`、`config/`       | 同层、packages                     | `business/`、`api/`、`agents/`                                  |
-| `workflow/graph/`                        | 自身、shared-types、同域纯函数     | `node:fs`、`@nestjs/*`、`prisma`、runner/worker                 |
-| `web/src/{stores,lib,hooks}`             | services、lib、types               | `components/chat/*`（公共入口 `components/chat/public` 除外）   |
-| `web/src/components/ui`                  | 通用组件                           | `components/models/*`                                           |
+| 区域                                     | 允许依赖                           | 禁止依赖                                                                                       |
+| ---------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `packages/shared-types`                  | 无（契约叶子）                     | 任何 `@waw/*` 包、services/web/tui/desktop                                                     |
+| 其他 `packages/*`                        | 其他 packages、第三方库            | services / web / tui / desktop                                                                 |
+| `services/*`                             | packages、共享基础设施             | web / tui / desktop；其他服务的源码包                                                          |
+| `web` / `tui`                            | packages、自己的 `src`             | services / desktop / 对方源码                                                                  |
+| `tui` → `native/waw-tools`（sidecar）    | stdio 4 字节大端 JSON-RPC 协议调用 | 源码互相 import；Rust 读 TS 配置/做权限判断（62 项已迁工具 Rust-only，缺失二进制 fail-closed） |
+| `desktop/agent-desktop`                  | packages、自己的 `src`             | services / web / tui 源码（唯一例外：工具能力字典的可比性测试）                                |
+| desktop `components/` `main/` `sidebar/` | `agent/tui-host-api`（分组入口）   | `agent/tui-host-transport`、单个 `tui-host-api/*` 域模块                                       |
+| agent-service `api/`                     | business、shared、config、workflow | 直接使用 Prisma（`db/`）                                                                       |
+| agent-service `business/`                | business、shared、config、workflow | `api/`、`agents/`（逆向依赖）                                                                  |
+| agent-service `shared/`、`config/`       | 同层、packages                     | `business/`、`api/`、`agents/`                                                                 |
+| `workflow/graph/`                        | 自身、shared-types、同域纯函数     | `node:fs`、`@nestjs/*`、`prisma`、runner/worker                                                |
+| `web/src/{stores,lib,hooks}`             | services、lib、types               | `components/chat/*`（公共入口 `components/chat/public` 除外）                                  |
+| `web/src/components/ui`                  | 通用组件                           | `components/models/*`                                                                          |
 
 门禁命令：
 
@@ -93,7 +94,8 @@ pnpm lint                                    # ESLint + 边界检查
 - `ContextStats`（`reason` 字面量联合 vs string）、`Suggestion`（`sessionId` 必填 vs 可选）、`ParallelTask`（desktop 少 `aside`）：差异见 `tui-wire.ts` 头注释，不强行合并。
 - `normalize-markdown.ts`：web / tui / desktop 三份已漂移，未合并；`slash/parse.ts` 与 `tool-output-sanitize.ts` 目前逐字节一致，由 `web/test/shared-frontend-utils.test.ts` 守住。
 - 工具能力字典 `tool-catalog.ts`：web 与 desktop 各一份 + 可比性测试（`desktop/agent-desktop/src/tools/catalog.test.ts`）。
-- `apply-patch-text.ts` 与 `text-file-encoding.ts`：agent-service（`business/tools/host/`）与 tui（`agent/tools/`）各一份，TUI 不得 import agent-service 源码；改编码支持要两处同步，各自 `apply-patch*-encoding/-text` 测试覆盖同一组用例（UTF-8 / BOM / UTF-16LE/BE / 拒绝 GB18030 与无 BOM UTF-16）。
+- `apply-patch-text.ts` 与 `text-file-encoding.ts`：agent-service（`business/tools/host/`）与 tui（`agent/tools/`）各一份，TUI 不得 import agent-service 源码；改编码支持要两处同步，各自 `apply-patch*-encoding/-text` 测试覆盖同一组用例（UTF-8 / BOM / UTF-16LE/BE / 拒绝 GB18030 与无 BOM UTF-16）。P5 Rust-only 收口后，TUI 侧 `apply-patch-text.ts` 继续保留，供远端工作区 `agent/remote/adapters.ts` 与 `native-runtime.ts`（`edits` ledger 解析）使用。
+- `native/waw-tools` sidecar 执行层边界（P5 Rust-only 收口）：62 个已迁工具为 Rust-only（`WAW_TOOL_RUNTIME=ts|shadow` 已移除；`kernelFeed` / `http-host` 统一注入 `WawTools`）；TS 仅保留定义/schema/审批与显式例外——远端 `fs::*`/`cmd::apply_patch`（`remote/adapters.ts`）、远端 `spec::*`（`host.fallbackTs` → `remoteSpecIo`）、Lua `code::syntax`（`NATIVE_SYNTAX_FALLBACK` → `luaparse`）、`shell::exec` 原生 job 仅 POSIX（Windows 走 `shell-exec.ts`）以及 `bdy::{rm,cp,mv}` HITL 确认（`bdyConfirmGate`）。
 
 **改动规则（必须遵守）**：所有后续改动与重构按根 `CLAUDE.md`「模块与方法隔离」执行（`AGENTS.md` 有同文摘要）。落到本节的约束是：依赖方向单向且只走公开入口；跨端契约只在 `@waw/shared-types`，副本必须有一致性测试；纯逻辑与副作用分离，跨模块依赖经端口注入；拆分/搬迁只做移动，行为变化另起提交。门禁为 `pnpm lint`（ESLint + `check-boundaries`），基线保持为空——新增依赖方向要先改本节与脚本规则，不得加基线。
 

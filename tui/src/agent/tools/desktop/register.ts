@@ -16,7 +16,7 @@ import { registerDesktopSessionTools } from './session.js'
 import { registerDesktopPluginTools } from './plugin.js'
 import { registerDesktopSkillTools } from './skill.js'
 import { registerDesktopSandboxTools } from './sandbox.js'
-import { registerDesktopBdyTools } from './bdy.js'
+import { bdyConfirmGate, registerDesktopBdyTools } from './bdy.js'
 import { registerDesktopTreeTools } from './tree.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
@@ -244,6 +244,12 @@ export function registerDesktopBuiltinTools(
     (name, _args, ctx, result) => {
       emitNativeGoal(ports, name, ctx, result)
       emitNativePlan(ports, name, ctx, result)
+    },
+    (name, args, ctx) => {
+      if (name === 'bdy::rm' || name === 'bdy::cp' || name === 'bdy::mv') {
+        return bdyConfirmGate(name, args, ctx, ports.bdy)
+      }
+      return undefined
     },
   )
 

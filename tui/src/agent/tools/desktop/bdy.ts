@@ -17,9 +17,10 @@
  * lie than "this host is not wired".
  */
 import type { ToolRegistry } from '../../tool-registry.js'
+import type { CallToolResult, ToolContext } from '../../types.js'
 import type { BdyNetdiskPort, BdyNetdiskTransfer, BdySpace } from '../../desktop-ports/types.js'
 import { toolConfirmRequiredResult } from '../../approval.js'
-import { jsonResult, textResult } from '../_result.js'
+import { rustOnlyResult, textResult } from '../_result.js'
 
 const SPACE = {
   type: 'string' as const,
@@ -204,19 +205,99 @@ function normalizeSpaceLabel(space: BdySpace | undefined): string {
   return space === 'home' ? 'home' : 'cmd'
 }
 
-export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdiskPort): void {
-  /** The reason a call cannot run, or undefined when the port is ready. */
-  const unavailable = (name: string): string | undefined => {
-    if (!bdy) {
-      return (
-        `${name}：当前宿主未接线 bdy-core（网盘命令需要宿主拥有 bdy-core 子进程）。` +
-        'CLI 与未注入该端口的宿主都会这样回答；桌面宿主提供该能力。'
-      )
-    }
-    if (bdy.available()) return undefined
-    return `${name}：${bdy.unavailableReason() || '当前机器上没有可用的 bdy-core'}`
+/** The reason a call cannot run, or undefined when the port is ready. */
+function unavailable(name: string, bdy?: BdyNetdiskPort): string | undefined {
+  if (!bdy) {
+    return (
+      `${name}：当前宿主未接线 bdy-core（网盘命令需要宿主拥有 bdy-core 子进程）。` +
+      'CLI 与未注入该端口的宿主都会这样回答；桌面宿主提供该能力。'
+    )
+  }
+  if (bdy.available()) return undefined
+  return `${name}：${bdy.unavailableReason() || '当前机器上没有可用的 bdy-core'}`
+}
+
+const BDY_TOOL_NAMES: ReadonlySet<string> = new Set(BDY_TOOLS.map((def) => def.name))
+
+/**
+ * HITL confirmation and port-availability gate for `bdy::*` calls.
+ *
+ * Returns a blocking `CallToolResult` when the host has no usable `bdy-core`
+ * port, when required confirmation arguments are missing, or when a
+ * destructive/risky `bdy::{rm,cp,mv}` call awaits user approval. Returns
+ * `undefined` when the call may proceed to the native runtime.
+ */
+export async function bdyConfirmGate(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  bdy?: BdyNetdiskPort,
+): Promise<CallToolResult | undefined> {
+  if (!BDY_TOOL_NAMES.has(name)) return undefined
+  const blocked = unavailable(name, bdy)
+  if (blocked) return textResult(blocked, true)
+  const port = bdy!
+  const space = spaceOf(args.space)
+
+  if (name === 'bdy::rm') {
+    const paths = Array.isArray(args.paths)
+      ? args.paths.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+      : []
+    const path = String(args.path ?? '').trim()
+    if (paths.length === 0 && !path) return textResult('path or paths is required', true)
+    if (ctx.confirmApproved) return undefined
+    const allPaths = [...(path ? [path] : []), ...paths]
+    const spaceLabel = normalizeSpaceLabel(space)
+    return toolConfirmRequiredResult(
+      'bdy::rm',
+      `Permanently delete ${allPaths.length} item(s) from Baidu Netdisk space "${spaceLabel}"?\n\n` +
+        allPaths.map((item) => `- ${item}`).join('\n'),
+    )
   }
 
+  if (name === 'bdy::cp' || name === 'bdy::mv') {
+    const input = transferArgs(args)
+    if (!input.from || !input.to) return textResult('from and to are required', true)
+    if (ctx.confirmApproved) return undefined
+    const spaceLabel = normalizeSpaceLabel(space)
+    const dest = destinationOf(input)
+    let conflict = false
+    if (dest) {
+      try {
+        const listing = await port.ls({
+          path: dest.dir,
+          ...(space ? { space } : {}),
+        })
+        conflict = listing.entries.some(
+          (entry) => entry.name === dest.name || entry.path === `${dest.dir}/${dest.name}`,
+        )
+      } catch {
+        // The destination check is best-effort; the transfer itself still reports errors.
+      }
+    }
+    const overwrite = explicitOverwrite(args)
+    const risky = space === 'home' || overwrite || conflict
+    if (!risky) return undefined
+    const reasons = [
+      ...(space === 'home' ? ['space is home (the whole drive)'] : []),
+      ...(overwrite ? ['overwrite requested'] : []),
+      ...(conflict && dest
+        ? [`destination already exists: ${dest.dir.replace(/\/$/, '')}/${dest.name}`]
+        : []),
+    ]
+    const operation = name === 'bdy::cp' ? 'Copy' : 'Move'
+    const prompt =
+      `${operation} in Baidu Netdisk space "${spaceLabel}"?\n` +
+      `from: ${input.from}\nto: ${input.to}\n` +
+      (dest ? `destination: ${dest.dir.replace(/\/$/, '')}/${dest.name}\n` : '') +
+      `Note: ${reasons.join('; ')}. An existing destination can be overwritten.`
+    return toolConfirmRequiredResult(name, prompt)
+  }
+
+  return undefined
+}
+
+export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdiskPort): void {
   for (const def of BDY_TOOLS) {
     registry.upsert(
       {
@@ -236,111 +317,11 @@ export function registerDesktopBdyTools(registry: ToolRegistry, bdy?: BdyNetdisk
         category: 'bdy',
       },
       async (args, ctx) => {
-        const blocked = unavailable(def.name)
+        const blocked = unavailable(def.name, bdy)
         if (blocked) return textResult(blocked, true)
-        const port = bdy!
-        const space = spaceOf(args.space)
-        try {
-          switch (def.name) {
-            case 'bdy::ls': {
-              const path = String(args.path ?? '').trim()
-              const result = await port.ls({
-                ...(path ? { path } : {}),
-                ...(space ? { space } : {}),
-              })
-              return jsonResult(result)
-            }
-            case 'bdy::search': {
-              const key = String(args.key ?? '').trim()
-              if (!key) return textResult('key is required', true)
-              const path = String(args.path ?? '').trim()
-              const result = await port.search({
-                key,
-                ...(path ? { path } : {}),
-                ...(space ? { space } : {}),
-              })
-              return jsonResult(result)
-            }
-            case 'bdy::mkdir': {
-              const path = String(args.path ?? '').trim()
-              if (!path) return textResult('path is required', true)
-              const result = await port.mkdir({
-                path,
-                ...(typeof args.parents === 'boolean' ? { parents: args.parents } : {}),
-                ...(space ? { space } : {}),
-              })
-              return jsonResult(result)
-            }
-            case 'bdy::rm': {
-              const paths = Array.isArray(args.paths)
-                ? args.paths.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
-                : []
-              const path = String(args.path ?? '').trim()
-              if (paths.length === 0 && !path) return textResult('path or paths is required', true)
-              const allPaths = [...(path ? [path] : []), ...paths]
-              const spaceLabel = normalizeSpaceLabel(space)
-              if (!ctx.confirmApproved) {
-                return toolConfirmRequiredResult(
-                  'bdy::rm',
-                  `Permanently delete ${allPaths.length} item(s) from Baidu Netdisk space "${spaceLabel}"?\n\n` +
-                    allPaths.map((item) => `- ${item}`).join('\n'),
-                )
-              }
-              const result = await port.rm({
-                ...(path ? { path } : {}),
-                ...(paths.length ? { paths } : {}),
-                ...(space ? { space } : {}),
-              })
-              return jsonResult(result)
-            }
-            case 'bdy::cp':
-            case 'bdy::mv': {
-              const input = transferArgs(args)
-              if (!input.from || !input.to) return textResult('from and to are required', true)
-              const spaceLabel = normalizeSpaceLabel(space)
-              const dest = destinationOf(input)
-              let conflict = false
-              if (dest) {
-                try {
-                  const listing = await port.ls({
-                    path: dest.dir,
-                    ...(space ? { space } : {}),
-                  })
-                  conflict = listing.entries.some(
-                    (entry) =>
-                      entry.name === dest.name || entry.path === `${dest.dir}/${dest.name}`,
-                  )
-                } catch {
-                  // The destination check is best-effort; the transfer itself still reports errors.
-                }
-              }
-              const overwrite = explicitOverwrite(args)
-              const risky = space === 'home' || overwrite || conflict
-              if (risky && !ctx.confirmApproved) {
-                const reasons = [
-                  ...(space === 'home' ? ['space is home (the whole drive)'] : []),
-                  ...(overwrite ? ['overwrite requested'] : []),
-                  ...(conflict && dest
-                    ? [`destination already exists: ${dest.dir.replace(/\/$/, '')}/${dest.name}`]
-                    : []),
-                ]
-                const operation = def.name === 'bdy::cp' ? 'Copy' : 'Move'
-                const prompt =
-                  `${operation} in Baidu Netdisk space "${spaceLabel}"?\n` +
-                  `from: ${input.from}\nto: ${input.to}\n` +
-                  (dest ? `destination: ${dest.dir.replace(/\/$/, '')}/${dest.name}\n` : '') +
-                  `Note: ${reasons.join('; ')}. An existing destination can be overwritten.`
-                return toolConfirmRequiredResult(def.name, prompt)
-              }
-              return jsonResult(
-                def.name === 'bdy::cp' ? await port.cp(input) : await port.mv(input),
-              )
-            }
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          return jsonResult({ error: netdiskErrorText(def.name, message) }, true)
-        }
+        const gated = await bdyConfirmGate(def.name, args, ctx, bdy)
+        if (gated) return gated
+        return rustOnlyResult(def.name)
       },
     )
   }

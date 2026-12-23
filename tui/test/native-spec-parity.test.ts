@@ -1,6 +1,8 @@
-// Cross-language parity for all 17 `spec::*` tools: the TS `specTools` +
-// `createSpecService` is the reference, the sidecar executes against the same
-// `<workspace>/specs/` + `.specify/` + `<skillsDir>` files.
+// Direct Rust contract tests for all 17 `spec::*` tools: executes directly
+// against the `waw-tools` sidecar and verifies `<workspace>/specs/` +
+// `.specify/` disk output, section anchors, UTF-16 slicing, method-book
+// `.edited/SKILL.md` two-block responses, symlink/junction escapes,
+// cross-process concurrency with `createSpecService`, and custom templates.
 import {
   existsSync,
   mkdirSync,
@@ -14,44 +16,20 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { CallToolResult, ToolContext, ToolHandler } from '../src/agent/types.js'
+import type { CallToolResult } from '../src/agent/types.js'
 import { WawTools, resolveWawToolsBinary } from '../src/host/native-tools/waw-tools.js'
-import { readSkillFile } from '../src/plugin-hub/skill-book/read.js'
 import { createSpecService } from '../src/plugins/spec/service.js'
-import { SPEC_BOOK_BY_TOOL, specTools } from '../src/plugins/spec/tools.js'
+import { SPEC_BOOK_BY_TOOL } from '../src/plugins/spec/tools.js'
 
 const binary = resolveWawToolsBinary()
-const root = mkdtempSync(join(tmpdir(), 'waw-spec-parity-'))
+const root = mkdtempSync(join(tmpdir(), 'waw-spec-contract-'))
 const skillsDir = join(root, 'skills')
 let client: WawTools | null = null
-
-const CTX: ToolContext = {
-  requestId: 'req-spec-parity',
-  sessionId: 's1',
-  signal: new AbortController().signal,
-}
 
 function makeWorkspace(tag: string): string {
   const dir = join(root, `${tag}-${Math.random().toString(36).slice(2)}`)
   mkdirSync(dir, { recursive: true })
   return dir
-}
-
-function makeTsHandlers(workspace: string): Map<string, ToolHandler> {
-  const service = createSpecService(workspace)
-  const method = (id: string): string | null => {
-    try {
-      return readSkillFile({ skillsDir, id }).content
-    } catch {
-      return null
-    }
-  }
-  return new Map(
-    specTools({
-      serviceFor: () => ({ ok: true, service }),
-      method,
-    }).map(([def, handler]) => [def.name, handler]),
-  )
 }
 
 async function rustCall(
@@ -63,46 +41,14 @@ async function rustCall(
   return client.call(name, { ...args, __skillsDir: skillsDir }, { workspaceRoot: workspace })
 }
 
-function normalizeJson(value: unknown): unknown {
-  if (!value || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map(normalizeJson)
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (k === 'updatedAt' && typeof v === 'number') {
-      out[k] = '<TIME>'
-    } else {
-      out[k] = normalizeJson(v)
-    }
-  }
-  return out
+function blockTexts(res: CallToolResult): string[] {
+  return res.content.map((block) => (block.type === 'text' ? block.text : ''))
 }
 
-function assertParity(tsRes: CallToolResult, rustRes: CallToolResult, label: string): void {
-  expect(rustRes.isError === true, `${label}: isError`).toBe(tsRes.isError === true)
-  expect(rustRes.content.length, `${label}: content block count`).toBe(tsRes.content.length)
-  for (let i = 0; i < tsRes.content.length; i += 1) {
-    const tsBlock = tsRes.content[i]
-    const rustBlock = rustRes.content[i]
-    expect(tsBlock?.type).toBe('text')
-    expect(rustBlock?.type).toBe('text')
-    const tsText = tsBlock && 'text' in tsBlock ? tsBlock.text : ''
-    const rustText = rustBlock && 'text' in rustBlock ? rustBlock.text : ''
-    let parsedTs: unknown = undefined
-    let parsedRust: unknown = undefined
-    try {
-      parsedTs = JSON.parse(tsText)
-      parsedRust = JSON.parse(rustText)
-    } catch {
-      // Plain text block (method book or nav error) — compare exact string!
-    }
-    if (parsedTs !== undefined && parsedRust !== undefined) {
-      expect(normalizeJson(parsedRust), `${label}: block[${i}] JSON`).toEqual(
-        normalizeJson(parsedTs),
-      )
-    } else {
-      expect(rustText, `${label}: block[${i}] text`).toBe(tsText)
-    }
-  }
+function payloadOf(res: CallToolResult): Record<string, unknown> {
+  const texts = blockTexts(res)
+  const raw = texts[texts.length - 1] ?? '{}'
+  return JSON.parse(raw) as Record<string, unknown>
 }
 
 beforeAll(() => {
@@ -129,174 +75,316 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-describe.skipIf(!binary)('spec::* 17-tool parity', () => {
-  it('matches TS across all 17 spec tools, method books, sections and disk files', async () => {
-    const tsWs = makeWorkspace('ts')
-    const rustWs = makeWorkspace('rust')
-    const ts = makeTsHandlers(tsWs)
-
-    const runBoth = async (name: string, args: Record<string, unknown> = {}) => {
-      const tsRes = await ts.get(name)!(args, CTX)
-      const rustRes = await rustCall(name, rustWs, args)
-      assertParity(tsRes, rustRes, `${name}(${JSON.stringify(args).slice(0, 60)})`)
-      return { tsRes, rustRes }
+describe.skipIf(!binary)('spec::* 17-tool contract', () => {
+  it('exercises all 17 spec tools, method books, sections, UTF-16 slicing and disk files', async () => {
+    const ws = makeWorkspace('rust')
+    const exercised = new Set<string>()
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      exercised.add(name)
+      return rustCall(name, ws, args)
     }
 
     // 1. Empty workspace index & constitution auto-seed read
-    await runBoth('spec::index', {})
-    await runBoth('spec::read', { artifact: 'constitution' })
-    expect(readFileSync(join(rustWs, '.specify/memory/constitution.md'), 'utf8')).toBe(
-      readFileSync(join(tsWs, '.specify/memory/constitution.md'), 'utf8'),
-    )
+    const emptyIdx = await call('spec::index', {})
+    expect(emptyIdx.isError).not.toBe(true)
+    expect(payloadOf(emptyIdx)).toMatchObject({ ok: true, index: { features: [], version: 1 } })
+
+    const seededConst = await call('spec::read', { artifact: 'constitution' })
+    expect(seededConst.isError).not.toBe(true)
+    const seededConstOnDisk = readFileSync(join(ws, '.specify/memory/constitution.md'), 'utf8')
+    expect(seededConstOnDisk.length).toBeGreaterThan(0)
 
     // 2. spec::constitution write
-    await runBoth('spec::constitution', {
+    const constWrite = await call('spec::constitution', {
       content: '# Project Constitution\n\n## Rules *(mandatory)*\n\nNo shortcuts.',
     })
-    expect(readFileSync(join(rustWs, '.specify/memory/constitution.md'), 'utf8')).toBe(
-      readFileSync(join(tsWs, '.specify/memory/constitution.md'), 'utf8'),
+    expect(constWrite.isError).not.toBe(true)
+    expect(readFileSync(join(ws, '.specify/memory/constitution.md'), 'utf8')).toContain(
+      'No shortcuts.',
     )
 
     // 3. spec::new (validation error + English + Chinese slug fallback)
-    await runBoth('spec::new', { name: '   ' })
-    await runBoth('spec::new', { name: 'Digest Engine', description: '每日摘要引擎' })
-    await runBoth('spec::new', { name: '中文特性' })
-    expect(readFileSync(join(rustWs, 'specs/001-digest-engine/spec.md'), 'utf8')).toBe(
-      readFileSync(join(tsWs, 'specs/001-digest-engine/spec.md'), 'utf8'),
+    const badNew = await call('spec::new', { name: '   ' })
+    expect(badNew.isError).toBe(true)
+
+    const engNew = await call('spec::new', { name: 'Digest Engine', description: '每日摘要引擎' })
+    expect(engNew.isError).not.toBe(true)
+    const engTexts = blockTexts(engNew)
+    expect(engTexts).toHaveLength(2)
+    expect(engTexts[0]).toContain('# Specify')
+    expect(readFileSync(join(ws, 'specs/001-digest-engine/spec.md'), 'utf8')).toContain(
+      '每日摘要引擎',
     )
-    expect(readFileSync(join(rustWs, 'specs/002-feature/spec.md'), 'utf8')).toBe(
-      readFileSync(join(tsWs, 'specs/002-feature/spec.md'), 'utf8'),
-    )
+
+    const zhNew = await call('spec::new', { name: '中文特性' })
+    expect(zhNew.isError).not.toBe(true)
+    expect(existsSync(join(ws, 'specs/002-feature/spec.md'))).toBe(true)
 
     const fid = '001-digest-engine'
 
-    // 4. spec::specify + spec::clarify (overwrite, replace with/without heading, append, errors)
-    await runBoth('spec::specify', {
+    // 4. spec::specify + spec::clarify (overwrite, replace, append, errors)
+    const specifyRes = await call('spec::specify', {
       feature: fid,
       mode: 'overwrite',
       content:
-        '# Feature: Digest Engine\n\nPreamble.\n\n## Requirements *(mandatory)*\n\n- FR-001: Daily summary\n- SC-001: < 2s\n\n## Notes\n\nFirst note.\n\n## Notes\n\nSecond note.\n\n## 中文节\n\n内容。',
+        '# Feature: Digest Engine\n\nPreamble.\n\n## Requirements *(mandatory)*\n\n- FR-001: Daily summary\n- SC-001: < 2s\n\n## Notes\n\nFirst note.\n\n## Notes\n\nSecond note.\n\n## 中文节\n\n内容。🚀end',
     })
-    await runBoth('spec::clarify', {
+    expect(specifyRes.isError).not.toBe(true)
+    expect(blockTexts(specifyRes)).toHaveLength(2)
+    expect(blockTexts(specifyRes)[0]).toContain('Write stories and FR/SC.')
+
+    const clarifyAppend = await call('spec::clarify', {
       feature: fid,
       mode: 'append',
       content: '## Clarifications\n\n无需澄清。',
     })
-    await runBoth('spec::clarify', {
+    expect(clarifyAppend.isError).not.toBe(true)
+
+    const clarifyReplace = await call('spec::clarify', {
       feature: fid,
       mode: 'replace',
       section: 'notes-2',
       content: 'Updated second note without heading.',
     })
-    await runBoth('spec::clarify', {
-      feature: fid,
-      mode: 'replace',
-      section: 'missing-sec',
-      content: 'x',
-    })
-    await runBoth('spec::clarify', {
-      feature: fid,
-      mode: 'replace',
-      content: 'missing section arg',
-    })
-    expect(readFileSync(join(rustWs, 'specs', fid, 'spec.md'), 'utf8')).toBe(
-      readFileSync(join(tsWs, 'specs', fid, 'spec.md'), 'utf8'),
-    )
+    expect(clarifyReplace.isError).not.toBe(true)
+    const specAfterClarify = readFileSync(join(ws, 'specs', fid, 'spec.md'), 'utf8')
+    expect(specAfterClarify).toContain('Updated second note without heading.')
+    expect(specAfterClarify).toContain('无需澄清。')
 
-    // 5. spec::plan (tests `.edited/SKILL.md` override!), spec::research, spec::data-model, spec::quickstart
-    const planRes = await runBoth('spec::plan', {
+    expect(
+      (
+        await call('spec::clarify', {
+          feature: fid,
+          mode: 'replace',
+          section: 'missing-sec',
+          content: 'x',
+        })
+      ).isError,
+    ).toBe(true)
+    expect(
+      (await call('spec::clarify', { feature: fid, mode: 'replace', content: 'no section' }))
+        .isError,
+    ).toBe(true)
+
+    // 5. spec::plan (tests `.edited/SKILL.md` two-block override!), research, data-model, quickstart
+    const planRes = await call('spec::plan', {
       feature: fid,
       mode: 'overwrite',
       content: '# Technical Plan\n\n## Summary\n\nBuild in Rust.\n\n## Layout\n\nsrc/spec.rs',
     })
+    expect(planRes.isError).not.toBe(true)
+    const planBlocks = blockTexts(planRes)
+    expect(planBlocks).toHaveLength(2)
+    expect(planBlocks[0]).toContain('# Edited Plan')
+    expect(planBlocks[0]).not.toContain('# Old Plan')
+    expect(JSON.parse(planBlocks[1] ?? '{}')).toMatchObject({ ok: true })
+
     expect(
-      planRes.rustRes.content[0] && 'text' in planRes.rustRes.content[0]
-        ? planRes.rustRes.content[0].text
-        : '',
-    ).toContain('# Edited Plan')
-    await runBoth('spec::research', {
+      (await call('spec::research', { feature: fid, content: '# Research\n\n## Q1\n\nChecked.' }))
+        .isError,
+    ).not.toBe(true)
+    expect(
+      (
+        await call('spec::data-model', {
+          feature: fid,
+          content: '# Data Model\n\n## Entity\n\nFields.',
+        })
+      ).isError,
+    ).not.toBe(true)
+    expect(
+      (
+        await call('spec::quickstart', {
+          feature: fid,
+          content: '# Quickstart\n\n## Run\n\ncargo test',
+        })
+      ).isError,
+    ).not.toBe(true)
+
+    // 6. spec::contracts (missing dir error, traversal error, overwrite, append, list & read)
+    const emptyContracts = await call('spec::read', { feature: fid, artifact: 'contracts' })
+    expect(emptyContracts.isError).toBe(true)
+    expect(blockTexts(emptyContracts).join('\n')).toContain('contracts 目录不存在')
+
+    expect(
+      (await call('spec::contracts', { feature: fid, file: '../escape.md', content: 'bad' }))
+        .isError,
+    ).toBe(true)
+
+    expect(
+      (
+        await call('spec::contracts', {
+          feature: fid,
+          file: 'http-api.md',
+          content: '## GET /v1/digest\n\nReturns JSON.',
+        })
+      ).isError,
+    ).not.toBe(true)
+    expect(
+      (
+        await call('spec::contracts', {
+          feature: fid,
+          file: 'http-api.md',
+          mode: 'append',
+          content: '## POST /v1/digest\n\nCreates one.',
+        })
+      ).isError,
+    ).not.toBe(true)
+
+    const listedContracts = await call('spec::read', { feature: fid, artifact: 'contracts' })
+    expect(listedContracts.isError).not.toBe(true)
+    expect(payloadOf(listedContracts)).toMatchObject({
+      ok: true,
       feature: fid,
-      content: '# Research\n\n## Q1\n\nChecked.',
-    })
-    await runBoth('spec::data-model', {
-      feature: fid,
-      content: '# Data Model\n\n## Entity\n\nFields.',
-    })
-    await runBoth('spec::quickstart', {
-      feature: fid,
-      content: '# Quickstart\n\n## Run\n\ncargo test',
+      artifact: 'contracts',
+      text: '- http-api.md',
     })
 
-    // 6. spec::contracts (overwrite, append, traversal error, list & read)
-    await runBoth('spec::read', { feature: fid, artifact: 'contracts' })
-    await runBoth('spec::contracts', {
+    const readContract = await call('spec::read', {
       feature: fid,
-      file: '../escape.md',
-      content: 'bad',
-    })
-    await runBoth('spec::contracts', {
-      feature: fid,
+      artifact: 'contracts',
       file: 'http-api.md',
-      content: '## GET /v1/digest\n\nReturns JSON.',
     })
-    await runBoth('spec::contracts', {
-      feature: fid,
-      file: 'http-api.md',
-      mode: 'append',
-      content: '## POST /v1/digest\n\nCreates one.',
-    })
-    await runBoth('spec::read', { feature: fid, artifact: 'contracts' })
-    await runBoth('spec::read', { feature: fid, artifact: 'contracts', file: 'http-api.md' })
-    await runBoth('spec::read', { feature: fid, artifact: 'contracts', file: 'missing.md' })
+    expect(readContract.isError).not.toBe(true)
+    expect(String(payloadOf(readContract).text ?? '')).toContain('POST /v1/digest')
+
+    expect(
+      (
+        await call('spec::read', {
+          feature: fid,
+          artifact: 'contracts',
+          file: 'missing.md',
+        })
+      ).isError,
+    ).toBe(true)
 
     // 7. spec::tasks, spec::tests, spec::checklist
-    await runBoth('spec::tasks', {
-      feature: fid,
-      mode: 'overwrite',
-      content: '# Tasks\n\n## Phase 1\n\n- [ ] T001 Implement FR-001\n- [ ] T002 Bench SC-001\n',
-    })
-    await runBoth('spec::tests', {
-      feature: fid,
-      content: '# Tests\n\n## Case 1\n\nCovers FR-001.',
-    })
-    await runBoth('spec::checklist', {
-      feature: fid,
-      content: '# Checklist\n\n- [ ] CHK001 All FRs testable',
-    })
+    expect(
+      (
+        await call('spec::tasks', {
+          feature: fid,
+          mode: 'overwrite',
+          content:
+            '# Tasks\n\n## Phase 1\n\n- [ ] T001 Implement FR-001\n- [ ] T002 Bench SC-001\n',
+        })
+      ).isError,
+    ).not.toBe(true)
+    expect(
+      (
+        await call('spec::tests', {
+          feature: fid,
+          content: '# Tests\n\n## Case 1\n\nCovers FR-001.',
+        })
+      ).isError,
+    ).not.toBe(true)
+    expect(
+      (
+        await call('spec::checklist', {
+          feature: fid,
+          content: '# Checklist\n\n- [ ] CHK001 All FRs testable',
+        })
+      ).isError,
+    ).not.toBe(true)
 
-    // 8. spec::implement (tick, untick, lowercase id, invalid id, missing id)
-    await runBoth('spec::implement', { feature: fid, taskId: 'bad' })
-    await runBoth('spec::implement', { feature: fid, taskId: 'T999' })
-    await runBoth('spec::implement', { feature: fid, taskId: 't001' })
-    await runBoth('spec::analyze', { feature: fid })
-    await runBoth('spec::implement', { feature: fid, taskId: 'T002', done: true })
-    await runBoth('spec::implement', { feature: fid, taskId: 'T001', done: false })
-    await runBoth('spec::implement', { feature: fid, taskId: 'T001', done: true })
-    await runBoth('spec::analyze', { feature: fid })
+    // 8. spec::implement (invalid/missing ids, lowercase tick, untick, retick) & spec::analyze
+    expect((await call('spec::implement', { feature: fid, taskId: 'bad' })).isError).toBe(true)
+    expect((await call('spec::implement', { feature: fid, taskId: 'T999' })).isError).toBe(true)
+    expect((await call('spec::implement', { feature: fid, taskId: 't001' })).isError).not.toBe(true)
+
+    const midAnalyze = await call('spec::analyze', { feature: fid })
+    expect(midAnalyze.isError).not.toBe(true)
+    expect(payloadOf(midAnalyze)).toMatchObject({ ok: true })
+
+    expect(
+      (await call('spec::implement', { feature: fid, taskId: 'T002', done: true })).isError,
+    ).not.toBe(true)
+    expect(
+      (await call('spec::implement', { feature: fid, taskId: 'T001', done: false })).isError,
+    ).not.toBe(true)
+    expect(readFileSync(join(ws, 'specs', fid, 'tasks.md'), 'utf8')).toContain('- [ ] T001')
+    expect(
+      (await call('spec::implement', { feature: fid, taskId: 'T001', done: true })).isError,
+    ).not.toBe(true)
+    expect(readFileSync(join(ws, 'specs', fid, 'tasks.md'), 'utf8')).toContain('- [x] T001')
+    expect(readFileSync(join(ws, 'specs', fid, 'tasks.md'), 'utf8')).toContain('- [x] T002')
+
+    const finalAnalyze = await call('spec::analyze', { feature: fid })
+    expect(finalAnalyze.isError).not.toBe(true)
 
     // 9. spec::verify (moves stage to verify; subsequent clarify must NOT regress stage)
-    await runBoth('spec::verify', {
-      feature: fid,
-      content: '# Verify\n\n## SC-001\n\nPassed in 120ms.',
-    })
-    await runBoth('spec::clarify', {
-      feature: fid,
-      mode: 'append',
-      content: 'Post-verify note.',
-    })
-    await runBoth('spec::index', { feature: fid })
-    await runBoth('spec::index', {})
+    expect(
+      (
+        await call('spec::verify', {
+          feature: fid,
+          content: '# Verify\n\n## SC-001\n\nPassed in 120ms.',
+        })
+      ).isError,
+    ).not.toBe(true)
+    expect(
+      (await call('spec::clarify', { feature: fid, mode: 'append', content: 'Post-verify note.' }))
+        .isError,
+    ).not.toBe(true)
 
-    // 10. spec::read edge cases: section by #anchor, Chinese section by index, pagination, errors
-    await runBoth('spec::read', { feature: fid, artifact: 'spec', section: '#requirements' })
-    await runBoth('spec::read', { feature: fid, artifact: 'spec', section: '5' })
-    await runBoth('spec::read', { feature: fid, artifact: 'spec', offset: 10, maxChars: 25 })
-    await runBoth('spec::read', { feature: fid, artifact: 'nonexistent' })
-    await runBoth('spec::read', { feature: '../etc', artifact: 'spec' })
-    await runBoth('spec::index', { feature: '999-missing' })
+    const featIdx = await call('spec::index', { feature: fid })
+    expect(featIdx.isError).not.toBe(true)
+    expect(payloadOf(featIdx)).toMatchObject({
+      ok: true,
+      index: { id: fid, stage: 'verify' },
+    })
 
-    // Verify all 15 capability tool names in SPEC_BOOK_BY_TOOL were exercised!
+    const rootIdx = await call('spec::index', {})
+    expect(rootIdx.isError).not.toBe(true)
+    const rootIdxPayload = payloadOf(rootIdx) as { index?: { features?: Array<{ id: string }> } }
+    expect((rootIdxPayload.index?.features ?? []).map((f) => f.id)).toEqual([
+      '001-digest-engine',
+      '002-feature',
+    ])
+
+    // 10. spec::read edge cases: #anchor, Chinese section index, UTF-16 slice (with surrogate pair), errors
+    const reqSec = await call('spec::read', {
+      feature: fid,
+      artifact: 'spec',
+      section: '#requirements',
+    })
+    expect(reqSec.isError).not.toBe(true)
+    expect(String(payloadOf(reqSec).text ?? '')).toContain('FR-001')
+
+    const zhSec = await call('spec::read', { feature: fid, artifact: 'spec', section: '5' })
+    expect(zhSec.isError).not.toBe(true)
+    expect(String(payloadOf(zhSec).text ?? '')).toContain('中文节')
+
+    const sliced = await call('spec::read', {
+      feature: fid,
+      artifact: 'spec',
+      offset: 10,
+      maxChars: 25,
+    })
+    expect(sliced.isError).not.toBe(true)
+    const slicePayload = payloadOf(sliced)
+    expect(String(slicePayload.text ?? '')).toBe(specAfterClarify.slice(10, 35))
+
+    // Surrogate-pair / UTF-16 offset slicing check (🚀 = 2 UTF-16 code units).
+    const rocketIdx = specAfterClarify.indexOf('🚀')
+    expect(rocketIdx).toBeGreaterThan(0)
+    const rocketSlice = await call('spec::read', {
+      feature: fid,
+      artifact: 'spec',
+      offset: rocketIdx,
+      maxChars: 5,
+    })
+    expect(rocketSlice.isError).not.toBe(true)
+    expect(String(payloadOf(rocketSlice).text ?? '')).toBe(
+      specAfterClarify.slice(rocketIdx, rocketIdx + 5),
+    )
+
+    expect((await call('spec::read', { feature: fid, artifact: 'nonexistent' })).isError).toBe(true)
+    expect((await call('spec::read', { feature: '../etc', artifact: 'spec' })).isError).toBe(true)
+    expect((await call('spec::index', { feature: '999-missing' })).isError).toBe(true)
+
+    // Verify all 17 spec tools (2 navigation + 15 capability tools in SPEC_BOOK_BY_TOOL) were exercised.
     expect(Object.keys(SPEC_BOOK_BY_TOOL)).toHaveLength(15)
+    for (const name of ['spec::index', 'spec::read', ...Object.keys(SPEC_BOOK_BY_TOOL)]) {
+      expect(exercised.has(name), `missing tool coverage: ${name}`).toBe(true)
+    }
   })
 
   it('fails closed on symlink/junction escapes for specs root and contracts dir', async () => {
@@ -318,8 +406,7 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
       artifact: 'spec',
     })
     expect(readSecretRes.isError).toBe(true)
-    const readSecretText = readSecretRes.content.map((b) => ('text' in b ? b.text : '')).join('\n')
-    expect(readSecretText).not.toContain('TOP_SECRET_DATA')
+    expect(blockTexts(readSecretRes).join('\n')).not.toContain('TOP_SECRET_DATA')
 
     // Case 2: `specs/001-ok/contracts` points outside workspace
     const wsContractsLink = makeWorkspace('spec-contracts-link')
@@ -346,13 +433,10 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
       file: 'api.md',
     })
     expect(readContractRes.isError).toBe(true)
-    const readContractText = readContractRes.content
-      .map((b) => ('text' in b ? b.text : ''))
-      .join('\n')
-    expect(readContractText).not.toContain('ORIGINAL_OUTSIDE_CONTRACT')
+    expect(blockTexts(readContractRes).join('\n')).not.toContain('ORIGINAL_OUTSIDE_CONTRACT')
   })
 
-  it('fails closed on symlink/junction escapes for .specify and spec.md in both Rust and TS', async () => {
+  it('fails closed on symlink/junction escapes for .specify and spec.md in both Rust and SpecService', async () => {
     const linkType = process.platform === 'win32' ? 'junction' : 'dir'
 
     // Case 1: `.specify/` points outside workspace
@@ -364,9 +448,7 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
 
     const rustConstRead = await rustCall('spec::read', wsSpecifyLink, { artifact: 'constitution' })
     expect(rustConstRead.isError).toBe(true)
-    expect(rustConstRead.content.map((b) => ('text' in b ? b.text : '')).join('\n')).not.toContain(
-      'OUTSIDE_CONSTITUTION',
-    )
+    expect(blockTexts(rustConstRead).join('\n')).not.toContain('OUTSIDE_CONSTITUTION')
     const rustConstWrite = await rustCall('spec::constitution', wsSpecifyLink, {
       content: '# Tampered\n',
     })
@@ -414,9 +496,7 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
         artifact: 'spec',
       })
       expect(rustFileRead.isError).toBe(true)
-      expect(rustFileRead.content.map((b) => ('text' in b ? b.text : '')).join('\n')).not.toContain(
-        'OUTSIDE_SPEC_SECRET',
-      )
+      expect(blockTexts(rustFileRead).join('\n')).not.toContain('OUTSIDE_SPEC_SECRET')
       const rustFileWrite = await rustCall('spec::specify', wsFileLink, {
         feature: '001-ok',
         mode: 'overwrite',
@@ -458,7 +538,7 @@ describe.skipIf(!binary)('spec::* 17-tool parity', () => {
     }
   })
 
-  it('serializes concurrent TS and multi-process Rust writes without corruption or leftover temp/lock files', async () => {
+  it('serializes concurrent SpecService and multi-process Rust writes without corruption or leftover temp/lock files', async () => {
     const ws = makeWorkspace('cross-proc-race')
     const tsService = createSpecService(ws)
     const created = await tsService.create({ name: 'Race' })

@@ -129,9 +129,7 @@ describe.skipIf(!binary || !jobs || process.platform === 'win32')(
       tasks.dispose()
     })
 
-    it('selects the native job through registerDesktopShellTools in rust mode', async () => {
-      const previous = process.env.WAW_TOOL_RUNTIME
-      process.env.WAW_TOOL_RUNTIME = 'rust'
+    it('selects the native job through registerDesktopShellTools', async () => {
       const tasks = new TaskRegistry({ dir: join(root, 'tasks-wired'), maxRuntimeMs: 0 })
       const spawnSpy = vi.spyOn(jobs!, 'spawn')
       try {
@@ -153,8 +151,6 @@ describe.skipIf(!binary || !jobs || process.platform === 'win32')(
         })
       } finally {
         spawnSpy.mockRestore()
-        if (previous == null) delete process.env.WAW_TOOL_RUNTIME
-        else process.env.WAW_TOOL_RUNTIME = previous
         tasks.dispose()
       }
     })
@@ -162,9 +158,7 @@ describe.skipIf(!binary || !jobs || process.platform === 'win32')(
 )
 
 describe('registerDesktopShellTools allowedRoots wiring', () => {
-  it('registers the trusted root (never args.cwd) and selects nativeShell in rust mode', async () => {
-    const previous = process.env.WAW_TOOL_RUNTIME
-    process.env.WAW_TOOL_RUNTIME = 'rust'
+  it('registers the trusted root (never args.cwd) and selects nativeShell', async () => {
     const subDir = join(root, 'sub')
     mkdirSync(subDir, { recursive: true })
     const tasks = new TaskRegistry({ dir: join(root, 'tasks-allow-root'), maxRuntimeMs: 0 })
@@ -208,15 +202,11 @@ describe('registerDesktopShellTools allowedRoots wiring', () => {
       expect(allowRoot).toHaveBeenCalledWith(root)
       expect(spawn).toHaveBeenCalledTimes(1)
     } finally {
-      if (previous == null) delete process.env.WAW_TOOL_RUNTIME
-      else process.env.WAW_TOOL_RUNTIME = previous
       tasks.dispose()
     }
   })
 
   it('fails closed without spawning when allowRoot rejects', async () => {
-    const previous = process.env.WAW_TOOL_RUNTIME
-    process.env.WAW_TOOL_RUNTIME = 'rust'
     const tasks = new TaskRegistry({ dir: join(root, 'tasks-allow-deny'), maxRuntimeMs: 0 })
     const allowRoot = vi.fn(async () => {
       throw new Error('root rejected')
@@ -242,8 +232,6 @@ describe('registerDesktopShellTools allowedRoots wiring', () => {
       expect(text(result)).toContain('root rejected')
       expect(spawn).not.toHaveBeenCalled()
     } finally {
-      if (previous == null) delete process.env.WAW_TOOL_RUNTIME
-      else process.env.WAW_TOOL_RUNTIME = previous
       tasks.dispose()
     }
   })
