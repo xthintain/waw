@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" font-family="'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei UI', system-ui, sans-serif">
-  <title>理念三：插件与工作区极简归位（复用现有聊天正文与输入框样式 + 壁纸角落微图标 + 项目/对话/Remote Agent 合一）</title>
+  <title>理念三：壁纸角落小弹窗与切换项目/Remote Agent 小弹窗（均带一键全屏展开详细细节 UI 按键）</title>
   <defs>
     <linearGradient id="wallBase" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#f5f6f8"/>
@@ -11,81 +11,121 @@
       <stop offset="50%" stop-color="#e4ecff"/>
       <stop offset="100%" stop-color="#ddf7ec"/>
     </linearGradient>
+    <linearGradient id="wallSunset" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fdf4ec"/>
+      <stop offset="50%" stop-color="#fbe7d6"/>
+      <stop offset="100%" stop-color="#f3d5c1"/>
+    </linearGradient>
     <linearGradient id="railBlue" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#3a7bc8"/>
       <stop offset="55%" stop-color="#2c5f97"/>
       <stop offset="100%" stop-color="#1e4a78"/>
     </linearGradient>
     <filter id="popLift" x="-18%" y="-18%" width="136%" height="145%">
-      <feDropShadow dx="0" dy="16" stdDeviation="26" flood-color="#141c28" flood-opacity="0.15"/>
+      <feDropShadow dx="0" dy="16" stdDeviation="26" flood-color="#141c28" flood-opacity="0.16"/>
     </filter>
   </defs>
 
   <style>
-    /* 12s 循环：
-       0%  - 16%  常态：无常驻左侧栏的整体感聊天页面（复用现有 .thread-head / .user / 无框工具 Bar / 3px 蓝轨 .response-body / .ask 输入框）
-       16% - 52%  鼠标移至右下壁纸角落（未聚焦仅纯图标无文字 → 聚焦显字）并展开角落壁纸面板实时换肤
-       52% - 92%  点击壳层左上微锚点（或按 Ctrl+P）展开「切换项目 × 对话 × Remote Agent」合一面板
-       92% - 100% 选完即收，恢复完整无割裂画面
+    /* 18s 四段完整交互循环：
+       0%  - 10%  常态：无常驻左侧栏的整体感聊天页面
+       10% - 28%  壁纸小弹窗：点击右下角落微图标弹出小弹窗 → 指针移至小弹窗右上角「⤢ 全屏详情」UI 按键并点击！
+       28% - 50%  壁纸全屏详情页：直接全屏铺开展示完整图库分类、色彩映射、毛玻璃曲率与实时预览细节！
+       52% - 70%  切换项目小弹窗：左上微锚点 / Ctrl+P 弹出「项目 × 对话 × Remote Agent」小弹窗 → 指针点击右上角「⤢ 全屏详情」UI 按键！
+       70% - 94%  工作区与 Remote Agent 全屏详情中心：直接全屏展示项目路径、工程树网盘同步环、Remote Agent 通道/延迟/工作根目录与全量对话检索！
+       94% - 100% 选完即收，恢复完整无割裂聊天页
     */
-    .aurora-tint { animation: tintFade 12s ease-in-out infinite; }
+    .aurora-tint { animation: tintFade 18s ease-in-out infinite; }
     @keyframes tintFade {
-      0%, 30% { opacity: 0; }
-      36%, 90% { opacity: 1; }
-      97%, 100% { opacity: 0; }
+      0%, 24% { opacity: 0; }
+      32%, 94% { opacity: 1; }
+      98%, 100% { opacity: 0; }
     }
 
-    .corner-glyph { animation: cGlyph 12s infinite; }
+    /* 1. 右下壁纸角落微图标（未聚焦不显字） */
+    .corner-glyph { animation: cGlyph 18s infinite; }
     @keyframes cGlyph {
-      0%, 13% { opacity: 0.36; }
-      16%, 50% { opacity: 1; }
-      54%, 100% { opacity: 0.36; }
+      0%, 8% { opacity: 0.36; }
+      10%, 27% { opacity: 1; }
+      30%, 100% { opacity: 0.36; }
     }
-    .corner-txt { animation: cTxt 12s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    .corner-txt { animation: cTxt 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
     @keyframes cTxt {
-      0%, 13% { opacity: 0; transform: translateX(6px); }
-      16%, 50% { opacity: 1; transform: translateX(0px); }
-      53%, 100% { opacity: 0; transform: translateX(6px); }
+      0%, 8% { opacity: 0; transform: translateX(6px); }
+      10%, 26% { opacity: 1; transform: translateX(0px); }
+      29%, 100% { opacity: 0; transform: translateX(6px); }
     }
 
-    .wall-card { animation: wCard 12s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes wCard {
-      0%, 17% { opacity: 0; transform: translateY(12px); }
-      22%, 48% { opacity: 1; transform: translateY(0px); }
-      52%, 100% { opacity: 0; transform: translateY(8px); }
+    /* 2. 壁纸角落小弹窗 + 右上角「⤢ 全屏详情」按键高亮 */
+    .wall-mini-pop { animation: wMini 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes wMini {
+      0%, 11% { opacity: 0; transform: translateY(12px); }
+      14%, 26% { opacity: 1; transform: translateY(0px); }
+      29%, 100% { opacity: 0; transform: translateY(6px); }
+    }
+    .wall-expand-btn-hi { animation: wExpHi 18s infinite; }
+    @keyframes wExpHi {
+      0%, 20% { opacity: 0; }
+      22%, 27% { opacity: 1; }
+      29%, 100% { opacity: 0; }
     }
 
-    .swatch-focus { animation: swMove 12s infinite; }
-    @keyframes swMove {
-      0%, 30% { transform: translateX(0px); }
-      35%, 100% { transform: translateX(80px); }
+    /* 3. 壁纸全屏详细细节页 */
+    .wall-fullscreen { animation: wFull 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes wFull {
+      0%, 26% { opacity: 0; transform: scale(0.97); transform-origin: 1240px 680px; }
+      30%, 48% { opacity: 1; transform: scale(1); transform-origin: 1240px 680px; }
+      52%, 100% { opacity: 0; transform: scale(0.98); transform-origin: 1240px 680px; }
     }
 
-    .project-drawer { animation: projDraw 12s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes projDraw {
-      0%, 53% { opacity: 0; transform: translateY(-10px); }
-      58%, 89% { opacity: 1; transform: translateY(0px); }
-      93%, 100% { opacity: 0; transform: translateY(-8px); }
+    /* 4. 切换项目 × Remote Agent 小弹窗 + 右上角「⤢ 全屏详情」按键高亮 */
+    .proj-mini-pop { animation: pMini 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes pMini {
+      0%, 52% { opacity: 0; transform: translateY(-10px); }
+      55%, 68% { opacity: 1; transform: translateY(0px); }
+      71%, 100% { opacity: 0; transform: translateY(-6px); }
+    }
+    .proj-expand-btn-hi { animation: pExpHi 18s infinite; }
+    @keyframes pExpHi {
+      0%, 62% { opacity: 0; }
+      64%, 69% { opacity: 1; }
+      71%, 100% { opacity: 0; }
     }
 
-    .remote-sel { animation: remSel 12s infinite; }
-    @keyframes remSel {
-      0%, 68% { opacity: 0; }
-      72%, 89% { opacity: 1; }
-      92%, 100% { opacity: 0; }
+    /* 5. 切换项目 × Remote Agent 全屏详细细节中心 */
+    .proj-fullscreen { animation: pFull 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes pFull {
+      0%, 68% { opacity: 0; transform: scale(0.97); transform-origin: 220px 160px; }
+      72%, 93% { opacity: 1; transform: scale(1); transform-origin: 220px 160px; }
+      97%, 100% { opacity: 0; transform: scale(0.98); transform-origin: 220px 160px; }
     }
 
-    .guide-cursor { animation: gCur 12s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+    /* 演示光标轨迹与点击涟漪 */
+    .guide-cursor { animation: gCur 18s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
     @keyframes gCur {
-      0%   { transform: translate(740px, 500px); }
-      15%  { transform: translate(1402px, 822px); }
-      21%  { transform: translate(1402px, 822px); }
-      34%  { transform: translate(1210px, 646px); }
-      48%  { transform: translate(1210px, 646px); }
-      55%  { transform: translate(92px, 34px); }
-      72%  { transform: translate(180px, 326px); }
-      88%  { transform: translate(480px, 332px); }
-      100% { transform: translate(740px, 500px); }
+      0%   { transform: translate(740px, 480px); }
+      10%  { transform: translate(1402px, 822px); }
+      13%  { transform: translate(1402px, 822px); }
+      22%  { transform: translate(1354px, 604px); }
+      26%  { transform: translate(1354px, 604px); }
+      36%  { transform: translate(560px, 280px); }
+      47%  { transform: translate(1348px, 42px); }
+      54%  { transform: translate(92px, 34px); }
+      64%  { transform: translate(628px, 80px); }
+      68%  { transform: translate(628px, 80px); }
+      82%  { transform: translate(680px, 340px); }
+      92%  { transform: translate(1348px, 42px); }
+      100% { transform: translate(740px, 480px); }
+    }
+
+    .tap-ring { animation: tapRip 18s infinite; }
+    @keyframes tapRip {
+      0%, 23% { r: 4px; opacity: 0; }
+      25%     { r: 6px; opacity: 0.95; }
+      28%     { r: 22px; opacity: 0; }
+      65%     { r: 4px; opacity: 0; }
+      67%     { r: 6px; opacity: 0.95; }
+      70%, 100%{ r: 22px; opacity: 0; }
     }
   </style>
 
@@ -95,7 +135,7 @@
     <rect width="1440" height="860" fill="url(#wallTintAurora)"/>
   </g>
 
-  <!-- 壳层左上角：极简切换项目微锚点（平时不占侧栏，守护页面整体感） -->
+  <!-- 壳层左上角：切换项目微锚点 -->
   <g transform="translate(28, 22)">
     <circle cx="6" cy="8" r="4" fill="#22724e"/>
     <text x="18" y="12" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
@@ -104,10 +144,9 @@
   </g>
 
   <!-- ══════════════════════════════════════════════════════════════════
-       L1 最初聊天页主内容（完全复用现有正文交互格式 + 工具 Bar 去框体 + 零常驻左侧栏）
+       L1 最初聊天页面主内容（复用现有正文交互格式 + 工具 Bar 去框体）
        ══════════════════════════════════════════════════════════════════ -->
   <g transform="translate(260, 72)">
-    <!-- .thread-head 右侧计量与品牌标 -->
     <text x="880" y="18" text-anchor="end" font-size="12" fill="#8a929e">
       <tspan fill="#1c212b" font-weight="600">6.4k</tspan> / 200k   <tspan fill="#5c6572">3%</tspan>
     </text>
@@ -117,13 +156,11 @@
       <path d="M23.2 23 29.4 12.2 33.6 23 38.4 7.2"/>
     </g>
 
-    <!-- 用户气泡 .user（右对齐，#f2f6fb 底，#c9d7e8 1px 边，非对称圆角 14 14 3 14） -->
     <g transform="translate(468, 52)">
       <path d="M14 0 H438 A14 14 0 0 1 452 14 V39 A3 3 0 0 1 449 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#f2f6fb" stroke="#c9d7e8" stroke-width="1"/>
       <text x="16" y="26" font-size="15" fill="#1c212b">帮我检查当前仓库状态，准备切到远端节点跑基准测试</text>
     </g>
 
-    <!-- 无框化工具 Bar（去除白底与 1px 外框，直接融入壁纸背景） -->
     <g transform="translate(0, 118)">
       <text x="6" y="15" font-size="11" fill="#8a929e">▸</text>
       <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">shell::exec</text>
@@ -133,30 +170,16 @@
       <text x="916" y="15" text-anchor="end" font-size="11" font-weight="500" fill="#22724e">Done</text>
     </g>
 
-    <!-- 助手正文卡 .response-body（完整复用现有左 3px 蓝色渐变竖轨 + 2px 12px 12px 2px 正文容器） -->
     <g transform="translate(0, 148)">
       <path d="M2 0 H908 A12 12 0 0 1 920 12 V136 A12 12 0 0 1 908 148 H2 A2 2 0 0 1 0 146 V2 A2 2 0 0 1 2 0 Z" fill="#ffffff" fill-opacity="0.92" stroke="#e2e8f0" stroke-width="1"/>
       <path d="M2 0 H3 V148 H2 A2 2 0 0 1 0 146 V2 A2 2 0 0 1 2 0 Z" fill="url(#railBlue)"/>
-
       <g transform="translate(18, 28)">
         <text x="0" y="0" font-size="15" font-weight="600" fill="#1c212b">本地工作区干净，可随时切换至 Remote Agent 节点</text>
-        <text x="0" y="30" font-size="15" fill="#2a313c">主分支已与远端对齐；点击左上角项目名（或按</text>
-        <rect x="312" y="15" width="54" height="20" rx="4" fill="#e8eaee"/>
-        <text x="318" y="29" font-size="13" font-family="'Cascadia Mono', Consolas, monospace" fill="#1c212b">Ctrl+P</text>
-        <text x="372" y="30" font-size="15" fill="#2a313c">）即可在同一面板切换远端主机与对话。</text>
-        <text x="0" y="62" font-size="14" fill="#5c6572">右下角壁纸微图标可就地切换聊天背景色调，所有插件入口均不遮挡当前阅读视野。</text>
+        <text x="0" y="30" font-size="15" fill="#2a313c">壁纸角落小弹窗与左上切换项目小弹窗均提供快选，点击弹窗右上角全屏按键可展开完整细节。</text>
+        <text x="0" y="62" font-size="14" fill="#5c6572">日常不占侧栏空间，深度管理时一键铺满全屏视野。</text>
       </g>
     </g>
 
-    <!-- .quick-replies -->
-    <g transform="translate(0, 314)">
-      <text x="2" y="12" font-size="12" fill="#5c6572">下一步建议</text>
-      <rect x="0" y="22" width="224" height="48" rx="12" fill="#ffffff" fill-opacity="0.9" stroke="#e2e8f0"/>
-      <text x="12" y="42" font-size="13" font-weight="600" fill="#1c212b">在远端节点运行 cargo test</text>
-      <text x="12" y="59" font-size="11" fill="#8a929e">通过 Go Remote Agent 执行工具面</text>
-    </g>
-
-    <!-- 底部输入框 .composer > .ask（复用现有样式） -->
     <g transform="translate(0, 698)">
       <rect width="920" height="52" rx="14" fill="#ffffff" fill-opacity="0.95" stroke="#e6e9ee"/>
       <g transform="translate(14, 15)" fill="none" stroke="#6b7482" stroke-width="1.6" stroke-linecap="round">
@@ -172,9 +195,7 @@
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       插件归位 A：壁纸设置放在最初聊天页面的壁纸角落（常态纯图标无文字，focus 显字）
-       ══════════════════════════════════════════════════════════════════ -->
+  <!-- 右下壁纸角落微图标 -->
   <g transform="translate(1396, 814)">
     <text x="-10" y="14" text-anchor="end" font-size="12" font-weight="600" fill="#1c212b" class="corner-txt">壁纸外观</text>
     <g class="corner-glyph" fill="none" stroke="#1c212b" stroke-width="1.6">
@@ -183,109 +204,335 @@
     </g>
   </g>
 
-  <!-- 角落就地弹出的壁纸选择卡 -->
-  <g class="wall-card" filter="url(#popLift)">
-    <g transform="translate(1068, 582)">
-      <rect width="344" height="210" rx="16" fill="#ffffff" fill-opacity="0.96" stroke="#e2e8f0"/>
-      <text x="20" y="30" font-size="13" font-weight="600" fill="#1c212b">聊天壁纸与主题提取</text>
+  <!-- ══════════════════════════════════════════════════════════════════
+       1A. 壁纸角落小弹窗（右上角新增「⤢ 全屏详情」UI 按键！）
+       ══════════════════════════════════════════════════════════════════ -->
+  <g class="wall-mini-pop" filter="url(#popLift)">
+    <g transform="translate(1056, 578)">
+      <rect width="356" height="214" rx="16" fill="#ffffff" fill-opacity="0.97" stroke="#e2e8f0"/>
+      <text x="20" y="31" font-size="13" font-weight="600" fill="#1c212b">聊天壁纸快选</text>
 
-      <g transform="translate(20, 48)">
-        <rect x="0" y="0" width="68" height="48" rx="8" fill="url(#wallBase)" stroke="#e2e8f0"/>
-        <text x="34" y="64" text-anchor="middle" font-size="11" fill="#5c6572">云灰默认</text>
-
-        <rect x="80" y="0" width="68" height="48" rx="8" fill="url(#wallTintAurora)" stroke="#e2e8f0"/>
-        <text x="114" y="64" text-anchor="middle" font-size="11" font-weight="600" fill="#2c5f97">极光薄雾</text>
-
-        <rect x="160" y="0" width="68" height="48" rx="8" fill="#1a2029"/>
-        <text x="194" y="64" text-anchor="middle" font-size="11" fill="#5c6572">深色夜幕</text>
-
-        <rect x="240" y="0" width="64" height="48" rx="8" fill="#f5f6f8" stroke="#cbd5e1" stroke-dasharray="3 2"/>
-        <text x="272" y="28" text-anchor="middle" font-size="11.5" font-weight="600" fill="#2c5f97">+ 图片</text>
-
-        <rect x="-3" y="-3" width="74" height="54" rx="10" fill="none" stroke="#2c5f97" stroke-width="2" class="swatch-focus"/>
+      <!-- 新增：直接全屏展示详细细节的 UI 按键 -->
+      <g transform="translate(248, 13)">
+        <rect width="92" height="26" rx="8" fill="#f3f5f8"/>
+        <rect width="92" height="26" rx="8" fill="#eef4ff" stroke="#2c5f97" stroke-width="1.5" class="wall-expand-btn-hi"/>
+        <g transform="translate(10, 7)" fill="none" stroke="#2c5f97" stroke-width="1.5" stroke-linecap="round">
+          <path d="M0 4V0h4M8 0h4v4M12 8v4H8M4 12H0V8"/>
+        </g>
+        <text x="28" y="17" font-size="11" font-weight="600" fill="#2c5f97">全屏详情</text>
       </g>
 
-      <text x="20" y="146" font-size="12" fill="#5c6572">自动随壁纸提取 --accent 强调色</text>
-      <rect x="286" y="131" width="36" height="20" rx="10" fill="#2c5f97"/>
-      <circle cx="312" cy="141" r="7" fill="#ffffff"/>
+      <g transform="translate(20, 52)">
+        <rect x="0" y="0" width="72" height="50" rx="8" fill="url(#wallBase)" stroke="#e2e8f0"/>
+        <text x="36" y="66" text-anchor="middle" font-size="11" fill="#5c6572">云灰默认</text>
+        <rect x="82" y="0" width="72" height="50" rx="8" fill="url(#wallTintAurora)" stroke="#2c5f97" stroke-width="2"/>
+        <text x="118" y="66" text-anchor="middle" font-size="11" font-weight="600" fill="#2c5f97">极光薄雾</text>
+        <rect x="164" y="0" width="72" height="50" rx="8" fill="url(#wallSunset)" stroke="#e2e8f0"/>
+        <text x="200" y="66" text-anchor="middle" font-size="11" fill="#5c6572">暖暮砂岩</text>
+        <rect x="246" y="0" width="70" height="50" rx="8" fill="#1a2029"/>
+        <text x="281" y="66" text-anchor="middle" font-size="11" fill="#5c6572">深色夜幕</text>
+      </g>
 
-      <text x="20" y="182" font-size="12" fill="#5c6572">背景柔化度</text>
-      <line x1="96" y1="178" x2="318" y2="178" stroke="#e2e8f0" stroke-width="4" stroke-linecap="round"/>
-      <line x1="96" y1="178" x2="252" y2="178" stroke="#2c5f97" stroke-width="4" stroke-linecap="round"/>
-      <circle cx="252" cy="178" r="6" fill="#ffffff" stroke="#2c5f97" stroke-width="2"/>
+      <text x="20" y="152" font-size="12" fill="#5c6572">自动提取强调色</text>
+      <rect x="298" y="137" width="36" height="20" rx="10" fill="#2c5f97"/>
+      <circle cx="324" cy="147" r="7" fill="#ffffff"/>
+
+      <text x="20" y="188" font-size="12" fill="#5c6572">背景柔化</text>
+      <line x1="88" y1="184" x2="332" y2="184" stroke="#e2e8f0" stroke-width="4" stroke-linecap="round"/>
+      <line x1="88" y1="184" x2="256" y2="184" stroke="#2c5f97" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="256" cy="184" r="6" fill="#ffffff" stroke="#2c5f97" stroke-width="2"/>
     </g>
   </g>
 
   <!-- ══════════════════════════════════════════════════════════════════
-       插件归位 B：Remote Agent 与切换项目/对话时展开的 UI 放在一起（快捷键 Ctrl+P 或左上微锚点唤起）
+       1B. 点击「全屏详情」后直接铺满全屏展示壁纸与主题视觉工作坊详细细节！
        ══════════════════════════════════════════════════════════════════ -->
-  <g class="project-drawer" filter="url(#popLift)">
-    <g transform="translate(24, 54)">
-      <rect width="692" height="436" rx="16" fill="#ffffff" fill-opacity="0.98" stroke="#e2e8f0"/>
+  <g class="wall-fullscreen">
+    <rect width="1440" height="860" fill="#f8fafc"/>
+    <!-- 顶栏 -->
+    <rect width="1440" height="68" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="40" y="41" font-size="17" font-weight="700" fill="#1c212b">壁纸与环境主题工作坊</text>
+    <text x="230" y="41" font-size="12.5" fill="#5c6572">全屏详细调节 · 实时预览明暗双主题色彩映射与毛玻璃参数</text>
+    <rect x="1286" y="19" width="114" height="30" rx="9" fill="#f3f5f8"/>
+    <text x="1343" y="38" text-anchor="middle" font-size="12" font-weight="600" fill="#1c212b">↙ 收起回角落</text>
 
-      <text x="24" y="34" font-size="13.5" fill="#8a929e">搜索本地项目、工程树、Remote Agent 远端节点或对话…</text>
-      <rect x="628" y="17" width="42" height="22" rx="6" fill="#f0f2f5"/>
-      <text x="649" y="32" text-anchor="middle" font-size="11" fill="#5c6572">Esc</text>
-      <line x1="0" y1="52" x2="692" y2="52" stroke="#eef0f4"/>
-      <line x1="336" y1="52" x2="336" y2="388" stroke="#eef0f4"/>
+    <!-- 左侧：完整分类图库与本地自定义管理 -->
+    <g transform="translate(40, 96)">
+      <text x="0" y="18" font-size="12" font-weight="600" fill="#5c6572">分类图库：全部 (12)  ·  动态极光  ·  自然肌理  ·  本地自定义壁纸</text>
 
-      <!-- 左栏：本地项目 + Remote Agent 远端节点同列管理 -->
-      <text x="22" y="78" font-size="11" font-weight="600" fill="#8a929e">本地与工程树项目</text>
-      <rect x="12" y="88" width="312" height="46" rx="8" fill="#edf2f9"/>
-      <circle cx="26" cy="111" r="4" fill="#2c5f97"/>
-      <text x="40" y="107" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
-      <text x="40" y="124" font-size="11" fill="#5c6572">~/gitRepo/waw · 工程树 main</text>
+      <!-- 图库网格 -->
+      <g transform="translate(0, 36)">
+        <rect x="0" y="0" width="256" height="154" rx="14" fill="url(#wallTintAurora)" stroke="#2c5f97" stroke-width="2.5"/>
+        <text x="16" y="132" font-size="13" font-weight="600" fill="#1c212b">极光薄雾 · 当前应用</text>
 
-      <circle cx="26" cy="160" r="3.5" fill="#8a929e"/>
-      <text x="40" y="156" font-size="13" fill="#1c212b">waw-tools-rust</text>
-      <text x="40" y="173" font-size="11" fill="#8a929e">~/gitRepo/waw/native/waw-tools</text>
+        <rect x="276" y="0" width="256" height="154" rx="14" fill="url(#wallSunset)" stroke="#e2e8f0"/>
+        <text x="292" y="132" font-size="13" font-weight="600" fill="#1c212b">暖暮砂岩</text>
 
-      <line x1="16" y1="194" x2="320" y2="194" stroke="#f0f2f5"/>
-      <text x="22" y="218" font-size="11" font-weight="600" fill="#2c5f97">REMOTE AGENT 远端节点（合一管理）</text>
+        <rect x="552" y="0" width="256" height="154" rx="14" fill="url(#wallBase)" stroke="#e2e8f0"/>
+        <text x="568" y="132" font-size="13" font-weight="600" fill="#1c212b">云灰纯净工作台</text>
 
-      <g transform="translate(12, 228)">
-        <rect width="312" height="52" rx="8" fill="#edf2f9" stroke="#2c5f97" class="remote-sel"/>
-        <circle cx="16" cy="26" r="4" fill="#22724e"/>
-        <text x="30" y="22" font-size="13" font-weight="600" fill="#1c212b">gpu-cluster-01</text>
-        <text x="30" y="39" font-size="11" fill="#5c6572">SSH Go Agent · /srv/llm-bench · 11ms</text>
+        <rect x="0" y="174" width="256" height="154" rx="14" fill="#12161c" stroke="#2e3847"/>
+        <text x="16" y="306" font-size="13" font-weight="600" fill="#e6eaf0">深海静谧夜幕</text>
+
+        <rect x="276" y="174" width="256" height="154" rx="14" fill="#1e293b" stroke="#334155"/>
+        <text x="292" y="306" font-size="13" font-weight="600" fill="#e6eaf0">冷杉暗色森林</text>
+
+        <rect x="552" y="174" width="256" height="154" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+        <text x="680" y="246" text-anchor="middle" font-size="14" font-weight="600" fill="#2c5f97">+ 导入本地高分壁纸</text>
+        <text x="680" y="270" text-anchor="middle" font-size="11.5" fill="#8a929e">支持 PNG / WebP / 动态渐变配方</text>
       </g>
 
-      <circle cx="28" cy="306" r="4" fill="#22724e"/>
-      <text x="42" y="302" font-size="13" fill="#1c212b">home-nas-dev</text>
-      <text x="42" y="319" font-size="11" fill="#8a929e">WS 逆连 (--dial-ws) · 24ms</text>
+      <!-- 下半：实时聊天正文卡对比度预览 -->
+      <g transform="translate(0, 396)">
+        <text x="0" y="0" font-size="12" font-weight="600" fill="#5c6572">实时正文可读性与 3px 竖轨对比度预览</text>
+        <rect x="0" y="16" width="808" height="284" rx="16" fill="url(#wallTintAurora)" stroke="#cbd5e1"/>
+        <g transform="translate(36, 44)">
+          <path d="M14 0 H366 A14 14 0 0 1 380 14 V37 A3 3 0 0 1 377 40 H14 A14 14 0 0 1 0 26 V14 A14 14 0 0 1 14 0 Z" transform="translate(356,0)" fill="#f2f6fb" stroke="#c9d7e8"/>
+          <text x="372" y="25" font-size="13.5" fill="#1c212b">预览壁纸上的用户气泡与正文卡透光度</text>
 
-      <rect x="12" y="344" width="148" height="32" rx="8" fill="#f5f6f8"/>
-      <text x="86" y="364" text-anchor="middle" font-size="12" font-weight="600" fill="#1c212b">+ 打开/创建项目</text>
-      <rect x="168" y="344" width="156" height="32" rx="8" fill="#edf2f9"/>
-      <text x="246" y="364" text-anchor="middle" font-size="12" font-weight="600" fill="#2c5f97">+ 连接 Remote Agent</text>
+          <text x="4" y="68" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">▸ fs::read_file  无框工具 Bar 直接融入当前壁纸纹理 · Done</text>
 
-      <!-- 右栏：当前所选项目下的对话列表 -->
-      <text x="358" y="78" font-size="11" font-weight="600" fill="#8a929e">项目对话</text>
-      <text x="668" y="78" text-anchor="end" font-size="12" font-weight="600" fill="#2c5f97">+ 新建对话</text>
+          <g transform="translate(0, 84)">
+            <path d="M2 0 H724 A12 12 0 0 1 736 12 V112 A12 12 0 0 1 724 124 H2 A2 2 0 0 1 0 122 V2 A2 2 0 0 1 2 0 Z" fill="#ffffff" fill-opacity="0.9" stroke="#e2e8f0"/>
+            <path d="M2 0 H3 V124 H2 A2 2 0 0 1 0 122 V2 A2 2 0 0 1 2 0 Z" fill="url(#railBlue)"/>
+            <text x="18" y="34" font-size="14" font-weight="600" fill="#1c212b">对比度检测通过 (WCAG AAA · 11.4 : 1)</text>
+            <text x="18" y="64" font-size="13.5" fill="#2a313c">正文容器保持 90% 柔白透光，既保留壁纸氛围色，又确保长文阅读与代码文字零发糊。</text>
+          </g>
+        </g>
+      </g>
+    </g>
 
-      <rect x="348" y="88" width="332" height="48" rx="8" fill="#f0f2f5"/>
-      <text x="362" y="108" font-size="13" font-weight="600" fill="#1c212b">新工作台体验</text>
-      <text x="362" y="125" font-size="11" fill="#5c6572">当前活跃 · 刚刚</text>
+    <!-- 右侧：精细光学与主题色参数栏 -->
+    <g transform="translate(888, 96)">
+      <rect width="512" height="700" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="28" y="38" font-size="15" font-weight="600" fill="#1c212b">壁纸光学与主题令牌细节</text>
+      <line x1="28" y1="56" x2="484" y2="56" stroke="#f0f2f5"/>
 
-      <text x="362" y="162" font-size="13" fill="#1c212b">登录页的错误提示</text>
-      <text x="362" y="179" font-size="11" fill="#8a929e">18 分钟前 · 工程树快照 #12</text>
-
-      <text x="362" y="216" font-size="13" fill="#1c212b">waw-tools P5 Rust-only 收口</text>
-      <text x="362" y="233" font-size="11" fill="#8a929e">昨天 · 62 个原生工具全绿</text>
-
-      <g class="remote-sel">
-        <rect x="348" y="252" width="332" height="48" rx="8" fill="#edf2f9"/>
-        <text x="362" y="272" font-size="13" font-weight="600" fill="#2c5f97">[远端 gpu-cluster-01] 基准压测</text>
-        <text x="362" y="289" font-size="11" fill="#5c6572">远端工具面执行 · 本机持有 LLM Key</text>
+      <text x="28" y="94" font-size="13" font-weight="600" fill="#1c212b">壁纸提取主色令牌 (Accent Palette)</text>
+      <text x="28" y="114" font-size="12" fill="#5c6572">自动写入 base.css 公开变量供聊天竖轨与按钮跟随</text>
+      <g transform="translate(28, 130)">
+        <rect x="0" y="0" width="96" height="44" rx="10" fill="#2c5f97"/>
+        <text x="48" y="27" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#ffffff">#2c5f97</text>
+        <rect x="108" y="0" width="96" height="44" rx="10" fill="#f2f6fb" stroke="#c9d7e8"/>
+        <text x="156" y="27" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#2a4a6e">think-bg</text>
+        <rect x="216" y="0" width="96" height="44" rx="10" fill="#22724e"/>
+        <text x="264" y="27" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#ffffff">#22724e</text>
       </g>
 
-      <line x1="0" y1="388" x2="692" y2="388" stroke="#eef0f4"/>
-      <text x="22" y="416" font-size="11.5" fill="#8a929e">Enter 切换项目/远端节点或对话并自动收起 · 绝不常驻挤占主页面注意力</text>
+      <text x="28" y="222" font-size="13" font-weight="600" fill="#1c212b">背景高斯柔化半径 (Backdrop Blur)</text>
+      <text x="484" y="222" text-anchor="end" font-size="12" font-weight="600" fill="#2c5f97">18 px</text>
+      <line x1="28" y1="242" x2="484" y2="242" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
+      <line x1="28" y1="242" x2="312" y2="242" stroke="#2c5f97" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="312" cy="242" r="7" fill="#ffffff" stroke="#2c5f97" stroke-width="2"/>
+
+      <text x="28" y="298" font-size="13" font-weight="600" fill="#1c212b">正文卡与输入框不透明度 (Surface Alpha)</text>
+      <text x="484" y="298" text-anchor="end" font-size="12" font-weight="600" fill="#2c5f97">92 %</text>
+      <line x1="28" y1="318" x2="484" y2="318" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
+      <line x1="28" y1="318" x2="432" y2="318" stroke="#2c5f97" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="432" cy="318" r="7" fill="#ffffff" stroke="#2c5f97" stroke-width="2"/>
+
+      <text x="28" y="374" font-size="13" font-weight="600" fill="#1c212b">环境暗角与颗粒质感 (Vignette &amp; Grain)</text>
+      <text x="484" y="374" text-anchor="end" font-size="12" font-weight="600" fill="#2c5f97">12 %</text>
+      <line x1="28" y1="394" x2="484" y2="394" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
+      <line x1="28" y1="394" x2="118" y2="394" stroke="#2c5f97" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="118" cy="394" r="7" fill="#ffffff" stroke="#2c5f97" stroke-width="2"/>
+
+      <text x="28" y="456" font-size="13" font-weight="600" fill="#1c212b">全息舞台行为联动</text>
+      <text x="28" y="482" font-size="12" fill="#5c6572">进入全屏 Browser / Document 时自动隐藏壁纸层降低 GPU 占用</text>
+      <rect x="446" y="464" width="38" height="22" rx="11" fill="#2c5f97"/>
+      <circle cx="473" cy="475" r="8" fill="#ffffff"/>
     </g>
   </g>
 
-  <!-- 指针 -->
+  <!-- ══════════════════════════════════════════════════════════════════
+       2A. 切换项目 × 对话 × Remote Agent 小弹窗（右上角同样新增「⤢ 全屏详情」UI 按键！）
+       ══════════════════════════════════════════════════════════════════ -->
+  <g class="proj-mini-pop" filter="url(#popLift)">
+    <g transform="translate(24, 54)">
+      <rect width="676" height="396" rx="16" fill="#ffffff" fill-opacity="0.98" stroke="#e2e8f0"/>
+
+      <text x="22" y="34" font-size="13" fill="#8a929e">快速切换项目、Remote Agent 远端节点或对话…</text>
+
+      <!-- 新增：直接全屏展示详细细节的 UI 按键 -->
+      <g transform="translate(556, 14)">
+        <rect width="104" height="26" rx="8" fill="#f3f5f8"/>
+        <rect width="104" height="26" rx="8" fill="#eef4ff" stroke="#2c5f97" stroke-width="1.5" class="proj-expand-btn-hi"/>
+        <g transform="translate(10, 7)" fill="none" stroke="#2c5f97" stroke-width="1.5" stroke-linecap="round">
+          <path d="M0 4V0h4M8 0h4v4M12 8v4H8M4 12H0V8"/>
+        </g>
+        <text x="28" y="17" font-size="11" font-weight="600" fill="#2c5f97">全屏详情</text>
+      </g>
+
+      <line x1="0" y1="52" x2="676" y2="52" stroke="#eef0f4"/>
+      <line x1="330" y1="52" x2="330" y2="352" stroke="#eef0f4"/>
+
+      <!-- 左：本地项目 + Remote Agent -->
+      <text x="20" y="78" font-size="11" font-weight="600" fill="#8a929e">本地与工程树</text>
+      <rect x="12" y="88" width="306" height="44" rx="8" fill="#edf2f9"/>
+      <circle cx="26" cy="110" r="4" fill="#2c5f97"/>
+      <text x="40" y="106" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
+      <text x="40" y="122" font-size="11" fill="#5c6572">~/gitRepo/waw · 工程树 main</text>
+
+      <circle cx="26" cy="156" r="3.5" fill="#8a929e"/>
+      <text x="40" y="152" font-size="13" fill="#1c212b">waw-tools-rust</text>
+      <text x="40" y="168" font-size="11" fill="#8a929e">~/gitRepo/waw/native/waw-tools</text>
+
+      <text x="20" y="206" font-size="11" font-weight="600" fill="#2c5f97">REMOTE AGENT 远端节点</text>
+      <circle cx="26" cy="232" r="4" fill="#22724e"/>
+      <text x="40" y="228" font-size="13" font-weight="600" fill="#1c212b">gpu-cluster-01</text>
+      <text x="40" y="244" font-size="11" fill="#5c6572">SSH Go Agent · 11ms · 在线</text>
+
+      <circle cx="26" cy="278" r="4" fill="#22724e"/>
+      <text x="40" y="274" font-size="13" fill="#1c212b">home-nas-dev</text>
+      <text x="40" y="290" font-size="11" fill="#8a929e">WS 逆连 · 24ms · 在线</text>
+
+      <!-- 右：对话列表 -->
+      <text x="350" y="78" font-size="11" font-weight="600" fill="#8a929e">当前项目对话</text>
+      <text x="656" y="78" text-anchor="end" font-size="12" font-weight="600" fill="#2c5f97">+ 新对话</text>
+
+      <rect x="342" y="88" width="322" height="46" rx="8" fill="#f0f2f5"/>
+      <text x="356" y="107" font-size="13" font-weight="600" fill="#1c212b">新工作台体验</text>
+      <text x="356" y="123" font-size="11" fill="#5c6572">当前活跃 · 刚刚</text>
+
+      <text x="356" y="158" font-size="13" fill="#1c212b">登录页的错误提示</text>
+      <text x="356" y="174" font-size="11" fill="#8a929e">18 分钟前 · 工程树快照 #12</text>
+
+      <text x="356" y="210" font-size="13" fill="#1c212b">waw-tools P5 Rust-only 收口</text>
+      <text x="356" y="226" font-size="11" fill="#8a929e">昨天 · 62 个原生工具全绿</text>
+
+      <line x1="0" y1="352" x2="676" y2="352" stroke="#eef0f4"/>
+      <text x="20" y="378" font-size="11.5" fill="#8a929e">小弹窗供快速切换；点右上「全屏详情」管理远端隧道、工程树与全量会话</text>
+    </g>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       2B. 点击「全屏详情」后直接全屏展开：工作区、工程树、Remote Agent 与全量对话详情中心！
+       ══════════════════════════════════════════════════════════════════ -->
+  <g class="proj-fullscreen">
+    <rect width="1440" height="860" fill="#f8fafc"/>
+
+    <!-- 全屏顶栏 -->
+    <rect width="1440" height="68" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="40" y="41" font-size="17" font-weight="700" fill="#1c212b">工作区与 Remote Agent 全景中心</text>
+    <text x="326" y="41" font-size="12.5" fill="#5c6572">统一管理本地目录、工程树网盘快照、远端 Go 工具守护节点与跨项目对话</text>
+    <rect x="1142" y="19" width="132" height="30" rx="9" fill="#2c5f97"/>
+    <text x="1208" y="38" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">+ 连接新远端节点</text>
+    <rect x="1286" y="19" width="114" height="30" rx="9" fill="#f3f5f8"/>
+    <text x="1343" y="38" text-anchor="middle" font-size="12" font-weight="600" fill="#1c212b">↙ 返回当前会话</text>
+
+    <!-- 左列：全部本地项目 + 工程树 + Remote Agent 节点拓扑 -->
+    <g transform="translate(36, 92)">
+      <rect width="348" height="732" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="22" y="34" font-size="12" font-weight="600" fill="#8a929e">本地与工程树工作区 (2)</text>
+
+      <rect x="12" y="48" width="324" height="66" rx="10" fill="#f5f7fa"/>
+      <circle cx="28" cy="70" r="4.5" fill="#2c5f97"/>
+      <text x="42" y="74" font-size="13.5" font-weight="600" fill="#1c212b">web-agent (工程树)</text>
+      <text x="42" y="96" font-size="11.5" fill="#5c6572">~/gitRepo/waw · main · 12 快照 · 网盘已同步</text>
+
+      <rect x="12" y="122" width="324" height="58" rx="10" fill="#ffffff"/>
+      <circle cx="28" cy="144" r="4" fill="#8a929e"/>
+      <text x="42" y="148" font-size="13.5" font-weight="500" fill="#1c212b">waw-tools-rust</text>
+      <text x="42" y="168" font-size="11.5" fill="#8a929e">~/gitRepo/waw/native/waw-tools · 本地目录</text>
+
+      <line x1="20" y1="198" x2="328" y2="198" stroke="#f0f2f5"/>
+      <text x="22" y="226" font-size="12" font-weight="600" fill="#2c5f97">REMOTE AGENT 远端主机 (2 在线 / 1 离线)</text>
+
+      <!-- 当前选中的 Remote Agent 节点 -->
+      <rect x="12" y="240" width="324" height="76" rx="10" fill="#edf2f9" stroke="#2c5f97" stroke-width="1.5"/>
+      <circle cx="28" cy="264" r="4.5" fill="#22724e"/>
+      <text x="42" y="268" font-size="13.5" font-weight="700" fill="#1c212b">gpu-cluster-01</text>
+      <text x="318" y="268" text-anchor="end" font-size="11.5" font-weight="600" fill="#22724e">11 ms</text>
+      <text x="42" y="290" font-size="11.5" fill="#5c6572">10.24.0.18 · /srv/llm-bench</text>
+      <text x="42" y="306" font-size="11" fill="#2c5f97">SSH Supervisor + Go Worker v0.7.0</text>
+
+      <rect x="12" y="326" width="324" height="68" rx="10" fill="#ffffff"/>
+      <circle cx="28" cy="350" r="4.5" fill="#22724e"/>
+      <text x="42" y="354" font-size="13.5" font-weight="600" fill="#1c212b">home-nas-dev</text>
+      <text x="318" y="354" text-anchor="end" font-size="11.5" fill="#22724e">24 ms</text>
+      <text x="42" y="376" font-size="11.5" fill="#5c6572">WS 逆连 (dial-ws) · /workspace/bdy</text>
+
+      <rect x="12" y="402" width="324" height="64" rx="10" fill="#ffffff"/>
+      <circle cx="28" cy="426" r="4.5" fill="#8a929e"/>
+      <text x="42" y="430" font-size="13.5" fill="#5c6572">staging-runner-02</text>
+      <text x="318" y="430" text-anchor="end" font-size="11" fill="#8a929e">休眠</text>
+      <text x="42" y="450" font-size="11.5" fill="#8a929e">HTTP 长轮询 · 上次心跳 3 小时前</text>
+    </g>
+
+    <!-- 中列：所选工作区 / Remote Agent 深度技术细节与诊断 -->
+    <g transform="translate(404, 92)">
+      <rect width="536" height="732" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="28" y="38" font-size="15" font-weight="700" fill="#1c212b">gpu-cluster-01 · 远端节点详情</text>
+      <rect x="424" y="19" width="84" height="24" rx="12" fill="#e8f5ee"/>
+      <text x="466" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="#22724e">● 守护健康</text>
+      <line x1="28" y1="56" x2="508" y2="56" stroke="#f0f2f5"/>
+
+      <text x="28" y="90" font-size="12" fill="#8a929e">信任与密钥边界</text>
+      <text x="28" y="114" font-size="13" fill="#1c212b">仅运行无 UI Go 工具面（fs / shell / apply_patch）；LLM 调用与 API Key 始终留在本机</text>
+
+      <g transform="translate(28, 138)">
+        <rect width="230" height="74" rx="12" fill="#f5f6f8"/>
+        <text x="16" y="26" font-size="11.5" fill="#5c6572">传输协议 / 心跳 RTT</text>
+        <text x="16" y="52" font-size="16" font-weight="700" fill="#1c212b">SSH + Stdio · 11 ms</text>
+
+        <rect x="250" y="0" width="230" height="74" rx="12" fill="#f5f6f8"/>
+        <text x="266" y="26" font-size="11.5" fill="#5c6572">远端平台与 Worker</text>
+        <text x="266" y="52" font-size="16" font-weight="700" fill="#1c212b">linux/amd64 · v0.7.0</text>
+      </g>
+
+      <text x="28" y="250" font-size="12" fill="#8a929e">主工作根目录与可写围栏 (primaryRoot &amp; writableRoots)</text>
+      <rect x="28" y="262" width="480" height="64" rx="10" fill="#f5f6f8"/>
+      <text x="44" y="288" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#1c212b">primary:  /srv/llm-bench</text>
+      <text x="44" y="312" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">extra:    /mnt/datasets/eval-2026 (只读挂载)</text>
+
+      <text x="28" y="364" font-size="12" fill="#8a929e">远端工具面能力状态</text>
+      <rect x="28" y="376" width="480" height="92" rx="10" fill="#f5f6f8"/>
+      <text x="44" y="404" font-size="12.5" fill="#1c212b">✓ 文件系统与补丁 (fs::* / cmd::apply_patch 走远端适配器)</text>
+      <text x="44" y="430" font-size="12.5" fill="#1c212b">✓ 终端作业与进程树回收 (shell::exec 隔离会话组)</text>
+      <text x="44" y="454" font-size="12.5" fill="#1c212b">✓ Spec 文档读写透传 (remoteSpecIo)</text>
+
+      <!-- 运维操作按钮行 -->
+      <g transform="translate(28, 496)">
+        <rect x="0" y="0" width="118" height="36" rx="10" fill="#2c5f97"/>
+        <text x="59" y="23" text-anchor="middle" font-size="12.5" font-weight="600" fill="#ffffff">在此节点新对话</text>
+        <rect x="130" y="0" width="108" height="36" rx="10" fill="#f3f5f8"/>
+        <text x="184" y="23" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c212b">测速与重连</text>
+        <rect x="250" y="0" width="118" height="36" rx="10" fill="#f3f5f8"/>
+        <text x="309" y="23" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1c212b">编辑可写目录</text>
+      </g>
+    </g>
+
+    <!-- 右列：该节点/项目的全量对话检索与并行任务明细 -->
+    <g transform="translate(960, 92)">
+      <rect width="444" height="732" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="24" y="38" font-size="15" font-weight="700" fill="#1c212b">节点对话与并行任务 (4)</text>
+      <rect x="24" y="54" width="396" height="36" rx="9" fill="#f5f6f8"/>
+      <text x="40" y="77" font-size="12.5" fill="#8a929e">按标题、分支或工具记录全文筛选…</text>
+
+      <g transform="translate(16, 108)">
+        <rect width="412" height="74" rx="10" fill="#edf2f9"/>
+        <text x="16" y="26" font-size="13.5" font-weight="600" fill="#1c212b">分布式推理吞吐基准压测</text>
+        <text x="16" y="46" font-size="12" fill="#5c6572">刚刚 · 正在后台收集 cargo bench 火焰图</text>
+        <text x="16" y="64" font-size="11" fill="#2c5f97">并行子会话: 2 个活跃 · 上下文 32.4k / 200k</text>
+      </g>
+
+      <g transform="translate(16, 194)">
+        <rect width="412" height="68" rx="10" fill="#f8fafc"/>
+        <text x="16" y="26" font-size="13.5" font-weight="600" fill="#1c212b">CUDA 环境与容器挂载巡检</text>
+        <text x="16" y="48" font-size="12" fill="#5c6572">2 小时前 · 14 次工具调用 · 已完成</text>
+      </g>
+
+      <g transform="translate(16, 274)">
+        <rect width="412" height="68" rx="10" fill="#f8fafc"/>
+        <text x="16" y="26" font-size="13.5" font-weight="600" fill="#1c212b">清理远端旧数据集缓存</text>
+        <text x="16" y="48" font-size="12" fill="#5c6572">昨天 · HITL 已审批释放 48 GB</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- 动态光标与点击水波纹 -->
   <g class="guide-cursor">
+    <circle cx="0" cy="0" r="6" fill="none" stroke="#2c5f97" stroke-width="2.2" class="tap-ring"/>
     <path d="M0 0L0 18L4.8 14L8.6 21.4L11.6 20L7.8 12.6L14 12.6Z" fill="#1c212b" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
   </g>
 </svg>
