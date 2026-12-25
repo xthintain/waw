@@ -74,22 +74,22 @@
     <circle cx="0" cy="0" r="5" fill="#2c5f97"/>
   </g>
 
-  <!-- ═══ 状态 1 (0 - 22%)：置顶中央无圆点、无外框，工具运行中文字本身不透明度降低又升高循环 ═══ -->
+  <!-- ═══ 状态 1 (0 - 22%)：置顶中央无圆点、无外框，默认 60% 不透明度并在此基础上做呼吸循环 ═══ -->
   <g opacity="1">
     <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="1;1;0;0;1" keyTimes="0;0.210;0.230;0.985;1"/>
     <ellipse cx="720" cy="34" rx="300" ry="26" fill="url(#topFeather)"/>
     <g filter="url(#textLift)">
       <g opacity="1">
         <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="1;1;0;0;1" keyTimes="0;0.095;0.115;0.985;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 0;0 0;0 -9;0 9;0 0" keyTimes="0;0.095;0.115;0.985;1"/>
-        <text x="720" y="36" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b">
-          <animate attributeName="opacity" values="1;0.26;1" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
+        <text x="720" y="36" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b" opacity="0.6">
+          <animate attributeName="opacity" values="0.6;0.18;0.6" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
           访问 /login 填入测试凭证并触发 401 响应
         </text>
       </g>
       <g opacity="0">
         <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.115;0.135;0.205;0.225;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.115;0.135;0.205;0.225;1"/>
-        <text x="720" y="36" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b">
-          <animate attributeName="opacity" values="1;0.26;1" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
+        <text x="720" y="36" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b" opacity="0.6">
+          <animate attributeName="opacity" values="0.6;0.18;0.6" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
           测量行内错误提示 DOM 几何位置与视口越界集合
         </text>
       </g>
@@ -108,8 +108,8 @@
     <text x="128" y="454" text-anchor="middle" font-size="11.5" fill="#6f7886" opacity="0.78">切换「输出 ↔ 界面」</text>
 
     <g transform="translate(260, 26)" filter="url(#scrimCardLift)">
-      <!-- 已完成态：无前导圆点，稳定不透明度 -->
-      <text x="460" y="14" text-anchor="middle" font-size="13" font-weight="600" fill="#e6eaf0">登录页行内错误核对已完成</text>
+      <!-- 已完成态：无前导圆点，保持默认 60% 不透明度 -->
+      <text x="460" y="14" text-anchor="middle" font-size="13" font-weight="600" fill="#e6eaf0" opacity="0.6">登录页行内错误核对已完成</text>
 
       <g transform="translate(408, 52)">
         <path d="M14 0 H498 A14 14 0 0 1 512 14 V39 A3 3 0 0 1 509 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#1c2736" stroke="#3a4d66" stroke-width="1"/>
@@ -183,47 +183,47 @@
     <circle cx="0" cy="0" r="5" fill="#6ea8e0"/>
   </g>
 
-  <!-- ═══ 状态 3 (48% - 56%)：回归全屏界面（无前导圆点，完成态稳定文字） ═══ -->
+  <!-- ═══ 状态 3 (48% - 56%)：回归全屏界面（无前导圆点，默认 60% 稳定不透明度） ═══ -->
   <g opacity="0">
     <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.475;0.495;0.545;0.565;1"/>
     <ellipse cx="720" cy="34" rx="230" ry="24" fill="url(#topFeather)"/>
     <g filter="url(#textLift)">
-      <text x="720" y="36" text-anchor="middle" font-size="13" font-weight="600" fill="#1c212b">已核对登录页 · 点击或按 Alt+Space 展开聊天输出</text>
+      <text x="720" y="36" text-anchor="middle" font-size="13" font-weight="600" fill="#1c212b" opacity="0.6">已核对登录页 · 点击或按 Alt+Space 展开聊天输出</text>
     </g>
   </g>
 
-  <!-- ═══ 状态 4 (57% - 98%)：动作流页面（无前导圆点，运行中工具文字以不透明度降低又升高循环作为运行状态！） ═══ -->
+  <!-- ═══ 状态 4 (57% - 98%)：动作流页面（置顶文字默认 60% 不透明度，运行中做 0.6 -> 0.18 -> 0.6 呼吸循环！） ═══ -->
   <g opacity="0">
     <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.565;0.585;0.965;0.985;1"/>
     <rect width="1440" height="860" fill="#f5f6f8"/>
 
-    <!-- 置顶中央：去掉了圆点 ●，运行中的工具 description 文字自身做不透明度 1 -> 0.26 -> 1 呼吸循环！ -->
+    <!-- 置顶中央：默认 60% 不透明度，运行中在此基础上做 0.6 -> 0.18 -> 0.6 呼吸循环 -->
     <g>
       <g opacity="0">
         <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.575;0.595;0.650;0.668;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.575;0.595;0.650;0.668;1"/>
-        <text x="720" y="37" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b">
-          <animate attributeName="opacity" values="1;0.26;1" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
+        <text x="720" y="37" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b" opacity="0.6">
+          <animate attributeName="opacity" values="0.6;0.18;0.6" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
           更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)
         </text>
       </g>
       <g opacity="0">
         <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.672;0.690;0.745;0.763;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.672;0.690;0.745;0.763;1"/>
-        <text x="720" y="37" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b">
-          <animate attributeName="opacity" values="1;0.26;1" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
+        <text x="720" y="37" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b" opacity="0.6">
+          <animate attributeName="opacity" values="0.6;0.18;0.6" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
           访问 /login 填入测试凭证并触发 401 响应
         </text>
       </g>
       <g opacity="0">
         <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.767;0.785;0.840;0.858;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.767;0.785;0.840;0.858;1"/>
-        <text x="720" y="37" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b">
-          <animate attributeName="opacity" values="1;0.26;1" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
+        <text x="720" y="37" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1c212b" opacity="0.6">
+          <animate attributeName="opacity" values="0.6;0.18;0.6" keyTimes="0;0.5;1" dur="1.35s" repeatCount="indefinite"/>
           测量行内错误提示 DOM 几何位置与视口越界集合
         </text>
       </g>
-      <!-- 工具运行结束：不透明度不再呼吸波动，稳定常亮表示已完成 -->
+      <!-- 工具运行结束：保持默认 60% 稳定不透明度 -->
       <g opacity="0">
         <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.862;0.880;0.965;0.985;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.862;0.880;0.965;0.985;1"/>
-        <text x="720" y="37" text-anchor="middle" font-size="13" font-weight="600" fill="#5c6572">已完成 3 项验证动作</text>
+        <text x="720" y="37" text-anchor="middle" font-size="13" font-weight="600" fill="#1c212b" opacity="0.6">已完成 3 项验证动作</text>
       </g>
     </g>
 
