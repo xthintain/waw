@@ -1,7 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" font-family="'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei UI', system-ui, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" font-family="'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">
   <title>理念一：设置跟随 UI（复用现有聊天正文样式 + 工具 Bar 去除框体 + 模型切换内嵌打开模型弹窗）</title>
   <defs>
-    <!-- 现有 desktop chat.css .response-body-rail 渐变：#3a7bc8 -> #2c5f97 -> #1e4a78 -->
     <linearGradient id="responseRail" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#3a7bc8"/>
       <stop offset="55%" stop-color="#2c5f97"/>
@@ -15,90 +14,12 @@
     </filter>
   </defs>
 
-  <style>
-    /* 12s 循环：
-       0%  - 20%  展示复用现有设计的聊天正文格式（.user 气泡 + 无框化工具 Bar + 3px 蓝轨 .response-body + .quick-replies + .ask 输入框）
-       20% - 54%  点击 .ask 右侧的 ModelPicker → 弹出模型菜单（底部内嵌「⚙ 模型与供应商设置…」）
-       54% - 88%  点击内嵌设置行 → 就地打开「模型设置弹窗」
-       88% - 100% 关闭弹窗，焦点回到输入框 ModelPicker
-    */
-    .picker-active { animation: pickerAct 12s infinite; }
-    @keyframes pickerAct {
-      0%, 14% { opacity: 0; }
-      18%, 53% { opacity: 1; }
-      57%, 88% { opacity: 0; }
-      91%, 97% { opacity: 1; }
-      100% { opacity: 0; }
-    }
-
-    .model-menu { animation: menuPop 12s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes menuPop {
-      0%, 19% { opacity: 0; transform: translateY(10px); }
-      23%, 51% { opacity: 1; transform: translateY(0px); }
-      55%, 100% { opacity: 0; transform: translateY(6px); }
-    }
-
-    .menu-gear-hover { animation: gearHi 12s infinite; }
-    @keyframes gearHi {
-      0%, 36% { opacity: 0; }
-      40%, 52% { opacity: 1; }
-      55%, 100% { opacity: 0; }
-    }
-
-    .hub-scrim { animation: hubScrimAnim 12s ease infinite; }
-    @keyframes hubScrimAnim {
-      0%, 52% { opacity: 0; }
-      57%, 86% { opacity: 1; }
-      91%, 100% { opacity: 0; }
-    }
-
-    .hub-dialog { animation: hubDlgAnim 12s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes hubDlgAnim {
-      0%, 53% { opacity: 0; transform: translateY(16px); }
-      58%, 85% { opacity: 1; transform: translateY(0px); }
-      90%, 100% { opacity: 0; transform: translateY(10px); }
-    }
-
-    .ptr-layer { animation: ptrMove 12s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-    @keyframes ptrMove {
-      0%   { transform: translate(720px, 500px); }
-      16%  { transform: translate(1018px, 796px); }
-      22%  { transform: translate(1018px, 796px); }
-      41%  { transform: translate(960px, 718px); }
-      50%  { transform: translate(960px, 718px); }
-      65%  { transform: translate(830px, 404px); }
-      81%  { transform: translate(1024px, 622px); }
-      86%  { transform: translate(1024px, 622px); }
-      94%  { transform: translate(1018px, 796px); }
-      100% { transform: translate(720px, 500px); }
-    }
-
-    .ptr-ripple { animation: ptrRip 12s infinite; }
-    @keyframes ptrRip {
-      0%, 18% { r: 4px; opacity: 0; }
-      20% { r: 6px; opacity: 0.9; }
-      24% { r: 20px; opacity: 0; }
-      47% { r: 4px; opacity: 0; }
-      49% { r: 6px; opacity: 0.9; }
-      53% { r: 22px; opacity: 0; }
-      81% { r: 4px; opacity: 0; }
-      83% { r: 6px; opacity: 0.9; }
-      87%, 100% { r: 22px; opacity: 0; }
-    }
-  </style>
-
-  <!-- 页面底色：沿用 desktop 浅色工作面 #f5f6f8（无常驻左侧栏，无全局设置按钮） -->
   <rect width="1440" height="860" fill="#f5f6f8"/>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       1. 顶栏 .thread-head（复用 chat.css：左 .who 标题+副标 / 右 .ctx-line + WAW 品牌标）
-       ══════════════════════════════════════════════════════════════════ -->
+  <!-- 1. 顶栏 .thread-head -->
   <g transform="translate(260, 20)">
-    <!-- 左：壳层项目切换锚点融入 .who -->
     <text x="0" y="20" font-size="16" font-weight="600" fill="#1c212b">登录页的错误提示</text>
     <text x="0" y="38" font-size="12" fill="#5c6572">web-agent · Ctrl+P 切换项目 / Remote Agent</text>
-
-    <!-- 右：上下文计量 .ctx-line + .thread-brand-mark -->
     <text x="836" y="26" text-anchor="end" font-size="12" fill="#8a929e">
       <tspan fill="#1c212b" font-weight="600">14.2k</tspan> / 200k   <tspan fill="#5c6572">7%</tspan>
     </text>
@@ -109,87 +30,65 @@
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       2. 正文交互区 .log（100% 复用当前正文样式，仅去除工具 Bar 的框体效果！）
-       ══════════════════════════════════════════════════════════════════ -->
+  <!-- 2. 正文交互区（复用现有样式，工具 Bar 去除框体） -->
   <g transform="translate(260, 88)">
-
-    <!-- 2.1 用户消息气泡 .user（右对齐，#f2f6fb 底，#c9d7e8 1px 边，非对称圆角 14 14 3 14） -->
-    <g transform="translate(412, 0)">
-      <path d="M14 0 H494 A14 14 0 0 1 508 14 V39 A3 3 0 0 1 505 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#f2f6fb" stroke="#c9d7e8" stroke-width="1"/>
+    <!-- 用户气泡 .user -->
+    <g transform="translate(396, 0)">
+      <path d="M14 0 H510 A14 14 0 0 1 524 14 V39 A3 3 0 0 1 521 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#f2f6fb" stroke="#c9d7e8" stroke-width="1"/>
       <text x="16" y="26" font-size="15" fill="#1c212b">检查登录表单 401 刷新竞争，并准备切高推理模型复核方案</text>
     </g>
 
-    <!-- 2.2 助手回合 .response（外层无气泡） -->
     <g transform="translate(0, 66)">
-
-      <!-- 思考行（去框体融入态 .think-card[data-style='ambient']） -->
+      <!-- 无框思考行 -->
       <g transform="translate(4, 0)">
         <circle cx="5" cy="9" r="3" fill="#8a929e"/>
-        <text x="16" y="13" font-size="12" font-weight="500" fill="#5c6572">思考</text>
-        <text x="48" y="13" font-size="11" fill="#8a929e">1.4s</text>
-        <text x="82" y="13" font-size="12" fill="#1c212b" opacity="0.72">核对 auth.store.ts 的 refreshSession 并发锁与 LoginPage 错误清理时机…</text>
-        <text x="904" y="13" text-anchor="end" font-size="10" fill="#8a929e">▸</text>
+        <text x="18" y="13" font-size="12" font-weight="500" fill="#5c6572">思考</text>
+        <text x="50" y="13" font-size="11" fill="#8a929e">1.4s</text>
+        <text x="86" y="13" font-size="12" fill="#1c212b" opacity="0.72">核对 auth.store.ts 的 refreshSession 并发锁与 LoginPage 错误清理时机…</text>
+        <text x="912" y="13" text-anchor="end" font-size="10" fill="#8a929e">▸</text>
       </g>
 
-      <!-- 工具 Bar（.tool-batch 去除白底与 1px 矩形框体！展开态仅保留左侧 1px 竖向引导线） -->
+      <!-- 无框工具 Bar（去除白底与 1px 外框） -->
       <g transform="translate(0, 28)">
-        <!-- 批次头：无 border、无白底框 -->
         <text x="6" y="15" font-size="11" fill="#8a929e">▾</text>
-        <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">fs::read_file</text>
-        <text x="114" y="15" font-size="12.5" font-weight="450" fill="#1c212b">读取 LoginPage.tsx 与 auth.store.ts 核对 401 分支</text>
-        <rect x="424" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
-        <text x="436" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+1</text>
-        <text x="912" y="15" text-anchor="end" font-size="11" font-weight="500" fill="#22724e">Done</text>
+        <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">fs::read_file</text>
+        <text x="136" y="15" font-size="12.5" font-weight="500" fill="#1c212b">读取 LoginPage.tsx 与 auth.store.ts 核对 401 分支</text>
+        <rect x="468" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
+        <text x="480" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+1</text>
+        <text x="912" y="15" text-anchor="end" font-size="11" font-weight="600" fill="#22724e">Done</text>
 
-        <!-- 展开子行：无卡片框，仅左侧 1px 细竖线 + 6px 状态圆点 -->
         <line x1="12" y1="24" x2="12" y2="68" stroke="#d8dfe9" stroke-width="1"/>
 
         <circle cx="26" cy="35" r="3" fill="#22724e"/>
-        <text x="38" y="39" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">code::map</text>
-        <text x="112" y="39" font-size="12" fill="#1c212b">追踪 ensureFreshAccessToken 调用链 (--depth 2)</text>
+        <text x="38" y="39" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">code::map</text>
+        <text x="196" y="39" font-size="12" fill="#1c212b">追踪 ensureFreshAccessToken 调用链 (--depth 2)</text>
         <text x="912" y="39" text-anchor="end" font-size="11" fill="#8a929e">0.4s  ▸</text>
 
         <circle cx="26" cy="59" r="3" fill="#22724e"/>
-        <text x="38" y="63" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">fs::read_file</text>
-        <text x="128" y="63" font-size="12" fill="#1c212b">web/src/pages/LoginPage.tsx (L18–L96)</text>
+        <text x="38" y="63" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">fs::read_file</text>
+        <text x="196" y="63" font-size="12" fill="#1c212b">读取 web/src/pages/LoginPage.tsx (L18–L96)</text>
         <text x="912" y="63" text-anchor="end" font-size="11" fill="#8a929e">0.1s  ▸</text>
       </g>
 
-      <!-- 2.3 正文卡 .response-body（完整复用现有设计：左 3px 蓝色渐变竖轨 + 2px 12px 12px 2px 圆角容器 + Markdown 排版） -->
+      <!-- 助手正文卡 .response-body（复用左 3px 蓝轨 + 圆角白底容器） -->
       <g transform="translate(0, 110)">
-        <!-- 容器底与 1px 描边（圆角左 2px 右 12px） -->
         <path d="M2 0 H908 A12 12 0 0 1 920 12 V206 A12 12 0 0 1 908 218 H2 A2 2 0 0 1 0 216 V2 A2 2 0 0 1 2 0 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
-        <!-- 左侧 3px 标志性蓝色渐变竖轨 .response-body-rail -->
         <path d="M2 0 H3 V218 H2 A2 2 0 0 1 0 216 V2 A2 2 0 0 1 2 0 Z" fill="url(#responseRail)"/>
-
-        <!-- .response-body-main > .markdown-body -->
         <g transform="translate(18, 26)">
           <text x="0" y="0" font-size="15" font-weight="600" fill="#1c212b">已定位 401 错误提示闪烁根因</text>
-
           <text x="0" y="28" font-size="15" fill="#2a313c">当登录接口返回 401 时，存在两处并发状态写回：</text>
+          <text x="12" y="58" font-size="14.5" fill="#2a313c">1. 全局拦截器触发 <tspan font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" font-size="13" fill="#2c5f97" font-weight="600">refreshSession()</tspan> 失败后清空了表单状态；</text>
+          <text x="12" y="86" font-size="14.5" fill="#2a313c">2. 组件内 <tspan font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" font-size="13" fill="#2c5f97" font-weight="600">LoginPage.tsx</tspan> 刚写入的行内错误随即被重挂载冲掉。</text>
 
-          <!-- Markdown 列表 + .md-inline-code (#e8eaee 行内代码底块) -->
-          <text x="14" y="58" font-size="14.5" fill="#2a313c">1. 全局拦截器触发</text>
-          <rect x="138" y="43" width="128" height="20" rx="4" fill="#e8eaee"/>
-          <text x="144" y="57" font-size="13" font-family="'Cascadia Mono', Consolas, monospace" fill="#1c212b">refreshSession()</text>
-          <text x="272" y="58" font-size="14.5" fill="#2a313c">失败后清空了表单状态；</text>
-
-          <text x="14" y="86" font-size="14.5" fill="#2a313c">2. 组件内</text>
-          <rect x="82" y="71" width="114" height="20" rx="4" fill="#e8eaee"/>
-          <text x="88" y="85" font-size="13" font-family="'Cascadia Mono', Consolas, monospace" fill="#1c212b">LoginPage.tsx</text>
-          <text x="202" y="86" font-size="14.5" fill="#2a313c">刚写入的行内错误随即被重挂载冲掉。</text>
-
-          <!-- Markdown 深色代码块 pre (#1c212b 底，#f7efe6 字) -->
           <rect x="0" y="104" width="882" height="54" rx="10" fill="#1c212b"/>
-          <text x="14" y="126" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">// 仅在已持有有效 refreshToken 时才走静默刷新，避免登录表单被重挂载</text>
-          <text x="14" y="146" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#f7efe6">if (isLoginEndpoint(req.url)) return Promise.reject(err)</text>
+          <text x="14" y="126" font-size="12.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">// 仅在已持有有效 refreshToken 时才走静默刷新，避免登录表单被重挂载</text>
+          <text x="14" y="146" font-size="12.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#f7efe6">if (isLoginEndpoint(req.url)) return Promise.reject(err)</text>
 
-          <text x="0" y="180" font-size="14" fill="#5c6572">可在右下模型选择器直接切换模型，或点击其菜单内的「模型设置」调整供应商。</text>
+          <text x="0" y="180" font-size="13.5" fill="#5c6572">设置跟随 UI：点击右下模型选择器，即可在其菜单内直接打开模型与供应商设置弹窗。</text>
         </g>
       </g>
 
-      <!-- 2.4 轮末快捷选项 .quick-replies（完整复用 chat.css 现有卡片样式） -->
+      <!-- .quick-replies -->
       <g transform="translate(0, 344)">
         <text x="2" y="12" font-size="12" fill="#5c6572">下一步建议</text>
         <g transform="translate(0, 22)">
@@ -205,50 +104,40 @@
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       3. 底部输入框 .composer > .ask（100% 复用 composer.css 现有布局）
-       ══════════════════════════════════════════════════════════════════ -->
+  <!-- 3. 底部输入框 .composer > .ask -->
   <g transform="translate(260, 770)">
     <rect width="920" height="52" rx="14" fill="#ffffff" stroke="#e6e9ee"/>
-
-    <!-- 左：.attach 回形针 -->
     <g transform="translate(14, 15)" fill="none" stroke="#6b7482" stroke-width="1.6" stroke-linecap="round">
       <path d="M13.5 6.5l-5.8 5.8a2.5 2.5 0 0 1-3.5-3.5l6.5-6.5a4 4 0 0 1 5.7 5.7l-6.6 6.5a5.5 5.5 0 0 1-7.8-7.8l5.8-5.7"/>
     </g>
-
-    <!-- 中：textarea 占位符 -->
     <text x="48" y="31" font-size="14" fill="#8a929e">接着改…</text>
 
-    <!-- 右 1：ReasoningPicker (.reasoning-picker-trigger) -->
     <g transform="translate(632, 10)">
       <rect width="74" height="32" rx="10" fill="#f3f5f8"/>
       <circle cx="16" cy="16" r="4.5" fill="none" stroke="#6b7785" stroke-width="1.4"/>
       <text x="28" y="20" font-size="12" font-weight="600" fill="#1c212b">High</text>
     </g>
 
-    <!-- 右 2：ModelPicker (.model-picker-trigger) -->
     <g transform="translate(712, 10)">
-      <rect x="-2" y="-2" width="158" height="36" rx="12" fill="none" stroke="#2c5f97" stroke-width="1.8" class="picker-active"/>
+      <rect x="-2" y="-2" width="158" height="36" rx="12" fill="none" stroke="#2c5f97" stroke-width="1.8" opacity="0">
+        <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.140;0.180;0.520;0.560;1"/>
+      </rect>
       <rect width="154" height="32" rx="10" fill="#f3f5f8"/>
       <text x="12" y="20" font-size="12" font-weight="600" fill="#1c212b">Claude 4.5 Sonnet</text>
-      <text x="136" y="20" font-size="10" fill="#8b95a5">▾</text>
+      <text x="138" y="20" font-size="10" fill="#8b95a5">▾</text>
     </g>
 
-    <!-- 右 3：发送键 .send (36x36 rx=12 #2c5f97) -->
     <g transform="translate(874, 8)">
       <rect width="36" height="36" rx="12" fill="#2c5f97"/>
       <path d="M18 25V11M12 17l6-6 6 6" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       阶段 2：点击 ModelPicker 展开现有 .model-picker-menu + 内嵌「打开模型设置弹窗」UI
-       ══════════════════════════════════════════════════════════════════ -->
-  <g class="model-menu">
+  <!-- 阶段 2：模型切换下拉菜单 + 内嵌「打开模型与供应商设置…」UI（默认 opacity=0） -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.180;0.220;0.510;0.550;1"/>
     <g transform="translate(814, 464)" filter="url(#menuShadow)">
       <rect width="320" height="296" rx="12" fill="#ffffff" stroke="#e7ebf0"/>
-
-      <!-- Anthropic 分组 -->
       <text x="16" y="26" font-size="11" font-weight="600" fill="#6b7785">Anthropic</text>
       <rect x="8" y="34" width="304" height="44" rx="8" fill="#eef4ff"/>
       <text x="18" y="53" font-size="12" font-weight="600" fill="#1c212b">Claude 4.5 Sonnet</text>
@@ -261,7 +150,6 @@
       <text x="278" y="106" text-anchor="end" font-size="11" fill="#6b7785">200k</text>
       <circle cx="294" cy="102" r="4" fill="#22724e"/>
 
-      <!-- DeepSeek 分组 -->
       <line x1="12" y1="128" x2="308" y2="128" stroke="#f0f2f5"/>
       <text x="16" y="148" font-size="11" font-weight="600" fill="#6b7785">DeepSeek · Northlab</text>
       <text x="18" y="172" font-size="12" font-weight="600" fill="#1c212b">DeepSeek V3.2</text>
@@ -271,10 +159,11 @@
 
       <line x1="12" y1="206" x2="308" y2="206" stroke="#e7ebf0"/>
 
-      <!-- 核心设计点：在模型切换菜单内直接加一个 UI 去打开模型弹窗 -->
       <g transform="translate(8, 216)">
         <rect width="304" height="68" rx="9" fill="#f5f7fa"/>
-        <rect width="304" height="68" rx="9" fill="#eef4ff" stroke="#2c5f97" stroke-width="1.5" class="menu-gear-hover"/>
+        <rect width="304" height="68" rx="9" fill="#eef4ff" stroke="#2c5f97" stroke-width="1.5" opacity="0">
+          <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.360;0.400;0.510;0.550;1"/>
+        </rect>
         <g transform="translate(14, 24)" fill="none" stroke="#2c5f97" stroke-width="1.6">
           <circle cx="9" cy="9" r="3"/>
           <path d="M9 1.5v2.2M9 14.3v2.2M1.5 9h2.2M14.3 9h2.2M3.8 3.8l1.5 1.5M12.7 12.7l1.5 1.5M14.2 3.8l-1.5 1.5M5.3 12.7l-1.5 1.5"/>
@@ -286,22 +175,19 @@
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       阶段 3：就地唤起的专属「模型设置弹窗」（不再是集中式全局大杂烩设置弹窗）
-       ══════════════════════════════════════════════════════════════════ -->
-  <rect width="1440" height="860" fill="#1c212b" fill-opacity="0.32" class="hub-scrim"/>
-
-  <g class="hub-dialog">
+  <!-- 阶段 3：就地唤起的专属模型配置弹窗（默认 opacity=0） -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.530;0.570;0.860;0.910;1"/>
+    <rect width="1440" height="860" fill="#1c212b" fill-opacity="0.32"/>
     <g transform="translate(340, 158)" filter="url(#dialogShadow)">
       <rect width="760" height="504" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
       <text x="26" y="38" font-size="16" font-weight="600" fill="#1c212b">模型与供应商</text>
-      <text x="136" y="38" font-size="12" fill="#5c6572">由模型切换菜单唤起</text>
+      <text x="142" y="38" font-size="12" fill="#5c6572">由模型切换菜单唤起</text>
       <rect x="682" y="20" width="44" height="22" rx="6" fill="#f0f2f5"/>
       <text x="704" y="35" text-anchor="middle" font-size="11" fill="#5c6572">Esc</text>
       <line x1="0" y1="58" x2="760" y2="58" stroke="#eef0f4"/>
       <line x1="210" y1="58" x2="210" y2="444" stroke="#eef0f4"/>
 
-      <!-- 左栏：仅供应商列表 -->
       <rect x="14" y="74" width="182" height="36" rx="8" fill="#edf2f9"/>
       <text x="28" y="97" font-size="13" font-weight="600" fill="#1c212b">Anthropic</text>
       <text x="28" y="137" font-size="13" fill="#5c6572">DeepSeek · Northlab</text>
@@ -310,9 +196,7 @@
       <rect x="14" y="392" width="182" height="34" rx="8" fill="#f5f6f8"/>
       <text x="105" y="414" text-anchor="middle" font-size="12" font-weight="600" fill="#2c5f97">+ 新增供应商</text>
 
-      <!-- 右栏：凭据与型号开关 -->
       <text x="238" y="90" font-size="14" font-weight="600" fill="#1c212b">Anthropic Messages 接入</text>
-
       <text x="238" y="122" font-size="12" fill="#5c6572">Base URL</text>
       <rect x="238" y="130" width="492" height="36" rx="8" fill="#f5f6f8" stroke="#e2e8f0"/>
       <text x="252" y="153" font-size="12.5" fill="#1c212b">https://api.anthropic.com/v1</text>
@@ -325,13 +209,13 @@
       <text x="238" y="272" font-size="12" fill="#5c6572">启用型号</text>
       <rect x="238" y="282" width="492" height="44" rx="8" fill="#f5f6f8"/>
       <text x="254" y="309" font-size="13" font-weight="600" fill="#1c212b">Claude 4.5 Sonnet</text>
-      <text x="392" y="309" font-size="11.5" fill="#5c6572">200k · Extended Thinking</text>
+      <text x="410" y="309" font-size="11.5" fill="#5c6572">200k · Extended Thinking</text>
       <rect x="678" y="293" width="38" height="22" rx="11" fill="#2c5f97"/>
       <circle cx="705" cy="304" r="8" fill="#ffffff"/>
 
       <rect x="238" y="336" width="492" height="44" rx="8" fill="#f5f6f8"/>
       <text x="254" y="363" font-size="13" font-weight="600" fill="#1c212b">Claude 4.5 Opus</text>
-      <text x="392" y="363" font-size="11.5" fill="#5c6572">200k · 深度推理</text>
+      <text x="410" y="363" font-size="11.5" fill="#5c6572">200k · 深度推理</text>
       <rect x="678" y="347" width="38" height="22" rx="11" fill="#2c5f97"/>
       <circle cx="705" cy="358" r="8" fill="#ffffff"/>
 
@@ -342,9 +226,11 @@
     </g>
   </g>
 
-  <!-- 动态光标 -->
-  <g class="ptr-layer">
-    <circle cx="0" cy="0" r="6" fill="none" stroke="#2c5f97" stroke-width="2" class="ptr-ripple"/>
+  <!-- 原生 SMIL 动态光标（初始位置显式在 (720, 500)，绝不落回左上角 0,0） -->
+  <g transform="translate(720, 500)">
+    <animateTransform attributeName="transform" type="translate" dur="12s" repeatCount="indefinite"
+      values="720 500; 1018 796; 1018 796; 960 718; 960 718; 830 404; 1012 630; 1012 630; 1018 796; 720 500"
+      keyTimes="0; 0.16; 0.23; 0.39; 0.51; 0.65; 0.81; 0.87; 0.95; 1"/>
     <path d="M0 0L0 18L4.8 14L8.6 21.4L11.6 20L7.8 12.6L14 12.6Z" fill="#1c212b" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
   </g>
 </svg>

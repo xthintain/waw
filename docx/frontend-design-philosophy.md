@@ -1,9 +1,10 @@
 # WAW 新一代前端设计理念：全息实景与跟随式交互（Holographic & Contextual UI）
 
 - **文档位置**：`docx/frontend-design-philosophy.md`
-- **动态预览图**：
+- **动态预览图（纯原生 SVG SMIL 动画，零 `<style>` 依赖，兼容严格 CSP 与各类 Markdown 预览器）**：
   - [`01-contextual-settings.svg`](./frontend-design-philosophy/01-contextual-settings.svg) —— 理念一：设置跟随 UI（复用现有聊天正文与 `.ask` 输入框样式，工具 Bar 去框体，模型切换内嵌打开模型弹窗）
-  - [`02-holographic-stage.svg`](./frontend-design-philosophy/02-holographic-stage.svg) —— 理念二：全息感受（置顶无框工具 `description` 随动作实时过渡 + 快照蒙版展开正常聊天页 + 动作流聚焦显字）
+  - [`02-holographic-stage.svg`](./frontend-design-philosophy/02-holographic-stage.svg) —— 理念二：全息感受四态全流程（全屏实景 + 置顶无框工具 `description` 随动作实时过渡 + 快照蒙版展开正常聊天页）
+  - [`04-action-stream-sync.svg`](./frontend-design-philosophy/04-action-stream-sync.svg) —— 理念二专项特写：动作流页面（从 0s 直接演示置顶工具 `description` 上浮接力过渡 + 下方无框工具行 1:1 逐拍跟进 + 右上恢复全屏按键聚焦显字）
   - [`03-ambient-plugins-workspace.svg`](./frontend-design-philosophy/03-ambient-plugins-workspace.svg) —— 理念三：插件与工作区极简归位（壁纸角落小弹窗 & 切换项目/Remote Agent 小弹窗，均带一键全屏展开详细细节 UI 按键）
 
 ---
@@ -77,6 +78,8 @@ stateDiagram-v2
 - **点击蒙版切换 / 点击关闭回归界面**：点击空白蒙版可切换「输出聚焦 ↔ 底层界面」状态；点击右上角 `×` 关闭模型输出展开层，重新把注意力交还给全屏界面；通过快捷键（`Alt + Space`）或置顶微字可再次切换。
 
 ### 2.3 动作流页面：`description` 过渡紧跟动作 + 「恢复全屏界面」聚焦显字
+
+![动作流页面专项动态预览](./frontend-design-philosophy/04-action-stream-sync.svg)
 
 - **置顶 `description` 过渡紧跟下方动作流**：
   - 在隐去浏览器/Document 实景的动作流页面（正常聊天页视角）中，置顶中央不再显示静态标题，而是**直接随每一次工具调用滑入对应的工具 `description`**；

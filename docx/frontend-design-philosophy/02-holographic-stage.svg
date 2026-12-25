@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" font-family="'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei UI', system-ui, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" font-family="'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">
   <title>理念二：全息感受（置顶无框工具 description 实时过渡跟上动作 + 快照蒙版展开聊天页 + 恢复全屏按键聚焦显字）</title>
   <defs>
     <linearGradient id="railGrad" x1="0" y1="0" x2="0" y2="1">
@@ -12,9 +12,9 @@
       <stop offset="100%" stop-color="#2c5f97"/>
     </linearGradient>
     <radialGradient id="topFeather" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0%" stop-color="#f5f6f8" stop-opacity="0.95"/>
-      <stop offset="68%" stop-color="#f5f6f8" stop-opacity="0.6"/>
-      <stop offset="100%" stop-color="#f5f6f8" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#f8fafc" stop-opacity="0.95"/>
+      <stop offset="68%" stop-color="#f8fafc" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0"/>
     </radialGradient>
     <filter id="textLift" x="-10%" y="-20%" width="120%" height="140%">
       <feDropShadow dx="0" dy="1" stdDeviation="3" flood-color="#ffffff" flood-opacity="0.9"/>
@@ -24,209 +24,7 @@
     </filter>
   </defs>
 
-  <style>
-    /* 20s 四态循环（重点强化动作流页置顶工具 description 随下方每一步动作实时过渡跟进！）：
-       0%  - 22%  状态 1（全屏实景舞台）：置顶无框展示工具 description 并随全屏光标动作实时切换（动作 A -> 动作 B）
-       22% - 46%  状态 2（操作结束 -> 全屏快照静止 + 蒙版遮住 + 展开正常聊天页聚焦模型输出）
-       46% - 56%  状态 3（点击蒙版/关闭 -> 蒙版撤去，重新聚焦回全屏界面）
-       56% - 100% 状态 4（动作流页面）：
-                  - 57% - 66% 动作 1 执行：置顶滑入工具 1 description「更新 web/src/pages/LoginPage.tsx 错误渲染分支」，下方第 1 行同步出现并运行
-                  - 66% - 75% 动作 2 执行：第 1 行变绿完成，置顶平滑切换为工具 2 description「访问 /login 填入测试凭证并触发 401 响应」，下方第 2 行(+1)同步跟上
-                  - 75% - 84% 动作 3 执行：第 2 行变绿完成，置顶平滑切换为工具 3 description「测量行内错误提示 DOM 几何位置与越界集合」，下方第 3 行(+2)同步跟上
-                  - 84% - 98% 动作 3 完成 -> 置顶柔和收尾，下方 3px 蓝轨 .response-body 正文卡紧随滑入；
-                              同时鼠标在 88% 移上右上角纯图标（56%-87% 未聚焦完全无文字），聚焦后滑出「恢复全屏界面」文字！
-    */
-
-    /* ─── 状态 1：全屏实景光标与置顶工具 description 两拍同步过渡 ─── */
-    .ai-pointer { animation: aiPtr 20s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-    @keyframes aiPtr {
-      0%   { opacity: 1; transform: translate(860px, 434px); }
-      9%   { opacity: 1; transform: translate(940px, 558px); }
-      12%  { opacity: 1; transform: translate(820px, 488px); }
-      20%  { opacity: 1; transform: translate(980px, 488px); }
-      23%, 100% { opacity: 0; transform: translate(980px, 488px); }
-    }
-
-    .dom-hit { animation: domHitAnim 20s infinite; }
-    @keyframes domHitAnim {
-      0%, 10% { opacity: 0.15; }
-      13%, 21% { opacity: 1; }
-      24%, 100% { opacity: 0.35; }
-    }
-
-    .s1-top-wrap { animation: s1Wrap 20s ease infinite; }
-    @keyframes s1Wrap {
-      0%, 21% { opacity: 1; }
-      23%, 98% { opacity: 0; }
-      100% { opacity: 1; }
-    }
-    .s1-desc-a { animation: s1DescA 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes s1DescA {
-      0%, 9%   { opacity: 1; transform: translateY(0px); }
-      12%, 100%{ opacity: 0; transform: translateY(-10px); }
-    }
-    .s1-desc-b { animation: s1DescB 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes s1DescB {
-      0%, 9%   { opacity: 0; transform: translateY(10px); }
-      12%, 21% { opacity: 1; transform: translateY(0px); }
-      23%, 100%{ opacity: 0; transform: translateY(-10px); }
-    }
-
-    .pulse-dot { animation: pDot 1.2s ease-in-out infinite; }
-    @keyframes pDot {
-      0%, 100% { r: 4px; opacity: 1; }
-      50% { r: 6.5px; opacity: 0.42; }
-    }
-
-    /* ─── 状态 2：全屏静止快照蒙版 + 展开正常聊天页 ─── */
-    .snapshot-overlay { animation: snapOv 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes snapOv {
-      0%, 21% { opacity: 0; }
-      25%, 44% { opacity: 1; }
-      48%, 100% { opacity: 0; }
-    }
-    .chat-expand-body { animation: chatExp 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes chatExp {
-      0%, 22% { opacity: 0; transform: translateY(-16px); }
-      26%, 44% { opacity: 1; transform: translateY(0px); }
-      48%, 100% { opacity: 0; transform: translateY(-10px); }
-    }
-    .scrim-click-wave { animation: scrimWave 20s infinite; }
-    @keyframes scrimWave {
-      0%, 41% { opacity: 0; }
-      43%, 46% { opacity: 1; }
-      48%, 100% { opacity: 0; }
-    }
-
-    /* ─── 状态 3：回归全屏界面检视 ─── */
-    .top-done-text { animation: topDoneAnim 20s ease infinite; }
-    @keyframes topDoneAnim {
-      0%, 46% { opacity: 0; transform: translateY(-6px); }
-      49%, 54% { opacity: 1; transform: translateY(0px); }
-      57%, 100% { opacity: 0; transform: translateY(-6px); }
-    }
-
-    /* ─── 状态 4：动作流页面（56% - 98%） ─── */
-    .action-chat-view { animation: actView 20s ease infinite; }
-    @keyframes actView {
-      0%, 55% { opacity: 0; }
-      58%, 97% { opacity: 1; }
-      100% { opacity: 0; }
-    }
-
-    /* 置顶中央：直接展示当前工具 description 的三段接力滑入滑出过渡（严格跟上下方动作！） */
-    .act-top-desc-1 { animation: actDesc1 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes actDesc1 {
-      0%, 56%  { opacity: 0; transform: translateY(10px); }
-      59%, 65% { opacity: 1; transform: translateY(0px); }
-      68%, 100%{ opacity: 0; transform: translateY(-10px); }
-    }
-    .act-top-desc-2 { animation: actDesc2 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes actDesc2 {
-      0%, 65%  { opacity: 0; transform: translateY(10px); }
-      68%, 74% { opacity: 1; transform: translateY(0px); }
-      77%, 100%{ opacity: 0; transform: translateY(-10px); }
-    }
-    .act-top-desc-3 { animation: actDesc3 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes actDesc3 {
-      0%, 74%  { opacity: 0; transform: translateY(10px); }
-      77%, 83% { opacity: 1; transform: translateY(0px); }
-      86%, 100%{ opacity: 0; transform: translateY(-10px); }
-    }
-    .act-top-desc-done { animation: actDescDone 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes actDescDone {
-      0%, 83%  { opacity: 0; transform: translateY(10px); }
-      86%, 97% { opacity: 1; transform: translateY(0px); }
-      100%     { opacity: 0; transform: translateY(-6px); }
-    }
-
-    /* 下方无框工具 Bar 的批次摘要头与三行动作 1:1 跟进动画 */
-    .batch-head-s1 { animation: bh1 20s infinite; }
-    .batch-head-s2 { animation: bh2 20s infinite; }
-    .batch-head-s3 { animation: bh3 20s infinite; }
-    .batch-head-done { animation: bh4 20s infinite; }
-    @keyframes bh1 { 0%,57%{opacity:0} 59%,66%{opacity:1} 67%,100%{opacity:0} }
-    @keyframes bh2 { 0%,66%{opacity:0} 68%,75%{opacity:1} 76%,100%{opacity:0} }
-    @keyframes bh3 { 0%,75%{opacity:0} 77%,84%{opacity:1} 85%,100%{opacity:0} }
-    @keyframes bh4 { 0%,84%{opacity:0} 86%,98%{opacity:1} 100%{opacity:0} }
-
-    /* 左侧引导竖线随动作行数延伸 */
-    .guide-line-grow { animation: lineGrow 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes lineGrow {
-      0%, 58%  { opacity: 0; }
-      60%, 98% { opacity: 1; }
-      100%     { opacity: 0; }
-    }
-
-    /* 第 1 行动作：59% 出现（运行蓝点）-> 67% 变完成绿点 */
-    .row-1-enter { animation: r1Enter 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes r1Enter {
-      0%, 57%  { opacity: 0; transform: translateY(8px); }
-      60%, 98% { opacity: 1; transform: translateY(0px); }
-      100%     { opacity: 0; }
-    }
-    .row-1-run { animation: r1Run 20s infinite; }
-    .row-1-ok  { animation: r1Ok 20s infinite; }
-    @keyframes r1Run { 0%,57%{opacity:0} 59%,66%{opacity:1} 67%,100%{opacity:0} }
-    @keyframes r1Ok  { 0%,66%{opacity:0} 67%,98%{opacity:1} 100%{opacity:0} }
-
-    /* 第 2 行动作：68% 紧跟置顶 description 2 出现（运行蓝点）-> 76% 变完成绿点 */
-    .row-2-enter { animation: r2Enter 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes r2Enter {
-      0%, 66%  { opacity: 0; transform: translateY(8px); }
-      69%, 98% { opacity: 1; transform: translateY(0px); }
-      100%     { opacity: 0; }
-    }
-    .row-2-run { animation: r2Run 20s infinite; }
-    .row-2-ok  { animation: r2Ok 20s infinite; }
-    @keyframes r2Run { 0%,66%{opacity:0} 68%,75%{opacity:1} 76%,100%{opacity:0} }
-    @keyframes r2Ok  { 0%,75%{opacity:0} 76%,98%{opacity:1} 100%{opacity:0} }
-
-    /* 第 3 行动作：77% 紧跟置顶 description 3 出现（运行蓝点）-> 85% 变完成绿点 */
-    .row-3-enter { animation: r3Enter 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes r3Enter {
-      0%, 75%  { opacity: 0; transform: translateY(8px); }
-      78%, 98% { opacity: 1; transform: translateY(0px); }
-      100%     { opacity: 0; }
-    }
-    .row-3-run { animation: r3Run 20s infinite; }
-    .row-3-ok  { animation: r3Ok 20s infinite; }
-    @keyframes r3Run { 0%,75%{opacity:0} 77%,84%{opacity:1} 85%,100%{opacity:0} }
-    @keyframes r3Ok  { 0%,84%{opacity:0} 85%,98%{opacity:1} 100%{opacity:0} }
-
-    /* 3 步动作一完成，85% 紧接着滑入 .response-body 正文卡与 .quick-replies */
-    .prose-follow-in { animation: proseIn 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes proseIn {
-      0%, 84%  { opacity: 0; transform: translateY(12px); }
-      87%, 98% { opacity: 1; transform: translateY(0px); }
-      100%     { opacity: 0; }
-    }
-
-    /* 右上角「恢复全屏界面」按键：56%-88% 鼠标未 focus 时完全不展示文字，89% 鼠标聚焦才滑出文字 */
-    .restore-text-focus { animation: restTxt 20s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-    @keyframes restTxt {
-      0%, 88% { opacity: 0; transform: translateX(6px); }
-      90%, 97% { opacity: 1; transform: translateX(0px); }
-      99%, 100% { opacity: 0; transform: translateX(6px); }
-    }
-    .restore-glyph-focus { animation: restGlyph 20s infinite; }
-    @keyframes restGlyph {
-      0%, 88% { opacity: 0.48; stroke: #5c6572; }
-      90%, 97% { opacity: 1; stroke: #2c5f97; }
-      99%, 100% { opacity: 0.48; stroke: #5c6572; }
-    }
-    .focus-demo-cursor { animation: fCur 20s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-    @keyframes fCur {
-      0%, 82%  { opacity: 0; transform: translate(960px, 320px); }
-      85%      { opacity: 1; transform: translate(960px, 320px); }
-      90%, 96% { opacity: 1; transform: translate(1396px, 34px); }
-      98%, 100%{ opacity: 0; transform: translate(1396px, 34px); }
-    }
-  </style>
-
-  <!-- ══════════════════════════════════════════════════════════════════
-       L1 基底：100% 全屏浏览器 / Document 实景舞台
-       ══════════════════════════════════════════════════════════════════ -->
+  <!-- L1 基底：100% 全屏浏览器 / Document 实景舞台 -->
   <rect width="1440" height="860" fill="#f8fafc"/>
 
   <g>
@@ -236,9 +34,9 @@
       <text x="36" y="82" font-size="13" fill="#9aa3b2">Browser 与 Document 直接全屏呈现，告别局促右侧栏</text>
       <line x1="36" y1="108" x2="512" y2="108" stroke="#2e3847"/>
       <text x="36" y="138" font-size="11.5" font-weight="600" fill="#6ea8e0">DOCUMENT · web/src/pages/LoginPage.tsx</text>
-      <text x="36" y="176" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">41 │ const [inlineErr, setInlineErr] = useState(null)</text>
-      <text x="36" y="206" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#3dba7e">42 │ + {inlineErr &amp;&amp; &lt;p role="alert"&gt;{inlineErr}&lt;/p&gt;}</text>
-      <text x="36" y="236" font-size="12.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">43 │ return &lt;LoginForm onSubmit={verify} /&gt;</text>
+      <text x="36" y="176" font-size="12.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">41 │ const [inlineErr, setInlineErr] = useState(null)</text>
+      <text x="36" y="206" font-size="12.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#3dba7e">42 │ + &#123;inlineErr &amp;&amp; &lt;p role="alert"&gt;&#123;inlineErr&#125;&lt;/p&gt;&#125;</text>
+      <text x="36" y="236" font-size="12.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">43 │ return &lt;LoginForm onSubmit=&#123;verify&#125; /&gt;</text>
       <text x="36" y="294" font-size="12" fill="#9aa3b2">BoundingClientRect 实测: left=692, right=1344, offscreen=[]</text>
     </g>
 
@@ -255,7 +53,9 @@
       <rect x="58" y="282" width="540" height="46" rx="10" fill="#fef3f2" stroke="#f07171"/>
       <text x="74" y="310" font-size="14" fill="#b42318">••••••••••</text>
 
-      <g class="dom-hit">
+      <g opacity="0.35">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite"
+          values="0.2;0.2;1;1;0.35;0.35" keyTimes="0;0.09;0.12;0.22;0.25;1"/>
         <text x="58" y="362" font-size="13.5" font-weight="600" fill="#b42318">⚠ 账号或密码不匹配，请核对后重试（行内提示已生效）</text>
         <line x1="58" y1="372" x2="412" y2="372" stroke="#2c5f97" stroke-width="2" stroke-dasharray="5 3"/>
       </g>
@@ -265,97 +65,97 @@
     </g>
   </g>
 
-  <g class="ai-pointer">
+  <!-- 全屏页面上的模型实时操作光标 -->
+  <g transform="translate(860, 434)" opacity="1">
+    <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="1;1;0;0;1" keyTimes="0;0.210;0.230;0.985;1"/>
+    <animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite"
+      values="860 434; 940 558; 820 488; 980 488; 860 434"
+      keyTimes="0; 0.09; 0.13; 0.22; 1"/>
     <circle cx="0" cy="0" r="20" fill="#3a7bc8" fill-opacity="0.18"/>
     <circle cx="0" cy="0" r="5" fill="#2c5f97"/>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       状态 1：置顶中央无框融合文字，直接展示工具 description 并随动作过渡
-       ══════════════════════════════════════════════════════════════════ -->
-  <g class="s1-top-wrap">
-    <ellipse cx="720" cy="34" rx="290" ry="26" fill="url(#topFeather)"/>
+  <!-- ═══ 状态 1 (0 - 22%)：置顶中央无框文字，直接展示工具 description 并随动作过渡 ═══ -->
+  <g opacity="1">
+    <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="1;1;0;0;1" keyTimes="0;0.210;0.230;0.985;1"/>
+    <ellipse cx="720" cy="34" rx="300" ry="26" fill="url(#topFeather)"/>
     <g filter="url(#textLift)">
-      <g class="s1-desc-a">
-        <circle cx="556" cy="30" r="4.5" fill="#2c5f97" class="pulse-dot"/>
-        <text x="572" y="35" font-size="13.5" font-weight="600" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应…</text>
+      <!-- 动作 A description (0 - 10%) -->
+      <g opacity="1">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="1;1;0;0;1" keyTimes="0;0.095;0.115;0.985;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 0;0 0;0 -9;0 9;0 0" keyTimes="0;0.095;0.115;0.985;1"/>
+        <circle cx="556" cy="30" r="4.5" fill="#2c5f97">
+          <animate attributeName="r" values="4;6.2;4" dur="1.3s" repeatCount="indefinite"/>
+        </circle>
+        <text x="574" y="35" font-size="13.5" font-weight="600" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应…</text>
       </g>
-      <g class="s1-desc-b">
-        <circle cx="540" cy="30" r="4.5" fill="#2c5f97" class="pulse-dot"/>
-        <text x="556" y="35" font-size="13.5" font-weight="600" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合…</text>
+      <!-- 动作 B description (11.5% - 21%，严格等动作 A 淡出后接力，绝不重叠！) -->
+      <g opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.115;0.135;0.205;0.225;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.115;0.135;0.205;0.225;1"/>
+        <circle cx="540" cy="30" r="4.5" fill="#2c5f97">
+          <animate attributeName="r" values="4;6.2;4" dur="1.3s" repeatCount="indefinite"/>
+        </circle>
+        <text x="558" y="35" font-size="13.5" font-weight="600" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合…</text>
       </g>
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       状态 2：操作结束 → 全屏界面快照静止加蒙版遮住 + 展开正常聊天页聚焦模型输出
-       ══════════════════════════════════════════════════════════════════ -->
-  <g class="snapshot-overlay">
-    <rect width="1440" height="860" fill="#0d121a" fill-opacity="0.82"/>
+  <!-- ═══ 状态 2 (24% - 45%)：操作结束 → 全屏静止快照加蒙版 + 展开正常聊天页 ═══ -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.225;0.255;0.445;0.475;1"/>
+    <rect width="1440" height="860" fill="#0d121a" fill-opacity="0.91"/>
 
     <g transform="translate(1392, 26)" stroke="#9aa3b2" stroke-width="1.8" stroke-linecap="round">
       <path d="M0 0l12 12M12 0L0 12"/>
     </g>
-
     <text x="128" y="434" text-anchor="middle" font-size="12" fill="#9aa3b2" opacity="0.78">点击空白蒙版</text>
     <text x="128" y="454" text-anchor="middle" font-size="11.5" fill="#6f7886" opacity="0.78">切换「输出 ↔ 界面」</text>
 
-    <g class="chat-expand-body" transform="translate(260, 26)" filter="url(#scrimCardLift)">
+    <g transform="translate(260, 26)" filter="url(#scrimCardLift)">
       <circle cx="384" cy="10" r="4" fill="#3dba7e"/>
       <text x="398" y="14" font-size="13" font-weight="600" fill="#e6eaf0">登录页行内错误核对已完成</text>
 
-      <!-- 用户气泡 .user -->
-      <g transform="translate(424, 52)">
-        <path d="M14 0 H482 A14 14 0 0 1 496 14 V39 A3 3 0 0 1 493 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#1c2736" stroke="#3a4d66" stroke-width="1"/>
+      <g transform="translate(408, 52)">
+        <path d="M14 0 H498 A14 14 0 0 1 512 14 V39 A3 3 0 0 1 509 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#1c2736" stroke="#3a4d66" stroke-width="1"/>
         <text x="16" y="26" font-size="15" fill="#e6eaf0">把登录页的错误提示改成行内，并在浏览器里核对几何边界。</text>
       </g>
 
-      <!-- 无框工具 Bar -->
       <g transform="translate(0, 118)">
         <text x="6" y="15" font-size="11" fill="#6f7886">▾</text>
-        <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">browser::evaluate</text>
-        <text x="144" y="15" font-size="12.5" fill="#e6eaf0">测量行内错误提示 DOM 几何位置与视口越界集合</text>
-        <rect x="436" y="3" width="24" height="16" rx="8" fill="#222a35"/>
-        <text x="448" y="14" text-anchor="middle" font-size="11" fill="#9aa3b2">+2</text>
+        <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">browser::evaluate</text>
+        <text x="164" y="15" font-size="12.5" fill="#e6eaf0">测量行内错误提示 DOM 几何位置与视口越界集合</text>
+        <rect x="468" y="3" width="24" height="16" rx="8" fill="#222a35"/>
+        <text x="480" y="14" text-anchor="middle" font-size="11" fill="#9aa3b2">+2</text>
         <text x="916" y="15" text-anchor="end" font-size="11" font-weight="500" fill="#3dba7e">Done</text>
 
         <line x1="12" y1="24" x2="12" y2="86" stroke="#2e3847" stroke-width="1"/>
         <circle cx="26" cy="34" r="3" fill="#3dba7e"/>
-        <text x="38" y="38" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">cmd::apply_patch</text>
-        <text x="154" y="38" font-size="12" fill="#c3cdda">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
+        <text x="38" y="38" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">cmd::apply_patch</text>
+        <text x="198" y="38" font-size="12" fill="#c3cdda">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
         <text x="916" y="38" text-anchor="end" font-size="11" fill="#6f7886">0.6s  ▸</text>
 
         <circle cx="26" cy="56" r="3" fill="#3dba7e"/>
-        <text x="38" y="60" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">browser::fill_submit</text>
-        <text x="172" y="60" font-size="12" fill="#c3cdda">访问 /login 填入测试凭证并触发 401 响应</text>
+        <text x="38" y="60" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">browser::fill_submit</text>
+        <text x="198" y="60" font-size="12" fill="#c3cdda">访问 /login 填入测试凭证并触发 401 响应</text>
         <text x="916" y="60" text-anchor="end" font-size="11" fill="#6f7886">1.4s  ▸</text>
 
         <circle cx="26" cy="78" r="3" fill="#3dba7e"/>
-        <text x="38" y="82" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#9aa3b2">browser::evaluate</text>
-        <text x="156" y="82" font-size="12" fill="#c3cdda">测量行内错误提示 DOM 几何位置与视口越界集合</text>
+        <text x="38" y="82" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#9aa3b2">browser::evaluate</text>
+        <text x="198" y="82" font-size="12" fill="#c3cdda">测量行内错误提示 DOM 几何位置与视口越界集合</text>
         <text x="916" y="82" text-anchor="end" font-size="11" fill="#6f7886">0.8s  ▸</text>
       </g>
 
-      <!-- .response-body -->
       <g transform="translate(0, 220)">
         <path d="M2 0 H908 A12 12 0 0 1 920 12 V188 A12 12 0 0 1 908 200 H2 A2 2 0 0 1 0 198 V2 A2 2 0 0 1 2 0 Z" fill="#1a2029" fill-opacity="0.95" stroke="#2e3847" stroke-width="1"/>
         <path d="M2 0 H3 V200 H2 A2 2 0 0 1 0 198 V2 A2 2 0 0 1 2 0 Z" fill="url(#railGradDark)"/>
         <g transform="translate(18, 28)">
           <text x="0" y="0" font-size="15" font-weight="600" fill="#f2f7ff">验证完成：登录错误提示已改为行内展示且几何无越界</text>
           <text x="0" y="30" font-size="15" fill="#e6eaf0">已在 8787 真实页面完成提交与视口测量：</text>
-          <text x="14" y="60" font-size="14.5" fill="#c3cdda">• 密码框下方即时渲染</text>
-          <rect x="164" y="45" width="152" height="20" rx="4" fill="#222a35"/>
-          <text x="170" y="59" font-size="13" font-family="'Cascadia Mono', Consolas, monospace" fill="#e6eaf0">p[role="alert"]</text>
-          <text x="322" y="60" font-size="14.5" fill="#c3cdda">，表单高度稳定不跳动；</text>
-          <text x="14" y="88" font-size="14.5" fill="#c3cdda">• 视口 1440×860 下</text>
-          <rect x="150" y="73" width="128" height="20" rx="4" fill="#222a35"/>
-          <text x="156" y="87" font-size="13" font-family="'Cascadia Mono', Consolas, monospace" fill="#e6eaf0">offscreen = []</text>
-          <text x="284" y="88" font-size="14.5" fill="#c3cdda">，无遮挡或横向滚动条；</text>
+          <text x="12" y="60" font-size="14.5" fill="#c3cdda">• 密码框下方即时渲染 <tspan font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" font-size="13" fill="#6ea8e0" font-weight="600">p[role="alert"]</tspan> ，表单高度稳定不跳动；</text>
+          <text x="12" y="88" font-size="14.5" fill="#c3cdda">• 视口 1440×860 测量 <tspan font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" font-size="13" fill="#6ea8e0" font-weight="600">offscreen = []</tspan> ，无遮挡或横向滚动条；</text>
           <text x="0" y="124" font-size="13.5" fill="#9aa3b2">点击周围静止蒙版或右上角 × 可直接回到背后的登录页面，按 Alt+Space 随时再次切换。</text>
         </g>
       </g>
 
-      <!-- .quick-replies -->
       <g transform="translate(0, 438)">
         <text x="2" y="12" font-size="12" fill="#9aa3b2">下一步建议</text>
         <rect x="0" y="22" width="212" height="48" rx="12" fill="#1a2029" stroke="#2e3847"/>
@@ -366,7 +166,6 @@
         <text x="234" y="59" font-size="11" fill="#6f7886">vitest run chat-page</text>
       </g>
 
-      <!-- .composer > .ask -->
       <g transform="translate(0, 738)">
         <rect width="920" height="52" rx="14" fill="#1a2029" stroke="#2e3847"/>
         <g transform="translate(14, 15)" fill="none" stroke="#9aa3b2" stroke-width="1.6" stroke-linecap="round">
@@ -383,15 +182,16 @@
     </g>
   </g>
 
-  <g class="scrim-click-wave" transform="translate(132, 396)">
+  <!-- 点击蒙版切换涟漪 (42% - 46%) -->
+  <g transform="translate(132, 396)" opacity="0">
+    <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.415;0.430;0.455;0.470;1"/>
     <circle cx="0" cy="0" r="24" fill="#6ea8e0" fill-opacity="0.22"/>
     <circle cx="0" cy="0" r="5" fill="#6ea8e0"/>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       状态 3：点击蒙版后回到全屏界面
-       ══════════════════════════════════════════════════════════════════ -->
-  <g class="top-done-text">
+  <!-- ═══ 状态 3 (48% - 56%)：回归全屏界面 ═══ -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.475;0.495;0.545;0.565;1"/>
     <ellipse cx="720" cy="34" rx="230" ry="24" fill="url(#topFeather)"/>
     <g filter="url(#textLift)">
       <circle cx="592" cy="30" r="4" fill="#22724e"/>
@@ -399,46 +199,51 @@
     </g>
   </g>
 
-  <!-- ══════════════════════════════════════════════════════════════════
-       状态 4：动作流页面（核心修正：置顶中央直接展示工具 description 做上浮淡入淡出过渡，
-       并且严格与下方每一步工具动作的新增、完成状态 1:1 同步推进！）
-       ══════════════════════════════════════════════════════════════════ -->
-  <g class="action-chat-view">
+  <!-- ═══ 状态 4 (57% - 98%)：动作流页面（置顶工具 description 严格互斥接力过渡，1:1 跟上下方动作！） ═══ -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.565;0.585;0.965;0.985;1"/>
     <rect width="1440" height="860" fill="#f5f6f8"/>
 
-    <!-- 置顶中央：无框自然融合，不再写静态「动作流」，而是直接展示当前工具 description 并跟上每一步动作！ -->
+    <!-- 置顶中央：四段严格互斥的滑入滑出过渡（每段先淡出归零，下一段才滑入，绝无任何时刻重叠！） -->
     <g>
-      <!-- 第 1 步工具 description -->
-      <g class="act-top-desc-1">
-        <circle cx="542" cy="32" r="4.5" fill="#2c5f97" class="pulse-dot"/>
-        <text x="558" y="37" font-size="13.5" font-weight="600" fill="#1c212b">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
+      <g opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.575;0.595;0.650;0.668;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.575;0.595;0.650;0.668;1"/>
+        <circle cx="536" cy="32" r="4.5" fill="#2c5f97"/>
+        <text x="554" y="37" font-size="13.5" font-weight="600" fill="#1c212b">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
       </g>
-      <!-- 第 2 步工具 description -->
-      <g class="act-top-desc-2">
-        <circle cx="572" cy="32" r="4.5" fill="#2c5f97" class="pulse-dot"/>
-        <text x="588" y="37" font-size="13.5" font-weight="600" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应</text>
+      <g opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.672;0.690;0.745;0.763;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.672;0.690;0.745;0.763;1"/>
+        <circle cx="568" cy="32" r="4.5" fill="#2c5f97"/>
+        <text x="586" y="37" font-size="13.5" font-weight="600" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应</text>
       </g>
-      <!-- 第 3 步工具 description -->
-      <g class="act-top-desc-3">
-        <circle cx="556" cy="32" r="4.5" fill="#2c5f97" class="pulse-dot"/>
-        <text x="572" y="37" font-size="13.5" font-weight="600" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
+      <g opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.767;0.785;0.840;0.858;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.767;0.785;0.840;0.858;1"/>
+        <circle cx="552" cy="32" r="4.5" fill="#2c5f97"/>
+        <text x="570" y="37" font-size="13.5" font-weight="600" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
       </g>
-      <!-- 3 步全部完成时的自然收束 -->
-      <g class="act-top-desc-done">
-        <circle cx="628" cy="32" r="4" fill="#22724e"/>
-        <text x="642" y="37" font-size="13" font-weight="600" fill="#22724e">已完成 3 项验证动作</text>
+      <g opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.862;0.880;0.965;0.985;1"/><animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite" values="0 9;0 9;0 0;0 0;0 -9;0 -9" keyTimes="0;0.862;0.880;0.965;0.985;1"/>
+        <circle cx="634" cy="32" r="4" fill="#22724e"/>
+        <text x="648" y="37" font-size="13" font-weight="600" fill="#22724e">已完成 3 项验证动作</text>
       </g>
     </g>
 
-    <!-- 右上角「恢复全屏界面」按键：未 focus 时只有纯图标无文字，focus 时才展开文字 -->
+    <!-- 右上角「恢复全屏界面」按键：显式带 stroke="#5c6572"，未 focus 时纯图标无文字，90% 鼠标聚焦才显出文字！ -->
     <g transform="translate(1392, 24)">
-      <text x="-12" y="13" text-anchor="end" font-size="12.5" font-weight="600" fill="#2c5f97" class="restore-text-focus">恢复全屏界面</text>
-      <g class="restore-glyph-focus" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <text x="-12" y="13" text-anchor="end" font-size="12.5" font-weight="600" fill="#2c5f97" opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.885;0.905;0.965;0.985;1"/>
+        恢复全屏界面
+      </text>
+      <g fill="none" stroke="#5c6572" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" opacity="0.55">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite"
+          values="0.55;0.55;1;1;0.55" keyTimes="0;0.885;0.905;0.97;1"/>
+        <animate attributeName="stroke" dur="20s" repeatCount="indefinite"
+          values="#5c6572;#5c6572;#2c5f97;#2c5f97;#5c6572" keyTimes="0;0.885;0.905;0.97;1"/>
         <path d="M0 5V0h5M11 0h5v5M16 11v5h-5M5 16H0v-5"/>
       </g>
     </g>
 
-    <!-- 聊天主列：下方无框工具 Bar 严格跟上置顶 description 逐行生长！ -->
+    <!-- 聊天主列：无框工具 Bar 与置顶 description 1:1 同步推进 -->
     <g transform="translate(260, 72)">
       <text x="0" y="18" font-size="16" font-weight="600" fill="#1c212b">登录页的错误提示</text>
       <text x="0" y="36" font-size="12" fill="#5c6572">web-agent</text>
@@ -446,100 +251,126 @@
         <tspan fill="#1c212b" font-weight="600">14.8k</tspan> / 200k   <tspan fill="#5c6572">7%</tspan>
       </text>
 
-      <!-- 用户气泡 .user -->
-      <g transform="translate(424, 62)">
-        <path d="M14 0 H482 A14 14 0 0 1 496 14 V39 A3 3 0 0 1 493 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#f2f6fb" stroke="#c9d7e8" stroke-width="1"/>
+      <g transform="translate(408, 62)">
+        <path d="M14 0 H498 A14 14 0 0 1 512 14 V39 A3 3 0 0 1 509 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#f2f6fb" stroke="#c9d7e8" stroke-width="1"/>
         <text x="16" y="26" font-size="15" fill="#1c212b">把登录页的错误提示改成行内，并在浏览器里核对几何边界。</text>
       </g>
 
-      <!-- 无框工具 Bar：批次头实时跟随最新一步工具 description 更新 (+1 -> +2 -> Done) -->
       <g transform="translate(0, 128)">
-        <!-- 批次头状态 1（正在跑第 1 步） -->
-        <g class="batch-head-s1">
+        <!-- 四段严格互斥的批次摘要头 -->
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.575;0.590;0.655;0.668;1"/>
           <text x="6" y="15" font-size="11" fill="#8a929e">▾</text>
-          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">cmd::apply_patch</text>
-          <text x="140" y="15" font-size="12.5" font-weight="500" fill="#1c212b">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
+          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">cmd::apply_patch</text>
+          <text x="156" y="15" font-size="12.5" font-weight="500" fill="#1c212b">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
           <text x="916" y="15" text-anchor="end" font-size="11" font-weight="600" fill="#2c5f97">Running</text>
         </g>
 
-        <!-- 批次头状态 2（正在跑第 2 步，+1） -->
-        <g class="batch-head-s2">
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.672;0.685;0.750;0.763;1"/>
           <text x="6" y="15" font-size="11" fill="#8a929e">▾</text>
-          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">browser::fill_submit</text>
-          <text x="160" y="15" font-size="12.5" font-weight="500" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应</text>
-          <rect x="404" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
-          <text x="416" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+1</text>
+          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">browser::fill_submit</text>
+          <text x="184" y="15" font-size="12.5" font-weight="500" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应</text>
+          <rect x="466" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
+          <text x="478" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+1</text>
           <text x="916" y="15" text-anchor="end" font-size="11" font-weight="600" fill="#2c5f97">Running</text>
         </g>
 
-        <!-- 批次头状态 3（正在跑第 3 步，+2） -->
-        <g class="batch-head-s3">
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.767;0.780;0.845;0.858;1"/>
           <text x="6" y="15" font-size="11" fill="#8a929e">▾</text>
-          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">browser::evaluate</text>
-          <text x="144" y="15" font-size="12.5" font-weight="500" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
-          <rect x="432" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
-          <text x="444" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+2</text>
+          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">browser::evaluate</text>
+          <text x="164" y="15" font-size="12.5" font-weight="500" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
+          <rect x="468" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
+          <text x="480" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+2</text>
           <text x="916" y="15" text-anchor="end" font-size="11" font-weight="600" fill="#2c5f97">Running</text>
         </g>
 
-        <!-- 批次头完成态（Done） -->
-        <g class="batch-head-done">
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.862;0.875;0.965;0.985;1"/>
           <text x="6" y="15" font-size="11" fill="#8a929e">▾</text>
-          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">browser::evaluate</text>
-          <text x="144" y="15" font-size="12.5" font-weight="450" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
-          <rect x="432" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
-          <text x="444" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+2</text>
-          <text x="916" y="15" text-anchor="end" font-size="11" font-weight="500" fill="#22724e">Done</text>
+          <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">browser::evaluate</text>
+          <text x="164" y="15" font-size="12.5" font-weight="500" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
+          <rect x="468" y="3" width="24" height="16" rx="8" fill="#e8ebf0"/>
+          <text x="480" y="14" text-anchor="middle" font-size="11" fill="#5c6572">+2</text>
+          <text x="916" y="15" text-anchor="end" font-size="11" font-weight="600" fill="#22724e">Done</text>
         </g>
 
-        <!-- 左侧细竖线 -->
-        <line x1="12" y1="24" x2="12" y2="90" stroke="#d8dfe9" stroke-width="1" class="guide-line-grow"/>
+        <!-- 左侧细竖线随动作行数增长 -->
+        <line x1="12" y1="24" x2="12" y2="90" stroke="#d8dfe9" stroke-width="1">
+          <animate attributeName="y2" dur="20s" repeatCount="indefinite"
+            values="42;42;66;66;90;90" keyTimes="0;0.66;0.69;0.76;0.79;1"/>
+        </line>
 
-        <!-- 子行 1：与置顶 description 1 同步出现，完成后变绿 -->
-        <g class="row-1-enter">
-          <circle cx="26" cy="36" r="3.5" fill="#2c5f97" class="row-1-run"/>
-          <circle cx="26" cy="36" r="3" fill="#22724e" class="row-1-ok"/>
-          <text x="38" y="40" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">cmd::apply_patch</text>
-          <text x="154" y="40" font-size="12" fill="#1c212b">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
-          <text x="916" y="40" text-anchor="end" font-size="11" fill="#2c5f97" class="row-1-run">执行中…</text>
-          <text x="916" y="40" text-anchor="end" font-size="11" fill="#8a929e" class="row-1-ok">0.6s  ▸</text>
+        <!-- 子行 1 (x=198 统一对齐，彻底消除文字贴连；右侧「执行中…」与「0.6s ▸」严格互斥！) -->
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.575;0.595;0.965;0.985;1"/>
+          <circle cx="26" cy="36" r="3.2" fill="#2c5f97">
+            <animate attributeName="fill" dur="20s" repeatCount="indefinite"
+              values="#2c5f97;#2c5f97;#22724e;#22724e" keyTimes="0;0.66;0.675;1"/>
+          </circle>
+          <text x="38" y="40" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">cmd::apply_patch</text>
+          <text x="198" y="40" font-size="12" fill="#1c212b">更新 web/src/pages/LoginPage.tsx 错误渲染分支 (+14 -9)</text>
+          <text x="916" y="40" text-anchor="end" font-size="11" fill="#2c5f97" opacity="0">
+            <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.575;0.590;0.655;0.668;1"/>
+            执行中…
+          </text>
+          <text x="916" y="40" text-anchor="end" font-size="11" fill="#8a929e" opacity="0">
+            <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.672;0.685;0.965;0.985;1"/>
+            0.6s  ▸
+          </text>
         </g>
 
-        <!-- 子行 2：与置顶 description 2 同步出现，完成后变绿 -->
-        <g class="row-2-enter">
-          <circle cx="26" cy="60" r="3.5" fill="#2c5f97" class="row-2-run"/>
-          <circle cx="26" cy="60" r="3" fill="#22724e" class="row-2-ok"/>
-          <text x="38" y="64" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">browser::fill_submit</text>
-          <text x="172" y="64" font-size="12" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应</text>
-          <text x="916" y="64" text-anchor="end" font-size="11" fill="#2c5f97" class="row-2-run">执行中…</text>
-          <text x="916" y="64" text-anchor="end" font-size="11" fill="#8a929e" class="row-2-ok">1.4s  ▸</text>
+        <!-- 子行 2 -->
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.672;0.692;0.965;0.985;1"/>
+          <circle cx="26" cy="60" r="3.2" fill="#2c5f97">
+            <animate attributeName="fill" dur="20s" repeatCount="indefinite"
+              values="#2c5f97;#2c5f97;#22724e;#22724e" keyTimes="0;0.755;0.77;1"/>
+          </circle>
+          <text x="38" y="64" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">browser::fill_submit</text>
+          <text x="198" y="64" font-size="12" fill="#1c212b">访问 /login 填入测试凭证并触发 401 响应</text>
+          <text x="916" y="64" text-anchor="end" font-size="11" fill="#2c5f97" opacity="0">
+            <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.672;0.685;0.750;0.763;1"/>
+            执行中…
+          </text>
+          <text x="916" y="64" text-anchor="end" font-size="11" fill="#8a929e" opacity="0">
+            <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.767;0.780;0.965;0.985;1"/>
+            1.4s  ▸
+          </text>
         </g>
 
-        <!-- 子行 3：与置顶 description 3 同步出现，完成后变绿 -->
-        <g class="row-3-enter">
-          <circle cx="26" cy="84" r="3.5" fill="#2c5f97" class="row-3-run"/>
-          <circle cx="26" cy="84" r="3" fill="#22724e" class="row-3-ok"/>
-          <text x="38" y="88" font-size="11.5" font-family="'Cascadia Mono', Consolas, monospace" fill="#5c6572">browser::evaluate</text>
-          <text x="156" y="88" font-size="12" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
-          <text x="916" y="88" text-anchor="end" font-size="11" fill="#2c5f97" class="row-3-run">执行中…</text>
-          <text x="916" y="88" text-anchor="end" font-size="11" fill="#8a929e" class="row-3-ok">0.8s  ▸</text>
+        <!-- 子行 3 -->
+        <g opacity="0">
+          <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.767;0.787;0.965;0.985;1"/>
+          <circle cx="26" cy="84" r="3.2" fill="#2c5f97">
+            <animate attributeName="fill" dur="20s" repeatCount="indefinite"
+              values="#2c5f97;#2c5f97;#22724e;#22724e" keyTimes="0;0.85;0.865;1"/>
+          </circle>
+          <text x="38" y="88" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">browser::evaluate</text>
+          <text x="198" y="88" font-size="12" fill="#1c212b">测量行内错误提示 DOM 几何位置与视口越界集合</text>
+          <text x="916" y="88" text-anchor="end" font-size="11" fill="#2c5f97" opacity="0">
+            <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.767;0.780;0.845;0.858;1"/>
+            执行中…
+          </text>
+          <text x="916" y="88" text-anchor="end" font-size="11" fill="#8a929e" opacity="0">
+            <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.862;0.875;0.965;0.985;1"/>
+            0.8s  ▸
+          </text>
         </g>
       </g>
 
-      <!-- 3 步动作完成后，紧接着滑入现有样式的 .response-body 正文卡与 .quick-replies -->
-      <g class="prose-follow-in">
+      <!-- 3 步动作完成后滑入正文卡 .response-body 与 .quick-replies（用 tspan 渲染行内代码，零遮挡！） -->
+      <g opacity="0">
+        <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.862;0.885;0.965;0.985;1"/>
         <g transform="translate(0, 236)">
           <path d="M2 0 H908 A12 12 0 0 1 920 12 V168 A12 12 0 0 1 908 180 H2 A2 2 0 0 1 0 178 V2 A2 2 0 0 1 2 0 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
           <path d="M2 0 H3 V180 H2 A2 2 0 0 1 0 178 V2 A2 2 0 0 1 2 0 Z" fill="url(#railGrad)"/>
-
           <g transform="translate(18, 28)">
             <text x="0" y="0" font-size="15" font-weight="600" fill="#1c212b">行内错误提示已替换并核对完毕</text>
             <text x="0" y="30" font-size="15" fill="#2a313c">浏览器界面展示已隐去，所有验证步骤均在后台完成后汇总至此：</text>
-            <text x="14" y="60" font-size="14.5" fill="#2a313c">• 错误提示紧贴密码输入框渲染，无弹窗遮挡；</text>
-            <text x="14" y="88" font-size="14.5" fill="#2a313c">• 1440×860 视口测量</text>
-            <rect x="144" y="73" width="126" height="20" rx="4" fill="#e8eaee"/>
-            <text x="150" y="87" font-size="13" font-family="'Cascadia Mono', Consolas, monospace" fill="#1c212b">offscreen = []</text>
-            <text x="276" y="88" font-size="14.5" fill="#2a313c">，移至右上角图标即可恢复全屏。</text>
+            <text x="12" y="60" font-size="14.5" fill="#2a313c">• 错误提示紧贴密码输入框渲染，无弹窗遮挡；</text>
+            <text x="12" y="88" font-size="14.5" fill="#2a313c">• 1440×860 视口测量 <tspan font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" font-size="13" fill="#2c5f97" font-weight="600">offscreen = []</tspan> ，移至右上角图标即可恢复全屏。</text>
           </g>
         </g>
 
@@ -571,8 +402,12 @@
       </g>
     </g>
 
-    <!-- 鼠标在最后移向右上角纯图标，触发 focus 展示「恢复全屏界面」文字 -->
-    <g class="focus-demo-cursor">
+    <!-- 鼠标在最后移向右上角纯图标，触发 focus 展示「恢复全屏界面」（显式初始坐标与 opacity="0"，绝不卡在左上角 0,0！） -->
+    <g transform="translate(960, 320)" opacity="0">
+      <animate attributeName="opacity" dur="20s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.840;0.860;0.965;0.985;1"/>
+      <animateTransform attributeName="transform" type="translate" dur="20s" repeatCount="indefinite"
+        values="960 320; 960 320; 1396 34; 1396 34"
+        keyTimes="0; 0.855; 0.90; 1"/>
       <path d="M0 0L0 18L4.8 14L8.6 21.4L11.6 20L7.8 12.6L14 12.6Z" fill="#1c212b" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
     </g>
   </g>
