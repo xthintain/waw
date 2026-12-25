@@ -5,7 +5,7 @@
  * stage over a dimmed scrim so long design trees and docs are comfortable to
  * review without crowding the chat.
  */
-import { useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { getDesignTreeVersion, subscribeDesignTrees } from '../../agent/design-tree-store'
 import {
   closeWorkshop,
@@ -26,18 +26,6 @@ export function DesignTreeStage() {
 
   const open = getHolographicUi().activeWorkshop === 'design-tree'
   const tree = designTreeForSession(session.id)
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      closeWorkshop()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open])
 
   if (!open) return null
 

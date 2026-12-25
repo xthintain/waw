@@ -2,10 +2,17 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { StrictMode, useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getHolographicUi, resetHolographicUi, toggleScrimChat } from './agent/holographic-ui-store'
+import {
+  getHolographicUi,
+  openPluginSettings,
+  openPopover,
+  resetHolographicUi,
+  toggleScrimChat,
+} from './agent/holographic-ui-store'
 import { closeNodeTree, nodeTreeUi, openNodeTree } from './agent/tree-store'
 import { App } from './App'
 import { matchesEvent } from './command/keys'
+import { makeProject } from './fixtures'
 import { NodeTreeVitals } from './overlays/nodetree/NodeTreeVitals'
 import { ModeDock } from './sidebar/ModeDock'
 import { DesktopProvider, useDesktop } from './store'
@@ -358,5 +365,101 @@ describe('Desktop holographic & contextual UI overhaul', () => {
     const manageTab = tabs.find((tab) => tab.textContent?.trim() === '模型与供应商')
     expect(manageTab?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('.model-dialog-manage')).not.toBeNull()
+  })
+
+  it('closes palette/dialog on Escape before scrim or popovers and clears scrim on leaving focus mode', () => {
+    const { container, api } = renderShell()
+
+    // Enter focus mode and open scrim chat + CommandPalette + dialog checks.
+    act(() => {
+      api().setMode('focus')
+    })
+    act(() => {
+      toggleScrimChat()
+      api().dispatch({ type: 'palette', open: true })
+    })
+    expect(getHolographicUi().scrimOpen).toBe(true)
+    expect(container.querySelector('.palette')).not.toBeNull()
+
+    // First Esc closes CommandPalette, leaving scrimOpen true.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(container.querySelector('.palette')).toBeNull()
+    expect(getHolographicUi().scrimOpen).toBe(true)
+
+    // Open Model dialog on top of scrim; Esc closes dialog first, leaving scrimOpen true.
+    act(() => {
+      api().dispatch({ type: 'dialog', dialog: 'model' })
+    })
+    expect(container.querySelector('.model-modal')).not.toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(container.querySelector('.model-modal')).toBeNull()
+    expect(getHolographicUi().scrimOpen).toBe(true)
+
+    // Leaving focus mode automatically clears scrimOpen so standard mode Esc is never swallowed.
+    act(() => {
+      api().setMode('standard')
+    })
+    expect(getHolographicUi().scrimOpen).toBe(false)
+
+    // Even when a popover is open underneath CommandPalette, Esc closes CommandPalette first.
+    act(() => {
+      openPopover('capabilities')
+      openPluginSettings('waw.browser')
+      api().dispatch({ type: 'palette', open: true })
+    })
+    expect(container.querySelector('.palette')).not.toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(container.querySelector('.palette')).toBeNull()
+    expect(getHolographicUi().activePopover).toBe('capabilities')
+  })
+
+  it('toggles CapabilitiesPopover closed on second mousedown+click of .composer-cap-btn', () => {
+    const { container } = renderShell()
+    const capBtn = container.querySelector('.composer-cap-btn') as HTMLButtonElement
+    expect(capBtn).not.toBeNull()
+
+    // First real pointer click sequence: mousedown -> click opens popover.
+    fireEvent.mouseDown(capBtn)
+    fireEvent.click(capBtn)
+    expect(getHolographicUi().activePopover).toBe('capabilities')
+    expect(container.querySelector('.cap-popover')).not.toBeNull()
+
+    // Second real pointer click sequence on the same button must close it (not close+reopen).
+    fireEvent.mouseDown(capBtn)
+    fireEvent.click(capBtn)
+    expect(getHolographicUi().activePopover).toBeNull()
+    expect(container.querySelector('.cap-popover')).toBeNull()
+  })
+
+  it('creates and selects a new session when clicking a sessionless remote project in WorkspacePopover', () => {
+    const { container, api } = renderShell()
+    const remoteProj = makeProject({
+      id: 'remote-empty',
+      name: 'prod-worker-01',
+      kind: 'remote',
+      location: 'ssh://root@10.0.0.8/srv/app',
+    })
+
+    // Hydrate a remote project that has zero sessions of its own.
+    act(() => {
+      api().dispatch({
+        type: 'hydrate',
+        projects: [...api().state.projects, remoteProj],
+        sessions: api().state.sessions,
+        activeSessionId: api().state.activeSessionId,
+      })
+      openPopover('workspace')
+    })
+
+    const remotePill = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.workspace-remote-pill'),
+    ).find((btn) => btn.textContent?.includes('prod-worker-01'))
+    expect(remotePill).toBeDefined()
+
+    fireEvent.click(remotePill!)
+
+    expect(getHolographicUi().activePopover).toBeNull()
+    const active = api().state.sessions.find((s) => s.id === api().state.activeSessionId)
+    expect(active?.projectId).toBe('remote-empty')
   })
 })

@@ -58,17 +58,34 @@ describe('holographic-ui-store', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
-  it('toggles contextual popovers cleanly', () => {
+  it('toggles contextual popovers cleanly and clears pluginSettingsId on close or switch', () => {
     togglePopover('workspace')
     expect(getHolographicUi().activePopover).toBe('workspace')
 
     togglePopover('capabilities')
+    openPluginSettings('plugin-x')
     expect(getHolographicUi().activePopover).toBe('capabilities')
+    expect(getHolographicUi().pluginSettingsId).toBe('plugin-x')
 
+    // Toggling off capabilities clears pluginSettingsId.
     togglePopover('capabilities')
     expect(getHolographicUi().activePopover).toBeNull()
+    expect(getHolographicUi().pluginSettingsId).toBeNull()
 
+    // closePopover() also clears pluginSettingsId.
+    openPopover('capabilities')
+    openPluginSettings('plugin-y')
+    closePopover()
+    expect(getHolographicUi().activePopover).toBeNull()
+    expect(getHolographicUi().pluginSettingsId).toBeNull()
+
+    // Switching from capabilities to another popover clears pluginSettingsId.
+    openPopover('capabilities')
+    openPluginSettings('plugin-z')
     openPopover('brand')
+    expect(getHolographicUi().activePopover).toBe('brand')
+    expect(getHolographicUi().pluginSettingsId).toBeNull()
+
     closePopover()
     expect(getHolographicUi().activePopover).toBeNull()
   })

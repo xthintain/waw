@@ -64,16 +64,9 @@ export function WallpaperPopover() {
       if (target.closest('.wp-anchor')) return
       closePopover()
     }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      closePopover()
-    }
     document.addEventListener('mousedown', onPointer)
-    document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('mousedown', onPointer)
-      document.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 

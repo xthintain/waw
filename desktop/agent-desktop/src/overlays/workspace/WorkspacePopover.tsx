@@ -4,7 +4,7 @@
  * Replaces the permanently docked StandardSidebar while keeping every
  * `sidebar.*` `<UiSlot>` intact and mounted when the user opens the hub.
  */
-import { useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import {
   closePopover,
   getHolographicUi,
@@ -12,41 +12,62 @@ import {
   openWorkshop,
   subscribeHolographicUi,
 } from '../../agent/holographic-ui-store'
+import { isTuiHostConnected, tuiNewSession, tuiPatchSessionMeta } from '../../agent/tui-host-api'
 import { Icon } from '../../components/ui/Icon'
 import { Tip } from '../../components/ui/Tip'
+import { emptySession } from '../../fixtures'
+import { setSessionModel } from '../../llm/session-models'
+import { getLlmHub } from '../../llm/store'
 import { UiSlot } from '../../plugin/UiSlot'
 import { Mark } from '../../sidebar/Mark'
 import { ModeDock } from '../../sidebar/ModeDock'
 import { PluginSlot } from '../../sidebar/PluginSlot'
+import { setProjectExpanded } from '../../sidebar/prefs'
 import { SessionList } from '../../sidebar/SessionList'
 import { WorkspaceActions } from '../../sidebar/WorkspaceActions'
 import { useDesktop } from '../../store'
+import type { Project } from '../../types'
 
 export function WorkspacePopover() {
   const { state, dispatch } = useDesktop()
   useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
   const open = getHolographicUi().activePopover === 'workspace'
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      closePopover()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open])
-
   if (!open) return null
 
   const remoteProjects = state.projects.filter((project) => project.kind === 'remote')
 
-  const selectRemoteProject = (projectId: string) => {
-    const existing = state.sessions.find((session) => session.projectId === projectId)
-    if (existing) dispatch({ type: 'select-session', id: existing.id })
-    closePopover()
+  const selectRemoteProject = (project: Project) => {
+    const existing = state.sessions.find((session) => session.projectId === project.id)
+    if (existing) {
+      dispatch({ type: 'select-project', id: project.id })
+      setProjectExpanded(project.id, true)
+      closePopover()
+      return
+    }
+    const modelId = getLlmHub().activeModelId
+    const fallbackLocal = () => {
+      const local = emptySession(project.id, '新会话', undefined, modelId)
+      setSessionModel(local.id, modelId)
+      dispatch({ type: 'add-session', session: local })
+      setProjectExpanded(project.id, true)
+      closePopover()
+    }
+    if (!isTuiHostConnected()) {
+      fallbackLocal()
+      return
+    }
+    void tuiNewSession({ projectId: project.id, title: '新会话' })
+      .then((created) => {
+        const id = created.id
+        if (id) void tuiPatchSessionMeta(id, { projectId: project.id, title: '新会话' })
+        const local = emptySession(project.id, '新会话', id, modelId)
+        setSessionModel(local.id, modelId)
+        dispatch({ type: 'add-session', session: local })
+        setProjectExpanded(project.id, true)
+        closePopover()
+      })
+      .catch(() => fallbackLocal())
   }
 
   return (
@@ -100,7 +121,7 @@ export function WorkspacePopover() {
                   type="button"
                   className="workspace-remote-pill"
                   title={project.location}
-                  onClick={() => selectRemoteProject(project.id)}
+                  onClick={() => selectRemoteProject(project)}
                 >
                   <Icon name="globe" size={11} />
                   <span>{project.name}</span>

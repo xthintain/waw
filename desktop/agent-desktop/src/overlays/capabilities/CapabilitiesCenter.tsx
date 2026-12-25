@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import {
   closeWorkshop,
   getHolographicUi,
@@ -47,21 +47,6 @@ export function CapabilitiesCenter() {
   const activeSection = ui.pluginSettingsId
     ? (sections.find((sec) => sec.pluginId === ui.pluginSettingsId) ?? null)
     : null
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      if (getHolographicUi().pluginSettingsId) {
-        openPluginSettings(null)
-      } else {
-        closeWorkshop()
-      }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [open])
 
   if (!open) return null
 

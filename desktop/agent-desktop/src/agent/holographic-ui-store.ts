@@ -73,15 +73,22 @@ export function resetHolographicUi(): void {
 }
 
 export function openPopover(popover: Exclude<ContextualPopover, null>): void {
-  emit({ activePopover: popover })
+  emit({
+    activePopover: popover,
+    ...(popover !== 'capabilities' ? { pluginSettingsId: null } : {}),
+  })
 }
 
 export function togglePopover(popover: Exclude<ContextualPopover, null>): void {
-  emit({ activePopover: state.activePopover === popover ? null : popover })
+  const next = state.activePopover === popover ? null : popover
+  emit({
+    activePopover: next,
+    ...(next !== 'capabilities' ? { pluginSettingsId: null } : {}),
+  })
 }
 
 export function closePopover(): void {
-  emit({ activePopover: null })
+  emit({ activePopover: null, pluginSettingsId: null })
 }
 
 export function openWorkshop(
@@ -143,8 +150,10 @@ export function setFocusHudOpen(open: boolean): void {
  */
 export function dismissTopOverlay(): boolean {
   if (state.pluginSettingsId !== null) {
+    const capabilitiesVisible =
+      state.activePopover === 'capabilities' || state.activeWorkshop === 'capabilities'
     openPluginSettings(null)
-    return true
+    if (capabilitiesVisible) return true
   }
   if (state.activeWorkshop !== null) {
     closeWorkshop()

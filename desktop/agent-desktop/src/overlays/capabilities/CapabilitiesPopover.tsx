@@ -88,22 +88,15 @@ export function CapabilitiesPopover() {
   useEffect(() => {
     if (!open) return
     const onPointer = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) closePopover()
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      if (getHolographicUi().pluginSettingsId) {
-        openPluginSettings(null)
-      } else {
-        closePopover()
-      }
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (rootRef.current?.contains(target)) return
+      if (target.closest('.composer-cap-btn')) return
+      closePopover()
     }
     document.addEventListener('mousedown', onPointer)
-    document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('mousedown', onPointer)
-      document.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 

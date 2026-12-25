@@ -115,20 +115,6 @@ export function Stage() {
     }
   }, [state.mode, session.id, running])
 
-  useEffect(() => {
-    if (!scrimOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (state.dialog !== null || state.palette) return
-      const current = getHolographicUi()
-      if (current.activePopover !== null || current.activeWorkshop !== null) return
-      event.preventDefault()
-      closeScrimChat()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [scrimOpen, state.dialog, state.palette])
-
   const stageDesc = useMemo(
     () => resolveStageDescription(session, trail, running),
     [session, trail, running],

@@ -68,18 +68,6 @@ export function TasksCenter() {
   }, [open, session.id])
 
   useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      closeWorkshop()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open])
-
-  useEffect(() => {
     if (!open || !activeTaskId) {
       setOutput(null)
       return

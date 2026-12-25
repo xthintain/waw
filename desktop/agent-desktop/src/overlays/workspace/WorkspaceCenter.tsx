@@ -68,18 +68,6 @@ export function WorkspaceCenter() {
 
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      closeWorkshop()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
     if (selectedProjectId && state.projects.some((item) => item.id === selectedProjectId)) return
     setSelectedProjectId(activeSession.projectId || state.projects[0]?.id || null)
   }, [open, selectedProjectId, state.projects, activeSession.projectId])

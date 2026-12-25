@@ -27,7 +27,14 @@ import {
   tuiPatchSessionMeta,
   tuiResume,
 } from '../agent/tui-host-api'
-import { dismissTopOverlay, openPopover } from '../agent/holographic-ui-store'
+import {
+  closeScrimChat,
+  dismissTopOverlay,
+  getHolographicUi,
+  openPopover,
+} from '../agent/holographic-ui-store'
+import { getPendingHitl } from '../agent/hitl-store'
+import { getDialogRequest } from '../lib/dialog-request'
 import { setHostStatus, whenHostReady } from '../agent/host-status'
 import { recoverHost } from '../agent/host-recovery'
 import { pushNotice } from '../lib/app-notice'
@@ -760,25 +767,45 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   }, [dispatch, newSession])
 
   useEffect(() => {
+    if (state.mode !== 'focus') closeScrimChat()
+  }, [state.mode])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // IME composition: don't steal keys / confirm candidates as app shortcuts.
       if (event.isComposing || event.keyCode === 229) return
 
       if (event.key === 'Escape') {
-        if (dismissTopOverlay()) {
-          event.preventDefault()
-          return
-        }
+        // Top-most HITL approvals and confirm/prompt dialogs own Escape.
+        if (getPendingHitl() !== null || getDialogRequest() !== null) return
         if (state.palette) {
           event.preventDefault()
           dispatch({ type: 'palette', open: false })
           return
         }
         if (state.dialog) {
+          event.preventDefault()
           dispatch({ type: 'dialog', dialog: null })
           return
         }
+        // Guard against any stale scrim state outside focus mode before dismissing visible layers.
+        if (stateRef.current.mode !== 'focus' && getHolographicUi().scrimOpen) {
+          closeScrimChat()
+        }
+        const huiBefore = getHolographicUi()
+        const closingTasksPopover =
+          huiBefore.pluginSettingsId === null &&
+          huiBefore.activeWorkshop === null &&
+          huiBefore.activePopover === 'tasks'
+        if (dismissTopOverlay()) {
+          if (closingTasksPopover && stateRef.current.sidePaneOpen) {
+            dispatch({ type: 'side-pane', open: false })
+          }
+          event.preventDefault()
+          return
+        }
         if (stateRef.current.mode === 'standard' && stateRef.current.sidePaneOpen) {
+          event.preventDefault()
           dispatch({ type: 'side-pane', open: false })
           return
         }

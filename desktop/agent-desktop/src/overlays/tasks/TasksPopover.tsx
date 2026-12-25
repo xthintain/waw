@@ -6,7 +6,7 @@
  * returns `null`. `TasksPopover` hosts the existing `<SidePane />` inside
  * `<UiSlot id="chat.side-pane">` so plugin overrides remain intact.
  */
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import {
   designTreeAwaiting,
   getDesignTreeVersion,
@@ -104,18 +104,6 @@ export function TasksPopover() {
       dispatch({ type: 'side-pane', open: false })
     }
   }
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      handleClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, state.sidePaneOpen])
 
   if (!open) return null
 
