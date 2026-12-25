@@ -107,7 +107,7 @@ pnpm --filter @waw/tui start        # 不安装、不依赖后端，直连你的
 
 配置写在 `~/.waw/tui/config.json`（`apiKey`、`baseUrl`、`model`、`wireFormat`、`reasoningEffort` 等），或使用 `WAW_LLM_*` 环境变量。没有 key 时程序仍会启动，但每轮运行以一条说明配置位置的错误结束，不会伪造回复。会话以 JSONL 存放在 `~/.waw/tui/sessions/`，`/resume` 可重新打开。
 
-TUI 的工具执行层默认走 Rust sidecar `native/waw-tools`（`WAW_TOOL_RUNTIME=rust`，二进制缺失自动回退 TS）；`WAW_TOOL_RUNTIME=ts` 可即时回退纯 TS，`shadow` 对无副作用工具双跑记录差异。工具定义/schema 仍在 TS（由 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结，当前 HEAD 121 个）。
+TUI 的工具执行层走 Rust sidecar `native/waw-tools`（已移除 `WAW_TOOL_RUNTIME=ts|shadow` 切换，固定 Rust-only；二进制缺失或原生工具未实现时 fail-closed 返回明确错误，不再静默回退 TS）。工具定义/schema/审批/路径策略仍在 TS（由 `tui/test/fixtures/tool-catalog.snapshot.json` 冻结，当前 HEAD 121 个）。
 
 ### 桌面应用
 
@@ -159,7 +159,7 @@ pnpm build:remote-agent:win    # Windows（PowerShell）
 
 ## 仓库结构
 
-pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。`desktop/` 与 `native/` **不在** workspace 内，根目录的 `pnpm -r` 不会构建或测试它们。
+pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。`desktop/`、`native/` 与 `rust/` **不在** workspace 内，根目录的 `pnpm -r` 不会构建或测试它们。
 
 | 路径                              | 角色                                                                                               |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -175,10 +175,11 @@ pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。`desktop/`
 | `packages/dev-runtime`            | 嵌入式 PostgreSQL + 服务子进程 + 单入口反代（`pnpm start:local`）                                  |
 | `packages/logger`                 | `@waw/logger`：pino、requestId 贯穿、按层过滤、循环落盘                                            |
 | `native/bdy-core`                 | Go 工程树 / 网盘内核，经 stdin/stdout JSON-RPC 被 agent-service 拉起                               |
-| `native/waw-tools`                | Rust 工具执行层 sidecar（stdio 4 字节大端长度 + JSON-RPC，默认 `WAW_TOOL_RUNTIME=rust`）           |
+| `native/waw-tools`                | Rust 工具执行层 sidecar（stdio 4 字节大端长度前缀 + JSON-RPC，Rust-only、缺失 fail-closed）        |
 | `native/waw-remote-agent`         | Go 远端工具面（stdio、WS 逆连、HTTP 长轮询；不持 LLM 密钥）                                        |
 | `desktop/agent-desktop`           | Tauri 2 + Vite / React 桌面壳，后端为 TUI 内核宿主                                                 |
 | `desktop/backend`                 | 从 agent-service 拆出的 `@desktop/*` 能力包，尚不可安装或运行                                      |
+| `rust/`                           | Rust 后端重写工作区（Cargo workspace，`crates/*`，strangler 路线；尚无运行时流量路由到此）         |
 | `scripts/`、`infra/`、`tools/pdb` | 部署与 smoke 脚本、可选的 Docker / systemd / k8s、交互式 pty 调试器                                |
 | `docs/`                           | 架构、决策、部署、TUI 与计划文档（中文）                                                           |
 
@@ -194,6 +195,7 @@ pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。`desktop/`
 | `pnpm lint` / `pnpm typecheck`                                                  | ESLint + 模块边界门禁 / workspace 级 `tsc`                                                                                   |
 | `pnpm build:bdy-core[:win]` / `pnpm build:remote-agent[:win]`                   | 构建 Go 内核（产物在 `native/*/dist/`）                                                                                      |
 | `pnpm build:waw-tools[:win]` / `pnpm test:waw-tools`                            | 构建 / 测试 Rust 工具运行时（`native/waw-tools`；测试不在根 `pnpm test` 内）                                                 |
+| `scripts/check-rust.sh`                                                         | Rust 后端工作区门禁：fmt + clippy `-D warnings` + test（`rust/`，默认 `CARGO_BUILD_JOBS=1`）                                 |
 | `pnpm deploy:domain`                                                            | Linux 本机生产：构建 + systemd user units，入口 `:3000`                                                                      |
 | `pnpm version:show \| next \| bump \| tag`、`pnpm release`                      | 按 Conventional Commits 计算 SemVer                                                                                          |
 | `pnpm smoke:slash \| stream \| compress \| format \| remote-agent`              | 端到端 smoke 脚本                                                                                                            |
@@ -202,7 +204,7 @@ pnpm workspace 成员：`services/*`、`web`、`tui`、`packages/*`。`desktop/`
 
 两点需要提前说明：
 
-- `pnpm test` 覆盖不到 Go 模块（`go -C native/bdy-core test ./...`）、Rust 工具运行时（`pnpm test:waw-tools`）与 `desktop/`（`agent-desktop` 有自己的 vitest 套件，`desktop/backend` 尚无 runner）。工作流 runner 测试会在文件内自行设置 `WORKFLOW_INLINE=1`（Vitest 环境下也会自动走内联 worker），无需手动传入。
+- `pnpm test` 覆盖不到 Go 模块（`go -C native/bdy-core test ./...`）、Rust 工具运行时（`pnpm test:waw-tools`）、Rust 后端工作区（`scripts/check-rust.sh` / `cargo test --workspace`）与 `desktop/`（`agent-desktop` 有自己的 vitest 套件，`desktop/backend` 尚无 runner）。工作流 runner 测试会在文件内自行设置 `WORKFLOW_INLINE=1`（Vitest 环境下也会自动走内联 worker），无需手动传入。
 - `pnpm format:check` 仍会报约 60 个既有未格式化文件（`web/src/styles`、`desktop/agent-desktop/src` 下的 CSS，`scripts/` 下的 smoke / 构建 `.mjs`，以及少量设计板 HTML）。只格式化自己改动的文件，不要对整棵树执行 `prettier --write .`。
 
 ## 配置
