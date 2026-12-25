@@ -26,22 +26,18 @@
     </filter>
   </defs>
 
-  <!-- L0 壁纸基底 -->
   <rect width="1440" height="860" fill="url(#wallBase)"/>
   <g opacity="0">
     <animate attributeName="opacity" dur="18s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.220;0.300;0.940;0.980;1"/>
     <rect width="1440" height="860" fill="url(#wallTintAurora)"/>
   </g>
 
-  <!-- 壳层左上角：切换项目微锚点 -->
   <g transform="translate(28, 22)">
-    <circle cx="6" cy="8" r="4" fill="#22724e"/>
-    <text x="18" y="12" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
-    <text x="90" y="12" font-size="12" fill="#5c6572">/ 新工作台体验 ▾</text>
-    <text x="192" y="12" font-size="11" fill="#8a929e">Ctrl+P</text>
+    <text x="0" y="12" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
+    <text x="72" y="12" font-size="12" fill="#5c6572">/ 新工作台体验 ▾</text>
+    <text x="174" y="12" font-size="11" fill="#8a929e">Ctrl+P</text>
   </g>
 
-  <!-- L1 最初聊天页面主内容 -->
   <g transform="translate(260, 72)">
     <text x="880" y="18" text-anchor="end" font-size="12" fill="#8a929e">
       <tspan fill="#1c212b" font-weight="600">6.4k</tspan> / 200k   <tspan fill="#5c6572">3%</tspan>
@@ -91,7 +87,7 @@
     </g>
   </g>
 
-  <!-- 右下壁纸角落微图标（未聚焦时纯图标无文字） -->
+  <!-- 右下壁纸角落微图标 -->
   <g transform="translate(1396, 814)">
     <text x="-10" y="14" text-anchor="end" font-size="12" font-weight="600" fill="#1c212b" opacity="0">
       <animate attributeName="opacity" dur="18s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.080;0.110;0.260;0.290;1"/>
@@ -105,7 +101,7 @@
     </g>
   </g>
 
-  <!-- 1A. 壁纸角落小弹窗（带右上角「全屏详情」UI 按键） -->
+  <!-- 1A. 壁纸角落小弹窗 -->
   <g opacity="0">
     <animate attributeName="opacity" dur="18s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.110;0.140;0.265;0.290;1"/>
     <g transform="translate(1056, 578)" filter="url(#popLift)">
@@ -232,7 +228,7 @@
     </g>
   </g>
 
-  <!-- 2A. 切换项目 × 对话 × Remote Agent 小弹窗（带右上角「全屏详情」UI 按键） -->
+  <!-- 2A. 切换项目 × 对话 × Remote Agent 小弹窗 -->
   <g opacity="0">
     <animate attributeName="opacity" dur="18s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.525;0.555;0.680;0.705;1"/>
     <g transform="translate(24, 54)" filter="url(#popLift)">
@@ -255,22 +251,18 @@
 
       <text x="20" y="78" font-size="11" font-weight="600" fill="#8a929e">本地与工程树</text>
       <rect x="12" y="88" width="306" height="44" rx="8" fill="#edf2f9"/>
-      <circle cx="26" cy="110" r="4" fill="#2c5f97"/>
-      <text x="40" y="106" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
-      <text x="40" y="122" font-size="11" fill="#5c6572">~/gitRepo/waw · 工程树 main</text>
+      <text x="24" y="106" font-size="13" font-weight="600" fill="#1c212b">web-agent</text>
+      <text x="24" y="122" font-size="11" fill="#5c6572">~/gitRepo/waw · 工程树 main</text>
 
-      <circle cx="26" cy="156" r="3.5" fill="#8a929e"/>
-      <text x="40" y="152" font-size="13" fill="#1c212b">waw-tools-rust</text>
-      <text x="40" y="168" font-size="11" fill="#8a929e">~/gitRepo/waw/native/waw-tools</text>
+      <text x="24" y="152" font-size="13" fill="#1c212b">waw-tools-rust</text>
+      <text x="24" y="168" font-size="11" fill="#8a929e">~/gitRepo/waw/native/waw-tools</text>
 
       <text x="20" y="206" font-size="11" font-weight="600" fill="#2c5f97">REMOTE AGENT 远端节点</text>
-      <circle cx="26" cy="232" r="4" fill="#22724e"/>
-      <text x="40" y="228" font-size="13" font-weight="600" fill="#1c212b">gpu-cluster-01</text>
-      <text x="40" y="244" font-size="11" fill="#5c6572">SSH Go Agent · 11ms · 在线</text>
+      <text x="24" y="228" font-size="13" font-weight="600" fill="#1c212b">gpu-cluster-01</text>
+      <text x="24" y="244" font-size="11" fill="#5c6572">SSH Go Agent · 11ms · 在线</text>
 
-      <circle cx="26" cy="278" r="4" fill="#22724e"/>
-      <text x="40" y="274" font-size="13" fill="#1c212b">home-nas-dev</text>
-      <text x="40" y="290" font-size="11" fill="#8a929e">WS 逆连 · 24ms · 在线</text>
+      <text x="24" y="274" font-size="13" fill="#1c212b">home-nas-dev</text>
+      <text x="24" y="290" font-size="11" fill="#8a929e">WS 逆连 · 24ms · 在线</text>
 
       <text x="350" y="78" font-size="11" font-weight="600" fill="#8a929e">当前项目对话</text>
       <text x="656" y="78" text-anchor="end" font-size="12" font-weight="600" fill="#2c5f97">+ 新对话</text>
@@ -306,43 +298,38 @@
       <rect width="348" height="732" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
       <text x="22" y="34" font-size="12" font-weight="600" fill="#8a929e">本地与工程树工作区 (2)</text>
       <rect x="12" y="48" width="324" height="66" rx="10" fill="#f5f7fa"/>
-      <circle cx="28" cy="70" r="4.5" fill="#2c5f97"/>
-      <text x="42" y="74" font-size="13.5" font-weight="600" fill="#1c212b">web-agent (工程树)</text>
-      <text x="42" y="96" font-size="11.5" fill="#5c6572">~/gitRepo/waw · main · 12 快照 · 网盘已同步</text>
+      <text x="24" y="74" font-size="13.5" font-weight="600" fill="#1c212b">web-agent (工程树)</text>
+      <text x="24" y="96" font-size="11.5" fill="#5c6572">~/gitRepo/waw · main · 12 快照 · 网盘已同步</text>
 
       <rect x="12" y="122" width="324" height="58" rx="10" fill="#ffffff"/>
-      <circle cx="28" cy="144" r="4" fill="#8a929e"/>
-      <text x="42" y="148" font-size="13.5" font-weight="500" fill="#1c212b">waw-tools-rust</text>
-      <text x="42" y="168" font-size="11.5" fill="#8a929e">~/gitRepo/waw/native/waw-tools · 本地目录</text>
+      <text x="24" y="148" font-size="13.5" font-weight="500" fill="#1c212b">waw-tools-rust</text>
+      <text x="24" y="168" font-size="11.5" fill="#8a929e">~/gitRepo/waw/native/waw-tools · 本地目录</text>
 
       <line x1="20" y1="198" x2="328" y2="198" stroke="#f0f2f5"/>
       <text x="22" y="226" font-size="12" font-weight="600" fill="#2c5f97">REMOTE AGENT 远端主机 (2 在线 / 1 离线)</text>
 
       <rect x="12" y="240" width="324" height="76" rx="10" fill="#edf2f9" stroke="#2c5f97" stroke-width="1.5"/>
-      <circle cx="28" cy="264" r="4.5" fill="#22724e"/>
-      <text x="42" y="268" font-size="13.5" font-weight="700" fill="#1c212b">gpu-cluster-01</text>
+      <text x="24" y="268" font-size="13.5" font-weight="700" fill="#1c212b">gpu-cluster-01</text>
       <text x="318" y="268" text-anchor="end" font-size="11.5" font-weight="600" fill="#22724e">11 ms</text>
-      <text x="42" y="290" font-size="11.5" fill="#5c6572">10.24.0.18 · /srv/llm-bench</text>
-      <text x="42" y="306" font-size="11" fill="#2c5f97">SSH Supervisor + Go Worker v0.7.0</text>
+      <text x="24" y="290" font-size="11.5" fill="#5c6572">10.24.0.18 · /srv/llm-bench</text>
+      <text x="24" y="306" font-size="11" fill="#2c5f97">SSH Supervisor + Go Worker v0.7.0</text>
 
       <rect x="12" y="326" width="324" height="68" rx="10" fill="#ffffff"/>
-      <circle cx="28" cy="350" r="4.5" fill="#22724e"/>
-      <text x="42" y="354" font-size="13.5" font-weight="600" fill="#1c212b">home-nas-dev</text>
+      <text x="24" y="354" font-size="13.5" font-weight="600" fill="#1c212b">home-nas-dev</text>
       <text x="318" y="354" text-anchor="end" font-size="11.5" fill="#22724e">24 ms</text>
-      <text x="42" y="376" font-size="11.5" fill="#5c6572">WS 逆连 (dial-ws) · /workspace/bdy</text>
+      <text x="24" y="376" font-size="11.5" fill="#5c6572">WS 逆连 (dial-ws) · /workspace/bdy</text>
 
       <rect x="12" y="402" width="324" height="64" rx="10" fill="#ffffff"/>
-      <circle cx="28" cy="426" r="4.5" fill="#8a929e"/>
-      <text x="42" y="430" font-size="13.5" fill="#5c6572">staging-runner-02</text>
+      <text x="24" y="430" font-size="13.5" fill="#5c6572">staging-runner-02</text>
       <text x="318" y="430" text-anchor="end" font-size="11" fill="#8a929e">休眠</text>
-      <text x="42" y="450" font-size="11.5" fill="#8a929e">HTTP 长轮询 · 上次心跳 3 小时前</text>
+      <text x="24" y="450" font-size="11.5" fill="#8a929e">HTTP 长轮询 · 上次心跳 3 小时前</text>
     </g>
 
     <g transform="translate(404, 92)">
       <rect width="536" height="732" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
       <text x="28" y="38" font-size="15" font-weight="700" fill="#1c212b">gpu-cluster-01 · 远端节点详情</text>
       <rect x="424" y="19" width="84" height="24" rx="12" fill="#e8f5ee"/>
-      <text x="466" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="#22724e">● 守护健康</text>
+      <text x="466" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="#22724e">守护健康</text>
       <line x1="28" y1="56" x2="508" y2="56" stroke="#f0f2f5"/>
 
       <text x="28" y="90" font-size="12" fill="#8a929e">信任与密钥边界</text>
@@ -403,7 +390,6 @@
     </g>
   </g>
 
-  <!-- 原生 SMIL 动态光标（初始位置显式在 (740, 480)） -->
   <g transform="translate(740, 480)">
     <animateTransform attributeName="transform" type="translate" dur="18s" repeatCount="indefinite"
       values="740 480; 1402 822; 1402 822; 1344 604; 1344 604; 560 280; 1343 40; 92 34; 634 80; 634 80; 680 340; 1343 40; 740 480"

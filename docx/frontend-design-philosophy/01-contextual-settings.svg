@@ -30,25 +30,23 @@
     </g>
   </g>
 
-  <!-- 2. 正文交互区（复用现有样式，工具 Bar 去除框体） -->
+  <!-- 2. 正文交互区（复用现有样式，工具 Bar 去除框体与前导圆点） -->
   <g transform="translate(260, 88)">
-    <!-- 用户气泡 .user -->
     <g transform="translate(396, 0)">
       <path d="M14 0 H510 A14 14 0 0 1 524 14 V39 A3 3 0 0 1 521 42 H14 A14 14 0 0 1 0 28 V14 A14 14 0 0 1 14 0 Z" fill="#f2f6fb" stroke="#c9d7e8" stroke-width="1"/>
       <text x="16" y="26" font-size="15" fill="#1c212b">检查登录表单 401 刷新竞争，并准备切高推理模型复核方案</text>
     </g>
 
     <g transform="translate(0, 66)">
-      <!-- 无框思考行 -->
-      <g transform="translate(4, 0)">
-        <circle cx="5" cy="9" r="3" fill="#8a929e"/>
-        <text x="18" y="13" font-size="12" font-weight="500" fill="#5c6572">思考</text>
-        <text x="50" y="13" font-size="11" fill="#8a929e">1.4s</text>
-        <text x="86" y="13" font-size="12" fill="#1c212b" opacity="0.72">核对 auth.store.ts 的 refreshSession 并发锁与 LoginPage 错误清理时机…</text>
-        <text x="912" y="13" text-anchor="end" font-size="10" fill="#8a929e">▸</text>
+      <!-- 无框思考行（去掉前导圆点） -->
+      <g transform="translate(6, 0)">
+        <text x="0" y="13" font-size="12" font-weight="500" fill="#5c6572">思考</text>
+        <text x="32" y="13" font-size="11" fill="#8a929e">1.4s</text>
+        <text x="68" y="13" font-size="12" fill="#1c212b" opacity="0.72">核对 auth.store.ts 的 refreshSession 并发锁与 LoginPage 错误清理时机…</text>
+        <text x="906" y="13" text-anchor="end" font-size="10" fill="#8a929e">▸</text>
       </g>
 
-      <!-- 无框工具 Bar（去除白底与 1px 外框） -->
+      <!-- 无框工具 Bar（去除白底、1px 外框与文字前圆点） -->
       <g transform="translate(0, 28)">
         <text x="6" y="15" font-size="11" fill="#8a929e">▾</text>
         <text x="22" y="15" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">fs::read_file</text>
@@ -59,18 +57,16 @@
 
         <line x1="12" y1="24" x2="12" y2="68" stroke="#d8dfe9" stroke-width="1"/>
 
-        <circle cx="26" cy="35" r="3" fill="#22724e"/>
-        <text x="38" y="39" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">code::map</text>
-        <text x="196" y="39" font-size="12" fill="#1c212b">追踪 ensureFreshAccessToken 调用链 (--depth 2)</text>
+        <text x="26" y="39" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">code::map</text>
+        <text x="184" y="39" font-size="12" fill="#1c212b">追踪 ensureFreshAccessToken 调用链 (--depth 2)</text>
         <text x="912" y="39" text-anchor="end" font-size="11" fill="#8a929e">0.4s  ▸</text>
 
-        <circle cx="26" cy="59" r="3" fill="#22724e"/>
-        <text x="38" y="63" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">fs::read_file</text>
-        <text x="196" y="63" font-size="12" fill="#1c212b">读取 web/src/pages/LoginPage.tsx (L18–L96)</text>
+        <text x="26" y="63" font-size="11.5" font-family="'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace" fill="#5c6572">fs::read_file</text>
+        <text x="184" y="63" font-size="12" fill="#1c212b">读取 web/src/pages/LoginPage.tsx (L18–L96)</text>
         <text x="912" y="63" text-anchor="end" font-size="11" fill="#8a929e">0.1s  ▸</text>
       </g>
 
-      <!-- 助手正文卡 .response-body（复用左 3px 蓝轨 + 圆角白底容器） -->
+      <!-- 助手正文卡 .response-body -->
       <g transform="translate(0, 110)">
         <path d="M2 0 H908 A12 12 0 0 1 920 12 V206 A12 12 0 0 1 908 218 H2 A2 2 0 0 1 0 216 V2 A2 2 0 0 1 2 0 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
         <path d="M2 0 H3 V218 H2 A2 2 0 0 1 0 216 V2 A2 2 0 0 1 2 0 Z" fill="url(#responseRail)"/>
@@ -133,7 +129,7 @@
     </g>
   </g>
 
-  <!-- 阶段 2：模型切换下拉菜单 + 内嵌「打开模型与供应商设置…」UI（默认 opacity=0） -->
+  <!-- 阶段 2：模型切换下拉菜单 + 内嵌「打开模型与供应商设置…」UI -->
   <g opacity="0">
     <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.180;0.220;0.510;0.550;1"/>
     <g transform="translate(814, 464)" filter="url(#menuShadow)">
@@ -175,7 +171,7 @@
     </g>
   </g>
 
-  <!-- 阶段 3：就地唤起的专属模型配置弹窗（默认 opacity=0） -->
+  <!-- 阶段 3：就地唤起的专属模型配置弹窗 -->
   <g opacity="0">
     <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.530;0.570;0.860;0.910;1"/>
     <rect width="1440" height="860" fill="#1c212b" fill-opacity="0.32"/>
@@ -226,7 +222,6 @@
     </g>
   </g>
 
-  <!-- 原生 SMIL 动态光标（初始位置显式在 (720, 500)，绝不落回左上角 0,0） -->
   <g transform="translate(720, 500)">
     <animateTransform attributeName="transform" type="translate" dur="12s" repeatCount="indefinite"
       values="720 500; 1018 796; 1018 796; 960 718; 960 718; 830 404; 1012 630; 1012 630; 1018 796; 720 500"
