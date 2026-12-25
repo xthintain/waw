@@ -232,10 +232,70 @@
   background: color-mix(in srgb, var(--surface-muted) 56%, transparent);
 }
 
+.hitl-foot-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
 .hitl-kbd-hint {
   font-size: 11.5px;
   color: var(--faint);
   user-select: none;
+}
+
+.hitl-policy-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.hitl-policy-toggle:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.hitl-policy-drawer {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 86%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hitl-policy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hitl-policy-close {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.hitl-policy-close:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .hitl-foot-buttons {
@@ -434,4 +494,3 @@
   padding: 6px 0;
   border-bottom: 1px solid #eef0f3;
 }
-

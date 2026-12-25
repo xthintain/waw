@@ -22,6 +22,7 @@ import {
 } from '../../agent/tree-vitals'
 import type { TuiNetdiskStatus, TuiTimelineNode } from '../../agent/tui-types'
 import { Icon } from '../../components/ui/Icon'
+import { NetdiskPanel } from '../../components/settings/NetdiskPanel'
 import { demoSyncVitals } from '../../fixtures'
 import { REMOTE_LABEL, remoteStatesByBranch } from '../../lib/tree-remote-status'
 import {
@@ -31,6 +32,7 @@ import {
   type SyncVitals,
 } from '../../lib/tree-vitals-status'
 import { useNow } from '../../lib/use-now'
+import { UiSlot } from '../../plugin/UiSlot'
 import { NodeTreeSync } from './NodeTreeSync'
 
 const ORB_RADIUS = 11
@@ -77,6 +79,9 @@ export function NodeTreeVitals(props: Props) {
   const [open, setOpen] = useState(false)
 
   const ringState = !available ? 'off' : busy ? 'busy' : head ? 'on' : 'empty'
+  const status = entry?.status ?? null
+  const needsLogin =
+    !demo && (sync.phase === 'signed-out' || (status !== null && !status.token?.valid))
 
   return (
     <>
@@ -126,9 +131,12 @@ export function NodeTreeVitals(props: Props) {
           type="button"
           className="nodetree-vitals-orb"
           data-phase={sync.phase}
+          data-needs-login={needsLogin ? 'true' : undefined}
           aria-expanded={open}
-          aria-label={`${sync.label}。展开明细`}
-          title={sync.label}
+          aria-label={
+            needsLogin ? `${sync.label}。点击配置百度网盘并扫码登录` : `${sync.label}。展开明细`
+          }
+          title={needsLogin ? `${sync.label} · 点击登录百度网盘` : sync.label}
           onClick={() => setOpen((value) => !value)}
         >
           <SyncOrb sync={sync} />
@@ -239,6 +247,14 @@ function VitalsSheet({
   demo: boolean
 }) {
   const refresh = () => void refreshVitals(projectId, location)
+  const needsLogin =
+    !demo && (sync.phase === 'signed-out' || (status !== null && !status.token?.valid))
+  const [accountOpen, setAccountOpen] = useState(needsLogin)
+
+  // Auto-open the inline login drawer once when the first status read reports signed-out.
+  useEffect(() => {
+    if (needsLogin) setAccountOpen(true)
+  }, [needsLogin])
 
   return (
     <section className="nodetree-vitals-sheet" aria-label="状态明细">
@@ -271,6 +287,46 @@ function VitalsSheet({
         demo={demo}
         onChanged={refresh}
       />
+      <div className="nodetree-netdisk-box" data-open={accountOpen ? 'true' : undefined}>
+        <button
+          type="button"
+          className="nodetree-netdisk-toggle"
+          aria-expanded={accountOpen}
+          onClick={() => setAccountOpen((value) => !value)}
+        >
+          <span className="nodetree-netdisk-title">
+            <i
+              className="nodetree-sync-dot"
+              data-on={status?.token?.valid || undefined}
+              data-warn={needsLogin || undefined}
+              aria-hidden
+            />
+            百度网盘账号与登录
+          </span>
+          <span className="nodetree-netdisk-cta">
+            {accountOpen ? '收起' : needsLogin ? '立即配置与扫码登录' : '管理'}
+          </span>
+        </button>
+        {needsLogin && !accountOpen ? (
+          <p className="nodetree-netdisk-prompt">
+            <span>尚未登录百度网盘，配置 AppKey / SecretKey 并扫码后即可自动同步快照。</span>
+            <button
+              type="button"
+              className="nodetree-netdisk-prompt-btn"
+              onClick={() => setAccountOpen(true)}
+            >
+              配置并登录
+            </button>
+          </p>
+        ) : null}
+        {accountOpen ? (
+          <div className="nodetree-netdisk-body">
+            <UiSlot id="settings.netdisk">
+              <NetdiskPanel />
+            </UiSlot>
+          </div>
+        ) : null}
+      </div>
     </section>
   )
 }

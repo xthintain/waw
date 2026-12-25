@@ -1,7 +1,6 @@
 /*
- * 节点树工作台（.nodetree-*）。两种布局同一套类名：
- *   .nodetree-panel —— 标准/专注模式右侧的网格列（在 app-shell.css 里占一列）
- *   .nodetree-full  —— 覆盖整个 desk 的全屏层，z-index 低于 dialogs(70) 与 hitl(60)
+ * 节点树工作台（.nodetree-*）：仅保留全屏工作台布局。
+ *   .nodetree-full —— 覆盖整个 desk 的全屏层，z-index 低于 dialogs(70) 与 hitl(60)
  * 颜色只取 base.css 的公开变量；新增选择器不改既有类名。
  */
 /* 列布局而不是固定行数的 grid：状态行与提示行都可能不渲染，grid 的 auto-placement
@@ -14,10 +13,6 @@
   background: var(--surface);
   color: inherit;
   font-size: 12px;
-}
-
-.nodetree-panel {
-  border-left: 1px solid var(--border);
 }
 
 .nodetree-full {
@@ -483,12 +478,6 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-}
-
-/* 面板放不下详情时（960 宽窗口），详情缩到列表下方并封顶。 */
-.nodetree-panel .nodetree-detail {
-  max-height: 46%;
-  flex: none;
 }
 
 @media (max-width: 1180px) {
@@ -1920,10 +1909,6 @@
 
 /* ---------- 节点树视觉精修（层级去框化 / 泳道清晰度 / 壁纸通透适配） ---------- */
 
-.nodetree-panel {
-  border-left: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
-}
-
 .nodetree-head {
   padding: 10px 14px;
   border-bottom-color: color-mix(in srgb, var(--border) 58%, transparent);
@@ -2128,4 +2113,97 @@
   height: 28px;
   padding: 0 8px;
   border-radius: 8px;
+}
+
+/* ---------- 同步球未登录高亮与内联百度网盘账号抽屉 ---------- */
+
+.nodetree-vitals-orb[data-needs-login='true'] .nodetree-orb-rim {
+  stroke: var(--warn);
+  stroke-dasharray: 2.8 3.2;
+  opacity: 0.95;
+  animation: nodetree-pulse 2.2s ease-in-out infinite;
+}
+
+.nodetree-netdisk-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.nodetree-netdisk-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-muted) 55%, transparent);
+  color: var(--ink);
+  font-size: 11.5px;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.nodetree-netdisk-toggle:hover {
+  background: var(--hover);
+}
+
+.nodetree-netdisk-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 560;
+}
+
+.nodetree-sync-dot[data-warn='true'] {
+  background: var(--warn);
+}
+
+.nodetree-netdisk-cta {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.nodetree-netdisk-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.nodetree-netdisk-prompt-btn {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 560;
+}
+
+.nodetree-netdisk-body {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-muted) 42%, var(--surface));
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.nodetree-netdisk-body .settings-section {
+  gap: 8px;
+}
+
+.nodetree-netdisk-body .settings-section-head {
+  display: none;
 }

@@ -35,7 +35,7 @@ export function TaskStrip({ compact = false }: { compact?: boolean }) {
     return () => clearInterval(timer)
   }, [running.length])
 
-  if (rows.length === 0) return null
+  if (rows.length === 0) return <UiSlot id="chat.tasks" />
   const shown = rows.slice(0, compact ? 1 : 3)
   const title = running.length > 0 ? `${running.length} 个后台任务` : '后台任务'
   const open = () => {

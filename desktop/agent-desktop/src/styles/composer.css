@@ -261,14 +261,47 @@
   bottom: calc(100% + 8px);
   z-index: 40;
   width: min(320px, 70vw);
-  max-height: 320px;
-  overflow: auto;
-  padding: 8px;
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: 12px;
   background: #fff;
   box-shadow:
     0 8px 28px rgba(20, 28, 40, 0.14),
     0 0 0 1px #e7ebf0;
+}
+
+.model-picker-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+.model-picker-footer {
+  flex: none;
+  padding: 6px 8px;
+  border-top: 1px solid #eef0f3;
+  background: #fafbfc;
+}
+
+.model-picker-settings-btn {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--accent, #1a56db);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-picker-settings-btn:hover {
+  background: #eef4ff;
 }
 
 .model-picker-empty {

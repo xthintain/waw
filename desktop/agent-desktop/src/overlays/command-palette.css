@@ -95,7 +95,88 @@
 
 .palette-keys {
   display: inline-flex;
+  align-items: center;
   gap: 4px;
+  flex: none;
+}
+
+.palette-key-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.palette-key-btn:hover,
+.palette-key-btn:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  outline: none;
+}
+
+.palette-key-btn.capturing {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.palette-key-capture {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.palette-key-none {
+  font-size: 11px;
+  color: var(--faint);
+  padding: 0 3px;
+}
+
+.palette-key-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.palette-key-reset:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.palette-capture-hint {
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.palette-keybindings-drawer {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.palette.is-keys-open {
+  width: min(760px, calc(100% - 32px));
 }
 
 .palette-empty {
@@ -105,11 +186,31 @@
 }
 
 .palette-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0;
   padding: 10px 16px;
   border-top: 1px solid var(--border);
   color: var(--faint);
   font-size: 12px;
+}
+
+.palette-foot-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.palette-foot-toggle:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .cap {
@@ -125,4 +226,3 @@
   font-family: var(--app-font-mono);
   font-size: 11px;
 }
-

@@ -26,6 +26,7 @@ export function keyChips(text: string): string[] {
     if (key === 'Plus') return '+'
     if (key === 'Minus') return '−'
     if (key === 'Equal') return '='
+    if (key === 'Space') return 'Space'
     return mac ? (MAC_LABEL[key] ?? key.toUpperCase()) : key
   })
 }
@@ -35,6 +36,7 @@ const KEY_NAME_MATCH: Record<string, string[]> = {
   Plus: ['+', '='],
   Minus: ['-', '_'],
   Equal: ['=', '+'],
+  Space: [' ', 'Spacebar'],
 }
 
 export function matchesEvent(event: KeyboardEvent, text: string): boolean {

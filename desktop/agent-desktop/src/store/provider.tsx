@@ -27,6 +27,7 @@ import {
   tuiPatchSessionMeta,
   tuiResume,
 } from '../agent/tui-host-api'
+import { dismissTopOverlay, openPopover } from '../agent/holographic-ui-store'
 import { setHostStatus, whenHostReady } from '../agent/host-status'
 import { recoverHost } from '../agent/host-recovery'
 import { pushNotice } from '../lib/app-notice'
@@ -263,6 +264,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       // The task panel stopped being a dialog; keep the old event working for
       // plugins that still send `{ dialog: 'tasks' }`.
       if (detail.dialog === 'tasks') {
+        if (stateRef.current.mode === 'standard') openPopover('tasks')
         dispatch({ type: 'side-pane', open: true })
         return
       }
@@ -736,7 +738,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         const { listen } = await import('@tauri-apps/api/event')
         const [offNew, offSettings] = await Promise.all([
           listen('tray:new-session', () => newSession()),
-          listen('tray:settings', () => dispatch({ type: 'dialog', dialog: 'settings' })),
+          listen('tray:settings', () => openPopover('brand')),
         ])
         if (disposed) {
           offNew()
@@ -763,6 +765,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       if (event.isComposing || event.keyCode === 229) return
 
       if (event.key === 'Escape') {
+        if (dismissTopOverlay()) {
+          event.preventDefault()
+          return
+        }
         if (state.palette) {
           event.preventDefault()
           dispatch({ type: 'palette', open: false })
@@ -772,7 +778,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           dispatch({ type: 'dialog', dialog: null })
           return
         }
-        if (state.mode === 'standard' && state.sidePaneOpen) {
+        if (stateRef.current.mode === 'standard' && stateRef.current.sidePaneOpen) {
           dispatch({ type: 'side-pane', open: false })
           return
         }

@@ -2,8 +2,13 @@ import type { Dispatch } from 'react'
 import type { RegisteredBackground, PluginCommand } from '../plugin/registry'
 import { bumpUiZoom, resetUiZoom } from '../settings/app-settings'
 import { isTauriRuntime } from '../shell/isTauri'
-import { toggleSidebar } from '../shell/layout-prefs'
 import { UI_ZOOM_STEP } from '../settings/typography'
+import {
+  openPopover,
+  openWorkshop,
+  togglePopover,
+  toggleScrimChat,
+} from '../agent/holographic-ui-store'
 import { openTaskPanel } from '../agent/task-panel-store'
 import type { KeybindingOverrides } from '../settings/keybindings'
 import type { Action } from '../store/actions'
@@ -207,11 +212,47 @@ export function buildCommands(
       label: '折叠 / 展开侧栏',
       group: '视图',
       keys: 'Ctrl+B',
-      enabled: host.mode === 'standard',
+      enabled: true,
       source: 'builtin',
       run: () => {
-        toggleSidebar()
+        togglePopover('workspace')
       },
+    },
+    {
+      id: 'holographic.toggle-scrim',
+      label: '切换全息蒙版聊天 / 全屏舞台',
+      group: '视图',
+      keys: 'Alt+Space',
+      enabled: host.mode === 'focus',
+      source: 'builtin',
+      run: () => toggleScrimChat(),
+    },
+    {
+      id: 'workspace.switcher',
+      label: '切换项目、会话与远端节点…',
+      group: '项目',
+      keys: 'Ctrl+P',
+      enabled: true,
+      source: 'builtin',
+      run: () => togglePopover('workspace'),
+    },
+    {
+      id: 'capabilities.open',
+      label: '能力、工具与工作流中心…',
+      group: '视图',
+      keys: 'Ctrl+Shift+U',
+      enabled: true,
+      source: 'builtin',
+      run: () => openWorkshop('capabilities'),
+    },
+    {
+      id: 'background.workshop',
+      label: '壁纸与排版工作坊…',
+      group: '背景',
+      keys: null,
+      enabled: true,
+      source: 'builtin',
+      run: () => openWorkshop('wallpaper'),
     },
     {
       id: 'tasks.side-pane',
@@ -238,7 +279,7 @@ export function buildCommands(
       keys: 'Ctrl+,',
       enabled: true,
       source: 'builtin',
-      run: () => host.dispatch({ type: 'dialog', dialog: 'settings' }),
+      run: () => openPopover('brand'),
     },
     {
       id: 'model.pick',

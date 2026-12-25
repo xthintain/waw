@@ -253,11 +253,9 @@ export async function snapshotTree(
 
 // ---- node-tree workspace ---------------------------------------------------
 //
-// The node tree is a full-screen overlay OR a right-hand panel, one component
-// in two layouts. Which project it shows and which layout it uses live here
-// rather than in a component, because three things open it: the sidebar button,
-// the focus-mode dock and the branch consumer — and the branch consumer must be
-// able to close it while the component is mounted.
+// The node tree is always a full-screen overlay; the narrow `panel` layout has
+// been retired. `NodeTreeLayout` keeps `'panel'` in the type union for legacy
+// callers, while runtime state is normalized to `'full'`.
 
 export type NodeTreeLayout = 'panel' | 'full'
 
@@ -269,23 +267,18 @@ export type NodeTreeUi = {
 const NODE_TREE_LAYOUT_KEY = 'waw.nodeTree.layout'
 
 function readStoredLayout(): NodeTreeLayout {
-  try {
-    if (typeof localStorage === 'undefined') return 'panel'
-    return localStorage.getItem(NODE_TREE_LAYOUT_KEY) === 'full' ? 'full' : 'panel'
-  } catch {
-    return 'panel'
-  }
+  return 'full'
 }
 
 let nodeTreeProjectId: string | null = null
 let nodeTreeLayout: NodeTreeLayout = readStoredLayout()
 
-/** Open the node tree for a project, optionally switching layout in the act. */
+/** Open the node tree for a project (always normalized to full-screen layout). */
 export function openNodeTree(projectId: string, layout?: NodeTreeLayout): void {
-  const changed =
-    nodeTreeProjectId !== projectId || (layout !== undefined && layout !== nodeTreeLayout)
+  const changed = nodeTreeProjectId !== projectId || nodeTreeLayout !== 'full'
   nodeTreeProjectId = projectId
   if (layout !== undefined) setNodeTreeLayout(layout)
+  else nodeTreeLayout = 'full'
   if (changed) emit()
 }
 
@@ -295,19 +288,19 @@ export function closeNodeTree(): void {
   emit()
 }
 
-export function setNodeTreeLayout(layout: NodeTreeLayout): void {
-  if (nodeTreeLayout === layout) return
-  nodeTreeLayout = layout
+export function setNodeTreeLayout(_layout: NodeTreeLayout): void {
+  const changed = nodeTreeLayout !== 'full'
+  nodeTreeLayout = 'full'
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(NODE_TREE_LAYOUT_KEY, layout)
+    if (typeof localStorage !== 'undefined') localStorage.setItem(NODE_TREE_LAYOUT_KEY, 'full')
   } catch {
     // Storage unavailable: the layout still holds for this session.
   }
-  emit()
+  if (changed) emit()
 }
 
 export function nodeTreeUi(): NodeTreeUi {
-  return { projectId: nodeTreeProjectId, layout: nodeTreeLayout }
+  return { projectId: nodeTreeProjectId, layout: 'full' }
 }
 
 /**

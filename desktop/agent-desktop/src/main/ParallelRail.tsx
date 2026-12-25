@@ -53,6 +53,7 @@ export function ParallelRail() {
             type="button"
             className="parallel-block"
             data-status={task.status}
+            data-busy={busy ? '1' : '0'}
             data-seen={task.seen ? '1' : '0'}
             title={`${task.title} · ${STATUS_LABEL[task.status] ?? task.status}`}
             aria-label={`${task.title}，${STATUS_LABEL[task.status] ?? task.status}`}
@@ -64,14 +65,13 @@ export function ParallelRail() {
               }
             }}
           >
-            {busy ? <span className="parallel-block-spin" aria-hidden /> : null}
-            <span className="parallel-block-mark" aria-hidden>
-              ∥
+            <span className="parallel-dot" aria-hidden />
+            <span className="parallel-block-tip" aria-hidden>
+              <span className="parallel-block-title">{task.title.replace(/^并行 · /, '')}</span>
+              {task.files.length > 0 ? (
+                <span className="parallel-block-files">{task.files.length}</span>
+              ) : null}
             </span>
-            <span className="parallel-block-title">{task.title.replace(/^并行 · /, '')}</span>
-            {task.files.length > 0 ? (
-              <span className="parallel-block-files">{task.files.length}</span>
-            ) : null}
           </button>
         )
       })}

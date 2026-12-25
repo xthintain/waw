@@ -14,16 +14,22 @@ export type BrowserOcclusionFlags = {
   taskPanel: boolean
   pendingHitl: boolean
   dialogRequest: boolean
+  scrimChat?: boolean
+  contextualOverlay?: boolean
+  fullscreenWorkshop?: boolean
 }
 
 export function browserOccluded(flags: BrowserOcclusionFlags): boolean {
-  return (
+  return Boolean(
     flags.dialog ||
     flags.palette ||
     flags.fullTree ||
     flags.parallel ||
     flags.taskPanel ||
     flags.pendingHitl ||
-    flags.dialogRequest
+    flags.dialogRequest ||
+    flags.scrimChat ||
+    flags.contextualOverlay ||
+    flags.fullscreenWorkshop,
   )
 }

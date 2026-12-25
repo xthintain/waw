@@ -1,4 +1,10 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  getHolographicUi,
+  getHolographicUiVersion,
+  subscribeHolographicUi,
+  togglePopover,
+} from '../agent/holographic-ui-store'
 import { detectActiveTrigger } from '../slash/parse'
 import { takePickedFiles } from '../lib/picked-files'
 import { UiSlot } from '../plugin/UiSlot'
@@ -15,7 +21,11 @@ import { SlashSuggest } from './SlashSuggest'
  * fights the IME candidate window (虚化闪烁). Dom owns the string while typing;
  * we only read it on send / blur / compositionend.
  */
-export const Composer = memo(function Composer() {
+export const Composer = memo(function Composer({
+  showPickers = false,
+}: {
+  showPickers?: boolean
+} = {}) {
   const {
     state,
     session,
@@ -27,7 +37,9 @@ export const Composer = memo(function Composer() {
     attachFile,
     detachAttachment,
   } = useDesktop()
-  const inlinePicker = state.mode === 'standard'
+  const inlinePicker = state.mode === 'standard' || Boolean(showPickers)
+  useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
+  const capabilitiesOpen = getHolographicUi().activePopover === 'capabilities'
   const taRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const composingRef = useRef(false)
@@ -281,6 +293,32 @@ export const Composer = memo(function Composer() {
                   aria-hidden
                 >
                   <path d="M21 12.5 12.9 20.6a5 5 0 0 1-7.1-7.1l8.1-8.1a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.8 1.8 0 0 1-2.6-2.6l7.2-7.2" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`composer-cap-btn${capabilitiesOpen ? ' is-open' : ''}`}
+                aria-label="能力、工具与工作流"
+                aria-haspopup="dialog"
+                aria-expanded={capabilitiesOpen}
+                title="能力、工具与工作流"
+                onClick={() => togglePopover('capabilities')}
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="2" y="2" width="5" height="5" rx="1.2" />
+                  <rect x="9" y="2" width="5" height="5" rx="1.2" />
+                  <rect x="2" y="9" width="5" height="5" rx="1.2" />
+                  <path d="M11.5 9.2v4.6M9.2 11.5h4.6" />
                 </svg>
               </button>
               <textarea

@@ -8,23 +8,20 @@
   position: relative;
 }
 
-/* Only reserve the rail's width when one is actually mounted. */
-.chat-page:has(> .parallel-rail) .thread {
-  padding-right: 60px;
-}
-
+/* Full-width chat column: unfocused micro-dot rail floats at the edge without
+   reserving a 60px right gutter. */
 .parallel-rail {
   position: absolute;
   top: 118px;
-  right: 8px;
+  right: 10px;
   z-index: 4;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-end;
+  gap: 10px;
   max-height: calc(100% - 230px);
-  overflow-y: auto;
-  padding: 6px 4px;
+  overflow: visible;
+  padding: 4px 2px;
   box-sizing: border-box;
   scrollbar-width: none;
 }
@@ -34,98 +31,138 @@
 }
 
 .parallel-rail-count {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 20px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: var(--surface-muted, #ececf1);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
   color: var(--muted, #6b6b76);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transform: translateX(4px);
+  pointer-events: none;
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.parallel-rail:hover .parallel-rail-count,
+.parallel-rail:focus-within .parallel-rail-count {
+  opacity: 0.9;
+  transform: none;
 }
 
 .parallel-block {
   position: relative;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  width: 50px;
-  height: 50px;
-  padding: 4px;
-  border: 1px solid var(--border, #e3e3ea);
-  border-radius: 13px;
-  background: var(--surface, #fff);
-  color: var(--fg, #23232b);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
   box-sizing: border-box;
 }
 
-.parallel-block:hover {
-  border-color: var(--accent, #5b6cff);
+.parallel-dot {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--faint, #8a929e);
+  opacity: 0.65;
+  transition:
+    transform 140ms ease,
+    opacity 140ms ease;
 }
 
-.parallel-block[data-seen='0'] {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #5b6cff) 25%, transparent);
+.parallel-block:hover .parallel-dot,
+.parallel-block:focus-visible .parallel-dot {
+  transform: scale(1.25);
+  opacity: 1;
 }
 
-.parallel-block[data-status='done'] {
-  border-color: color-mix(in srgb, var(--ok, #2f9e66) 45%, var(--border, #e3e3ea));
+.parallel-block[data-busy='1'] .parallel-dot {
+  background: var(--accent, #2c5f97);
+  animation: ambient-breathe 1.35s ease-in-out infinite;
 }
 
-.parallel-block[data-status='failed'],
-.parallel-block[data-status='interrupted'] {
-  border-color: color-mix(in srgb, #c94f4f 45%, var(--border, #e3e3ea));
+.parallel-block[data-status='awaiting_hitl'] .parallel-dot {
+  background: var(--warn, #9a5b00);
+  animation: ambient-breathe 1.35s ease-in-out infinite;
 }
 
-.parallel-block-mark {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--accent, #5b6cff);
-  line-height: 1;
+.parallel-block[data-status='done'] .parallel-dot {
+  background: var(--ok, #22724e);
+}
+
+.parallel-block[data-status='failed'] .parallel-dot,
+.parallel-block[data-status='interrupted'] .parallel-dot {
+  background: var(--danger, #b42318);
+}
+
+.parallel-block[data-seen='0'] .parallel-dot {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #2c5f97) 30%, transparent);
+}
+
+.parallel-block-tip {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 180px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: color-mix(in srgb, var(--surface, #fff) 94%, transparent);
+  color: var(--ink, #1c212b);
+  font-size: 11px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(4px, -50%);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.parallel-rail:hover .parallel-block-tip,
+.parallel-block:hover .parallel-block-tip,
+.parallel-block:focus-visible .parallel-block-tip {
+  opacity: 0.95;
+  transform: translate(0, -50%);
 }
 
 .parallel-block-title {
-  max-width: 42px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted, #6b6b76);
 }
 
 .parallel-block-files {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: var(--accent, #5b6cff);
-  color: #fff;
-  font-size: 9px;
-  line-height: 15px;
-  text-align: center;
+  flex: none;
+  font-size: 10px;
+  color: var(--accent, #2c5f97);
+  font-variant-numeric: tabular-nums;
 }
 
-.parallel-block-spin {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--accent, #5b6cff) 35%, transparent);
-  border-top-color: var(--accent, #5b6cff);
-  animation: parallel-spin 0.8s linear infinite;
+.parallel-block:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2c5f97) 55%, transparent);
+  outline-offset: 2px;
 }
 
-@keyframes parallel-spin {
-  to {
-    transform: rotate(360deg);
+@media (prefers-reduced-motion: reduce) {
+  .parallel-block[data-busy='1'] .parallel-dot,
+  .parallel-block[data-status='awaiting_hitl'] .parallel-dot {
+    animation: none;
   }
 }
 

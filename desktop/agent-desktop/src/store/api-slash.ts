@@ -11,6 +11,7 @@ import {
   tuiPlanStatus,
   tuiResume,
 } from '../agent/tui-host-api'
+import { openPopover, openWorkshop } from '../agent/holographic-ui-store'
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import { applyHostRunState } from '../agent/tui-run-sync'
 import { syncActiveReasoningToHost } from '../agent/tui-llm-sync'
@@ -258,6 +259,8 @@ export function runTuiSlash(
     // Focus mode has no chat dock: bring the stage to its task tab.
     if (state.mode === 'focus') {
       dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
+    } else {
+      openPopover('tasks')
     }
     if (!tui.topic) return true
     const prompt = [
@@ -270,7 +273,14 @@ export function runTuiSlash(
   }
   if (tui.kind === 'open_settings') {
     dispatch({ type: 'draft', sessionId: session.id, draft: '' })
-    dispatch({ type: 'dialog', dialog: 'settings', section: tui.section })
+    const section = tui.section
+    if (section === '工具与权限') openWorkshop('capabilities', { capabilitiesTab: 'tools' })
+    else if (section === '内置 Skill') openWorkshop('capabilities', { capabilitiesTab: 'skills' })
+    else if (section === '插件') openWorkshop('capabilities', { capabilitiesTab: 'plugins' })
+    else if (section === '模块') openWorkshop('capabilities', { capabilitiesTab: 'modules' })
+    else if (section === '工作流') openWorkshop('capabilities', { capabilitiesTab: 'workflows' })
+    else if (section === '通用') openPopover('brand')
+    else dispatch({ type: 'dialog', dialog: 'settings', section })
     return true
   }
   if (tui.kind === 'workflow') {

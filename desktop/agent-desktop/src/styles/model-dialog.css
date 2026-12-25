@@ -1,5 +1,61 @@
 .model-modal {
-  width: min(420px, calc(100% - 32px));
+  width: min(440px, calc(100% - 32px));
+  transition: width 0.16s ease;
+}
+
+.model-modal:has(.model-dialog-manage) {
+  width: min(920px, calc(100% - 40px));
+  max-height: min(820px, calc(100vh - 48px));
+}
+
+.model-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.model-dialog-head h2 {
+  margin: 0;
+}
+
+.model-dialog-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.model-dialog-tab {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.model-dialog-tab:hover {
+  color: var(--ink);
+}
+
+.model-dialog-tab.on {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.1);
+}
+
+.model-dialog-manage {
+  max-height: min(640px, 68vh);
+  overflow: auto;
+  padding: 4px 2px;
 }
 
 .remote-modal {
@@ -30,4 +86,3 @@
   border-radius: 12px;
   background: var(--surface-muted);
 }
-

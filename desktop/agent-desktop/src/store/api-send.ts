@@ -1,5 +1,6 @@
 // `send` 动作：解析并分发斜杠命令（插件 / TUI host / web 回落）、`$` 资源、
 // 以及普通的 TUI 运行或演示回放。
+import { openWorkshop } from '../agent/holographic-ui-store'
 import { tuiFetchPluginFiles, tuiFetchPlugins } from '../agent/tui-host-api'
 import { findPluginSlash } from '../plugin/registry'
 import { stepsForDraft } from '../fixtures'
@@ -96,13 +97,13 @@ export function createSend(runtime: ApiRuntime): DesktopApi['send'] {
           })
         return
       } else if (result.kind === 'open_panel') {
-        // The TUI opens a dedicated panel; the desktop shell has one Settings
-        // surface, so the same command lands on the matching section instead
-        // of telling the user to go find it.
-        dispatch({
-          type: 'dialog',
-          dialog: 'settings',
-          section: result.panel === 'workflows' ? '工作流' : '插件',
+        openWorkshop('capabilities', {
+          capabilitiesTab:
+            result.panel === 'workflows'
+              ? 'workflows'
+              : result.tab === 'skill'
+                ? 'skills'
+                : 'plugins',
         })
         return
       } else if (result.kind === 'goal_control' || result.kind === 'plan_control') {
@@ -135,10 +136,13 @@ export function createSend(runtime: ApiRuntime): DesktopApi['send'] {
             return
           }
           if (result.kind === 'open_panel') {
-            dispatch({
-              type: 'dialog',
-              dialog: 'settings',
-              section: result.panel === 'workflows' ? '工作流' : '插件',
+            openWorkshop('capabilities', {
+              capabilitiesTab:
+                result.panel === 'workflows'
+                  ? 'workflows'
+                  : result.tab === 'skill'
+                    ? 'skills'
+                    : 'plugins',
             })
             return
           }

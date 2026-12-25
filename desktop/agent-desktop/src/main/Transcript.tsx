@@ -9,7 +9,14 @@ import {
 import { useStickToBottom } from '../lib/use-stick-to-bottom'
 import { parseTaskNotice } from '../lib/task-notice'
 import { appendText } from '../lib/message-segments'
+import {
+  getHolographicUi,
+  getHolographicUiVersion,
+  subscribeHolographicUi,
+  togglePopover,
+} from '../agent/holographic-ui-store'
 import { getStreamSnapshot, subscribeStream, type StreamSnapshot } from '../agent/stream-store'
+import { TasksMicroCounter } from '../overlays/tasks/TasksPopover'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, useDesktop } from '../store'
 import { AttachmentChips } from './AttachmentChips'
@@ -34,6 +41,8 @@ const NEAR_BOTTOM_PX = 72
 
 export function Transcript() {
   const { state, session, project, regenerate, prefetchOlder, loadingOlder } = useDesktop()
+  useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
+  const workspaceOpen = getHolographicUi().activePopover === 'workspace'
   // Only the conversation that owns the host run is streaming.
   const running = sessionOwnsRun(state, session.id)
   const canRegenerate = !running && session.messages.some((m) => m.role === 'user')
@@ -130,11 +139,19 @@ export function Transcript() {
       <div className="thread">
         <UiSlot id="chat.thread-head">
           <div className="thread-head">
-            <div className="who">
+            <button
+              type="button"
+              className="who who-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={workspaceOpen}
+              title="切换会话或项目 · Ctrl/Cmd+P"
+              onClick={() => togglePopover('workspace')}
+            >
               <strong>{session.title}</strong>
               <span>{project?.name}</span>
-            </div>
+            </button>
             <div className="thread-head-side">
+              <TasksMicroCounter />
               <UiSlot id="chat.context">
                 <ContextCard />
               </UiSlot>

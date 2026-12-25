@@ -4,6 +4,7 @@ import { clearPendingHitl, getPendingHitl, subscribeHitl } from '../agent/hitl-s
 import { buildHitlView } from '../lib/hitl-confirm'
 import { MarkdownBody } from '../main/MarkdownBody'
 import { PresentGallery } from './PresentGallery'
+import { PermissionPanel } from './settings/PermissionPanel'
 
 function ShieldIcon() {
   return (
@@ -61,6 +62,7 @@ export function HitlDialog() {
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [showPolicy, setShowPolicy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const denyBtnRef = useRef<HTMLButtonElement>(null)
 
@@ -73,6 +75,7 @@ export function HitlDialog() {
     setOther(options.length === 0)
     setBusy(false)
     setCopied(false)
+    setShowPolicy(false)
   }, [pendingId, options.length])
 
   const view = pending && !pending.present ? buildHitlView(pending) : null
@@ -91,6 +94,10 @@ export function HitlDialog() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (showPolicy) {
+          setShowPolicy(false)
+          return
+        }
         void (async () => {
           setBusy(true)
           try {
@@ -104,7 +111,7 @@ export function HitlDialog() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isBinary, pending, busy])
+  }, [isBinary, pending, busy, showPolicy])
 
   if (!pending) return null
   if (pending.present) return <PresentGallery pending={pending} />
@@ -251,12 +258,37 @@ export function HitlDialog() {
               }}
             />
           ) : null}
+          {view.mode === 'binary_confirm' && showPolicy ? (
+            <div className="hitl-policy-drawer">
+              <div className="hitl-policy-head">
+                <span>权限黑名单策略（保存后立即生效）</span>
+                <button
+                  type="button"
+                  className="hitl-policy-close"
+                  onClick={() => setShowPolicy(false)}
+                >
+                  收起
+                </button>
+              </div>
+              <PermissionPanel />
+            </div>
+          ) : null}
         </div>
 
         <div className="modal-actions hitl-foot">
           {view.mode === 'binary_confirm' ? (
             <>
-              <span className="hitl-kbd-hint">Esc 拒绝</span>
+              <div className="hitl-foot-left">
+                <span className="hitl-kbd-hint">Esc {showPolicy ? '收起策略' : '拒绝'}</span>
+                <button
+                  type="button"
+                  className="hitl-policy-toggle"
+                  aria-expanded={showPolicy}
+                  onClick={() => setShowPolicy((value) => !value)}
+                >
+                  {showPolicy ? '隐藏权限策略' : '记住此类规则 / 权限策略…'}
+                </button>
+              </div>
               <div className="hitl-foot-buttons">
                 <button
                   ref={denyBtnRef}

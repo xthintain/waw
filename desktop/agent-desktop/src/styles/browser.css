@@ -97,6 +97,46 @@
   background: #fff;
 }
 
+.browser-viewport[data-occluded='1'] {
+  background: var(--surface-muted, #f5f6f8);
+}
+
+.browser-occluded-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--surface-muted, #f5f6f8) 88%, #0d121a 12%);
+  backdrop-filter: blur(8px);
+}
+
+.browser-occluded-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(360px, 90%);
+  padding: 16px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: color-mix(in srgb, var(--surface, #fff) 86%, transparent);
+  color: var(--muted, #5c6572);
+  font-size: 12px;
+  text-align: center;
+}
+
+.browser-occluded-card strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink, #1c212b);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
 /* Only the non-Tauri / not-yet-created fallback is drawn here. */
 .browser-empty {
   display: flex;

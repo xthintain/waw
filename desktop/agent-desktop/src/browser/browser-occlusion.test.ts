@@ -12,7 +12,7 @@ describe('browserOccluded', () => {
     dialogRequest: false,
   }
 
-  it('hides the native browser child for HITL approval / request / present overlays', () => {
+  it('hides the native browser child for HITL, request, dialog, and holographic overlays', () => {
     expect(browserOccluded(base)).toBe(false)
     expect(browserOccluded({ ...base, pendingHitl: true })).toBe(true)
     expect(browserOccluded({ ...base, dialogRequest: true })).toBe(true)
@@ -21,5 +21,8 @@ describe('browserOccluded', () => {
     expect(browserOccluded({ ...base, fullTree: true })).toBe(true)
     expect(browserOccluded({ ...base, parallel: true })).toBe(true)
     expect(browserOccluded({ ...base, taskPanel: true })).toBe(true)
+    expect(browserOccluded({ ...base, scrimChat: true })).toBe(true)
+    expect(browserOccluded({ ...base, contextualOverlay: true })).toBe(true)
+    expect(browserOccluded({ ...base, fullscreenWorkshop: true })).toBe(true)
   })
 })

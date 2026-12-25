@@ -12,6 +12,7 @@ import { useDesktop } from '../store'
 import type { ToolCard } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
 import { CollapseTail } from './CollapseTail'
+import { formatDuration } from './RunStatus'
 import { SubagentCard } from './SubagentCard'
 import { ToolRow } from './ToolRow'
 import {
@@ -87,6 +88,11 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
   // not the worst call in the batch. An old failure behind `+n` must not pin
   // the row to "Error" for the rest of the turn.
   const tone = batchTone(tools)
+  const latestTool = tools[tools.length - 1]
+  const spent =
+    tone !== 'run' && typeof latestTool?.durationMs === 'number' && latestTool.durationMs >= 100
+      ? formatDuration(latestTool.durationMs)
+      : ''
   // Guard reports are drawn inside the card; the closed bar has to say that
   // one of them found a problem, or the user never opens it to look.
   const hookBadge = batchHookBadge(tools)
@@ -140,15 +146,12 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
             </span>
           ) : null}
           {tone === 'run' ? (
-            <span className="tool-badge run">
-              <i className="tool-spin" aria-hidden />
-              Running
-            </span>
+            <span className="tool-badge run">Running</span>
           ) : tone === 'err' ? (
             <span className="tool-badge err">Error</span>
-          ) : (
-            <span className="tool-badge ok">Done</span>
-          )}
+          ) : spent ? (
+            <span className="tool-batch-time">{spent}</span>
+          ) : null}
         </span>
       </button>
       {open ? (

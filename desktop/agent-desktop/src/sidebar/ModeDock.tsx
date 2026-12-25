@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import { getDesignTreeVersion, subscribeDesignTrees } from '../agent/design-tree-store'
+import {
+  closePopover,
+  getHolographicUi,
+  getHolographicUiVersion,
+  openPopover,
+  subscribeHolographicUi,
+} from '../agent/holographic-ui-store'
 import { requestDesignPaneFocus } from '../agent/pane-tab-store'
 import { getSidePaneVersion, sidePaneUnread, subscribeSidePane } from '../agent/side-pane-store'
 import { designTreeForSession } from '../lib/design-tree-source'
@@ -8,7 +15,6 @@ import { closeNodeTree, getTreeVersion, nodeTreeUi, subscribeTree } from '../age
 import { Icon, type IconName } from '../components/ui/Icon'
 import { Tip } from '../components/ui/Tip'
 import { getPluginPanes, getPlugins, subscribePlugins } from '../plugin/registry'
-import { GearIcon } from './GearIcon'
 import { useDesktop } from '../store'
 import type { Mode } from '../types'
 
@@ -19,6 +25,7 @@ export function ModeDock() {
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
   useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
+  useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
   const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
   const dockPanes = getPluginPanes(plugins).filter((pane) => pane.dock)
   // Design nodes waiting for the user are not "unread content": they need an
@@ -34,7 +41,7 @@ export function ModeDock() {
       ? (tree?.nodes.filter((node) => node.status === 'awaiting_confirmation').length ?? 0)
       : 0
   const badge = unread + awaiting
-  const targetOpen = state.sidePaneOpen
+  const tasksOpen = state.sidePaneOpen || getHolographicUi().activePopover === 'tasks'
   // The project this conversation belongs to; only a 工程树 project has a node
   // tree to show (a plain local one gets its first snapshot via the bootstrap
   // that also flips its kind).
@@ -89,22 +96,29 @@ export function ModeDock() {
               className="dock-tasks"
               aria-label={tasksLabel}
               data-unread={badge > 0 ? '1' : undefined}
-              aria-pressed={state.mode === 'standard' ? targetOpen : undefined}
+              aria-pressed={state.mode === 'standard' ? tasksOpen : undefined}
               onClick={() => {
-                // Standard mode docks the panel beside the conversation; focus
-                // mode has no chat card, so it opens as a stage tab instead.
+                // Standard mode opens the floating TasksPopover; focus mode has
+                // no chat card, so it switches to the stage tasks tab instead.
                 if (state.mode === 'focus') {
                   dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
                   return
                 }
-                // Awaiting confirmation is the reason to look: open the pane on
-                // the design tab and land on the first such node.
+                // Awaiting confirmation is the reason to look: open on the
+                // design tab and land on the first such node.
                 if (awaitingNode) {
                   dispatch({ type: 'side-pane', open: true })
+                  openPopover('tasks')
                   requestDesignPaneFocus(session.id, awaitingNode.id)
                   return
                 }
-                dispatch({ type: 'side-pane', open: !state.sidePaneOpen })
+                if (tasksOpen) {
+                  closePopover()
+                  dispatch({ type: 'side-pane', open: false })
+                } else {
+                  dispatch({ type: 'side-pane', open: true })
+                  openPopover('tasks')
+                }
               }}
             >
               <Icon name="tasks" />
@@ -136,17 +150,6 @@ export function ModeDock() {
           ))}
         </div>
       </div>
-      {/* Settings keeps its words: it is a global entry, and when it was an
-          icon-only gear next to the mode toggle it read as a brightness
-          control, so the only people who found it knew Ctrl+,. */}
-      <button
-        type="button"
-        className="dock-settings"
-        onClick={() => dispatch({ type: 'dialog', dialog: 'settings' })}
-      >
-        <GearIcon />
-        <span>设置</span>
-      </button>
     </div>
   )
 }

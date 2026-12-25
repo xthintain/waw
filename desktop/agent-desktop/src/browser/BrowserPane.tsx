@@ -12,6 +12,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getPendingHitl, subscribeHitl } from '../agent/hitl-store'
+import {
+  getHolographicUi,
+  getHolographicUiVersion,
+  subscribeHolographicUi,
+} from '../agent/holographic-ui-store'
 import { getSelectedParallel, parallelSnapshot, subscribeParallel } from '../agent/parallel-store'
 import { getTaskPanelVersion, subscribeTaskPanel, taskPanelOpen } from '../agent/task-panel-store'
 import { getTreeVersion, nodeTreeUi, subscribeTree } from '../agent/tree-store'
@@ -45,6 +50,8 @@ export function BrowserPane({ location }: { location: BrowserPlacement }) {
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
   useSyncExternalStore(subscribeParallel, parallelSnapshot, parallelSnapshot)
   useSyncExternalStore(subscribeTaskPanel, getTaskPanelVersion, getTaskPanelVersion)
+  useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
+  const hui = getHolographicUi()
   const pendingHitl = useSyncExternalStore(subscribeHitl, getPendingHitl, getPendingHitl)
   const dialogRequest = useSyncExternalStore(
     subscribeDialogRequests,
@@ -80,6 +87,9 @@ export function BrowserPane({ location }: { location: BrowserPlacement }) {
     // ui::present galleries and app confirm/prompt dialogs too (SEC-107).
     pendingHitl: pendingHitl !== null,
     dialogRequest: dialogRequest !== null,
+    scrimChat: state.mode === 'focus' && hui.scrimOpen,
+    contextualOverlay: hui.activePopover !== null,
+    fullscreenWorkshop: hui.activeWorkshop !== null,
   })
   occludedRef.current = occluded
 
@@ -252,6 +262,7 @@ export function BrowserPane({ location }: { location: BrowserPlacement }) {
         className="browser-viewport"
         ref={viewportRef}
         data-created={snapshot.created ? '' : undefined}
+        data-occluded={occluded ? '1' : undefined}
       >
         {!tauri ? (
           <div className="browser-empty">
@@ -264,6 +275,15 @@ export function BrowserPane({ location }: { location: BrowserPlacement }) {
             <Icon name="globe" size={22} />
             <strong>{snapshot.loading ? '正在打开…' : '输入网址打开页面'}</strong>
             <span>Windows 使用 WebView2（Chromium），Linux / macOS 使用系统 WebKit。</span>
+          </div>
+        ) : null}
+        {occluded && (snapshot.created || (state.mode === 'focus' && hui.scrimOpen)) ? (
+          <div className="browser-occluded-backdrop" aria-hidden="true">
+            <div className="browser-occluded-card">
+              <Icon name="globe" size={18} />
+              <strong>{snapshot.url || '内置浏览器画面已定格'}</strong>
+              <span>关闭上层浮层后自动恢复实时画面</span>
+            </div>
           </div>
         ) : null}
         {snapshot.error ? <p className="browser-error">{snapshot.error}</p> : null}

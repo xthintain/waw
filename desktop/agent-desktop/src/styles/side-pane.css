@@ -31,6 +31,12 @@
   container-type: inline-size;
 }
 
+.chat-page:not(.is-in-scrim) > .chat-body > .chat-column {
+  width: 100%;
+  max-width: 880px;
+  margin-inline: auto;
+}
+
 .side-pane {
   display: flex;
   flex-direction: column;

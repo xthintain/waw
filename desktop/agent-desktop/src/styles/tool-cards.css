@@ -1,12 +1,11 @@
-/* —— 工具卡：两拍卡（想 / 调）+ 批次栏 + hook 印章 ——
-   线条化：一像素边框、无阴影、扁平面；颜色全部取 base.css 的公开变量，
-   壁纸主题与插件可覆盖（新增规则请沿用同一组变量）。 */
+/* —— 工具卡：无框环境流式排版（融入态 / 两拍 / 网页单行 / 极简单行） ——
+   默认去方块外框、实底与前导圆点；0.60 基准不透明度，运行态 1.35s 呼吸。 */
 .tool-card {
   max-width: 100%;
   overflow: hidden;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   text-align: left;
 }
 
@@ -21,23 +20,22 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 0 2px;
+  border-radius: 4px;
+  background: transparent;
   font-size: 11px;
+  font-weight: 500;
 }
 
 .tool-badge.run {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 
 .tool-badge.ok {
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
-  color: var(--ok);
+  color: var(--faint);
 }
 
 .tool-badge.err {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
   color: var(--danger);
 }
 
@@ -59,22 +57,19 @@
 
 .tool-chevron {
   display: inline-grid;
-  width: 22px;
-  height: 22px;
+  width: 14px;
+  height: 14px;
   place-items: center;
-  border-radius: 6px;
-  background: var(--surface-muted);
-  color: var(--muted);
-  font-size: 11px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 10px;
   line-height: 1;
-  transition:
-    transform 160ms ease,
-    background 160ms ease;
+  transition: transform 160ms ease;
 }
 
 .tool-batch-head:hover .tool-chevron {
-  background: var(--border);
-  color: inherit;
+  color: var(--ink);
 }
 
 .tool-chevron[data-open='1'] {
@@ -91,7 +86,25 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px 5px 8px;
+  padding: 3px 6px;
+  opacity: 0.6;
+  transition: opacity 140ms ease;
+}
+
+.b-head:hover,
+.card-b.is-open .b-head {
+  opacity: 0.95;
+}
+
+.card-b.is-run .b-head,
+.card-b[data-tone='run'] .b-head {
+  animation: ambient-breathe 1.35s ease-in-out infinite;
+}
+
+.card-b.is-run .b-head:hover,
+.card-b[data-tone='run'] .b-head:hover {
+  animation: none;
+  opacity: 0.95;
 }
 
 .b-toggle {
@@ -224,16 +237,17 @@
 }
 
 .b-dot {
-  width: 11px;
-  height: 11px;
-  margin-top: 3px;
-  border: 2px solid var(--border);
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border: 1.5px solid var(--border);
   border-radius: 50%;
-  background: var(--surface);
+  background: transparent;
+  opacity: 0.65;
 }
 
-/* 环说这一拍的结局，实心说「当前露出的就是它」：另一拍没被选中，环也还带着成败。 */
-.b-stop[data-tone='run'] .b-dot {
+.b-stop[data-tone='run'] .b-dot,
+.b-stop[data-on='1'] .b-dot {
   border-color: var(--accent);
 }
 
@@ -246,22 +260,14 @@
 }
 
 .b-stop[data-on='1'] .b-dot {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
-.b-stop[data-tone='run'][data-on='1'] .b-dot {
-  border-color: var(--accent);
   background: var(--accent);
 }
 
 .b-stop[data-tone='ok'][data-on='1'] .b-dot {
-  border-color: var(--ok);
   background: var(--ok);
 }
 
 .b-stop[data-tone='err'][data-on='1'] .b-dot {
-  border-color: var(--danger);
   background: var(--danger);
 }
 
@@ -500,98 +506,110 @@
   color: var(--accent);
 }
 
-
-/* —— 工具卡另外两种形态（设置 → 通用 → 工具卡样式） ——
-   web：网页版单行头 + 展开正文；line：无外壳的日志行。
-   两者与两拍卡共用状态、文案与结果，只换排版。 */
-.card-web {
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+/* —— 网页单行 / 极简单行 / 融入态：统一去框去点，0.60 基准 + 运行呼吸 —— */
+.card-web,
+.card-line,
+.card-ambient {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
 }
 
-/* The head row holds the toggle button and, when the call was detached, the
-   task chip beside it — two buttons, never one inside the other. */
-.tw-head {
+.tw-head,
+.ta-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
 }
 
-.tw-head-toggle {
+.tw-head-toggle,
+.tl-head,
+.ta-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
   min-width: 0;
-  padding: 7px 10px;
+  padding: 4px 6px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+  opacity: 0.6;
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease;
 }
 
-.tw-head-toggle:hover {
-  background: var(--surface-muted);
+.tw-head-toggle:hover,
+.tl-head:hover,
+.ta-toggle:hover,
+.tw-head-toggle:focus-visible,
+.tl-head:focus-visible,
+.ta-toggle:focus-visible,
+.card-ambient.is-open .ta-toggle {
+  background: var(--hover);
+  opacity: 0.95;
 }
 
-/* Keep the head's right inset when the chip is present. */
+.card-web.is-run .tw-head-toggle,
+.card-web[data-tone='run'] .tw-head-toggle,
+.card-line.is-run .tl-head,
+.card-line[data-tone='run'] .tl-head,
+.card-ambient.is-run .ta-toggle,
+.card-ambient[data-tone='run'] .ta-toggle {
+  animation: ambient-breathe 1.35s ease-in-out infinite;
+}
+
+.card-web.is-run .tw-head-toggle:hover,
+.card-line.is-run .tl-head:hover,
+.card-ambient.is-run .ta-toggle:hover {
+  animation: none;
+  opacity: 0.95;
+}
+
 .tw-head .bgt-chip {
-  margin-right: 10px;
+  margin-right: 6px;
 }
 
-.tw-dot,
-.tl-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-
-.tw-dot[data-tone='run'],
-.tl-dot[data-tone='run'] {
-  background: var(--accent);
-}
-
-.tw-dot[data-tone='ok'],
-.tl-dot[data-tone='ok'] {
-  background: var(--ok);
-}
-
-.tw-dot[data-tone='err'],
-.tl-dot[data-tone='err'] {
-  background: var(--danger);
-}
-
-.tw-desc {
+.tw-desc,
+.tl-desc,
+.ta-desc {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
-  color: inherit;
+  color: var(--ink);
 }
 
-.tw-name {
+.ta-desc {
+  flex: 1;
+}
+
+.tw-name,
+.tl-name,
+.ta-name {
   flex: none;
-  font-size: 11px;
-  color: var(--faint);
+  font-family: var(--app-font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
-.tw-meta {
+.tw-meta,
+.ta-meta {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex: none;
   margin-left: auto;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--faint);
 }
 
 .tw-state[data-tone='run'] {
@@ -606,27 +624,41 @@
   color: var(--danger);
 }
 
-.tw-time {
+.tw-time,
+.tl-time,
+.ta-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 
-.tw-caret {
-  font-size: 10px;
-  color: var(--faint);
-  transition: transform 0.15s ease;
+.tl-time {
+  margin-left: auto;
 }
 
-.tw-caret[data-open='1'] {
+.tw-caret,
+.ta-caret {
+  font-size: 10px;
+  color: var(--faint);
+  transition: transform 140ms ease;
+}
+
+.tw-caret[data-open='1'],
+.ta-caret[data-open='1'] {
   transform: rotate(90deg);
 }
 
 .tw-body,
-.tl-body {
+.tl-body,
+.ta-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 10px 9px;
-  border-top: 1px solid var(--border);
+  margin: 2px 4px 6px 12px;
+  padding: 6px 10px;
+  border-left: 1px solid var(--border);
+  background: transparent;
 }
 
 .tw-target {
@@ -645,13 +677,6 @@
   color: var(--faint);
 }
 
-.tool-think-label {
-  padding: 6px 0 2px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
 .tool-think {
   margin-top: 6px;
   padding: 6px 9px;
@@ -662,6 +687,8 @@
 
 .tool-think-label {
   padding: 0 0 3px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--think-fg-soft);
 }
 
@@ -683,183 +710,30 @@
 
 .tw-error-line {
   margin: 0;
-  padding: 4px 10px 8px;
+  padding: 2px 6px 4px;
   font-size: 11px;
   color: var(--danger);
 }
 
-.card-line {
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-}
-
-.tl-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  width: 100%;
-  padding: 5px 2px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.tl-head:hover {
-  background: var(--surface-muted);
-}
-
-.tl-name {
-  flex: none;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.tl-desc {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: inherit;
-}
-
-.tl-time {
-  flex: none;
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.card-line .tool-hooks {
-  padding-left: 16px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tw-caret {
-    transition: none;
-  }
-}
-
-/* —— 融入态单卡（toolCardStyle = ambient） —— */
-.card-ambient {
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-}
-
-.ta-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-}
-
-.ta-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.ta-toggle:hover {
-  background: var(--hover);
-}
-
-.ta-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-
-.ta-dot[data-tone='run'] {
-  background: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-.ta-dot[data-tone='ok'] {
-  background: var(--ok);
-}
-
-.ta-dot[data-tone='err'] {
-  background: var(--danger);
-}
-
-.ta-name {
-  flex: none;
-  font-family: var(--app-font-mono);
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.ta-desc {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink);
-}
-
-.ta-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--faint);
-}
-
-.ta-time {
-  font-variant-numeric: tabular-nums;
-}
-
-.ta-caret {
-  font-size: 10px;
-  color: var(--faint);
-  transition: transform 140ms ease;
-}
-
-.ta-caret[data-open='1'] {
-  transform: rotate(90deg);
-}
-
-.ta-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 2px 4px 6px 14px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-muted) 58%, transparent);
-}
-
+.card-line .tool-hooks,
 .card-ambient .tool-hooks {
-  padding: 2px 6px 4px 20px;
+  padding: 2px 6px 4px 18px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tw-caret,
   .ta-caret {
     transition: none;
+  }
+  .card-b.is-run .b-head,
+  .card-b[data-tone='run'] .b-head,
+  .card-web.is-run .tw-head-toggle,
+  .card-web[data-tone='run'] .tw-head-toggle,
+  .card-line.is-run .tl-head,
+  .card-line[data-tone='run'] .tl-head,
+  .card-ambient.is-run .ta-toggle,
+  .card-ambient[data-tone='run'] .ta-toggle {
+    animation: none;
+    opacity: 0.6;
   }
 }

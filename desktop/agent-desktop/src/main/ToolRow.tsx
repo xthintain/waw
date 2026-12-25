@@ -112,7 +112,11 @@ function BeatsCard({ tool }: { tool: ToolCard }) {
   const thinkLabel = `思考${tool.thinkingMs !== undefined ? ` · ${formatDuration(tool.thinkingMs)}` : ''}`
 
   return (
-    <div className={`tool-card card-b${open ? ' is-open' : ''}`} data-face={face}>
+    <div
+      className={`tool-card card-b${tone === 'run' ? ' is-run' : ''}${open ? ' is-open' : ''}`}
+      data-face={face}
+      data-tone={tone}
+    >
       <div className="b-head">
         <button
           type="button"
@@ -215,7 +219,7 @@ function WebCard({ tool }: { tool: ToolCard }) {
   const hookDetails = hooks.filter((h) => h.detail)
 
   return (
-    <div className="tool-card card-web" data-tone={tone}>
+    <div className={`tool-card card-web${tone === 'run' ? ' is-run' : ''}`} data-tone={tone}>
       {/* The task chip is a button of its own: nesting it inside the toggle
           (as this used to) made a click on it toggle the card as well, and
           interactive content inside a button is invalid markup. */}
@@ -226,7 +230,6 @@ function WebCard({ tool }: { tool: ToolCard }) {
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <span className="tw-dot" data-tone={tone} aria-hidden />
           <span className="tw-desc">{summary || command || displayName}</span>
           {summary ? <code className="tw-name">{displayName}</code> : null}
           <span className="tw-meta">
@@ -276,14 +279,13 @@ function LineCard({ tool }: { tool: ToolCard }) {
   const hooks = tool.hooks ?? []
 
   return (
-    <div className="tool-card card-line" data-tone={tone}>
+    <div className={`tool-card card-line${tone === 'run' ? ' is-run' : ''}`} data-tone={tone}>
       <button
         type="button"
         className="tl-head"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <i className="tl-dot" data-tone={tone} aria-hidden />
         <code className="tl-name">{displayName}</code>
         <span className="tl-desc">{summary || command || state}</span>
         {spent ? <span className="tl-time">{spent}</span> : null}
@@ -311,7 +313,10 @@ function AmbientCard({ tool }: { tool: ToolCard }) {
   const hookDetails = hooks.filter((h) => h.detail)
 
   return (
-    <div className={`tool-card card-ambient${open ? ' is-open' : ''}`} data-tone={tone}>
+    <div
+      className={`tool-card card-ambient${tone === 'run' ? ' is-run' : ''}${open ? ' is-open' : ''}`}
+      data-tone={tone}
+    >
       <div className="ta-head">
         <button
           type="button"
@@ -319,7 +324,6 @@ function AmbientCard({ tool }: { tool: ToolCard }) {
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <i className="ta-dot" data-tone={tone} aria-hidden />
           <code className="ta-name">{displayName}</code>
           <span className="ta-desc">{summary || command || state}</span>
           <span className="ta-meta">

@@ -18,6 +18,62 @@
   box-shadow: none;
 }
 
+/* Default collapsed compatibility host: Stage owns 100% width while all 11
+   `focus.*` plugin slots remain mounted for coverage and plugin overrides. */
+.focus-chat.is-collapsed {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* Expanded HUD drawer floats over Stage without squeezing its layout. */
+.focus-chat.is-hud-open {
+  position: fixed;
+  top: calc(var(--titlebar-h, 36px) + 8px);
+  bottom: 12px;
+  left: 12px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  width: clamp(280px, 22vw, 340px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 20px 56px rgb(0 0 0 / 0.24);
+}
+
+.focus-hud-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--f-muted);
+  cursor: pointer;
+}
+
+.focus-hud-close:hover,
+.focus-hud-close:focus-visible {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
 /* Ambient aurora stays disabled in the default flat theme. */
 .focus-aurora {
   display: none;

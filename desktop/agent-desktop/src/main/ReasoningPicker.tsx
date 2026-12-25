@@ -13,6 +13,7 @@ import { useLlmHub } from '../llm/store'
 import type { ReasoningEffort } from '../llm/types'
 import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
 import { sessionOwnsRun, anotherSessionRunning, useDesktop } from '../store'
+import { requestModelDialogTab } from './ModelPicker'
 
 /** Prefer the active model's configured efforts; fall back to the full set. */
 function optionsForModel(supported: ReasoningEffort[] | undefined): ReasoningEffort[] {
@@ -157,7 +158,8 @@ export function ReasoningPicker() {
                 className="reasoning-picker-enable"
                 onClick={() => {
                   setOpen(false)
-                  dispatch({ type: 'dialog', dialog: 'settings', section: '模型' })
+                  requestModelDialogTab('manage')
+                  dispatch({ type: 'dialog', dialog: 'model' })
                 }}
               >
                 在模型设置中开启

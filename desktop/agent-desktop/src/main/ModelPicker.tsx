@@ -1,12 +1,28 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { tuiFetchLlm } from '../agent/tui-host-api'
 import { getHostLlm, subscribeHostLlm } from '../agent/tui-llm-sync'
+import { ModelsPanel } from '../components/settings/models/ModelsPanel'
 import { activateModel, useLlmHub } from '../llm/store'
 import { setSessionModel } from '../llm/session-models'
+import { UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
 import type { DesktopModel, DesktopProvider } from '../llm/types'
 import { formatTokens } from '../llm/format'
 import { enabledFirst } from '../llm/model-order'
+
+export type ModelDialogTab = 'switch' | 'manage'
+
+let pendingModelDialogTab: ModelDialogTab = 'switch'
+const modelDialogTabListeners = new Set<(tab: ModelDialogTab) => void>()
+
+export function requestModelDialogTab(tab: ModelDialogTab): void {
+  pendingModelDialogTab = tab
+  for (const listener of modelDialogTabListeners) listener(tab)
+}
+
+function peekModelDialogTab(): ModelDialogTab {
+  return pendingModelDialogTab
+}
 
 type Group = {
   provider: DesktopProvider
@@ -112,7 +128,7 @@ export function ModelPickerMenu({ onPicked }: { onPicked?: () => void }) {
 
 export function ModelPicker() {
   const hub = useLlmHub()
-  const { state } = useDesktop()
+  const { state, dispatch } = useDesktop()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -176,7 +192,22 @@ export function ModelPicker() {
 
       {open ? (
         <div className="model-picker-menu" role="listbox" aria-label="模型">
-          <ModelPickerMenu onPicked={() => setOpen(false)} />
+          <div className="model-picker-scroll">
+            <ModelPickerMenu onPicked={() => setOpen(false)} />
+          </div>
+          <div className="model-picker-footer">
+            <button
+              type="button"
+              className="model-picker-settings-btn"
+              onClick={() => {
+                setOpen(false)
+                requestModelDialogTab('manage')
+                dispatch({ type: 'dialog', dialog: 'model' })
+              }}
+            >
+              ⚙ 打开模型与供应商设置…
+            </button>
+          </div>
         </div>
       ) : null}
     </div>
@@ -187,9 +218,19 @@ export function ModelPickerDialog() {
   const hub = useLlmHub()
   const { state, dispatch } = useDesktop()
   const [hostModel, setHostModel] = useState<string | null>(null)
+  const [tab, setTab] = useState<ModelDialogTab>(() => peekModelDialogTab())
   const boundId = state.sessions.find((item) => item.id === state.activeSessionId)?.modelId ?? null
   const active = hub.models.find((item) => item.id === (boundId ?? hub.activeModelId)) ?? null
   const provider = active ? hub.providers.find((item) => item.id === active.providerId) : null
+
+  useEffect(() => {
+    pendingModelDialogTab = 'switch'
+    const listener = (next: ModelDialogTab) => setTab(next)
+    modelDialogTabListeners.add(listener)
+    return () => {
+      modelDialogTabListeners.delete(listener)
+    }
+  }, [])
 
   useEffect(() => {
     void tuiFetchLlm().then((snap) => setHostModel(snap?.model ?? null))
@@ -197,22 +238,58 @@ export function ModelPickerDialog() {
 
   return (
     <>
-      <h2 id="desk-dialog-title">选择模型</h2>
-      {active ? (
-        <p className="model-dialog-current">
-          当前：{provider ? `${provider.name} · ` : ''}
-          {active.label || active.modelId}
-          <span>{formatTokens(active.contextTokens)}</span>
-        </p>
-      ) : (
-        <p className="model-dialog-current">尚未选择模型</p>
-      )}
-      {hostModel ? (
-        <p className="model-dialog-current settings-hint">TUI 运行时：{hostModel}（下一轮生效）</p>
-      ) : null}
-      <div className="model-dialog-list" role="listbox" aria-label="模型">
-        <ModelPickerMenu onPicked={() => dispatch({ type: 'dialog', dialog: null })} />
+      <div className="model-dialog-head">
+        <h2 id="desk-dialog-title">{tab === 'manage' ? '模型与供应商' : '选择模型'}</h2>
+        <div className="model-dialog-tabs" role="tablist" aria-label="模型中心视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'switch'}
+            className={tab === 'switch' ? 'model-dialog-tab on' : 'model-dialog-tab'}
+            onClick={() => setTab('switch')}
+          >
+            切换模型
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'manage'}
+            className={tab === 'manage' ? 'model-dialog-tab on' : 'model-dialog-tab'}
+            onClick={() => setTab('manage')}
+          >
+            模型与供应商
+          </button>
+        </div>
       </div>
+
+      {tab === 'switch' ? (
+        <>
+          {active ? (
+            <p className="model-dialog-current">
+              当前：{provider ? `${provider.name} · ` : ''}
+              {active.label || active.modelId}
+              <span>{formatTokens(active.contextTokens)}</span>
+            </p>
+          ) : (
+            <p className="model-dialog-current">尚未选择模型</p>
+          )}
+          {hostModel ? (
+            <p className="model-dialog-current settings-hint">
+              TUI 运行时：{hostModel}（下一轮生效）
+            </p>
+          ) : null}
+          <div className="model-dialog-list" role="listbox" aria-label="模型">
+            <ModelPickerMenu onPicked={() => dispatch({ type: 'dialog', dialog: null })} />
+          </div>
+        </>
+      ) : (
+        <div className="model-dialog-manage">
+          <UiSlot id="settings.models">
+            <ModelsPanel />
+          </UiSlot>
+        </div>
+      )}
+
       <div className="modal-actions">
         <button
           type="button"

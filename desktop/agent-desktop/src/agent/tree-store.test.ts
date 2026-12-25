@@ -137,13 +137,13 @@ describe('loadTree', () => {
 })
 
 describe('node tree ui', () => {
-  it('opens one project at a time and keeps the layout across closes', () => {
-    openNodeTree('p-one', 'full')
+  it('opens one project at a time and normalizes layout to full', () => {
+    openNodeTree('p-one', 'panel')
     expect(nodeTreeUi()).toEqual({ projectId: 'p-one', layout: 'full' })
     closeNodeTree()
     expect(nodeTreeUi()).toEqual({ projectId: null, layout: 'full' })
     setNodeTreeLayout('panel')
-    expect(nodeTreeUi().layout).toBe('panel')
+    expect(nodeTreeUi().layout).toBe('full')
   })
 })
 

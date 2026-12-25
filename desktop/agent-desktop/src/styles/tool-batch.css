@@ -1,9 +1,19 @@
 /* —— 工具批次折叠（连续工具同一栏，直至正文打断） —— */
+@keyframes ambient-breathe {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 0.18;
+  }
+}
+
 .tools {
   margin-top: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 /* 正文卡之后紧跟工具栏时，.response 的 gap 已经给了间距，别再叠加。 */
@@ -14,28 +24,57 @@
 .tool-batch {
   max-width: 100%;
   overflow: hidden;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
 }
 
 .tool-batch-head {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 4px 6px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
   cursor: pointer;
   font: inherit;
   color: inherit;
+  opacity: 0.6;
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease;
 }
 
-.tool-batch-head:hover {
-  background: var(--surface-muted);
+.tool-batch-head:hover,
+.tool-batch-head:focus-visible {
+  background: var(--hover);
+  opacity: 0.95;
+}
+
+.tool-batch.is-run .tool-batch-head,
+.tool-batch[data-tone='run'] .tool-batch-head {
+  animation: ambient-breathe 1.35s ease-in-out infinite;
+}
+
+.tool-batch.is-run .tool-batch-head:hover,
+.tool-batch.is-run .tool-batch-head:focus-visible,
+.tool-batch[data-tone='run'] .tool-batch-head:hover,
+.tool-batch[data-tone='run'] .tool-batch-head:focus-visible {
+  animation: none;
+  opacity: 0.95;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-batch.is-run .tool-batch-head,
+  .tool-batch[data-tone='run'] .tool-batch-head {
+    animation: none;
+    opacity: 0.6;
+  }
 }
 
 /* 闭合栏写的是最新调用了什么：原始工具名 + 模型 description，之前的只计数。 */
@@ -59,7 +98,7 @@
 
 .tool-batch-name {
   flex: none;
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--app-font-mono);
   font-size: 11.5px;
 }
@@ -67,17 +106,17 @@
 .tool-batch-desc {
   min-width: 0;
   overflow: hidden;
-  font-weight: 500;
+  font-weight: 450;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tool-batch-more {
   flex: none;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--surface-muted);
-  color: var(--muted);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -88,45 +127,61 @@
   gap: 8px;
 }
 
+.tool-batch-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Guard summary on the closed bar — the chips themselves sit one click deeper. */
 .tool-batch-hook {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .tool-batch-hook.fail {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
   font-weight: 600;
 }
 
 .tool-batch-hook.pass {
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  background: transparent;
   color: var(--ok);
 }
 
 .tool-batch-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 0 8px 8px;
+  gap: 4px;
+  margin: 2px 0 4px 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--border);
 }
 
 .tool-batch-body .tool-card {
   box-shadow: none;
 }
 
+.tool-batch .block-tail {
+  border-top: 0;
+  margin-left: 12px;
+  justify-content: flex-start;
+  padding-left: 12px;
+}
+
 /* 闭合栏上的工作流进度：不看卡片也能知道「跑到哪了」。 */
 .tool-batch-wf {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--surface-muted);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: transparent;
   font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -144,27 +199,7 @@
   color: var(--danger);
 }
 
-/* —— 融入态（toolCardStyle = ambient）：去方块外框与实底，融入画布和壁纸 —— */
-.tool-batch[data-style='ambient'] {
-  border: 0;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  border-radius: 8px;
-}
-
-.tool-batch[data-style='ambient'] .tool-batch-head {
-  grid-template-columns: 14px minmax(0, 1fr) auto;
-  column-gap: 8px;
-  padding: 5px 6px;
-  border-radius: 8px;
-  transition: background-color 140ms ease;
-}
-
-.tool-batch[data-style='ambient'] .tool-batch-head:hover {
-  background: var(--hover);
-}
-
+/* —— 融入态保持零框体与统一透明度 —— */
 .tool-batch[data-style='ambient'] .tool-chevron {
   width: 14px;
   height: 14px;
@@ -179,36 +214,8 @@
   color: var(--ink);
 }
 
-.tool-batch[data-style='ambient'] .tool-batch-name {
-  color: var(--muted);
-}
-
-.tool-batch[data-style='ambient'] .tool-batch-desc {
-  font-weight: 450;
-  color: var(--ink);
-}
-
-.tool-batch[data-style='ambient'] .tool-batch-more {
-  background: color-mix(in srgb, var(--surface-muted) 72%, transparent);
-  color: var(--muted);
-}
-
 .tool-batch[data-style='ambient'] .tool-badge {
   padding: 0 2px;
   background: transparent;
   font-weight: 500;
-}
-
-.tool-batch[data-style='ambient'] .tool-batch-body {
-  margin: 2px 0 4px 12px;
-  padding: 2px 0 2px 12px;
-  border-left: 1px solid var(--border);
-  gap: 2px;
-}
-
-.tool-batch[data-style='ambient'] .block-tail {
-  border-top: 0;
-  margin-left: 12px;
-  justify-content: flex-start;
-  padding-left: 12px;
 }

@@ -15,6 +15,11 @@
 @import './overlays/settings-skills.css';
 /* 设置 → 百度网盘：凭据表单与登录二维码卡（只新增 .netdisk-* 类名） */
 @import './overlays/settings-netdisk.css';
+/* 跟随式中心与工坊（能力 / 壁纸 / 工作区 / 任务与设计树） */
+@import './overlays/capabilities/capabilities.css';
+@import './overlays/wallpaper/wallpaper-workshop.css';
+@import './overlays/workspace/workspace-hub.css';
+@import './overlays/tasks/tasks-hub.css';
 @import './overlays/model-hub.css';
 @import './overlays/background.css';
 @import './overlays/hitl.css';
