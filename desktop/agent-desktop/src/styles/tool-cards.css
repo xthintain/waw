@@ -727,6 +727,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tool-spin {
+    animation: none;
+  }
+  .tool-chevron,
+  .tool-block-toggle span,
+  .b-head,
+  .tw-head-toggle,
+  .tl-head,
+  .ta-toggle,
   .tw-caret,
   .ta-caret {
     transition: none;

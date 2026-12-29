@@ -7,7 +7,7 @@ import type {
   TuiStoredAttachment,
   TuiStreamBlock,
 } from '../tui-types'
-import { getTuiHostBase, post } from '../tui-host-transport'
+import { getTuiHostBase, hostAuthHeaders, post, timeoutSignal } from '../tui-host-transport'
 
 /** Resolved per call: the shell may move the port after the first probe. */
 const base = (): string => getTuiHostBase()
@@ -86,6 +86,54 @@ export async function tuiRegenerate(
     ...target,
   })
   return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
+}
+
+/**
+ * Truncate the host transcript at a user turn (counted from the end) and re-run
+ * with a new prompt. Preserves HTTP `status` so callers can distinguish route
+ * absence (404) from validation or runtime failures.
+ */
+export async function tuiEditAndResend(
+  sessionId: string,
+  opts: {
+    prompt: string
+    userTurnFromEnd: number
+    attachmentIds?: string[]
+    target?: TuiRunTarget
+  },
+): Promise<{ ok: boolean; id?: string; message?: string; status?: number }> {
+  try {
+    const res = await fetch(`${base()}/edit-resend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...hostAuthHeaders() },
+      body: JSON.stringify({
+        sessionId,
+        prompt: opts.prompt,
+        userTurnFromEnd: opts.userTurnFromEnd,
+        ...(opts.attachmentIds?.length ? { attachmentIds: opts.attachmentIds } : {}),
+        ...opts.target,
+      }),
+      signal: timeoutSignal(30_000),
+    })
+    let data: { ok?: boolean; id?: string; message?: string } = {}
+    try {
+      data = (await res.json()) as { ok?: boolean; id?: string; message?: string }
+    } catch {
+      return {
+        ok: res.ok,
+        status: res.status,
+        message: res.ok ? undefined : res.statusText,
+      }
+    }
+    return {
+      ok: Boolean(data.ok ?? res.ok),
+      status: res.status,
+      id: typeof data.id === 'string' ? data.id : undefined,
+      message: data.message ?? (res.ok ? undefined : res.statusText),
+    }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 export type TuiHistoryPage = {

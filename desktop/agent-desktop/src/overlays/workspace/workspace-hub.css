@@ -111,9 +111,50 @@
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
+.workspace-remote-pill:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
 .workspace-remote-pill.add {
   color: var(--accent);
   border-style: dashed;
+}
+
+.workspace-remote-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 10px 2px;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.workspace-remote-error-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: currentColor;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.workspace-remote-error-dismiss:hover {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 .workspace-popover-sessions {

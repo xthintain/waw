@@ -41,6 +41,7 @@
   --muted: #5c6572;
   --faint: #8a929e;
   --accent: #2c5f97;
+  --accent-ink: #fff;
   --ok: #22724e;
   /* 待确认 / 需要用户决定：执行树与其它「等你点头」的状态共用。 */
   --warn: #9a5b00;
@@ -75,6 +76,7 @@
   --muted: #9aa3b2;
   --faint: #6f7886;
   --accent: #6ea8e0;
+  --accent-ink: #0d1827;
   --ok: #3dba7e;
   --warn: #e0a44b;
   --danger: #f07171;

@@ -294,6 +294,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .think-card-caret {
+    animation: none;
+  }
+  .think-card-chevron,
+  .think-batch[data-style='ambient'] .think-batch-head,
+  .think-card[data-style='ambient'] .think-card-head,
   .think-batch[data-style='ambient'] .tool-chevron,
   .think-card[data-style='ambient'] .think-card-chevron {
     transition: none;

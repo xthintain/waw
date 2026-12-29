@@ -37,7 +37,12 @@
   opacity: 1 !important;
   background: var(--hover);
   color: var(--ink);
-  outline: none;
+}
+
+.user-edit-trigger:focus-visible,
+.user-edit-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 2px;
 }
 
 .user-edit-box {
@@ -102,7 +107,7 @@
 .user-edit-btn.primary {
   border: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink, #fff);
 }
 
 .user-edit-btn.primary:disabled {

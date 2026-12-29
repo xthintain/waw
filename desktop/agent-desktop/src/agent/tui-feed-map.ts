@@ -283,7 +283,13 @@ export function dispatchTuiAgentEvent(
       return
     }
     case 'run_timing': {
-      dispatch({ type: 'run-timing', sessionId: sid, elapsedMs: event.elapsedMs })
+      const parsedEnd = event.endedAt ? Date.parse(event.endedAt) : NaN
+      dispatch({
+        type: 'run-timing',
+        sessionId: sid,
+        elapsedMs: event.elapsedMs,
+        ...(Number.isFinite(parsedEnd) && parsedEnd > 0 ? { endedAt: parsedEnd } : {}),
+      })
       return
     }
     case 'run_ended': {
@@ -679,6 +685,7 @@ function applyBlock(
             status: 'running',
             args: block.note || '',
             result: '',
+            startedAt: Date.now(),
             ...diffFields(block),
             ...(beat ?? {}),
             ...taskField,

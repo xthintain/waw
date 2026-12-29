@@ -47,7 +47,8 @@ export function Transcript() {
   const workspaceOpen = getHolographicUi().activePopover === 'workspace'
   // Only the conversation that owns the host run is streaming.
   const running = sessionOwnsRun(state, session.id)
-  const canRegenerate = !running && session.messages.some((m) => m.role === 'user')
+  const canRegenerate =
+    !running && session.messages.some((m) => m.role === 'user' && !parseTaskNotice(m.text))
   const sessionLastMeta = state.lastRunMetaBySession?.[session.id]
   const sessionLastRun = state.lastRun?.sessionId === session.id ? state.lastRun : null
   const turnElapsedMs = sessionLastMeta?.elapsedMs ?? sessionLastRun?.elapsedMs ?? null
@@ -208,6 +209,9 @@ export function Transcript() {
                           <UserMessage
                             text={message.text}
                             editable={!running}
+                            droppedHistoryAttachments={Boolean(
+                              message.attachments?.some((a) => !a.id),
+                            )}
                             onEditSubmit={(nextText) => editAndResend(message.id, nextText)}
                           />
                         )

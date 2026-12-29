@@ -14,6 +14,7 @@ import { UiSlot } from '../plugin/UiSlot'
 import { CollapseTail } from './CollapseTail'
 import { formatDuration } from './RunStatus'
 import { SubagentCard } from './SubagentCard'
+import { normalizeThinkingText } from './ThinkingBlock'
 import { ToolRow } from './ToolRow'
 import {
   isWorkflowRunTool,
@@ -27,12 +28,18 @@ import {
  * 不再每 5 个硬拆——否则第 6–10 会看起来像「又折进上一栏」或栏粘连。
  * 有正文穿插时由上层按时间线分段后再各调一次本组件。
  */
-export function ToolBatchList({ tools }: { tools: ToolCard[] }) {
+export function ToolBatchList({
+  tools,
+  suppressedThinking,
+}: {
+  tools: ToolCard[]
+  suppressedThinking?: ReadonlySet<string>
+}) {
   if (tools.length === 0) return null
   return (
     <UiSlot id="tool.batch">
       <div className="tools">
-        <ToolBatch tools={tools} />
+        <ToolBatch tools={tools} suppressedThinking={suppressedThinking} />
       </div>
     </UiSlot>
   )
@@ -67,7 +74,13 @@ function useBatchWorkflow(tools: ToolCard[]) {
   return undefined
 }
 
-function ToolBatch({ tools }: { tools: ToolCard[] }) {
+function ToolBatch({
+  tools,
+  suppressedThinking,
+}: {
+  tools: ToolCard[]
+  suppressedThinking?: ReadonlySet<string>
+}) {
   const { session } = useDesktop()
   const [settings] = useAppSettings()
   const workflow = useBatchWorkflow(tools)
@@ -88,6 +101,18 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
   // not the worst call in the batch. An old failure behind `+n` must not pin
   // the row to "Error" for the rest of the turn.
   const tone = batchTone(tools)
+  const runningStart = tools.reduce<number | null>(
+    (min, tool) =>
+      tool.status === 'running' &&
+      typeof tool.startedAt === 'number' &&
+      Number.isFinite(tool.startedAt) &&
+      tool.startedAt > 0
+        ? min === null
+          ? tool.startedAt
+          : Math.min(min, tool.startedAt)
+        : min,
+    null,
+  )
   const runStartRef = useRef<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
@@ -96,12 +121,19 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
       runStartRef.current = null
       return
     }
-    if (runStartRef.current === null) runStartRef.current = Date.now()
-    const id = window.setInterval(() => {
+    if (runningStart === null && runStartRef.current === null) {
+      runStartRef.current = Date.now()
+    }
+    const tick = () => {
       if (document.visibilityState === 'visible') setNow(Date.now())
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [tone])
+    }
+    const id = window.setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [tone, runningStart])
 
   const totalDurationMs = tools.reduce(
     (sum, tool) =>
@@ -111,9 +143,13 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
   const hasAnyDuration = tools.some(
     (tool) => typeof tool.durationMs === 'number' && tool.durationMs >= 0,
   )
+  const activeElapsedMs =
+    runningStart !== null
+      ? Math.max(0, now - runningStart)
+      : Math.max(0, now - (runStartRef.current ?? now))
   const spent =
     tone === 'run'
-      ? `${formatDuration(Math.max(0, now - (runStartRef.current ?? now)))}…`
+      ? `${formatDuration(totalDurationMs + activeElapsedMs)}…`
       : hasAnyDuration
         ? formatDuration(totalDurationMs)
         : ''
@@ -179,19 +215,27 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
       </button>
       {open ? (
         <div className="tool-batch-body">
-          {tools.map((tool) =>
-            // A subagent fan-out gets its own card: the generic row can only
-            // dump the JSON answer, and that is the one thing the reader needs
-            // broken into children. A workflow run gets the same treatment:
-            // the run outlives the call and its progress lives elsewhere.
-            tool.name === 'cmd::subagent' ? (
-              <SubagentCard key={tool.id} tool={tool} />
-            ) : isWorkflowRunTool(tool.name) && workflowRunIdFromResult(tool.result) ? (
-              <WorkflowRunCard key={tool.id} tool={tool} sessionId={session.id} />
-            ) : (
-              <ToolRow key={tool.id} tool={tool} />
-            ),
-          )}
+          {(() => {
+            const batchSeenThinking = new Set<string>()
+            return tools.map((tool) => {
+              // A subagent fan-out gets its own card: the generic row can only
+              // dump the JSON answer, and that is the one thing the reader needs
+              // broken into children. A workflow run gets the same treatment:
+              // the run outlives the call and its progress lives elsewhere.
+              if (tool.name === 'cmd::subagent') {
+                return <SubagentCard key={tool.id} tool={tool} />
+              }
+              if (isWorkflowRunTool(tool.name) && workflowRunIdFromResult(tool.result)) {
+                return <WorkflowRunCard key={tool.id} tool={tool} sessionId={session.id} />
+              }
+              const norm = normalizeThinkingText(tool.thinking ?? '')
+              const hideThinking = Boolean(
+                norm && (suppressedThinking?.has(norm) || batchSeenThinking.has(norm)),
+              )
+              if (!hideThinking && norm) batchSeenThinking.add(norm)
+              return <ToolRow key={tool.id} tool={tool} hideThinking={hideThinking} />
+            })
+          })()}
         </div>
       ) : null}
       {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}

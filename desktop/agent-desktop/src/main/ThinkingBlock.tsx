@@ -6,6 +6,10 @@ import { useAppSettings } from '../settings/app-settings'
 import type { ThinkingPart } from '../types'
 import { CollapseTail } from './CollapseTail'
 
+export function normalizeThinkingText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
 function formatDuration(startedAt: number, finishedAt?: number, now = Date.now()): string {
   const ms = Math.max(0, (finishedAt ?? now) - startedAt)
   return formatIntegerSeconds(ms, 'colon')
@@ -20,17 +24,28 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
 
   useEffect(() => {
     if (!streaming) return
-    const id = window.setInterval(() => {
+    const tick = () => {
       if (document.visibilityState === 'visible') setNow(Date.now())
-    }, 1000)
-    return () => window.clearInterval(id)
+    }
+    const id = window.setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
   }, [streaming])
 
-  const hasTiming = streaming || block.startedAt > 0 || block.finishedAt !== undefined
+  const finishedAt =
+    typeof block.finishedAt === 'number' && Number.isFinite(block.finishedAt)
+      ? block.finishedAt
+      : undefined
+  const hasTiming = streaming
+    ? block.startedAt > 0
+    : block.startedAt > 0 || finishedAt !== undefined
   const duration = hasTiming
-    ? formatDuration(block.startedAt, streaming ? undefined : block.finishedAt, now)
+    ? formatDuration(block.startedAt, streaming ? undefined : finishedAt, now)
     : ''
-  const preview = block.text.replace(/\s+/g, ' ').trim().slice(0, 72)
+  const preview = normalizeThinkingText(block.text).slice(0, 72)
 
   return (
     <UiSlot id="thinking.block">

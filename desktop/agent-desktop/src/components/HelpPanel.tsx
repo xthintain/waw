@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { helpGroups } from '../lib/help-groups'
 import { useDesktop } from '../store'
 
@@ -10,14 +9,6 @@ import { useDesktop } from '../store'
 export function HelpPanel() {
   const { dispatch } = useDesktop()
   const close = () => dispatch({ type: 'dialog', dialog: null })
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dispatch({ type: 'dialog', dialog: null })
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [dispatch])
 
   return (
     <div className="help-panel">

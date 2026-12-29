@@ -35,18 +35,84 @@ export function resumableStatus(
   return status === 'running' || status === 'awaiting_hitl' || status === 'interrupted'
 }
 
-/** History up to and including the last user turn — what regenerate re-runs. */
-export function trimToLastUserTurn(messages: LlmMessage[]): LlmMessage[] | null {
+/** Replace the text of a user message while keeping non-text content parts (e.g. images). */
+export function replaceUserMessageText(message: LlmMessage, text: string): LlmMessage {
+  if (message.role !== 'user') return message
+  if (typeof message.content === 'string') return { ...message, content: text }
+  let replaced = false
+  const nextParts: typeof message.content = []
+  for (const part of message.content) {
+    if (part.type === 'text') {
+      if (!replaced) {
+        nextParts.push({ type: 'text', text })
+        replaced = true
+      }
+      continue
+    }
+    nextParts.push(part)
+  }
+  if (!replaced) nextParts.push({ type: 'text', text })
+  return { ...message, content: nextParts }
+}
+
+/**
+ * History up to and including the Nth user turn from the end (0-based).
+ * Optionally replaces that turn's text while keeping non-text content parts.
+ */
+export function trimToUserTurnFromEnd(
+  messages: LlmMessage[],
+  fromEnd: number,
+  newText?: string,
+): LlmMessage[] | null {
+  if (!Number.isInteger(fromEnd) || fromEnd < 0) return null
+  let seen = 0
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === 'user') return messages.slice(0, i + 1)
+    const msg = messages[i]
+    if (msg?.role !== 'user') continue
+    if (seen === fromEnd) {
+      const sliced = messages.slice(0, i + 1)
+      if (newText !== undefined) {
+        sliced[i] = replaceUserMessageText(msg, newText)
+      }
+      return sliced
+    }
+    seen += 1
   }
   return null
 }
 
-/** Transcript up to and including the last user block, so a re-run does not duplicate it. */
-export function trimBlocksToLastUserTurn(blocks: StreamBlock[]): StreamBlock[] {
+/** History up to and including the last user turn — what regenerate re-runs. */
+export function trimToLastUserTurn(messages: LlmMessage[]): LlmMessage[] | null {
+  return trimToUserTurnFromEnd(messages, 0)
+}
+
+/**
+ * Transcript up to and including the Nth user block from the end (0-based).
+ * Optionally replaces that block's text while preserving its attachments.
+ */
+export function trimBlocksToUserTurnFromEnd(
+  blocks: StreamBlock[],
+  fromEnd: number,
+  newText?: string,
+): StreamBlock[] {
+  if (!Number.isInteger(fromEnd) || fromEnd < 0) return []
+  let seen = 0
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    if (blocks[i]?.kind === 'user') return blocks.slice(0, i + 1)
+    const block = blocks[i]
+    if (block?.kind !== 'user') continue
+    if (seen === fromEnd) {
+      const sliced = blocks.slice(0, i + 1)
+      if (newText !== undefined) {
+        sliced[i] = { ...block, text: newText }
+      }
+      return sliced
+    }
+    seen += 1
   }
   return []
+}
+
+/** Transcript up to and including the last user block, so a re-run does not duplicate it. */
+export function trimBlocksToLastUserTurn(blocks: StreamBlock[]): StreamBlock[] {
+  return trimBlocksToUserTurnFromEnd(blocks, 0)
 }

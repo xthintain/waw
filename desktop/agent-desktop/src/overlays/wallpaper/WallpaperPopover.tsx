@@ -9,13 +9,13 @@ import {
 import { ThemeSelect } from '../../components/settings/ThemeSelect'
 import type { RegisteredBackground } from '../../plugin/registry'
 import {
+  LOCAL_KEY,
   THEME_BINDINGS_KEY,
   clearThemeBindings,
   readThemeBindings,
   writeThemeBindings,
 } from '../../plugins/wallpaper-store'
 import {
-  DEFAULT_THEME_ID,
   THEMES,
   THEME_NONE,
   bindTheme,
@@ -85,7 +85,32 @@ export function WallpaperPopover() {
   const { state, images, dispatch } = useDesktop()
   const [app, patchApp] = useAppSettings()
   const [bindingTick, setBindingTick] = useState(0)
+  const [confirmReset, setConfirmReset] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_BINDINGS_KEY || event.key === LOCAL_KEY || event.key === null) {
+        setBindingTick((v) => v + 1)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmReset(false)
+      return
+    }
+    if (!confirmReset) return
+    const timer = window.setTimeout(() => setConfirmReset(false), 3000)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [open, confirmReset])
 
   useEffect(() => {
     if (!open) return
@@ -110,16 +135,15 @@ export function WallpaperPopover() {
 
   const activePresetId = useMemo(() => {
     void bindingTick
+    if (!current) return THEME_NONE
     const bindings = readThemeBindings()
-    if (!current) return bindings.default ?? DEFAULT_THEME_ID
-    const isLocal = current.id.startsWith('local:')
-    const tone = (current as RegisteredBackground & { tone?: string }).tone
-    const group = groupForImage({ tone }, isLocal)
+    const isLocal = current.id.startsWith('local-')
+    const group = groupForImage({ tone: current.tone }, isLocal)
     const resolved = resolveTheme(bindings, current.id, group)
     return resolved.id ?? THEME_NONE
   }, [current, open, bindingTick])
 
-  const activePreset = activePresetId !== THEME_NONE ? themeById(activePresetId) : null
+  const activePreset = current && activePresetId !== THEME_NONE ? themeById(activePresetId) : null
 
   const applyPresetTheme = (value: string) => {
     const bindings = readThemeBindings()
@@ -152,6 +176,11 @@ export function WallpaperPopover() {
   }
 
   const resetPresetThemes = () => {
+    if (!confirmReset) {
+      setConfirmReset(true)
+      return
+    }
+    setConfirmReset(false)
     clearThemeBindings()
     notifyWallpaperBindingsChanged()
     setBindingTick((v) => v + 1)
@@ -160,13 +189,7 @@ export function WallpaperPopover() {
   if (!open) return null
 
   return (
-    <div
-      ref={rootRef}
-      className="wp-popover"
-      role="dialog"
-      aria-label="壁纸与外观"
-      onMouseDown={(event) => event.stopPropagation()}
-    >
+    <div ref={rootRef} className="wp-popover" role="dialog" aria-label="壁纸与外观">
       <header className="wp-popover-head">
         <strong>壁纸与外观</strong>
         <div className="wp-head-actions">
@@ -214,7 +237,7 @@ export function WallpaperPopover() {
                   title={image.label}
                   aria-label={image.label}
                   style={{
-                    backgroundImage: `url("${image.previewUrl ?? image.url}")`,
+                    backgroundImage: `url(${JSON.stringify(image.previewUrl ?? image.url)})`,
                   }}
                   onClick={() =>
                     dispatch({
@@ -232,16 +255,20 @@ export function WallpaperPopover() {
 
         <div className="wp-section">
           <div className="wp-section-row">
-            <span className="wp-label">预设主题</span>
-            <button type="button" className="wp-zoom-reset" onClick={resetPresetThemes}>
-              还原默认
+            <span className="wp-label">预设主题（含壁纸）</span>
+            <button
+              type="button"
+              className={confirmReset ? 'wp-zoom-reset is-confirm' : 'wp-zoom-reset'}
+              onClick={resetPresetThemes}
+            >
+              {confirmReset ? '确认还原？' : '还原默认'}
             </button>
           </div>
           <div className="wp-preset-row">
             <ThemeSelect
               value={activePresetId}
               options={PRESET_THEME_OPTIONS}
-              ariaLabel="壁纸预设主题"
+              ariaLabel="壁纸预设主题（含壁纸）"
               onChange={applyPresetTheme}
             />
             {activePreset ? (
@@ -252,6 +279,11 @@ export function WallpaperPopover() {
               </span>
             ) : null}
           </div>
+          <span className="wp-hint-sub">
+            {current
+              ? '切换预设主题会同步应用对应壁纸'
+              : '纯色模式未启用壁纸主题；选择预设将同步切换壁纸'}
+          </span>
         </div>
 
         <div className="wp-section-row">

@@ -62,6 +62,11 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
       // `/clear` clears the viewport; the status trail described it.
       const runTrailBySession = { ...state.runTrailBySession }
       delete runTrailBySession[action.sessionId]
+      let lastRunMetaBySession = state.lastRunMetaBySession
+      if (lastRunMetaBySession && action.sessionId in lastRunMetaBySession) {
+        lastRunMetaBySession = { ...lastRunMetaBySession }
+        delete lastRunMetaBySession[action.sessionId]
+      }
       return {
         ...updateSession(state, action.sessionId, (session) => ({
           ...session,
@@ -76,6 +81,7 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
         })),
         historyBySession,
         runTrailBySession,
+        lastRunMetaBySession,
       }
     }
     case 'reload-session':
@@ -170,19 +176,37 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
           ],
         }
       })
-    case 'edit-user-message':
-      return updateSession(state, action.sessionId, (session) => {
-        const idx = session.messages.findIndex(
+    case 'edit-user-message': {
+      const targetSession = state.sessions.find((session) => session.id === action.sessionId)
+      const idx =
+        targetSession?.messages.findIndex(
           (message) => message.id === action.messageId && message.role === 'user',
-        )
-        if (idx < 0) return session
-        const updated = { ...session.messages[idx]!, text: action.text }
-        return touchSession({
-          ...session,
-          bodyLoaded: true,
-          messages: [...session.messages.slice(0, idx), updated],
-        })
-      })
+        ) ?? -1
+      if (!targetSession || idx < 0) return state
+      let lastRunMetaBySession = state.lastRunMetaBySession
+      if (lastRunMetaBySession && action.sessionId in lastRunMetaBySession) {
+        lastRunMetaBySession = { ...lastRunMetaBySession }
+        delete lastRunMetaBySession[action.sessionId]
+      }
+      return {
+        ...updateSession(state, action.sessionId, (session) => {
+          const original = session.messages[idx]!
+          const keptAttachments = original.attachments?.filter((item) => item.id.length > 0)
+          const { attachments: _dropped, ...withoutAttachments } = original
+          const updated = {
+            ...withoutAttachments,
+            text: action.text,
+            ...(keptAttachments?.length ? { attachments: keptAttachments } : {}),
+          }
+          return touchSession({
+            ...session,
+            bodyLoaded: true,
+            messages: [...session.messages.slice(0, idx), updated],
+          })
+        }),
+        lastRunMetaBySession,
+      }
+    }
     case 'assistant':
       return updateSession(state, action.sessionId, (session) => ({
         ...session,

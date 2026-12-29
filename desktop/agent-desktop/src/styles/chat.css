@@ -156,7 +156,7 @@
 }
 
 .goal-capsule[data-status='interrupted'] .goal-capsule-dot {
-  background: var(--stop, #b4322f);
+  background: var(--danger, #b42318);
 }
 
 .goal-capsule[data-status='complete'] .goal-capsule-dot {
@@ -198,7 +198,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--stop, #b4322f);
+  color: var(--danger, #b42318);
   font-size: 12px;
 }
 
@@ -690,7 +690,7 @@
 .prose {
   margin: 0;
   line-height: 1.7;
-  color: #2a313c;
+  color: var(--ink);
   font-size: 15px;
   white-space: pre-wrap;
 }

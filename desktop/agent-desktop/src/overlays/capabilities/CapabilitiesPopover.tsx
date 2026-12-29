@@ -92,6 +92,7 @@ export function CapabilitiesPopover() {
       if (!target) return
       if (rootRef.current?.contains(target)) return
       if (target.closest('.composer-cap-btn')) return
+      if (target.closest('.theme-select-menu')) return
       closePopover()
     }
     document.addEventListener('mousedown', onPointer)
@@ -147,13 +148,7 @@ export function CapabilitiesPopover() {
   }
 
   return (
-    <div
-      ref={rootRef}
-      className="cap-popover"
-      role="dialog"
-      aria-label="能力与工作流"
-      onMouseDown={(event) => event.stopPropagation()}
-    >
+    <div ref={rootRef} className="cap-popover" role="dialog" aria-label="能力与工作流">
       <header className="cap-popover-head">
         <div className="cap-popover-title">
           {activeSection ? (

@@ -4,7 +4,9 @@ import {
   CONTINUE_HINT,
   resumableStatus,
   trimBlocksToLastUserTurn,
+  trimBlocksToUserTurnFromEnd,
   trimToLastUserTurn,
+  trimToUserTurnFromEnd,
   userText,
 } from './session-turn.js'
 import {
@@ -13,6 +15,7 @@ import {
   recoverDraft,
   repairedTranscript,
   saveSession,
+  titleFrom,
 } from '../local/history.js'
 
 import {
@@ -55,6 +58,7 @@ export function sessionApi(
   | 'runState'
   | 'liveRuns'
   | 'regenerate'
+  | 'editAndResend'
   | 'dispose'
   | 'currentSessionId'
   | 'hasSession'
@@ -81,6 +85,41 @@ export function sessionApi(
       ...(cp?.requestId ? { requestId: cp.requestId } : {}),
       ...(cp?.hitl ? { hitl: cp.hitl } : {}),
     }
+  }
+  /** Load a session if cold, then abort any in-flight run and wait for it to settle. */
+  const prepareSessionForRewrite = async (
+    sessionId?: string,
+  ): Promise<{ id: string; state: SessionState } | null> => {
+    const id = sessionId ?? ctx.activeId ?? undefined
+    if (!id) return null
+    let state = ctx.states.get(id)
+    if (!state) {
+      await ctx.api.session?.(id)
+      state = ctx.states.get(id)
+    }
+    if (!state) return null
+    // Stop the run in flight and let it settle BEFORE rewriting the history:
+    // its finally block appends the aborted turn, and it would otherwise land
+    // on top of the trimmed one.
+    if (state.controller) {
+      // Label the abort before cancel() runs: the settling catch reads this to
+      // report `interrupted{reason}` truthfully.
+      state.abortReason = 'regenerate'
+      ctx.api.cancel(id)
+      const settled = state.done
+      if (settled) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          settled,
+          new Promise<void>((r) => {
+            timer = setTimeout(r, 2_000)
+          }),
+        ]).finally(() => {
+          if (timer) clearTimeout(timer)
+        })
+      }
+    }
+    return { id, state }
   }
   return {
     async sessions() {
@@ -539,27 +578,9 @@ export function sessionApi(
       return runs
     },
     async regenerate(sessionId, runOpts = {}) {
-      const id = sessionId ?? ctx.activeId ?? undefined
-      if (!id) return 'nothing'
-      let state = ctx.states.get(id)
-      if (!state) {
-        await ctx.api.session?.(id)
-        state = ctx.states.get(id)
-      }
-      if (!state) return 'nothing'
-      // Stop the run in flight and let it settle BEFORE rewriting the history:
-      // its finally block appends the aborted turn, and it would otherwise land
-      // on top of the trimmed one.
-      if (state.controller) {
-        // Label the abort before cancel() runs: the settling catch reads this to
-        // report `interrupted{reason}` truthfully.
-        state.abortReason = 'regenerate'
-        ctx.api.cancel(id)
-        const settled = state.done
-        if (settled) {
-          await Promise.race([settled, new Promise<void>((r) => setTimeout(r, 2_000))])
-        }
-      }
+      const target = await prepareSessionForRewrite(sessionId)
+      if (!target) return 'nothing'
+      const { id, state } = target
       const trimmed = trimToLastUserTurn(state.history)
       if (!trimmed) return 'nothing'
       const last = trimmed[trimmed.length - 1]
@@ -571,6 +592,50 @@ export function sessionApi(
       state.historyVersion += 1
       state.checkpoint = null
       // `suppressUserTurn`: the history already ends with this user message.
+      ctx.api.run(prompt, { ...runOpts, sessionId: id, suppressUserTurn: true })
+      return 'started'
+    },
+    async editAndResend(sessionId, opts) {
+      const prompt = opts.prompt.trim()
+      if (!prompt || !Number.isInteger(opts.userTurnFromEnd) || opts.userTurnFromEnd < 0) {
+        return 'nothing'
+      }
+      const { prompt: _prompt, userTurnFromEnd, ...runOpts } = opts
+      const target = await prepareSessionForRewrite(sessionId)
+      if (!target) return 'nothing'
+      const { id, state } = target
+      const trimmed = trimToUserTurnFromEnd(state.history, userTurnFromEnd, prompt)
+      if (!trimmed) return 'nothing'
+      state.history = trimmed
+      state.blocks = trimBlocksToUserTurnFromEnd(state.blocks, userTurnFromEnd, prompt)
+      state.historyVersion += 1
+      state.checkpoint = null
+      // Persist the trimmed snapshot before starting the replacement run so a
+      // quick cancel or failure cannot resurrect the old branch from disk.
+      if (ctx.api.writeSessionFile) {
+        const existing = await loadSession(ctx.cfg.configDir, id).catch(() => null)
+        const { run: _oldRun, ...baseMeta } = existing?.meta ?? {}
+        const title = state.manualTitle ?? existing?.meta.title ?? titleFrom(prompt)
+        const workspaceRoot =
+          existing?.meta.workspaceRoot || boundRootFor(state.id, ctx.cfg.workspaceRoot)
+        const config = ctx.sessionConfig?.() ?? existing?.meta.config
+        await ctx.api.writeSessionFile({
+          meta: {
+            ...baseMeta,
+            id,
+            title,
+            createdAt: existing?.meta.createdAt ?? state.startedAt,
+            updatedAt: Date.now(),
+            workspaceRoot,
+            ...(config ? { config } : {}),
+            ...(state.parentId ? { kind: 'parallel' as const, parentId: state.parentId } : {}),
+            ...(state.parallel ? { parallel: state.parallel } : {}),
+          },
+          messages: state.history,
+          blocks: state.blocks,
+        })
+      }
+      // `suppressUserTurn`: the history already ends with this edited user message.
       ctx.api.run(prompt, { ...runOpts, sessionId: id, suppressUserTurn: true })
       return 'started'
     },

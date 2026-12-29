@@ -1,6 +1,7 @@
 /* ---------- 命令栏 ---------- */
 
 .palette-back {
+  z-index: 72;
   align-items: start;
   padding-top: 148px;
 }

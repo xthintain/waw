@@ -14,9 +14,9 @@ import { useDesktop } from '../../store'
 import type { BackgroundSelection } from '../../types'
 
 const SCRIMS: Array<{ value: BackgroundSelection['scrim']; label: string }> = [
-  { value: 'weak', label: '更柔和' },
+  { value: 'weak', label: '柔和' },
   { value: 'mid', label: '平衡' },
-  { value: 'strong', label: '更清晰' },
+  { value: 'strong', label: '清晰' },
 ]
 
 const APPEARANCES: Array<{ value: AppearanceMode; label: string }> = [
@@ -70,15 +70,19 @@ export function WallpaperWorkshop() {
     images.find((img) => img.pluginId === bg?.pluginId && img.id === bg?.imageId) ?? null
   const scrim = bg?.scrim ?? 'mid'
 
+  const hasPluginGallery = wallpaperSections.some(
+    (sec) => sec.pluginId === 'wallpaper' && Boolean(sec.render),
+  )
+
   return (
-    <div className="wp-workshop-back" role="presentation" onMouseDown={() => closeWorkshop()}>
-      <div
-        className="wp-workshop"
-        role="dialog"
-        aria-modal="true"
-        aria-label="壁纸与排版工作坊"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+    <div
+      className="wp-workshop-back"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) closeWorkshop()
+      }}
+    >
+      <div className="wp-workshop" role="dialog" aria-modal="true" aria-label="壁纸与排版工作坊">
         <header className="wp-workshop-head">
           <h2>壁纸与排版工作坊</h2>
           <button
@@ -94,7 +98,10 @@ export function WallpaperWorkshop() {
         <div className="wp-workshop-body">
           <div className="wp-preview-card" data-scrim={current ? scrim : 'none'}>
             {current ? (
-              <div className="wp-preview-bg" style={{ backgroundImage: `url("${current.url}")` }} />
+              <div
+                className="wp-preview-bg"
+                style={{ backgroundImage: `url(${JSON.stringify(current.url)})` }}
+              />
             ) : null}
             <div className="wp-preview-scrim" />
             <div className="wp-preview-content">
@@ -144,41 +151,45 @@ export function WallpaperWorkshop() {
             </UiSlot>
           ))}
 
-          <section className="wp-gallery-sec">
-            <h3>壁纸画廊</h3>
-            <div className="wp-gallery-grid">
-              <button
-                type="button"
-                className={bg === null ? 'wp-gallery-card on' : 'wp-gallery-card'}
-                onClick={() => dispatch({ type: 'background', background: null })}
-              >
-                <div className="wp-gallery-thumb wp-thumb-none">纯色</div>
-                <span className="wp-gallery-name">默认纯色</span>
-              </button>
-              {images.map((image) => {
-                const selected = bg?.pluginId === image.pluginId && bg?.imageId === image.id
-                return (
-                  <button
-                    key={`${image.pluginId}:${image.id}`}
-                    type="button"
-                    className={selected ? 'wp-gallery-card on' : 'wp-gallery-card'}
-                    onClick={() =>
-                      dispatch({
-                        type: 'background',
-                        background: buildSelection(image, scrim, bg),
-                      })
-                    }
-                  >
-                    <div
-                      className="wp-gallery-thumb"
-                      style={{ backgroundImage: `url("${image.previewUrl ?? image.url}")` }}
-                    />
-                    <span className="wp-gallery-name">{image.label}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
+          {!hasPluginGallery ? (
+            <section className="wp-gallery-sec">
+              <h3>壁纸画廊</h3>
+              <div className="wp-gallery-grid">
+                <button
+                  type="button"
+                  className={bg === null ? 'wp-gallery-card on' : 'wp-gallery-card'}
+                  onClick={() => dispatch({ type: 'background', background: null })}
+                >
+                  <div className="wp-gallery-thumb wp-thumb-none">纯色</div>
+                  <span className="wp-gallery-name">默认纯色</span>
+                </button>
+                {images.map((image) => {
+                  const selected = bg?.pluginId === image.pluginId && bg?.imageId === image.id
+                  return (
+                    <button
+                      key={`${image.pluginId}:${image.id}`}
+                      type="button"
+                      className={selected ? 'wp-gallery-card on' : 'wp-gallery-card'}
+                      onClick={() =>
+                        dispatch({
+                          type: 'background',
+                          background: buildSelection(image, scrim, bg),
+                        })
+                      }
+                    >
+                      <div
+                        className="wp-gallery-thumb"
+                        style={{
+                          backgroundImage: `url(${JSON.stringify(image.previewUrl ?? image.url)})`,
+                        }}
+                      />
+                      <span className="wp-gallery-name">{image.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </section>
+          ) : null}
 
           <UiSlot id="settings.typography">
             <TypographyPanel />

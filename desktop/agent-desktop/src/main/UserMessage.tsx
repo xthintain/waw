@@ -5,6 +5,8 @@ type Props = {
   text: string
   /** True when the conversation is paused/idle and the bubble can be edited inline. */
   editable?: boolean
+  /** True when historical attachments lack an id and cannot be resent on edit. */
+  droppedHistoryAttachments?: boolean
   onEditSubmit?: (nextText: string) => void
 }
 
@@ -17,14 +19,27 @@ type Props = {
  * button that turns the bubble into an editable textarea with Ctrl/Cmd+Enter
  * to save and resend.
  */
-export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
+export function UserMessage({
+  text,
+  editable = false,
+  droppedHistoryAttachments = false,
+  onEditSubmit,
+}: Props) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(text)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const restoreFocusRef = useRef(false)
 
   useEffect(() => {
-    if (!editing) return
+    if (!editing) {
+      if (restoreFocusRef.current) {
+        restoreFocusRef.current = false
+        triggerRef.current?.focus()
+      }
+      return
+    }
     const el = inputRef.current
     if (!el) return
     el.focus()
@@ -37,7 +52,8 @@ export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
     if (!editable && editing) setEditing(false)
   }, [editable, editing])
 
-  const cancel = () => {
+  const cancel = (restoreFocus = false) => {
+    restoreFocusRef.current = restoreFocus
     setDraft(text)
     setEditing(false)
   }
@@ -45,6 +61,7 @@ export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
   const submit = () => {
     const next = draft.trim()
     if (!next) return
+    restoreFocusRef.current = false
     setEditing(false)
     if (next === text.trim() && !onEditSubmit) return
     onEditSubmit?.(next)
@@ -52,7 +69,17 @@ export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
 
   if (editing) {
     return (
-      <div className="user-edit-box">
+      <div
+        className="user-edit-box"
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            cancel(true)
+          }
+        }}
+      >
         <textarea
           ref={inputRef}
           className="user-edit-input"
@@ -66,12 +93,6 @@ export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-              cancel()
-              return
-            }
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
               event.preventDefault()
               event.stopPropagation()
@@ -79,9 +100,14 @@ export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
             }
           }}
         />
+        {droppedHistoryAttachments ? (
+          <div className="user-edit-hint" role="note">
+            历史附件无法随编辑重发，重发后将仅保留文本
+          </div>
+        ) : null}
         <div className="user-edit-actions">
           <span className="user-edit-hint">Ctrl+Enter 重发 · Esc 取消</span>
-          <button type="button" className="user-edit-btn secondary" onClick={cancel}>
+          <button type="button" className="user-edit-btn secondary" onClick={() => cancel(true)}>
             取消
           </button>
           <button
@@ -104,6 +130,7 @@ export function UserMessage({ text, editable = false, onEditSubmit }: Props) {
       <div className="user-bubble-row">
         {editable && onEditSubmit ? (
           <button
+            ref={triggerRef}
             type="button"
             className="user-edit-trigger"
             aria-label="编辑消息"

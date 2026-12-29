@@ -20,7 +20,11 @@ import {
   getBootstrapVersion,
   subscribeBootstrap,
 } from '../agent/tree-bootstrap'
-import { closePopover } from '../agent/holographic-ui-store'
+import {
+  closePopover,
+  getHolographicUi,
+  subscribeHolographicUi,
+} from '../agent/holographic-ui-store'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { Icon } from '../components/ui/Icon'
 import { Tip } from '../components/ui/Tip'
@@ -86,6 +90,16 @@ export function SessionList() {
   const toggleLockRef = useRef(new Map<string, number>())
   /** One menu at a time: rows share this state, so a second right-click moves it. */
   const [rowMenu, setRowMenu] = useState<RowMenuRequest | null>(null)
+  const mountedRef = useRef(true)
+  const pendingProjectRef = useRef<string | null>(null)
+  const [newChatError, setNewChatError] = useState<string | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const openRowMenu = (event: MouseEvent<HTMLElement>, label: string, items: RowMenuEntry[]) => {
     event.preventDefault()
@@ -121,23 +135,61 @@ export function SessionList() {
   }
 
   const newChatInProject = (projectId: string) => {
-    setProjectExpanded(projectId, true)
+    if (pendingProjectRef.current !== null) return
+    setNewChatError(null)
     const modelId = getLlmHub().activeModelId
     if (!isTuiHostConnected()) {
+      setProjectExpanded(projectId, true)
       const local = emptySession(projectId, '新会话', undefined, modelId)
       setSessionModel(local.id, modelId)
       dispatch({ type: 'add-session', session: local })
       closePopover()
       return
     }
-    void tuiNewSession({ projectId, title: '新会话' }).then((created) => {
-      const id = created.id
-      if (id) void tuiPatchSessionMeta(id, { projectId, title: '新会话' })
-      const local = emptySession(projectId, '新会话', id, modelId)
-      setSessionModel(local.id, modelId)
-      dispatch({ type: 'add-session', session: local })
-      closePopover()
+
+    pendingProjectRef.current = projectId
+    const initialPopover = getHolographicUi().activePopover
+    let popoverChanged = false
+    const unsubscribePopover = subscribeHolographicUi(() => {
+      if (getHolographicUi().activePopover !== initialPopover) {
+        popoverChanged = true
+      }
     })
+    const isStillActive = () => mountedRef.current && !popoverChanged
+
+    void (async () => {
+      try {
+        const created = await tuiNewSession({ projectId, title: '新会话' })
+        if (!created.ok || !created.id) {
+          if (isStillActive()) {
+            setNewChatError('创建会话失败，请确认 TUI host 连接正常')
+          }
+          return
+        }
+        const id = created.id
+        void tuiPatchSessionMeta(id, { projectId, title: '新会话' })
+        const local = emptySession(projectId, '新会话', id, modelId)
+        setSessionModel(local.id, modelId)
+        if (!isStillActive()) {
+          dispatch({ type: 'attach-session', session: local })
+          return
+        }
+        setProjectExpanded(projectId, true)
+        dispatch({ type: 'add-session', session: local })
+        if (initialPopover === 'workspace') {
+          closePopover()
+        }
+      } catch {
+        if (isStillActive()) {
+          setNewChatError('创建会话失败，请确认 TUI host 连接正常')
+        }
+      } finally {
+        unsubscribePopover()
+        if (pendingProjectRef.current === projectId) {
+          pendingProjectRef.current = null
+        }
+      }
+    })()
   }
 
   /** Built on demand so the menu always closes over the row's latest state. */
@@ -244,6 +296,19 @@ export function SessionList() {
         <UiSlot id="sidebar.arrange">
           <SidebarArrange />
         </UiSlot>
+        {newChatError ? (
+          <div className="workspace-remote-error" role="alert">
+            <span>{newChatError}</span>
+            <button
+              type="button"
+              className="workspace-remote-error-dismiss"
+              aria-label="关闭错误提示"
+              onClick={() => setNewChatError(null)}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
         {projects.map((project) => {
           const sessions = sortSessions(
             state.sessions.filter((session) => session.projectId === project.id),

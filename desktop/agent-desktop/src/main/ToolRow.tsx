@@ -44,7 +44,16 @@ function useCardFacts(tool: ToolCard) {
   const running = tool.status === 'running'
   const failed = tool.status === 'error'
   const done = tool.status === 'done' || failed
+  const persistedStart =
+    typeof tool.startedAt === 'number' && Number.isFinite(tool.startedAt) && tool.startedAt > 0
+      ? tool.startedAt
+      : null
   const runStartRef = useRef<number | null>(null)
+  const toolIdRef = useRef(tool.id)
+  if (toolIdRef.current !== tool.id) {
+    toolIdRef.current = tool.id
+    runStartRef.current = null
+  }
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -52,20 +61,27 @@ function useCardFacts(tool: ToolCard) {
       runStartRef.current = null
       return
     }
-    if (runStartRef.current === null) runStartRef.current = Date.now()
-    const id = window.setInterval(() => {
+    if (persistedStart === null && runStartRef.current === null) {
+      runStartRef.current = Date.now()
+    }
+    const tick = () => {
       if (document.visibilityState === 'visible') setNow(Date.now())
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [running])
+    }
+    const id = window.setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [running, persistedStart, tool.id])
 
   const { summary, command } = cardCopy(tool)
   const displayName = tool.name
-  const reasoning = (tool.thinking ?? '').trim()
   const state = running ? '调用中' : failed ? '失败' : '完成'
   const tone = running ? 'run' : failed ? 'err' : 'ok'
+  const start = persistedStart ?? runStartRef.current
   const spent = running
-    ? `${formatDuration(Math.max(0, now - (runStartRef.current ?? now)))}…`
+    ? `${formatDuration(Math.max(0, now - (start ?? now)))}…`
     : done && typeof tool.durationMs === 'number' && tool.durationMs >= 0
       ? formatDuration(tool.durationMs)
       : ''
@@ -77,7 +93,6 @@ function useCardFacts(tool: ToolCard) {
     summary,
     command,
     displayName,
-    reasoning,
     state,
     tone,
     spent,
@@ -88,10 +103,10 @@ function useCardFacts(tool: ToolCard) {
  * 工具卡与思考卡分开渲染：若该工具带有前置思考（`tool.thinking`），
  * 思考作为独立的 `ThinkingBlock` 排在工具卡上方，不再混进工具卡内部。
  */
-export function ToolRow({ tool }: { tool: ToolCard }) {
+export function ToolRow({ tool, hideThinking }: { tool: ToolCard; hideThinking?: boolean }) {
   const [settings] = useAppSettings()
   const style = settings.toolCardStyle
-  const reasoning = (tool.thinking ?? '').trim()
+  const reasoning = hideThinking ? '' : (tool.thinking ?? '').trim()
   const card =
     style === 'ambient' ? (
       <AmbientCard tool={tool} />

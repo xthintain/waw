@@ -1,7 +1,7 @@
 /* ---------- HITL / Modules ---------- */
 
 .hitl-back {
-  z-index: 60;
+  z-index: 75;
   background: rgb(15 23 42 / 0.42);
   backdrop-filter: blur(8px);
 }

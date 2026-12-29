@@ -6,6 +6,7 @@ import {
   tuiAddPluginServer,
   tuiCreateSpecFeature,
   tuiDeleteWorkflowTemplate,
+  tuiEditAndResend,
   tuiFetchAllParallel,
   tuiFetchPanelSettings,
   tuiFetchProviderModels,
@@ -293,5 +294,45 @@ describe('tui-host api — parity routes', () => {
       remaining: 1,
     })
     expect(calls[0]?.url).toBe('/tui-host/spec/task')
+  })
+
+  it('posts edit-resend with userTurnFromEnd, optional attachments and target', async () => {
+    const calls = capture({ ok: true, id: 'run-42' }, 200)
+    await expect(
+      tuiEditAndResend('s1', {
+        prompt: 'new prompt',
+        userTurnFromEnd: 2,
+        attachmentIds: ['att-1'],
+        target: { model: 'm1', baseUrl: 'http://example.test/v1' },
+      }),
+    ).resolves.toEqual({ ok: true, status: 200, id: 'run-42', message: undefined })
+    expect(calls[0]?.url).toBe('/tui-host/edit-resend')
+    expect(calls[0]?.init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      sessionId: 's1',
+      prompt: 'new prompt',
+      userTurnFromEnd: 2,
+      attachmentIds: ['att-1'],
+      model: 'm1',
+      baseUrl: 'http://example.test/v1',
+    })
+  })
+
+  it('omits empty attachmentIds and preserves HTTP status on edit-resend errors', async () => {
+    const calls = capture({ ok: false, message: 'route missing' }, 404)
+    await expect(
+      tuiEditAndResend('s1', { prompt: 'edited', userTurnFromEnd: 0, attachmentIds: [] }),
+    ).resolves.toEqual({ ok: false, status: 404, id: undefined, message: 'route missing' })
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      sessionId: 's1',
+      prompt: 'edited',
+      userTurnFromEnd: 0,
+    })
+
+    globalThis.fetch = (async () =>
+      new Response('not found', { status: 404, statusText: 'Not Found' })) as typeof fetch
+    await expect(tuiEditAndResend('s1', { prompt: 'edited', userTurnFromEnd: 0 })).resolves.toEqual(
+      { ok: false, status: 404, message: 'Not Found' },
+    )
   })
 })

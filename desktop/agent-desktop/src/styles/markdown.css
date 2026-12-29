@@ -80,7 +80,8 @@
 .md-inline-code {
   padding: 0 4px;
   border-radius: 4px;
-  background: #e8eaee;
+  background: var(--surface-muted);
+  color: var(--ink);
   font-size: 13px;
   white-space: nowrap;
   word-break: keep-all;

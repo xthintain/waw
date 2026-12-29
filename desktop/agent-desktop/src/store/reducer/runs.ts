@@ -55,6 +55,11 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
           bodyLoaded: false,
         }))
       }
+      const endedAt = Date.now()
+      const lastRunMetaBySession = { ...state.lastRunMetaBySession }
+      for (const id of affected) {
+        lastRunMetaBySession[id] = { elapsedMs: null, endedAt }
+      }
       return affected.has(state.activeSessionId)
         ? {
             ...next,
@@ -63,12 +68,12 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
               outcome: 'interrupted',
               elapsedMs: null,
             },
-            lastRunMetaBySession: {
-              ...state.lastRunMetaBySession,
-              [state.activeSessionId]: { elapsedMs: null, endedAt: Date.now() },
-            },
+            lastRunMetaBySession,
           }
-        : next
+        : {
+            ...next,
+            lastRunMetaBySession,
+          }
     }
     /**
      * The host is gone, not merely disconnected: no process can ever answer
@@ -90,9 +95,15 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
         )
       }
       if (owners.length === 0) return next
+      const endedAt = Date.now()
+      const lastRunMetaBySession = { ...state.lastRunMetaBySession }
+      for (const id of owners) {
+        lastRunMetaBySession[id] = { elapsedMs: null, endedAt }
+      }
       return {
         ...next,
         runsBySession: {},
+        lastRunMetaBySession,
         ...(owners.includes(state.activeSessionId)
           ? {
               running: false,
@@ -103,10 +114,6 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
                 sessionId: state.activeSessionId,
                 outcome: 'interrupted' as const,
                 elapsedMs: null,
-              },
-              lastRunMetaBySession: {
-                ...state.lastRunMetaBySession,
-                [state.activeSessionId]: { elapsedMs: null, endedAt: Date.now() },
               },
             }
           : {}),
@@ -139,6 +146,11 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
           fresh || prev.startedAt == null ? (action.startedAt ?? Date.now()) : prev.startedAt
         const phase = fresh ? '生成中' : (prev.phase ?? '生成中')
         const active = state.activeSessionId === owner
+        let lastRunMetaBySession = state.lastRunMetaBySession
+        if (fresh && lastRunMetaBySession && owner in lastRunMetaBySession) {
+          lastRunMetaBySession = { ...lastRunMetaBySession }
+          delete lastRunMetaBySession[owner]
+        }
         return {
           ...state,
           runsBySession: { ...state.runsBySession, [owner]: { startedAt, phase } },
@@ -158,6 +170,7 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
             : {}),
           // A new run retires the previous outcome; the status line goes live.
           lastRun: fresh && active ? null : state.lastRun,
+          lastRunMetaBySession,
           usageBySession: fresh
             ? {
                 ...state.usageBySession,
@@ -195,11 +208,20 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
                   : step,
               ),
             }
+      const hadRun = Boolean(owner && state.runsBySession[owner])
+      const lastRunMetaBySession =
+        owner && hadRun && !state.lastRunMetaBySession?.[owner]
+          ? {
+              ...state.lastRunMetaBySession,
+              [owner]: { elapsedMs: null, endedAt: Date.now() },
+            }
+          : state.lastRunMetaBySession
       return {
         ...state,
         runsBySession: rest,
         sessions,
         runTrailBySession,
+        lastRunMetaBySession,
         ...(active
           ? { running: false, runningSessionId: null, runStartedAt: null, runPhase: null }
           : {}),
@@ -299,7 +321,10 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
         },
         lastRunMetaBySession: {
           ...state.lastRunMetaBySession,
-          [action.sessionId]: { elapsedMs: action.elapsedMs, endedAt: Date.now() },
+          [action.sessionId]: {
+            elapsedMs: action.elapsedMs,
+            endedAt: action.endedAt ?? Date.now(),
+          },
         },
       }
     }
@@ -321,8 +346,7 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
         lastRunMetaBySession: {
           ...state.lastRunMetaBySession,
           [action.sessionId]: {
-            elapsedMs:
-              elapsedMs ?? state.lastRunMetaBySession?.[action.sessionId]?.elapsedMs ?? null,
+            elapsedMs,
             endedAt: Date.now(),
           },
         },

@@ -216,3 +216,98 @@ describe('runtime settings over HTTP', () => {
     expect((await fetch(`${orphan}/goal`)).status).toBe(400)
   })
 })
+
+describe('/edit-resend over HTTP', () => {
+  it('validates prompt, userTurnFromEnd, and baseUrl/apiKey', async () => {
+    const editAndResend = vi.fn(async () => 'started' as const)
+    const base = await harness({ editAndResend })
+
+    const emptyPrompt = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ', userTurnFromEnd: 0 }),
+    })
+    expect(emptyPrompt.status).toBe(400)
+
+    const badOffsetNeg = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'edited', userTurnFromEnd: -1 }),
+    })
+    expect(badOffsetNeg.status).toBe(400)
+
+    const badOffsetFloat = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'edited', userTurnFromEnd: 1.5 }),
+    })
+    expect(badOffsetFloat.status).toBe(400)
+
+    const badOffsetType = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'edited', userTurnFromEnd: '1' }),
+    })
+    expect(badOffsetType.status).toBe(400)
+
+    const missingKey = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'edited', baseUrl: 'https://example.com/v1' }),
+    })
+    expect(missingKey.status).toBe(400)
+
+    expect(editAndResend).not.toHaveBeenCalled()
+  })
+
+  it('returns 501 when feed does not implement editAndResend', async () => {
+    const base = await harness({})
+    const res = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'edited' }),
+    })
+    expect(res.status).toBe(501)
+    expect(await res.json()).toEqual({ ok: false, message: 'edit-resend unavailable' })
+  })
+
+  it('returns 409 when target user turn does not exist', async () => {
+    const editAndResend = vi.fn(async () => 'nothing' as const)
+    const base = await harness({ editAndResend })
+    const res = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 's1', prompt: 'edited', userTurnFromEnd: 9 }),
+    })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ ok: false, message: 'target user turn not found' })
+  })
+
+  it('returns 200 and forwards normalized options with default userTurnFromEnd=0', async () => {
+    const editAndResend = vi.fn(async () => 'started' as const)
+    const base = await harness({ editAndResend, currentSessionId: () => 's-live' })
+    const res = await fetch(`${base}/edit-resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 's1',
+        prompt: '  new prompt  ',
+        reasoningEffort: 'high',
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://example.com/v1',
+        apiKey: 'sk-test',
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, id: 's1' })
+    expect(editAndResend).toHaveBeenCalledWith('s1', {
+      prompt: 'new prompt',
+      userTurnFromEnd: 0,
+      sessionId: 's1',
+      baseUrl: 'https://example.com/v1',
+      apiKey: 'sk-test',
+      wireFormat: 'openai_chat',
+      reasoningEffort: 'high',
+    })
+  })
+})

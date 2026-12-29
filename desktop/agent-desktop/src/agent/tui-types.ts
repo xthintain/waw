@@ -179,7 +179,7 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
       limitTokens?: number
       thresholdTokens?: number
     }
-  | { type: 'run_timing'; elapsedMs: number; endedAt: string }
+  | { type: 'run_timing'; elapsedMs: number; endedAt?: string }
   | { type: 'run_ended'; outcome: 'done' | 'interrupted' }
   | {
       type: 'interrupted'

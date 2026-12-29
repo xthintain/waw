@@ -68,6 +68,8 @@ export type ToolCard = {
   diffTruncated?: boolean
   /** Executor wall time, as the kernel measured it (finished blocks only). */
   durationMs?: number
+  /** Client wall-clock start time for live running tool cards (absent on history replays). */
+  startedAt?: number
   /**
    * Post-tool hook reports (SyntaxGuard / LineCountGuard). The desktop is the
    * only surface of the TUI kernel, so the chips here are that kernel's
@@ -309,6 +311,11 @@ export type LastRunSummary = {
   elapsedMs: number | null
 }
 
+export type RunMetaEntry = {
+  elapsedMs: number | null
+  endedAt: number
+}
+
 /**
  * Where the loaded transcript starts in the host's JSONL, so the desktop can
  * ask for the page before it ("载入更早") the way the web agent paginates a
@@ -390,7 +397,7 @@ export type AppState = {
   /** Outcome of the most recent run; the status line renders it once idle. */
   lastRun: LastRunSummary | null
   /** Per-session last finished run duration & end timestamp for footer display. */
-  lastRunMetaBySession?: Record<string, { elapsedMs: number | null; endedAt: number }>
+  lastRunMetaBySession?: Record<string, RunMetaEntry>
 }
 
 /** One conversation's live run: absent means idle. */

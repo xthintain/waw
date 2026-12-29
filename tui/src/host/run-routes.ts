@@ -454,6 +454,66 @@ export async function handleRunRoutes(
     return true
   }
 
+  if (req.method === 'POST' && path === '/edit-resend') {
+    const body = (await readJson(req)) as {
+      sessionId?: string
+      prompt?: unknown
+      userTurnFromEnd?: unknown
+      modelId?: string
+      model?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: string
+      reasoningEffort?: string
+      reasoningDialect?: string
+    }
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+    if (!prompt) {
+      sendJson(res, 400, { ok: false, message: 'prompt required' })
+      return true
+    }
+    const userTurnFromEnd = body.userTurnFromEnd === undefined ? 0 : body.userTurnFromEnd
+    if (
+      typeof userTurnFromEnd !== 'number' ||
+      !Number.isInteger(userTurnFromEnd) ||
+      userTurnFromEnd < 0
+    ) {
+      sendJson(res, 400, { ok: false, message: 'userTurnFromEnd must be a non-negative integer' })
+      return true
+    }
+    if (baseUrlNeedsApiKey(body)) {
+      sendJson(res, 400, { ok: false, message: 'apiKey required when overriding baseUrl' })
+      return true
+    }
+    if (!feed.editAndResend) {
+      sendJson(res, 501, { ok: false, message: 'edit-resend unavailable' })
+      return true
+    }
+    const sessionId =
+      typeof body.sessionId === 'string' && body.sessionId.trim()
+        ? body.sessionId.trim()
+        : undefined
+    const outcome = await feed.editAndResend(sessionId, {
+      prompt,
+      userTurnFromEnd,
+      ...(sessionId ? { sessionId } : {}),
+      ...(body.modelId ? { modelId: body.modelId } : {}),
+      ...(body.model ? { model: body.model } : {}),
+      ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+      ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
+      ...(isWireFormat(body.wireFormat) ? { wireFormat: body.wireFormat } : {}),
+      ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+      ...(body.reasoningDialect ? { reasoningDialect: body.reasoningDialect } : {}),
+    })
+    if (outcome === 'nothing') {
+      sendJson(res, 409, { ok: false, message: 'target user turn not found' })
+      return true
+    }
+    const id = sessionId ?? feed.currentSessionId?.() ?? undefined
+    sendJson(res, 200, { ok: true, ...(id ? { id } : {}) })
+    return true
+  }
+
   if (req.method === 'GET' && path === '/sessions/history') {
     // Backwards pagination over a stored transcript. `/resume` still returns the
     // whole thing (the desktop wants the tail on open); this is how a long

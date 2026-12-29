@@ -10,6 +10,7 @@ export function RequestDialog() {
   const request = useSyncExternalStore(subscribeDialogRequests, getDialogRequest, getDialogRequest)
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const confirmedFor = useRef(-1)
 
@@ -19,8 +20,24 @@ export function RequestDialog() {
     // Focus the field for a prompt; for a destructive confirm keep the focus on
     // Cancel so Enter cannot delete by reflex.
     if (request.kind === 'prompt') inputRef.current?.focus()
-    else if (!request.danger) confirmRef.current?.focus()
+    else if (request.danger) cancelRef.current?.focus()
+    else confirmRef.current?.focus()
     // Only when the visible request changes, not on every draft keystroke.
+  }, [request?.id])
+
+  useEffect(() => {
+    if (!request) return
+    const onKey = (event: KeyboardEvent) => {
+      // The shell closes underlying dialogs/palettes on Escape; this dialog
+      // owns the key while it is open regardless of where focus sits.
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        resolveDialog(null)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [request?.id])
 
   if (!request) return null
@@ -40,14 +57,6 @@ export function RequestDialog() {
         aria-modal="true"
         aria-labelledby="request-dialog-title"
         onMouseDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          // The shell closes the settings modal on Escape; this dialog owns the
-          // key while it is open.
-          if (event.key === 'Escape') {
-            event.stopPropagation()
-            cancel()
-          }
-        }}
       >
         <h2 id="request-dialog-title">{request.title}</h2>
         {request.body ? <p className="request-body">{request.body}</p> : null}
@@ -63,7 +72,7 @@ export function RequestDialog() {
           />
         ) : null}
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={cancel}>
+          <button ref={cancelRef} type="button" className="btn" onClick={cancel}>
             {request.cancelLabel}
           </button>
           <button

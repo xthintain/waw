@@ -24,7 +24,9 @@ export function chromeCss(theme: WallpaperTheme): string {
   --muted: ${ui.muted};
   --faint: ${ui.faint};
   --accent: ${ui.accent};
+  --accent-ink: ${ui.accentInk};
   --ok: ${ui.ok};
+  --warn: ${ui.warn};
   --danger: ${ui.stop};
   --hover: ${ui.hover};
   --active: ${ui.active};
@@ -893,11 +895,11 @@ export function chromeCss(theme: WallpaperTheme): string {
 
 .desk .chat-page .think-batch[data-style='ambient'],
 .desk .chat-page .think-card[data-style='ambient'] {
-  background: transparent;
+  background: color-mix(in srgb, ${ui.thinkBg} 52%, transparent);
   border: 0;
-  border-color: transparent;
+  border-left: 2px solid color-mix(in srgb, ${ui.thinkBorder} 85%, transparent);
   box-shadow: none;
-  border-radius: 8px;
+  border-radius: 0 8px 8px 0;
 }
 
 .desk .chat-page .think-card:not([data-style='ambient']) {

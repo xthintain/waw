@@ -162,6 +162,12 @@ export interface RestartWakeInput {
 /** What `feed.regenerate()` did — a fresh run started, or there was no user turn. */
 export type RegenerateOutcome = 'started' | 'nothing'
 
+/** Options for `feed.editAndResend()` — target user turn offset from the end plus replacement text. */
+export type EditResendOptions = RunOptions & {
+  prompt: string
+  userTurnFromEnd: number
+}
+
 /**
  * A conversation's unfinished turn, as a late-joining client must see it.
  *
@@ -531,6 +537,12 @@ export interface Feed {
    * answers it. `'nothing'` when there is no user turn to regenerate.
    */
   regenerate?(sessionId?: string, opts?: RunOptions): Promise<RegenerateOutcome>
+  /**
+   * Edit a user turn counted from the end (0 = last), trim history and
+   * transcript to that turn, persist the trimmed snapshot, and re-run it.
+   * `'nothing'` when the target turn does not exist or input is invalid.
+   */
+  editAndResend?(sessionId: string | undefined, opts: EditResendOptions): Promise<RegenerateOutcome>
   /**
    * Compact the conversation now and report what it did, or null when there was
    * nothing worth dropping. The other half of /compact.

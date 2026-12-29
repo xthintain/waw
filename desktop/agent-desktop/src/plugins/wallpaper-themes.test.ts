@@ -98,6 +98,14 @@ describe('theme CSS generation', () => {
       expect(sheets.chrome).toContain('--waw-wp-img-opacity')
       expect(sheets.chrome).toContain('--waw-wp-wash-scale')
       expect(sheets.chrome).toContain(theme.ui.accent)
+      expect(sheets.chrome).toContain(`--accent-ink: ${theme.ui.accentInk}`)
+      expect(sheets.chrome).toContain(`--warn: ${theme.ui.warn}`)
+      const ambientThinkMatch = sheets.chrome.match(
+        /\.desk \.chat-page \.think-batch\[data-style='ambient'\],\s*\.desk \.chat-page \.think-card\[data-style='ambient'\]\s*\{([^}]*)\}/,
+      )
+      expect(ambientThinkMatch).not.toBeNull()
+      expect(ambientThinkMatch?.[1]).toContain('border-left: 2px solid')
+      expect(ambientThinkMatch?.[1]).toContain(theme.ui.thinkBg)
       expect(sheets.chrome).toContain(`--scrollbar-radius: ${theme.ui.radiusPill}`)
       expect(sheets.chrome).toContain(`--scrollbar-ink: ${theme.ui.codeInk}`)
       expect(sheets.chrome).toContain(':where(.desk) *::-webkit-scrollbar')

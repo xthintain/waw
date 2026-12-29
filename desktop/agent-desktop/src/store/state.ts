@@ -1,5 +1,6 @@
 // 会话/运行状态的初始值与派生查询（纯函数，无 React）；用量记账见 ./usage.ts。
 import { PROJECTS, SESSIONS } from '../fixtures'
+import { readRunMetaMap } from '../lib/run-meta-store'
 import { normalizeBackground } from '../plugin/background-selection'
 import type { BackgroundSelection } from '../plugin/types'
 import type { AppState, SessionRunState, UsageMeter } from '../types'
@@ -58,6 +59,7 @@ export function initialState(): AppState {
     runsBySession: {},
     runTrailBySession: {},
     lastRun: null,
+    lastRunMetaBySession: readRunMetaMap(),
   }
 }
 

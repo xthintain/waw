@@ -379,9 +379,10 @@
 }
 
 /* App-owned confirm/prompt (replaces window.confirm/prompt). Above the settings
-   modal it may be opened from; below the parallel panel's own overlay. */
+   modal, command palette, background tasks, and HITL dialogs; below the
+   parallel panel's own overlay. */
 .request-back {
-  z-index: 70;
+  z-index: 78;
 }
 
 .request-modal {

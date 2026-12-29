@@ -4,6 +4,7 @@ import {
   getTuiHostToken,
   tuiCancel,
   tuiCreateParallel,
+  tuiEditAndResend,
   tuiFetchHistory,
   tuiNewSession,
   tuiPatchSessionMeta,
@@ -355,15 +356,22 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
       const text = rawText.trim()
       if (!text) return
       const sessionId = session.id
-      const target = session.messages.find(
+      const targetIdx = session.messages.findIndex(
         (message) => message.id === messageId && message.role === 'user',
       )
-      if (!target) return
+      if (targetIdx < 0) return
+      const target = session.messages[targetIdx]!
+      const userTurnFromEnd = session.messages
+        .slice(targetIdx + 1)
+        .filter((message) => message.role === 'user').length
       abortRef.current?.abort()
       bodyLoadAbortRef.current?.abort()
       dispatch({ type: 'edit-user-message', sessionId, messageId, text })
       if (!tuiLiveRef.current) {
-        startDemo(sessionId, stepsForDraft(text))
+        startDemo(
+          sessionId,
+          stepsForDraft(text).filter((step) => step.type !== 'user'),
+        )
         return
       }
       dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
@@ -371,7 +379,6 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
       dispatch({ type: 'run-phase', phase: '生成中', sessionId })
       pendingBySessionRef.current.set(sessionId, [])
       void (async () => {
-        await tuiCancel(sessionId)
         const boundWorkspace = await bindWorkspace(sessionId, sessionId)
         if (!boundWorkspace.ok) {
           dispatch({ type: 'running', running: false, sessionId })
@@ -389,21 +396,29 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
         }
         await syncActiveModelToHost()
         await syncActiveReasoningToHost(reasoningForSession(sessionId), sessionId)
-        const ran = await tuiRun(
-          text,
-          (target.attachments ?? []).map((item) => item.id).filter(Boolean),
-          sessionId,
-          runTargetFor(sessionId),
-          text,
-        )
-        if (!ran.ok) {
-          dispatch({ type: 'running', running: false, sessionId })
-          dispatch({ type: 'run-phase', phase: null, sessionId })
-          const message = ran.busy ? '该会话还有上一轮在运行，消息未发送' : 'TUI host 未响应'
-          appendLocalNotice(sessionId, {
-            severity: ran.busy ? 'warn' : 'error',
-            title: message,
-            data: { error: message, reason: message, action: 'regenerate' },
+        const res = await tuiEditAndResend(sessionId, {
+          prompt: text,
+          userTurnFromEnd,
+          attachmentIds: (target.attachments ?? []).map((item) => item.id).filter(Boolean),
+          target: runTargetFor(sessionId),
+        })
+        let liveId = sessionId
+        if (res.id && res.id !== sessionId) {
+          dispatch({ type: 'rebase-session-id', fromId: sessionId, toId: res.id })
+          rebaseSessionModel(sessionId, res.id)
+          rebaseSessionReasoning(sessionId, res.id)
+          liveId = res.id
+          activeSessionRef.current = res.id
+        }
+        if (!res.ok) {
+          dispatch({ type: 'running', running: false, sessionId: liveId })
+          dispatch({ type: 'run-phase', phase: null, sessionId: liveId })
+          const message = res.message ?? 'TUI host 未响应'
+          appendLocalNotice(liveId, {
+            severity: 'error',
+            title: `重新发送失败：${message}`,
+            final: true,
+            data: { error: message, reason: '重新发送失败', action: 'regenerate' },
           })
         }
       })().catch((err) => {

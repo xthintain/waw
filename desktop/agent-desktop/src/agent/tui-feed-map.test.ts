@@ -499,9 +499,35 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
     })
   })
 
-  it('run_timing records the authoritative wall clock', () => {
+  it('run_timing records the authoritative wall clock and parses valid endedAt', () => {
     const { actions } = collect([{ type: 'run_timing', sessionId: 's1', elapsedMs: 4321 }])
     expect(actions).toContainEqual({ type: 'run-timing', sessionId: 's1', elapsedMs: 4321 })
+
+    const iso = '2026-12-29T07:00:00.000Z'
+    const withEnd = collect([
+      { type: 'run_timing', sessionId: 's1', elapsedMs: 5000, endedAt: iso },
+      { type: 'run_timing', sessionId: 's1', elapsedMs: 6000, endedAt: 'invalid-date' },
+    ])
+    expect(withEnd.actions).toEqual([
+      { type: 'run-timing', sessionId: 's1', elapsedMs: 5000, endedAt: Date.parse(iso) },
+      { type: 'run-timing', sessionId: 's1', elapsedMs: 6000 },
+    ])
+  })
+
+  it('stamps startedAt only on live running tool cards', () => {
+    const before = Date.now()
+    const { actions } = collect([
+      { type: 'block', block: { kind: 'tool', name: 'fs::read_file', status: 'run' } },
+      { type: 'block', block: { kind: 'tool', name: 'fs::stat_path', status: 'done' } },
+    ])
+    const after = Date.now()
+    const tools = actions.filter((a) => a.type === 'tool')
+    expect(tools).toHaveLength(2)
+    const runTool = tools[0]?.type === 'tool' ? tools[0].tool : null
+    const doneTool = tools[1]?.type === 'tool' ? tools[1].tool : null
+    expect(runTool?.startedAt).toBeGreaterThanOrEqual(before)
+    expect(runTool?.startedAt).toBeLessThanOrEqual(after)
+    expect(doneTool?.startedAt).toBeUndefined()
   })
 
   it('run_ended settles the run and records its outcome', () => {

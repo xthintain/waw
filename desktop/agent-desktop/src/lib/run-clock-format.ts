@@ -44,15 +44,17 @@ function pad2(n: number): string {
 /**
  * Format a conversation turn end time:
  * - Over 2 days ago (`now - endedAt > 2 days`): `YYYY-MM-DD`
- * - Within 2 days: `MM-DD HH:mm`
+ * - Within 2 days (or slightly in the future from clock skew): `MM-DD HH:mm`
  */
 export function formatTurnEndedAt(endedAt: number, now = Date.now()): string {
   if (!Number.isFinite(endedAt) || endedAt <= 0) return ''
   const d = new Date(endedAt)
+  if (Number.isNaN(d.getTime())) return ''
   const year = d.getFullYear()
   const month = pad2(d.getMonth() + 1)
   const day = pad2(d.getDate())
-  if (now - endedAt > TWO_DAYS_MS) {
+  const ageMs = now - endedAt
+  if (ageMs >= 0 && ageMs > TWO_DAYS_MS) {
     return `${year}-${month}-${day}`
   }
   const hour = pad2(d.getHours())

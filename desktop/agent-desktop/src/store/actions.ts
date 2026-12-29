@@ -178,7 +178,7 @@ export type Action =
    */
   | { type: 'run-trail-settle'; sessionId: string; callId?: string; durationMs?: number }
   /** Authoritative whole-run wall-clock from the host's `run_timing`. */
-  | { type: 'run-timing'; sessionId: string; elapsedMs: number }
+  | { type: 'run-timing'; sessionId: string; elapsedMs: number; endedAt?: number }
   /** How the run ended; `error` must not be overwritten by the later `done`. */
   | { type: 'run-outcome'; sessionId: string; outcome: RunOutcome }
   /** Upsert a structured notice into the conversation's newest assistant turn. */

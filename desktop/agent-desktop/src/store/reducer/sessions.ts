@@ -1,4 +1,5 @@
 // reducer 分族 —— 会话与项目列表：增删、选中、置顶/归档、hydrate 与 id 重绑。
+import { pruneRunMetaMap } from '../../lib/run-meta-store'
 import type { AppState } from '../../types'
 import type { Action } from '../actions'
 import { ensureSessions, pickActiveSessionId, updateSession } from '../session-mutations'
@@ -74,7 +75,9 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
       })
     }
     case 'select-project': {
-      const session = state.sessions.find((item) => item.projectId === action.id)
+      const session =
+        state.sessions.find((item) => item.projectId === action.id && !item.archived) ??
+        state.sessions.find((item) => item.projectId === action.id)
       if (!session) return { ...state, dialog: null }
       return revealReportPane({
         ...state,
@@ -107,10 +110,16 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
       const sessions = state.sessions.filter((session) => session.id !== action.id)
       const runTrailBySession = { ...state.runTrailBySession }
       delete runTrailBySession[action.id]
+      let lastRunMetaBySession = state.lastRunMetaBySession
+      if (lastRunMetaBySession && action.id in lastRunMetaBySession) {
+        lastRunMetaBySession = { ...lastRunMetaBySession }
+        delete lastRunMetaBySession[action.id]
+      }
       return ensureSessions({
         ...state,
         sessions,
         runTrailBySession,
+        lastRunMetaBySession,
         reportRevealPending: state.reportRevealPending.filter((id) => id !== action.id),
         // Both lists are keyed by conversation; a deleted id must not linger.
         sidePaneDismissed: state.sidePaneDismissed.filter((id) => id !== action.id),
@@ -166,11 +175,29 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
     }
     case 'delete-project': {
       const projects = state.projects.filter((project) => project.id !== action.id)
+      const removedIds = new Set(
+        state.sessions
+          .filter((session) => session.projectId === action.id)
+          .map((session) => session.id),
+      )
       const sessions = state.sessions.filter((session) => session.projectId !== action.id)
+      let lastRunMetaBySession = state.lastRunMetaBySession
+      if (lastRunMetaBySession && removedIds.size > 0) {
+        const nextMeta = { ...lastRunMetaBySession }
+        let changed = false
+        for (const id of removedIds) {
+          if (id in nextMeta) {
+            delete nextMeta[id]
+            changed = true
+          }
+        }
+        if (changed) lastRunMetaBySession = nextMeta
+      }
       return ensureSessions({
         ...state,
         projects,
         sessions,
+        lastRunMetaBySession,
         activeSessionId: pickActiveSessionId(
           sessions,
           undefined,
@@ -194,16 +221,30 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
       if (keepFocus) {
         // Meta list arrived but active chat is a local/new session not yet in SQLite.
         const merged = [...action.sessions.filter((s) => s.id !== current.id), current]
+        const lastRunMetaBySession = state.lastRunMetaBySession
+          ? pruneRunMetaMap(
+              state.lastRunMetaBySession,
+              merged.map((s) => s.id),
+            )
+          : state.lastRunMetaBySession
         return revealReportPane({
           ...state,
           projects: action.projects.length > 0 ? action.projects : state.projects,
           sessions: merged,
+          lastRunMetaBySession,
           activeSessionId: current.id,
         })
       }
+      const lastRunMetaBySession = state.lastRunMetaBySession
+        ? pruneRunMetaMap(
+            state.lastRunMetaBySession,
+            action.sessions.map((s) => s.id),
+          )
+        : state.lastRunMetaBySession
       return revealReportPane({
         ...state,
         projects: action.projects,
+        lastRunMetaBySession,
         sessions: action.sessions.map((incoming) => {
           const prev = state.sessions.find((s) => s.id === incoming.id)
           if (prev && (prev.bodyLoaded || prev.messages.length > 0)) {
@@ -250,6 +291,16 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
         : restHistory
       const runsBySession = movedRun ? { ...restRuns, [action.toId]: movedRun } : restRuns
       const runTrailBySession = movedTrail ? { ...restTrail, [action.toId]: movedTrail } : restTrail
+      let lastRunMetaBySession = state.lastRunMetaBySession
+      if (lastRunMetaBySession && action.fromId in lastRunMetaBySession) {
+        const { [action.fromId]: movedMeta, ...restMeta } = lastRunMetaBySession
+        lastRunMetaBySession =
+          action.toId in restMeta
+            ? restMeta
+            : movedMeta
+              ? { ...restMeta, [action.toId]: movedMeta }
+              : restMeta
+      }
       const activeSessionId =
         state.activeSessionId === action.fromId ? action.toId : state.activeSessionId
       const keyed = {
@@ -259,6 +310,7 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
         historyBySession,
         runsBySession,
         runTrailBySession,
+        lastRunMetaBySession,
         lastRun:
           state.lastRun?.sessionId === action.fromId
             ? { ...state.lastRun, sessionId: action.toId }

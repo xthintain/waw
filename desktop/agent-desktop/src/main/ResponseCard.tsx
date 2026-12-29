@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import type { ChatMessage } from '../types'
 import { responseGroups } from '../lib/response-segments'
 import { UiSlot } from '../plugin/UiSlot'
@@ -9,6 +9,7 @@ import { NoticeCard } from './NoticeCard'
 import { NoticeChip } from './NoticeChip'
 import { RetryCard } from './RetryCard'
 import { ThinkBatchList } from './ThinkBatch'
+import { normalizeThinkingText } from './ThinkingBlock'
 import { ToolBatchList } from './ToolBatch'
 
 /**
@@ -28,6 +29,23 @@ export const ResponseCard = memo(function ResponseCard({
   streaming?: boolean
 }) {
   const hasThinking = (message.thinking?.length ?? 0) > 0
+  const suppressedThinking = useMemo(() => {
+    if (!hasThinking) return undefined
+    const parts = message.thinking ?? []
+    const seen = new Set<string>()
+    const nonEmpty: string[] = []
+    for (const part of parts) {
+      const norm = normalizeThinkingText(part.text)
+      if (!norm) continue
+      seen.add(norm)
+      nonEmpty.push(part.text)
+    }
+    if (nonEmpty.length > 0) {
+      const joined = normalizeThinkingText(nonEmpty.join(' '))
+      if (joined) seen.add(joined)
+    }
+    return seen.size > 0 ? seen : undefined
+  }, [hasThinking, message.thinking])
   const groups = responseGroups(message)
   if (!hasThinking && groups.length === 0) {
     if (streaming) {
@@ -64,7 +82,7 @@ export const ResponseCard = memo(function ResponseCard({
           if (group.kind === 'tools') {
             return (
               <UiSlot key={group.key} id="response.tools">
-                <ToolBatchList tools={group.tools} />
+                <ToolBatchList tools={group.tools} suppressedThinking={suppressedThinking} />
               </UiSlot>
             )
           }

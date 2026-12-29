@@ -160,13 +160,19 @@
   color: var(--faint);
 }
 
+.wp-hint-sub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--faint);
+}
+
 .wp-thumb-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   max-height: 158px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding: 2px;
 }
 
 .wp-thumb {
@@ -265,6 +271,11 @@
   font-size: 12px;
   cursor: pointer;
   padding: 2px 7px;
+}
+
+.wp-zoom-reset.is-confirm {
+  color: var(--danger, #c81e1e);
+  border-color: color-mix(in srgb, var(--danger, #c81e1e) 45%, var(--border));
 }
 
 .wp-zoom-val {

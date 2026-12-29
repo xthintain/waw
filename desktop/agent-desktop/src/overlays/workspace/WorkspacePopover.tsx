@@ -4,7 +4,7 @@
  * Replaces the permanently docked StandardSidebar while keeping every
  * `sidebar.*` `<UiSlot>` intact and mounted when the user opens the hub.
  */
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   closePopover,
   getHolographicUi,
@@ -32,57 +32,120 @@ export function WorkspacePopover() {
   const { state, dispatch } = useDesktop()
   useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
   const open = getHolographicUi().activePopover === 'workspace'
+  const [pendingRemoteId, setPendingRemoteId] = useState<string | null>(null)
+  const [remoteError, setRemoteError] = useState<string | null>(null)
+  const pendingRemoteRef = useRef<string | null>(null)
+  const pendingSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  const openRef = useRef(open)
+  const reqSeqRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    openRef.current = open
+    if (!open) {
+      reqSeqRef.current += 1
+      setRemoteError(null)
+    }
+    return () => {
+      if (open) {
+        openRef.current = false
+      }
+    }
+  }, [open])
 
   if (!open) return null
 
   const remoteProjects = state.projects.filter((project) => project.kind === 'remote')
 
   const selectRemoteProject = (project: Project) => {
-    const existing = state.sessions.find((session) => session.projectId === project.id)
+    if (pendingRemoteRef.current !== null) return
+    setRemoteError(null)
+    const existing = state.sessions.find(
+      (session) => session.projectId === project.id && !session.archived,
+    )
     if (existing) {
-      dispatch({ type: 'select-project', id: project.id })
+      dispatch({ type: 'select-session', id: existing.id })
       setProjectExpanded(project.id, true)
       closePopover()
       return
     }
     const modelId = getLlmHub().activeModelId
-    const fallbackLocal = () => {
+    if (!isTuiHostConnected()) {
       const local = emptySession(project.id, '新会话', undefined, modelId)
       setSessionModel(local.id, modelId)
       dispatch({ type: 'add-session', session: local })
       setProjectExpanded(project.id, true)
       closePopover()
-    }
-    if (!isTuiHostConnected()) {
-      fallbackLocal()
       return
     }
-    void tuiNewSession({ projectId: project.id, title: '新会话' })
-      .then((created) => {
+
+    pendingRemoteRef.current = project.id
+    setPendingRemoteId(project.id)
+    const seq = ++reqSeqRef.current
+    pendingSeqRef.current = seq
+    let popoverLeft = false
+    const unsubscribePopover = subscribeHolographicUi(() => {
+      if (getHolographicUi().activePopover !== 'workspace') {
+        popoverLeft = true
+      }
+    })
+    const isCurrentAndOpen = () =>
+      mountedRef.current &&
+      openRef.current &&
+      !popoverLeft &&
+      getHolographicUi().activePopover === 'workspace' &&
+      reqSeqRef.current === seq
+
+    void (async () => {
+      try {
+        const created = await tuiNewSession({ projectId: project.id, title: '新会话' })
+        if (!created.ok || !created.id) {
+          if (isCurrentAndOpen()) {
+            setRemoteError('创建远端会话失败，请确认 TUI host 连接正常')
+          }
+          return
+        }
         const id = created.id
-        if (id) void tuiPatchSessionMeta(id, { projectId: project.id, title: '新会话' })
+        void tuiPatchSessionMeta(id, { projectId: project.id, title: '新会话' })
         const local = emptySession(project.id, '新会话', id, modelId)
         setSessionModel(local.id, modelId)
+        if (!isCurrentAndOpen()) {
+          dispatch({ type: 'attach-session', session: local })
+          return
+        }
         dispatch({ type: 'add-session', session: local })
         setProjectExpanded(project.id, true)
         closePopover()
-      })
-      .catch(() => fallbackLocal())
+      } catch {
+        if (isCurrentAndOpen()) {
+          setRemoteError('创建远端会话失败，请确认 TUI host 连接正常')
+        }
+      } finally {
+        unsubscribePopover()
+        if (pendingSeqRef.current === seq) {
+          pendingRemoteRef.current = null
+          if (mountedRef.current) setPendingRemoteId(null)
+        }
+      }
+    })()
   }
 
   return (
     <div
       className="holo-popover-backdrop workspace-popover-backdrop"
       role="presentation"
-      onMouseDown={() => closePopover()}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) closePopover()
+      }}
     >
-      <div
-        className="workspace-popover"
-        role="dialog"
-        aria-modal="false"
-        aria-label="工作区与会话"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+      <div className="workspace-popover" role="dialog" aria-modal="false" aria-label="工作区与会话">
         <UiSlot id="sidebar">
           <aside className="nav workspace-popover-nav" aria-label="工作区">
             <div className="nav-head workspace-popover-head">
@@ -121,6 +184,7 @@ export function WorkspacePopover() {
                   type="button"
                   className="workspace-remote-pill"
                   title={project.location}
+                  disabled={pendingRemoteId !== null}
                   onClick={() => selectRemoteProject(project)}
                 >
                   <Icon name="globe" size={11} />
@@ -138,6 +202,19 @@ export function WorkspacePopover() {
                 + 远程主机
               </button>
             </div>
+            {remoteError ? (
+              <div className="workspace-remote-error" role="alert">
+                <span>{remoteError}</span>
+                <button
+                  type="button"
+                  className="workspace-remote-error-dismiss"
+                  aria-label="关闭错误提示"
+                  onClick={() => setRemoteError(null)}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
 
             <UiSlot id="sidebar.plugin-slot">
               <PluginSlot />

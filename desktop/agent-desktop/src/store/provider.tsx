@@ -85,6 +85,7 @@ import { DialogKind, Project, Session } from '../types'
 
 /** Blocks per transcript page; "载入更早" walks back one page at a time. */
 import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
+import { pruneRunMetaMap, writeRunMetaMap } from '../lib/run-meta-store'
 import { anotherSessionRunning, BACKGROUND_KEY, HISTORY_PAGE, initialState } from './state'
 import { reducer } from './reducer'
 import { createDesktopApi, type DesktopApi } from './api'
@@ -156,6 +157,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       // Storage full/unavailable: the choice still holds for this session.
     }
   }, [state.background])
+
+  useEffect(() => {
+    writeRunMetaMap(state.lastRunMetaBySession ?? {})
+  }, [state.lastRunMetaBySession])
 
   useEffect(() => {
     activeSessionRef.current = state.activeSessionId
@@ -526,6 +531,18 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           if (session.modelId) setSessionModel(session.id, session.modelId)
         }
         pruneSessionModels(sessions.map((s) => s.id))
+        const validIds = sessions.map((s) => s.id)
+        const currentActive = stateRef.current.sessions.find(
+          (s) => s.id === stateRef.current.activeSessionId,
+        )
+        if (
+          currentActive &&
+          (currentActive.messages.length > 0 || currentActive.draft.trim().length > 0) &&
+          !validIds.includes(currentActive.id)
+        ) {
+          validIds.push(currentActive.id)
+        }
+        writeRunMetaMap(pruneRunMetaMap(stateRef.current.lastRunMetaBySession ?? {}, validIds))
 
         const preferred = sessions.find((s) => !s.archived) ?? sessions[0]
         // Keep project cards collapsed by default — only the user's prefs expand them.
