@@ -20,6 +20,7 @@ import {
   getBootstrapVersion,
   subscribeBootstrap,
 } from '../agent/tree-bootstrap'
+import { closePopover } from '../agent/holographic-ui-store'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { Icon } from '../components/ui/Icon'
 import { Tip } from '../components/ui/Tip'
@@ -126,6 +127,7 @@ export function SessionList() {
       const local = emptySession(projectId, '新会话', undefined, modelId)
       setSessionModel(local.id, modelId)
       dispatch({ type: 'add-session', session: local })
+      closePopover()
       return
     }
     void tuiNewSession({ projectId, title: '新会话' }).then((created) => {
@@ -134,6 +136,7 @@ export function SessionList() {
       const local = emptySession(projectId, '新会话', id, modelId)
       setSessionModel(local.id, modelId)
       dispatch({ type: 'add-session', session: local })
+      closePopover()
     })
   }
 
@@ -404,7 +407,10 @@ export function SessionList() {
                             className="row-main"
                             tabIndex={open ? 0 : -1}
                             title={session.title}
-                            onClick={() => dispatch({ type: 'select-session', id: session.id })}
+                            onClick={() => {
+                              dispatch({ type: 'select-session', id: session.id })
+                              closePopover()
+                            }}
                           >
                             <span className="row-title">
                               {session.pinned ? (

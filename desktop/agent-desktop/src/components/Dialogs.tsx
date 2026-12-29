@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { bootstrapProject } from '../agent/tree-bootstrap'
+import { closePopover } from '../agent/holographic-ui-store'
 import { tuiUpsertProject } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
 import { fsPathName, isAbsoluteFsPath } from '../lib/fs-path'
@@ -136,6 +137,7 @@ function OpenDialog() {
                 dispatch({ type: 'select-project', id: project.id })
                 // Show the timeline under the project row.
                 setProjectExpanded(project.id, true)
+                closePopover()
                 // A tree project re-checks on open; a plain local project is
                 // refused by the policy's kind gate and stays plain.
                 void bootstrapProject(project, 'open')
@@ -194,6 +196,7 @@ function OpenDialog() {
             // The new conversation lands under the project row; keep it open.
             // No bootstrap here: this entry creates a plain local project.
             setProjectExpanded(project.id, true)
+            closePopover()
           }}
         >
           打开目录
@@ -257,6 +260,7 @@ function CreateDialog() {
             void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
             setProjectExpanded(project.id, true)
+            closePopover()
           }}
         >
           创建
