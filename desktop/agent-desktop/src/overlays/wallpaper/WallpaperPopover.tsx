@@ -84,7 +84,7 @@ export function WallpaperPopover() {
   const open = getHolographicUi().activePopover === 'wallpaper'
   const { state, images, dispatch } = useDesktop()
   const [app, patchApp] = useAppSettings()
-  const [, setBindingTick] = useState(0)
+  const [bindingTick, setBindingTick] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -109,6 +109,7 @@ export function WallpaperPopover() {
   const zoomPct = Math.round(app.uiZoom * 100)
 
   const activePresetId = useMemo(() => {
+    void bindingTick
     const bindings = readThemeBindings()
     if (!current) return bindings.default ?? DEFAULT_THEME_ID
     const isLocal = current.id.startsWith('local:')
@@ -116,7 +117,7 @@ export function WallpaperPopover() {
     const group = groupForImage({ tone }, isLocal)
     const resolved = resolveTheme(bindings, current.id, group)
     return resolved.id ?? THEME_NONE
-  }, [current, open])
+  }, [current, open, bindingTick])
 
   const activePreset = activePresetId !== THEME_NONE ? themeById(activePresetId) : null
 
@@ -191,7 +192,10 @@ export function WallpaperPopover() {
 
       <div className="wp-popover-body">
         <div className="wp-section">
-          <span className="wp-label">壁纸预设</span>
+          <div className="wp-section-row">
+            <span className="wp-label">壁纸与背景 · {images.length}</span>
+            {current ? <span className="wp-current-name">{current.label}</span> : null}
+          </div>
           <div className="wp-thumb-grid">
             <button
               type="button"
@@ -200,7 +204,7 @@ export function WallpaperPopover() {
             >
               纯色
             </button>
-            {images.slice(0, 8).map((image) => {
+            {images.map((image) => {
               const selected = bg?.pluginId === image.pluginId && bg?.imageId === image.id
               return (
                 <button
@@ -218,7 +222,9 @@ export function WallpaperPopover() {
                       background: buildSelection(image, scrim, bg),
                     })
                   }
-                />
+                >
+                  <span className="wp-thumb-label">{image.label}</span>
+                </button>
               )
             })}
           </div>
