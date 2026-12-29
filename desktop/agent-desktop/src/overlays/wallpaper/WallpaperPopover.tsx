@@ -7,6 +7,12 @@ import {
   subscribeHolographicUi,
 } from '../../agent/holographic-ui-store'
 import { ThemeSelect } from '../../components/settings/ThemeSelect'
+import {
+  getHostPluginFiles,
+  getPluginEntries,
+  reloadPlugin,
+  subscribePluginEntries,
+} from '../../plugin/backend/boot'
 import type { RegisteredBackground } from '../../plugin/registry'
 import {
   LOCAL_KEY,
@@ -98,7 +104,13 @@ export function WallpaperPopover() {
   const [app, patchApp] = useAppSettings()
   const [bindingTick, setBindingTick] = useState(0)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [reloadingPlugin, setReloadingPlugin] = useState(false)
+  const [, setPluginTick] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    return subscribePluginEntries(() => setPluginTick((v) => v + 1))
+  }, [])
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -144,6 +156,18 @@ export function WallpaperPopover() {
   const current = images.find((img) => img.pluginId === bg?.pluginId && img.id === bg?.imageId)
   const scrim = bg?.scrim ?? 'mid'
   const zoomPct = Math.round(app.uiZoom * 100)
+  const wpUiEntry =
+    images.length === 0
+      ? (getPluginEntries().find((entry) => entry.name === 'wallpaper') ?? null)
+      : null
+  const wpHostEntry =
+    images.length === 0
+      ? (getHostPluginFiles().find((entry) => entry.name === 'wallpaper') ?? null)
+      : null
+  const wpDiag =
+    images.length === 0
+      ? `UI: ${wpUiEntry ? `${wpUiEntry.state}${wpUiEntry.reason ? ` (${wpUiEntry.reason})` : ''}` : 'missing'} · Host: ${wpHostEntry ? `${wpHostEntry.state}${wpHostEntry.reason ? ` (${wpHostEntry.reason})` : ''}` : 'missing'}`
+      : null
 
   const activePresetId = useMemo(() => {
     void bindingTick
@@ -304,11 +328,24 @@ export function WallpaperPopover() {
           </div>
           <span className="wp-hint-sub">
             {images.length === 0
-              ? '未加载到壁纸插件资源（0 张），请在「设置 → 插件」检查或重载 wallpaper'
+              ? `未加载到壁纸插件资源（0 张）· ${wpDiag}`
               : current
                 ? '切换预设主题会同步应用对应壁纸'
                 : '纯色模式未启用壁纸主题；选择预设将同步切换壁纸'}
           </span>
+          {images.length === 0 ? (
+            <button
+              type="button"
+              className="wp-zoom-reset"
+              disabled={reloadingPlugin}
+              onClick={() => {
+                setReloadingPlugin(true)
+                void reloadPlugin('wallpaper').finally(() => setReloadingPlugin(false))
+              }}
+            >
+              {reloadingPlugin ? '重载中…' : '重载壁纸插件'}
+            </button>
+          ) : null}
         </div>
 
         <div className="wp-section-row">
