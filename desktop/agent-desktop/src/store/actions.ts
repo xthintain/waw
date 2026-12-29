@@ -90,6 +90,8 @@ export type Action =
   | { type: 'attachments-clear'; sessionId: string }
   /** Regenerate: keep the user turn, drop the answer it got. */
   | { type: 'retry-start'; sessionId: string; id: string }
+  /** Edit a user message inline when paused and truncate subsequent turns. */
+  | { type: 'edit-user-message'; sessionId: string; messageId: string; text: string }
   | { type: 'assistant'; sessionId: string; id: string }
   | { type: 'assistant-text'; sessionId: string; text: string }
   | { type: 'assistant-text-append'; sessionId: string; text: string }

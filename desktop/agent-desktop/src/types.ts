@@ -389,6 +389,8 @@ export type AppState = {
   runTrailBySession: Record<string, RunTrailStep[]>
   /** Outcome of the most recent run; the status line renders it once idle. */
   lastRun: LastRunSummary | null
+  /** Per-session last finished run duration & end timestamp for footer display. */
+  lastRunMetaBySession?: Record<string, { elapsedMs: number | null; endedAt: number }>
 }
 
 /** One conversation's live run: absent means idle. */

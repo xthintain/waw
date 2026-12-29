@@ -58,6 +58,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'detach':
     case 'attachments-clear':
     case 'retry-start':
+    case 'edit-user-message':
     case 'assistant':
     case 'assistant-text':
     case 'assistant-text-append':

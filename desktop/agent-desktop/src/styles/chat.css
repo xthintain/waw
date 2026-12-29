@@ -553,6 +553,9 @@
 
 .regenerate-row {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   justify-content: flex-start;
   padding: 2px 0 8px;
 }

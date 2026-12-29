@@ -23,6 +23,7 @@ export interface ApiRunActions {
   ) => void
   startAsideTurn: (sessionId: string, prompt: string, echo: string, title: string) => void
   regenerate: () => void
+  editAndResend: (messageId: string, text: string) => void
   attachFile: (file: File) => Promise<{ ok: boolean; message?: string }>
   detachAttachment: (id: string) => void
   prefetchOlder: (sessionId: string, pages?: number) => void

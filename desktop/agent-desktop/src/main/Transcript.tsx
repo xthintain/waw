@@ -27,6 +27,7 @@ import { SlashTurn } from './SlashTurn'
 import { UserMessage } from './UserMessage'
 import { GoalStatusBar } from './GoalStatusBar'
 import { splitSlashEcho } from '../slash/echo'
+import { formatFullTimestamp, formatRunDuration, formatTurnEndedAt } from '../lib/run-clock-format'
 import { QuickReplies } from './QuickReplies'
 import { ResponseCard } from './ResponseCard'
 import { TaskNoticeCard } from './TaskNoticeCard'
@@ -40,12 +41,19 @@ const PREWARM_TRIGGER_PX = 400
 const NEAR_BOTTOM_PX = 72
 
 export function Transcript() {
-  const { state, session, project, regenerate, prefetchOlder, loadingOlder } = useDesktop()
+  const { state, session, project, regenerate, editAndResend, prefetchOlder, loadingOlder } =
+    useDesktop()
   useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
   const workspaceOpen = getHolographicUi().activePopover === 'workspace'
   // Only the conversation that owns the host run is streaming.
   const running = sessionOwnsRun(state, session.id)
   const canRegenerate = !running && session.messages.some((m) => m.role === 'user')
+  const sessionLastMeta = state.lastRunMetaBySession?.[session.id]
+  const sessionLastRun = state.lastRun?.sessionId === session.id ? state.lastRun : null
+  const turnElapsedMs = sessionLastMeta?.elapsedMs ?? sessionLastRun?.elapsedMs ?? null
+  const turnEndedAt = sessionLastMeta?.endedAt ?? session.updatedAt
+  const turnEndedLabel = turnEndedAt > 0 ? formatTurnEndedAt(turnEndedAt) : ''
+  const turnEndedTitle = turnEndedAt > 0 ? formatFullTimestamp(turnEndedAt) : undefined
   const history = state.historyBySession[session.id]
   const lastId = session.messages[session.messages.length - 1]?.id
   const last = session.messages[session.messages.length - 1]
@@ -197,7 +205,11 @@ export function Transcript() {
                         return echo ? (
                           <SlashTurn echo={echo} />
                         ) : (
-                          <UserMessage text={message.text} />
+                          <UserMessage
+                            text={message.text}
+                            editable={!running}
+                            onEditSubmit={(nextText) => editAndResend(message.id, nextText)}
+                          />
                         )
                       })()}
                     </div>
@@ -226,6 +238,21 @@ export function Transcript() {
                     <span aria-hidden>↻</span>
                     重新生成这一轮
                   </button>
+                  {turnElapsedMs != null || turnEndedLabel ? (
+                    <span className="turn-footer-meta" title={turnEndedTitle}>
+                      {turnElapsedMs != null ? (
+                        <span className="turn-footer-elapsed">
+                          耗时 {formatRunDuration(turnElapsedMs)}
+                        </span>
+                      ) : null}
+                      {turnElapsedMs != null && turnEndedLabel ? (
+                        <span aria-hidden="true">·</span>
+                      ) : null}
+                      {turnEndedLabel ? (
+                        <span className="turn-footer-ended">{turnEndedLabel}</span>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </div>

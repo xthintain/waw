@@ -63,6 +63,10 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
               outcome: 'interrupted',
               elapsedMs: null,
             },
+            lastRunMetaBySession: {
+              ...state.lastRunMetaBySession,
+              [state.activeSessionId]: { elapsedMs: null, endedAt: Date.now() },
+            },
           }
         : next
     }
@@ -99,6 +103,10 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
                 sessionId: state.activeSessionId,
                 outcome: 'interrupted' as const,
                 elapsedMs: null,
+              },
+              lastRunMetaBySession: {
+                ...state.lastRunMetaBySession,
+                [state.activeSessionId]: { elapsedMs: null, endedAt: Date.now() },
               },
             }
           : {}),
@@ -289,6 +297,10 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
           outcome: same ? prev.outcome : 'done',
           elapsedMs: action.elapsedMs,
         },
+        lastRunMetaBySession: {
+          ...state.lastRunMetaBySession,
+          [action.sessionId]: { elapsedMs: action.elapsedMs, endedAt: Date.now() },
+        },
       }
     }
     case 'run-outcome': {
@@ -298,12 +310,21 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
       // not repaint a failed run as a clean one.
       const outcome: RunOutcome =
         same && prev.outcome === 'error' && action.outcome === 'done' ? 'error' : action.outcome
+      const elapsedMs = same ? prev.elapsedMs : null
       return {
         ...state,
         lastRun: {
           sessionId: action.sessionId,
           outcome,
-          elapsedMs: same ? prev.elapsedMs : null,
+          elapsedMs,
+        },
+        lastRunMetaBySession: {
+          ...state.lastRunMetaBySession,
+          [action.sessionId]: {
+            elapsedMs:
+              elapsedMs ?? state.lastRunMetaBySession?.[action.sessionId]?.elapsedMs ?? null,
+            endedAt: Date.now(),
+          },
         },
       }
     }

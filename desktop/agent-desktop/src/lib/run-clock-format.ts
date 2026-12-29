@@ -34,3 +34,35 @@ export function formatIntegerSeconds(ms: number, style: 'colon' | 'unit' = 'colo
     ? `${m}m${String(s).padStart(2, '0')}s`
     : `${m}:${String(s).padStart(2, '0')}`
 }
+
+const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+/**
+ * Format a conversation turn end time:
+ * - Over 2 days ago (`now - endedAt > 2 days`): `YYYY-MM-DD`
+ * - Within 2 days: `MM-DD HH:mm`
+ */
+export function formatTurnEndedAt(endedAt: number, now = Date.now()): string {
+  if (!Number.isFinite(endedAt) || endedAt <= 0) return ''
+  const d = new Date(endedAt)
+  const year = d.getFullYear()
+  const month = pad2(d.getMonth() + 1)
+  const day = pad2(d.getDate())
+  if (now - endedAt > TWO_DAYS_MS) {
+    return `${year}-${month}-${day}`
+  }
+  const hour = pad2(d.getHours())
+  const minute = pad2(d.getMinutes())
+  return `${month}-${day} ${hour}:${minute}`
+}
+
+/** Full timestamp (`YYYY-MM-DD HH:mm:ss`) for hover tooltips. */
+export function formatFullTimestamp(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}

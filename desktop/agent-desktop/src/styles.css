@@ -29,6 +29,8 @@
    面板列宽在 app-shell.css 的 [data-nodetree='panel'] 规则里 */
 @import './styles/node-tree.css';
 @import './styles/chat.css';
+/* 用户气泡原地编辑与回合结束底部计时/时间（.user-edit-* / .turn-footer-*） */
+@import './styles/turn-footer.css';
 /* TODO 轨（.todo-*）：输入框与运行状态条上方的一条计划轨，抽屉向上展开；
    只新增类名，SpecIndex 复用的 .plan-toggle/.plan-empty/.plan-error 仍留在 chat.css */
 @import './styles/todo-rail.css';

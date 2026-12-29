@@ -36,6 +36,7 @@ type TranscriptAction = Extract<
       | 'detach'
       | 'attachments-clear'
       | 'retry-start'
+      | 'edit-user-message'
       | 'assistant'
       | 'assistant-text'
       | 'assistant-text-append'
@@ -168,6 +169,19 @@ export function reduceTranscript(state: AppState, action: TranscriptAction): App
             { id: action.id, role: 'assistant', text: '', tools: [], thinking: [], segments: [] },
           ],
         }
+      })
+    case 'edit-user-message':
+      return updateSession(state, action.sessionId, (session) => {
+        const idx = session.messages.findIndex(
+          (message) => message.id === action.messageId && message.role === 'user',
+        )
+        if (idx < 0) return session
+        const updated = { ...session.messages[idx]!, text: action.text }
+        return touchSession({
+          ...session,
+          bodyLoaded: true,
+          messages: [...session.messages.slice(0, idx), updated],
+        })
       })
     case 'assistant':
       return updateSession(state, action.sessionId, (session) => ({

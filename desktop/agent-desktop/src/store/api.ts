@@ -30,6 +30,8 @@ export type DesktopApi = {
   cancel: (sessionId?: string) => void
   /** Re-run the last user turn (web's "重新生成这一轮"). */
   regenerate: () => void
+  /** Edit a user bubble when paused and re-run from the edited text. */
+  editAndResend: (messageId: string, text: string) => void
   /** Warm the pages before the transcript's current start (default: 3). */
   prefetchOlder: (sessionId: string, pages?: number) => void
   loadingOlder: boolean
@@ -96,6 +98,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     setMode: (mode) => dispatch({ type: 'mode', mode }),
     cancel,
     regenerate: actions.regenerate,
+    editAndResend: actions.editAndResend,
     attachFile: actions.attachFile,
     detachAttachment: actions.detachAttachment,
     prefetchOlder: actions.prefetchOlder,

@@ -28,6 +28,7 @@ import { activateModel, getLlmHub } from '../llm/store'
 import { playSteps } from '../play'
 import { attachErrorMessage } from '../lib/attach-error'
 import { workspaceBindingPlan } from '../lib/workspace-binding'
+import { stepsForDraft } from '../fixtures'
 import { HISTORY_PAGE, HISTORY_PREWARM_PAGES, sessionOwnsRun } from './state'
 import { contextStatsAction } from './context-stats'
 import type { ApiNoticeHelpers, ApiRunActions } from './api-shared'
@@ -347,6 +348,74 @@ export function createRunActions(deps: DesktopApiDeps, notices: ApiNoticeHelpers
           })
         }
       })()
+    },
+
+    editAndResend: (messageId, rawText) => {
+      if (sessionOwnsRun(state, session.id)) return
+      const text = rawText.trim()
+      if (!text) return
+      const sessionId = session.id
+      const target = session.messages.find(
+        (message) => message.id === messageId && message.role === 'user',
+      )
+      if (!target) return
+      abortRef.current?.abort()
+      bodyLoadAbortRef.current?.abort()
+      dispatch({ type: 'edit-user-message', sessionId, messageId, text })
+      if (!tuiLiveRef.current) {
+        startDemo(sessionId, stepsForDraft(text))
+        return
+      }
+      dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
+      dispatch({ type: 'running', running: true, sessionId })
+      dispatch({ type: 'run-phase', phase: '生成中', sessionId })
+      pendingBySessionRef.current.set(sessionId, [])
+      void (async () => {
+        await tuiCancel(sessionId)
+        const boundWorkspace = await bindWorkspace(sessionId, sessionId)
+        if (!boundWorkspace.ok) {
+          dispatch({ type: 'running', running: false, sessionId })
+          dispatch({ type: 'run-phase', phase: null, sessionId })
+          appendLocalNotice(sessionId, {
+            severity: 'warn',
+            title: `${boundWorkspace.message}。本轮未发送`,
+            data: { error: boundWorkspace.message, reason: boundWorkspace.message },
+          })
+          return
+        }
+        const boundModel = session.modelId ?? getLlmHub().activeModelId
+        if (boundModel && getLlmHub().activeModelId !== boundModel) {
+          await activateModel(boundModel)
+        }
+        await syncActiveModelToHost()
+        await syncActiveReasoningToHost(reasoningForSession(sessionId), sessionId)
+        const ran = await tuiRun(
+          text,
+          (target.attachments ?? []).map((item) => item.id).filter(Boolean),
+          sessionId,
+          runTargetFor(sessionId),
+          text,
+        )
+        if (!ran.ok) {
+          dispatch({ type: 'running', running: false, sessionId })
+          dispatch({ type: 'run-phase', phase: null, sessionId })
+          const message = ran.busy ? '该会话还有上一轮在运行，消息未发送' : 'TUI host 未响应'
+          appendLocalNotice(sessionId, {
+            severity: ran.busy ? 'warn' : 'error',
+            title: message,
+            data: { error: message, reason: message, action: 'regenerate' },
+          })
+        }
+      })().catch((err) => {
+        dispatch({ type: 'running', running: false, sessionId })
+        dispatch({ type: 'run-phase', phase: null, sessionId })
+        const message = err instanceof Error ? err.message : String(err)
+        appendLocalNotice(sessionId, {
+          severity: 'error',
+          title: `重新发送失败：${message}`,
+          data: { error: message, reason: '重新发送失败', action: 'regenerate' },
+        })
+      })
     },
 
     attachFile: async (file) => {
