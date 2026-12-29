@@ -177,17 +177,18 @@ export function WallpaperPopover() {
       images.find((img) => img.pluginId === 'wallpaper' && img.id === theme.wallpaperId) ??
       images.find((img) => img.id === theme.wallpaperId) ??
       null
-    let nextBackground: BackgroundSelection | undefined
-    if (targetImage) {
-      writeThemeBindings(bindTheme(bindings, { kind: 'image', imageId: targetImage.id }, theme.id))
-      nextBackground = buildSelection(targetImage, scrim, bg)
-      dispatch({
-        type: 'background',
-        background: nextBackground,
-      })
-    } else {
+    if (!targetImage) {
       writeThemeBindings(bindTheme(bindings, { kind: 'default' }, theme.id))
+      notifyWallpaperBindingsChanged()
+      setBindingTick((v) => v + 1)
+      return
     }
+    writeThemeBindings(bindTheme(bindings, { kind: 'image', imageId: targetImage.id }, theme.id))
+    const nextBackground = buildSelection(targetImage, scrim, bg)
+    dispatch({
+      type: 'background',
+      background: nextBackground,
+    })
     notifyWallpaperBindingsChanged(nextBackground)
     setBindingTick((v) => v + 1)
   }
@@ -302,9 +303,11 @@ export function WallpaperPopover() {
             ) : null}
           </div>
           <span className="wp-hint-sub">
-            {current
-              ? '切换预设主题会同步应用对应壁纸'
-              : '纯色模式未启用壁纸主题；选择预设将同步切换壁纸'}
+            {images.length === 0
+              ? '未加载到壁纸插件资源（0 张），请在「设置 → 插件」检查或重载 wallpaper'
+              : current
+                ? '切换预设主题会同步应用对应壁纸'
+                : '纯色模式未启用壁纸主题；选择预设将同步切换壁纸'}
           </span>
         </div>
 
