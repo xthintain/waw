@@ -30,6 +30,7 @@ import {
   type AppearanceMode,
 } from '../../settings/app-settings'
 import { FONT_SIZE_OPTIONS, UI_ZOOM_STEP } from '../../settings/typography'
+import { BACKGROUND_KEY } from '../../store/state'
 import { useDesktop } from '../../store'
 import type { BackgroundSelection } from '../../types'
 
@@ -56,7 +57,18 @@ const PRESET_THEME_OPTIONS = [
   { value: THEME_NONE, label: '不使用主题' },
 ]
 
-function notifyWallpaperBindingsChanged() {
+function notifyWallpaperBindingsChanged(nextBackground?: BackgroundSelection | null) {
+  if (nextBackground !== undefined) {
+    // Sync the plugin's `currentOfMine()` / `backgroundRef.current` before
+    // `THEME_BINDINGS_KEY` triggers `syncTheme()`, otherwise React's async
+    // commit leaves `syncTheme()` reading the previous (or null) background.
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: BACKGROUND_KEY,
+        newValue: nextBackground ? JSON.stringify(nextBackground) : null,
+      }),
+    )
+  }
   window.dispatchEvent(new StorageEvent('storage', { key: THEME_BINDINGS_KEY }))
 }
 
@@ -161,17 +173,22 @@ export function WallpaperPopover() {
     }
     const theme = themeById(value)
     if (!theme) return
-    const targetImage = images.find((img) => img.id === theme.wallpaperId) ?? null
+    const targetImage =
+      images.find((img) => img.pluginId === 'wallpaper' && img.id === theme.wallpaperId) ??
+      images.find((img) => img.id === theme.wallpaperId) ??
+      null
+    let nextBackground: BackgroundSelection | undefined
     if (targetImage) {
       writeThemeBindings(bindTheme(bindings, { kind: 'image', imageId: targetImage.id }, theme.id))
+      nextBackground = buildSelection(targetImage, scrim, bg)
       dispatch({
         type: 'background',
-        background: buildSelection(targetImage, scrim, bg),
+        background: nextBackground,
       })
     } else {
       writeThemeBindings(bindTheme(bindings, { kind: 'default' }, theme.id))
     }
-    notifyWallpaperBindingsChanged()
+    notifyWallpaperBindingsChanged(nextBackground)
     setBindingTick((v) => v + 1)
   }
 
@@ -223,7 +240,10 @@ export function WallpaperPopover() {
             <button
               type="button"
               className={bg === null ? 'wp-thumb wp-thumb-none on' : 'wp-thumb wp-thumb-none'}
-              onClick={() => dispatch({ type: 'background', background: null })}
+              onClick={() => {
+                dispatch({ type: 'background', background: null })
+                notifyWallpaperBindingsChanged(null)
+              }}
             >
               纯色
             </button>
@@ -239,12 +259,14 @@ export function WallpaperPopover() {
                   style={{
                     backgroundImage: `url(${JSON.stringify(image.previewUrl ?? image.url)})`,
                   }}
-                  onClick={() =>
+                  onClick={() => {
+                    const nextBg = buildSelection(image, scrim, bg)
                     dispatch({
                       type: 'background',
-                      background: buildSelection(image, scrim, bg),
+                      background: nextBg,
                     })
-                  }
+                    notifyWallpaperBindingsChanged(nextBg)
+                  }}
                 >
                   <span className="wp-thumb-label">{image.label}</span>
                 </button>
