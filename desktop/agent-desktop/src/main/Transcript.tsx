@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useSyncExternalStore,
   type UIEvent,
@@ -71,6 +72,25 @@ export function Transcript() {
     running ? 1 : 0
   }:${live.text.length}:${live.thinking.length}`
   const { listRef, onScroll, showJump, jumpToBottom } = useStickToBottom([streamKey], session.id)
+  const lastUserMsgId = useMemo(() => {
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      const m = session.messages[i]
+      if (m?.role === 'user' && !parseTaskNotice(m.text)) return m.id
+    }
+    return null
+  }, [session.messages])
+  const prevUserAnchorRef = useRef<{ sessionId: string; userMsgId: string | null }>({
+    sessionId: session.id,
+    userMsgId: lastUserMsgId,
+  })
+  useLayoutEffect(() => {
+    const prev = prevUserAnchorRef.current
+    prevUserAnchorRef.current = { sessionId: session.id, userMsgId: lastUserMsgId }
+    if (prev.sessionId !== session.id) return
+    if (lastUserMsgId && lastUserMsgId !== prev.userMsgId) {
+      jumpToBottom()
+    }
+  }, [session.id, lastUserMsgId, jumpToBottom])
   const firstId = session.messages[0]?.id
   /**
    * Older history is warmed, not fetched on demand.
