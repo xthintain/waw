@@ -254,17 +254,17 @@
   margin: 0;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: #8a929e;
+  color: var(--faint);
   white-space: nowrap;
 }
 
 .ctx-line-used {
-  color: #1c212b;
+  color: var(--ink);
   font-weight: 600;
 }
 
 .ctx-line[data-level='high'] .ctx-line-used {
-  color: #8d3b32;
+  color: var(--danger);
 }
 
 .ctx-line-cap {
@@ -272,7 +272,7 @@
 }
 
 .ctx-line-rate {
-  color: #5c6572;
+  color: var(--muted);
 }
 
 .log-wrap {

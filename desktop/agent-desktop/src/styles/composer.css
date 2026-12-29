@@ -19,10 +19,10 @@
   padding: 6px;
   list-style: none;
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface);
   box-shadow:
     0 8px 28px rgb(20 28 40 / 0.12),
-    0 0 0 1px #e7ebf0;
+    0 0 0 1px var(--border);
   max-height: 240px;
   overflow: auto;
 }
@@ -37,12 +37,12 @@
   background: transparent;
   text-align: left;
   cursor: pointer;
-  color: #1c212b;
+  color: var(--ink);
   font: inherit;
 }
 
 .slash-suggest button:hover {
-  background: #f0f2f5;
+  background: var(--hover);
 }
 
 .slash-suggest strong {
@@ -61,8 +61,8 @@
   min-height: 48px;
   padding: 8px 8px 8px 16px;
   border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 0 0 1px #e6e9ee;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .ask textarea {
@@ -91,7 +91,7 @@
 }
 
 .ask textarea::placeholder {
-  color: #8a929e;
+  color: var(--faint);
 }
 
 .reasoning-picker {
@@ -107,13 +107,13 @@
   padding: 4px 8px;
   border: 0;
   border-radius: 10px;
-  background: #f3f5f8;
-  color: #1c212b;
+  background: var(--surface-muted);
+  color: var(--ink);
   cursor: pointer;
 }
 
 .reasoning-picker-trigger:hover:not(:disabled) {
-  background: #e9edf3;
+  background: var(--hover);
 }
 
 .reasoning-picker-trigger:disabled {
@@ -124,7 +124,7 @@
 .reasoning-picker-label {
   display: inline-flex;
   align-items: center;
-  color: #6b7785;
+  color: var(--muted);
   line-height: 0;
 }
 
@@ -143,10 +143,10 @@
   overflow: auto;
   padding: 4px;
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface);
   box-shadow:
-    0 0 0 1px #e6e9ee,
-    0 10px 28px rgb(16 24 40 / 0.12);
+    0 0 0 1px var(--border),
+    0 10px 28px rgb(16 24 40 / 0.16);
   display: grid;
   gap: 2px;
 }
@@ -159,17 +159,17 @@
   text-align: left;
   font-size: 12px;
   font-weight: 600;
-  color: #1c212b;
+  color: var(--ink);
   cursor: pointer;
 }
 
 .reasoning-picker-option:hover {
-  background: #f3f5f8;
+  background: var(--hover);
 }
 
 .reasoning-picker-option.on {
-  background: #e8eef8;
-  color: #1a56db;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
 }
 
 .reasoning-picker-note {
@@ -177,7 +177,7 @@
   gap: 6px;
   width: 208px;
   padding: 6px 8px 4px;
-  color: #6b7785;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -187,15 +187,15 @@
   border: 0;
   border-radius: 8px;
   padding: 5px 9px;
-  background: #e8eef8;
-  color: #1a56db;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .reasoning-picker-enable:hover {
-  background: #dbe6f8;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 .model-picker {
@@ -212,13 +212,13 @@
   padding: 4px 8px;
   border: 0;
   border-radius: 10px;
-  background: #f3f5f8;
-  color: #1c212b;
+  background: var(--surface-muted);
+  color: var(--ink);
   cursor: pointer;
 }
 
 .model-picker-trigger:hover {
-  background: #e9edf3;
+  background: var(--hover);
 }
 
 .model-picker-name {
@@ -232,7 +232,7 @@
 .model-picker-meta {
   flex: none;
   font-size: 11px;
-  color: #6b7785;
+  color: var(--muted);
 }
 
 /* 宿主运行时与本会话选择不一致（另一窗口或配置文件改过），悬停看详情。 */
@@ -241,13 +241,13 @@
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: #d97706;
+  background: var(--warn);
 }
 
 .model-picker-chevron {
   flex: none;
   font-size: 10px;
-  color: #8b95a5;
+  color: var(--faint);
   transition: transform 0.12s ease;
 }
 
@@ -266,10 +266,10 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface);
   box-shadow:
-    0 8px 28px rgba(20, 28, 40, 0.14),
-    0 0 0 1px #e7ebf0;
+    0 8px 28px rgba(20, 28, 40, 0.18),
+    0 0 0 1px var(--border);
 }
 
 .model-picker-scroll {
@@ -282,8 +282,8 @@
 .model-picker-footer {
   flex: none;
   padding: 6px 8px;
-  border-top: 1px solid #eef0f3;
-  background: #fafbfc;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
 }
 
 .model-picker-settings-btn {
@@ -301,26 +301,26 @@
 }
 
 .model-picker-settings-btn:hover {
-  background: #eef4ff;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .model-picker-empty {
   margin: 8px;
   font-size: 12px;
-  color: #6b7785;
+  color: var(--muted);
 }
 
 .model-picker-group + .model-picker-group {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid #f0f2f5;
+  border-top: 1px solid var(--border);
 }
 
 .model-picker-group-label {
   padding: 2px 6px 6px;
   font-size: 11px;
   font-weight: 600;
-  color: #6b7785;
+  color: var(--muted);
 }
 
 .model-picker-group ul {
@@ -341,16 +341,16 @@
   border-radius: 8px;
   background: transparent;
   text-align: left;
-  color: #1c212b;
+  color: var(--ink);
   cursor: pointer;
 }
 
 .model-picker-option:hover:not(:disabled) {
-  background: #f5f7fa;
+  background: var(--hover);
 }
 
 .model-picker-option.on {
-  background: #eef4ff;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .model-picker-option.off {
@@ -377,7 +377,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: #6b7785;
+  color: var(--muted);
 }
 
 .model-picker-option-side {
@@ -386,7 +386,7 @@
   gap: 6px;
   flex: none;
   font-size: 11px;
-  color: #6b7785;
+  color: var(--muted);
 }
 
 .send {
