@@ -1,8 +1,27 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { formatIntegerSeconds } from '../lib/run-clock-format'
 import { useAppSettings } from '../settings/app-settings'
 import type { ThinkingPart } from '../types'
 import { CollapseTail } from './CollapseTail'
 import { ThinkingBlock } from './ThinkingBlock'
+
+function batchThinkingDuration(parts: ThinkingPart[], streaming: boolean, now: number): string {
+  let totalMs = 0
+  let hasAny = false
+  for (const part of parts) {
+    const start = part.startedAt
+    const end = part.status === 'streaming' ? now : part.finishedAt
+    if (start > 0 && end !== undefined) {
+      totalMs += Math.max(0, end - start)
+      hasAny = true
+    } else if (start === 0 && part.finishedAt !== undefined) {
+      totalMs += Math.max(0, part.finishedAt)
+      hasAny = true
+    }
+  }
+  if (!hasAny && !streaming) return ''
+  return formatIntegerSeconds(totalMs, 'colon')
+}
 
 /**
  * 与工具栏同一规则：无打断时连续思考进同一折叠，不按 5 段硬拆。
@@ -29,7 +48,18 @@ function ThinkBatch({ parts }: { parts: ThinkingPart[] }) {
   const ambient = settings.toolCardStyle === 'ambient'
   const streaming = parts.some((p) => p.status === 'streaming')
   const [open, setOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!streaming) return
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNow(Date.now())
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [streaming])
+
   const count = parts.length
+  const duration = batchThinkingDuration(parts, streaming, now)
   const label = ambient
     ? streaming
       ? `正在思考 · ${count} 段`
@@ -59,6 +89,12 @@ function ThinkBatch({ parts }: { parts: ThinkingPart[] }) {
         )}
         <span className="think-batch-label">{label}</span>
         <span className="think-batch-meta">
+          {duration ? (
+            <span className="think-card-time">
+              {duration}
+              {streaming ? '…' : ''}
+            </span>
+          ) : null}
           {streaming ? (
             <span className="think-badge run">{ambient ? '思考中' : 'Thinking'}</span>
           ) : (

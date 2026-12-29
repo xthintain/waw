@@ -176,7 +176,6 @@
   }
 }
 
-
 /* —— 融入态（toolCardStyle = ambient）：去方块外框与实底，与工具卡视觉统一 —— */
 .think-ambient-dot {
   flex: none;
@@ -194,10 +193,15 @@
 .think-batch[data-style='ambient'],
 .think-card[data-style='ambient'] {
   border: 0;
-  border-color: transparent;
-  background: transparent;
+  border-left: 2px solid color-mix(in srgb, var(--think-border) 85%, transparent);
+  background: color-mix(in srgb, var(--think-bg) 52%, transparent);
   box-shadow: none;
-  border-radius: 8px;
+  border-radius: 0 8px 8px 0;
+}
+
+.think-batch[data-style='ambient'] + .think-batch[data-style='ambient'],
+.think-card[data-style='ambient'] + .think-card[data-style='ambient'] {
+  margin-top: 4px;
 }
 
 .think-batch[data-style='ambient'] .think-batch-head,

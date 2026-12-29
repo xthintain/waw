@@ -26,7 +26,10 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
     return () => window.clearInterval(id)
   }, [streaming])
 
-  const duration = formatDuration(block.startedAt, streaming ? undefined : block.finishedAt, now)
+  const hasTiming = streaming || block.startedAt > 0 || block.finishedAt !== undefined
+  const duration = hasTiming
+    ? formatDuration(block.startedAt, streaming ? undefined : block.finishedAt, now)
+    : ''
   const preview = block.text.replace(/\s+/g, ' ').trim().slice(0, 72)
 
   return (

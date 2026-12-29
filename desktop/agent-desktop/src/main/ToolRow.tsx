@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ToolHookReport } from '@waw/shared-types'
 import { getTasksVersion, subscribeTasks, taskById } from '../agent/task-store'
 import { openTaskPanel } from '../agent/task-panel-store'
@@ -9,6 +9,7 @@ import { useAppSettings } from '../settings/app-settings'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ToolCard } from '../types'
 import { formatDuration } from './RunStatus'
+import { ThinkingBlock } from './ThinkingBlock'
 import { ToolResultView } from './tool-views/ToolResultView'
 
 /** Headline is the model's description. A missing one is an error, never a fixed sentence. */
@@ -21,8 +22,6 @@ function cardCopy(tool: ToolCard): { summary: string; command: string } {
   const summary = raw && raw !== tool.name && raw !== command ? raw : ''
   return { summary, command: command && command !== summary ? command : '' }
 }
-
-type Beat = 'think' | 'tool'
 
 /** Stable no-op subscription for cards that have no background task. */
 const NO_TASK_VERSION = 0
@@ -45,13 +44,29 @@ function useCardFacts(tool: ToolCard) {
   const running = tool.status === 'running'
   const failed = tool.status === 'error'
   const done = tool.status === 'done' || failed
+  const runStartRef = useRef<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!running) {
+      runStartRef.current = null
+      return
+    }
+    if (runStartRef.current === null) runStartRef.current = Date.now()
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNow(Date.now())
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [running])
+
   const { summary, command } = cardCopy(tool)
   const displayName = tool.name
   const reasoning = (tool.thinking ?? '').trim()
   const state = running ? '调用中' : failed ? '失败' : '完成'
   const tone = running ? 'run' : failed ? 'err' : 'ok'
-  const spent =
-    done && typeof tool.durationMs === 'number' && tool.durationMs >= 100
+  const spent = running
+    ? `${formatDuration(Math.max(0, now - (runStartRef.current ?? now)))}…`
+    : done && typeof tool.durationMs === 'number' && tool.durationMs >= 0
       ? formatDuration(tool.durationMs)
       : ''
   return {
@@ -70,51 +85,60 @@ function useCardFacts(tool: ToolCard) {
 }
 
 /**
- * 工具卡按偏好渲染：两拍卡（默认）/ 网页版单行 / 极简单行。
- *
- * 三者的状态、文案与结果来源完全一致（`useCardFacts`），只有排版与展开
- * 方式不同——切换样式不该改变任何事实。
+ * 工具卡与思考卡分开渲染：若该工具带有前置思考（`tool.thinking`），
+ * 思考作为独立的 `ThinkingBlock` 排在工具卡上方，不再混进工具卡内部。
  */
 export function ToolRow({ tool }: { tool: ToolCard }) {
   const [settings] = useAppSettings()
   const style = settings.toolCardStyle
+  const reasoning = (tool.thinking ?? '').trim()
+  const card =
+    style === 'ambient' ? (
+      <AmbientCard tool={tool} />
+    ) : style === 'web' ? (
+      <WebCard tool={tool} />
+    ) : style === 'line' ? (
+      <LineCard tool={tool} />
+    ) : (
+      <BeatsCard tool={tool} />
+    )
+
   return (
     <UiSlot id="tool.row">
-      {style === 'ambient' ? (
-        <AmbientCard tool={tool} />
-      ) : style === 'web' ? (
-        <WebCard tool={tool} />
-      ) : style === 'line' ? (
-        <LineCard tool={tool} />
+      {reasoning ? (
+        <div className="tool-row-stack">
+          <ThinkingBlock
+            block={{
+              id: `${tool.id}-think`,
+              text: reasoning,
+              status: 'done',
+              startedAt: 0,
+              finishedAt: tool.thinkingMs,
+            }}
+          />
+          {card}
+        </div>
       ) : (
-        <BeatsCard tool={tool} />
+        card
       )}
     </UiSlot>
   )
 }
 
 /**
- * 两拍卡：一次工具动作有「想」和「调」两拍。
- *
- * 折叠时只显示当前那一拍（调用动手做了什么，或有思考时切成「想」的那一拍），
- * 最多两行；展开时两拍沿一条竖轨排开，点和线就是这次动作的时间线。默认停在
- * 调用：卡片先回答「做了什么」，想转到「为什么」是一次点击的事。展开后「执行」
- * 与「输出」直接排在调用这一拍下面，没有第二层折叠条。
+ * 两拍卡（工具侧）：思考已拆为独立卡片，本卡专注于「调用」的执行与输出。
  */
 function BeatsCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
-  const [face, setFace] = useState<Beat>('tool')
-  const { task, running, failed, summary, command, displayName, reasoning, state, tone, spent } =
-    facts
+  const { task, running, failed, summary, command, displayName, state, tone, spent } = facts
   const hooks = tool.hooks ?? []
   const hookDetails = hooks.filter((h) => h.detail)
-  const thinkLabel = `思考${tool.thinkingMs !== undefined ? ` · ${formatDuration(tool.thinkingMs)}` : ''}`
 
   return (
     <div
       className={`tool-card card-b${tone === 'run' ? ' is-run' : ''}${open ? ' is-open' : ''}`}
-      data-face={face}
+      data-face="tool"
       data-tone={tone}
     >
       <div className="b-head">
@@ -134,51 +158,10 @@ function BeatsCard({ tool }: { tool: ToolCard }) {
           {spent ? <span className="b-time">{spent}</span> : null}
         </button>
         {task ? <TaskChip taskId={task.id} status={task.status} /> : null}
-        {/* 展开时两拍都在，开关就只对折叠态有意义 */}
-        {reasoning && !open ? (
-          <div className="b-switch" role="group" aria-label="显示哪一拍">
-            <button
-              type="button"
-              aria-pressed={face === 'think'}
-              className={face === 'think' ? 'on' : undefined}
-              onClick={() => setFace('think')}
-            >
-              思考
-            </button>
-            <button
-              type="button"
-              aria-pressed={face === 'tool'}
-              className={face === 'tool' ? 'on' : undefined}
-              onClick={() => setFace('tool')}
-            >
-              调用
-            </button>
-          </div>
-        ) : null}
       </div>
 
       <div className="b-body">
-        {reasoning ? (
-          <div
-            className="b-stop"
-            data-stop="think"
-            data-on={face === 'think' ? '1' : '0'}
-            data-tone="think"
-          >
-            <span className="b-dot" aria-hidden />
-            <div className="b-stop-main">
-              <div className="b-stop-label">{thinkLabel}</div>
-              <div className="b-think">{reasoning}</div>
-            </div>
-          </div>
-        ) : null}
-
-        <div
-          className="b-stop"
-          data-stop="tool"
-          data-on={face === 'tool' ? '1' : '0'}
-          data-tone={tone}
-        >
+        <div className="b-stop" data-stop="tool" data-on="1" data-tone={tone}>
           <span className="b-dot" aria-hidden />
           <div className="b-stop-main">
             <div className="b-stop-label">
@@ -207,22 +190,17 @@ function BeatsCard({ tool }: { tool: ToolCard }) {
 }
 
 /**
- * 网页版：和 web agent 的 `ToolExecutionCard` 同一语义——一行头（描述为主，
- * 工具名次之，右侧状态与耗时），点开看思考、执行与输出。没有「哪一拍」的
- * 切换：思考是展开内容的一部分，不是另一种展示状态。
+ * 网页版：一行头（描述为主，工具名次之，右侧状态与耗时），点开看执行与输出。
  */
 function WebCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
-  const { task, failed, summary, command, displayName, reasoning, state, tone, spent } = facts
+  const { task, failed, summary, command, displayName, state, tone, spent } = facts
   const hooks = tool.hooks ?? []
   const hookDetails = hooks.filter((h) => h.detail)
 
   return (
     <div className={`tool-card card-web${tone === 'run' ? ' is-run' : ''}`} data-tone={tone}>
-      {/* The task chip is a button of its own: nesting it inside the toggle
-          (as this used to) made a click on it toggle the card as well, and
-          interactive content inside a button is invalid markup. */}
       <div className="tw-head">
         <button
           type="button"
@@ -247,15 +225,6 @@ function WebCard({ tool }: { tool: ToolCard }) {
 
       {open ? (
         <div className="tw-body">
-          {reasoning ? (
-            <div className="tool-think">
-              <div className="tool-think-label">
-                思考
-                {tool.thinkingMs !== undefined ? ` · ${formatDuration(tool.thinkingMs)}` : ''}
-              </div>
-              <div className="tool-think-text">{reasoning}</div>
-            </div>
-          ) : null}
           <ArgsView args={tool.args} />
           <ResultSection tool={tool} variant="plain" />
           <HooksDetailBlock hooks={hookDetails} />
@@ -303,12 +272,12 @@ function LineCard({ tool }: { tool: ToolCard }) {
 
 /**
  * 融入态：去方块外框与实底，默认折叠为单行轻量轨迹；展开后仅用淡底缩进块
- * 展示思考、执行与输出，在纯色与壁纸毛玻璃主题下都不打断正文阅读节奏。
+ * 展示执行与输出，在纯色与壁纸毛玻璃主题下都不打断正文阅读节奏。
  */
 function AmbientCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
-  const { task, summary, command, displayName, reasoning, state, tone, spent } = facts
+  const { task, summary, command, displayName, state, tone, spent } = facts
   const hooks = tool.hooks ?? []
   const hookDetails = hooks.filter((h) => h.detail)
 
@@ -337,15 +306,6 @@ function AmbientCard({ tool }: { tool: ToolCard }) {
       </div>
       {open ? (
         <div className="ta-body">
-          {reasoning ? (
-            <div className="tool-think">
-              <div className="tool-think-label">
-                思考
-                {tool.thinkingMs !== undefined ? ` · ${formatDuration(tool.thinkingMs)}` : ''}
-              </div>
-              <div className="tool-think-text">{reasoning}</div>
-            </div>
-          ) : null}
           <ArgsView args={tool.args} />
           <ResultSection tool={tool} variant="plain" />
           <HooksDetailBlock hooks={hookDetails} />

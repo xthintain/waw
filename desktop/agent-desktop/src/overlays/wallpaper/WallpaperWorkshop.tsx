@@ -138,6 +138,12 @@ export function WallpaperWorkshop() {
             </div>
           </div>
 
+          {wallpaperSections.map((sec) => (
+            <UiSlot key={`${sec.pluginId}:${sec.title}`} id="settings.plugin-section">
+              <PluginSection contribution={sec} />
+            </UiSlot>
+          ))}
+
           <section className="wp-gallery-sec">
             <h3>壁纸画廊</h3>
             <div className="wp-gallery-grid">
@@ -177,12 +183,6 @@ export function WallpaperWorkshop() {
           <UiSlot id="settings.typography">
             <TypographyPanel />
           </UiSlot>
-
-          {wallpaperSections.map((sec) => (
-            <UiSlot key={`${sec.pluginId}:${sec.title}`} id="settings.plugin-section">
-              <PluginSection contribution={sec} />
-            </UiSlot>
-          ))}
         </div>
       </div>
     </div>

@@ -74,6 +74,9 @@
   right: 18px;
   bottom: 56px;
   width: min(320px, calc(100vw - 32px));
+  max-height: calc(100vh - 80px);
+  display: flex;
+  flex-direction: column;
 }
 
 .wp-popover-head,
@@ -95,10 +98,38 @@
 }
 
 .wp-popover-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.wp-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wp-preset-row .theme-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wp-preset-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.wp-preset-swatches i {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
 }
 
 .wp-section {

@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   getWorkflowRunCardsVersion,
   subscribeWorkflowRunCards,
@@ -88,11 +88,35 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
   // not the worst call in the batch. An old failure behind `+n` must not pin
   // the row to "Error" for the rest of the turn.
   const tone = batchTone(tools)
-  const latestTool = tools[tools.length - 1]
+  const runStartRef = useRef<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (tone !== 'run') {
+      runStartRef.current = null
+      return
+    }
+    if (runStartRef.current === null) runStartRef.current = Date.now()
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNow(Date.now())
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [tone])
+
+  const totalDurationMs = tools.reduce(
+    (sum, tool) =>
+      typeof tool.durationMs === 'number' && tool.durationMs >= 0 ? sum + tool.durationMs : sum,
+    0,
+  )
+  const hasAnyDuration = tools.some(
+    (tool) => typeof tool.durationMs === 'number' && tool.durationMs >= 0,
+  )
   const spent =
-    tone !== 'run' && typeof latestTool?.durationMs === 'number' && latestTool.durationMs >= 100
-      ? formatDuration(latestTool.durationMs)
-      : ''
+    tone === 'run'
+      ? `${formatDuration(Math.max(0, now - (runStartRef.current ?? now)))}…`
+      : hasAnyDuration
+        ? formatDuration(totalDurationMs)
+        : ''
   // Guard reports are drawn inside the card; the closed bar has to say that
   // one of them found a problem, or the user never opens it to look.
   const hookBadge = batchHookBadge(tools)
@@ -145,12 +169,11 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
               {hookBadge.label}
             </span>
           ) : null}
+          {spent ? <span className="tool-batch-time">{spent}</span> : null}
           {tone === 'run' ? (
             <span className="tool-badge run">Running</span>
           ) : tone === 'err' ? (
             <span className="tool-badge err">Error</span>
-          ) : spent ? (
-            <span className="tool-batch-time">{spent}</span>
           ) : null}
         </span>
       </button>

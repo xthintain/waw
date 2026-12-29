@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   closePopover,
   getHolographicUi,
@@ -6,7 +6,23 @@ import {
   openWorkshop,
   subscribeHolographicUi,
 } from '../../agent/holographic-ui-store'
+import { ThemeSelect } from '../../components/settings/ThemeSelect'
 import type { RegisteredBackground } from '../../plugin/registry'
+import {
+  THEME_BINDINGS_KEY,
+  clearThemeBindings,
+  readThemeBindings,
+  writeThemeBindings,
+} from '../../plugins/wallpaper-store'
+import {
+  DEFAULT_THEME_ID,
+  THEMES,
+  THEME_NONE,
+  bindTheme,
+  groupForImage,
+  resolveTheme,
+  themeById,
+} from '../../plugins/wallpaper-themes'
 import {
   bumpUiZoom,
   resetUiZoom,
@@ -29,6 +45,21 @@ const APPEARANCES: Array<{ value: AppearanceMode; label: string }> = [
   { value: 'system', label: '系统' },
 ]
 
+const PRESET_THEME_OPTIONS = [
+  ...(['light', 'dark'] as const).flatMap((mode) =>
+    THEMES.filter((theme) => theme.mode === mode).map((theme) => ({
+      value: theme.id,
+      label: theme.label,
+      group: mode === 'light' ? '亮色系' : '深色系',
+    })),
+  ),
+  { value: THEME_NONE, label: '不使用主题' },
+]
+
+function notifyWallpaperBindingsChanged() {
+  window.dispatchEvent(new StorageEvent('storage', { key: THEME_BINDINGS_KEY }))
+}
+
 function buildSelection(
   image: RegisteredBackground,
   scrim: BackgroundSelection['scrim'],
@@ -45,14 +76,15 @@ function buildSelection(
 }
 
 /**
- * Level 1 mini-popover for quick wallpaper, scrim, theme, font-size, and zoom
- * adjustments anchored above `WallpaperAnchor`.
+ * Level 1 mini-popover for quick wallpaper, preset theme, scrim, appearance,
+ * font-size, and zoom adjustments anchored above `WallpaperAnchor`.
  */
 export function WallpaperPopover() {
   useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
   const open = getHolographicUi().activePopover === 'wallpaper'
   const { state, images, dispatch } = useDesktop()
   const [app, patchApp] = useAppSettings()
+  const [, setBindingTick] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -62,6 +94,7 @@ export function WallpaperPopover() {
       if (!target) return
       if (rootRef.current?.contains(target)) return
       if (target.closest('.wp-anchor')) return
+      if (target.closest('.theme-select-menu')) return
       closePopover()
     }
     document.addEventListener('mousedown', onPointer)
@@ -70,12 +103,60 @@ export function WallpaperPopover() {
     }
   }, [open])
 
-  if (!open) return null
-
   const bg = state.background
   const current = images.find((img) => img.pluginId === bg?.pluginId && img.id === bg?.imageId)
   const scrim = bg?.scrim ?? 'mid'
   const zoomPct = Math.round(app.uiZoom * 100)
+
+  const activePresetId = useMemo(() => {
+    const bindings = readThemeBindings()
+    if (!current) return bindings.default ?? DEFAULT_THEME_ID
+    const isLocal = current.id.startsWith('local:')
+    const tone = (current as RegisteredBackground & { tone?: string }).tone
+    const group = groupForImage({ tone }, isLocal)
+    const resolved = resolveTheme(bindings, current.id, group)
+    return resolved.id ?? THEME_NONE
+  }, [current, open])
+
+  const activePreset = activePresetId !== THEME_NONE ? themeById(activePresetId) : null
+
+  const applyPresetTheme = (value: string) => {
+    const bindings = readThemeBindings()
+    if (value === THEME_NONE) {
+      writeThemeBindings(
+        bindTheme(
+          bindings,
+          current ? { kind: 'image', imageId: current.id } : { kind: 'default' },
+          THEME_NONE,
+        ),
+      )
+      notifyWallpaperBindingsChanged()
+      setBindingTick((v) => v + 1)
+      return
+    }
+    const theme = themeById(value)
+    if (!theme) return
+    const targetImage = images.find((img) => img.id === theme.wallpaperId) ?? null
+    if (targetImage) {
+      writeThemeBindings(bindTheme(bindings, { kind: 'image', imageId: targetImage.id }, theme.id))
+      dispatch({
+        type: 'background',
+        background: buildSelection(targetImage, scrim, bg),
+      })
+    } else {
+      writeThemeBindings(bindTheme(bindings, { kind: 'default' }, theme.id))
+    }
+    notifyWallpaperBindingsChanged()
+    setBindingTick((v) => v + 1)
+  }
+
+  const resetPresetThemes = () => {
+    clearThemeBindings()
+    notifyWallpaperBindingsChanged()
+    setBindingTick((v) => v + 1)
+  }
+
+  if (!open) return null
 
   return (
     <div
@@ -140,6 +221,30 @@ export function WallpaperPopover() {
                 />
               )
             })}
+          </div>
+        </div>
+
+        <div className="wp-section">
+          <div className="wp-section-row">
+            <span className="wp-label">预设主题</span>
+            <button type="button" className="wp-zoom-reset" onClick={resetPresetThemes}>
+              还原默认
+            </button>
+          </div>
+          <div className="wp-preset-row">
+            <ThemeSelect
+              value={activePresetId}
+              options={PRESET_THEME_OPTIONS}
+              ariaLabel="壁纸预设主题"
+              onChange={applyPresetTheme}
+            />
+            {activePreset ? (
+              <span className="wp-preset-swatches" aria-hidden>
+                <i style={{ background: activePreset.wallpaper.frameColor }} />
+                <i style={{ background: activePreset.ui.surface }} />
+                <i style={{ background: activePreset.ui.accent }} />
+              </span>
+            ) : null}
           </div>
         </div>
 

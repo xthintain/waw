@@ -1,5 +1,11 @@
 /* —— 工具卡：无框环境流式排版（融入态 / 两拍 / 网页单行 / 极简单行） ——
    默认去方块外框、实底与前导圆点；0.60 基准不透明度，运行态 1.35s 呼吸。 */
+.tool-row-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .tool-card {
   max-width: 100%;
   overflow: hidden;
