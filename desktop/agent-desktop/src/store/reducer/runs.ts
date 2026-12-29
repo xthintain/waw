@@ -21,6 +21,14 @@ type RunsAction = Extract<
   }
 >
 
+function fallbackElapsedMs(state: AppState, sessionId: string, endedAt: number): number | null {
+  const startedAt = state.runsBySession[sessionId]?.startedAt
+  if (typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt > 0) {
+    return Math.max(0, endedAt - startedAt)
+  }
+  return null
+}
+
 export function reduceRuns(state: AppState, action: RunsAction): AppState {
   switch (action.type) {
     case 'host-restart': {
@@ -209,11 +217,12 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
               ),
             }
       const hadRun = Boolean(owner && state.runsBySession[owner])
+      const endedAt = Date.now()
       const lastRunMetaBySession =
         owner && hadRun && !state.lastRunMetaBySession?.[owner]
           ? {
               ...state.lastRunMetaBySession,
-              [owner]: { elapsedMs: null, endedAt: Date.now() },
+              [owner]: { elapsedMs: fallbackElapsedMs(state, owner, endedAt), endedAt },
             }
           : state.lastRunMetaBySession
       return {
@@ -335,7 +344,12 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
       // not repaint a failed run as a clean one.
       const outcome: RunOutcome =
         same && prev.outcome === 'error' && action.outcome === 'done' ? 'error' : action.outcome
-      const elapsedMs = same ? prev.elapsedMs : null
+      const endedAt = Date.now()
+      const prevMeta = state.lastRunMetaBySession?.[action.sessionId]
+      const elapsedMs =
+        (same ? prev.elapsedMs : null) ??
+        prevMeta?.elapsedMs ??
+        fallbackElapsedMs(state, action.sessionId, endedAt)
       return {
         ...state,
         lastRun: {
@@ -347,7 +361,7 @@ export function reduceRuns(state: AppState, action: RunsAction): AppState {
           ...state.lastRunMetaBySession,
           [action.sessionId]: {
             elapsedMs,
-            endedAt: Date.now(),
+            endedAt,
           },
         },
       }

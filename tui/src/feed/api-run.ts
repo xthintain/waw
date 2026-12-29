@@ -453,7 +453,7 @@ export function runApi(
           // The ctx.kernel's closing block is where a run's own timing appears.
           // Reported as `run_timing` so a client that reconnects mid-run can
           // draw the finished duration instead of guessing from arrival times.
-          if (e.type === 'block' && e.block.kind === 'close' && e.block.stats) {
+          if (e.type === 'block' && e.block.kind === 'close') {
             ctx.emit(
               {
                 type: 'run_timing',

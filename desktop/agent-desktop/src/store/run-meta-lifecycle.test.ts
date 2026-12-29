@@ -124,11 +124,11 @@ describe('lastRunMetaBySession lifecycle', () => {
     state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
     expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: 500, endedAt: 12_500 })
 
-    // Even if another session overwrote lastRun, run-outcome must not fall back to a stale map entry.
+    // Even if another session overwrote lastRun, session a keeps its own current-turn run-timing.
     vi.setSystemTime(20_000)
     state = reducer(state, { type: 'run-outcome', sessionId: 'b', outcome: 'done' })
     state = reducer(state, { type: 'run-outcome', sessionId: 'a', outcome: 'error' })
-    expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: null, endedAt: 20_000 })
+    expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: 500, endedAt: 20_000 })
   })
 
   it('writes fallback meta on local cancel running: false without overwriting run-timing', () => {
@@ -136,13 +136,14 @@ describe('lastRunMetaBySession lifecycle', () => {
     vi.setSystemTime(30_000)
 
     let state = reducer(makeBaseState(), { type: 'running', running: true, sessionId: 'a' })
+    vi.setSystemTime(32_500)
     state = reducer(state, { type: 'running', running: false, sessionId: 'a' })
-    expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: null, endedAt: 30_000 })
+    expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: 2_500, endedAt: 32_500 })
 
     // Duplicate running: false when idle should not overwrite endedAt.
     vi.setSystemTime(35_000)
     state = reducer(state, { type: 'running', running: false, sessionId: 'a' })
-    expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: null, endedAt: 30_000 })
+    expect(state.lastRunMetaBySession?.a).toEqual({ elapsedMs: 2_500, endedAt: 32_500 })
 
     // When run-timing already recorded elapsedMs for the turn, running: false leaves it intact.
     state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
