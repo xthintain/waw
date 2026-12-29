@@ -10,7 +10,9 @@ import {
   getHolographicUi,
   getHolographicUiVersion,
   openWorkshop,
+  setWorkspaceLayout,
   subscribeHolographicUi,
+  toggleWorkspaceLayout,
 } from '../../agent/holographic-ui-store'
 import { isTuiHostConnected, tuiNewSession, tuiPatchSessionMeta } from '../../agent/tui-host-api'
 import { Icon } from '../../components/ui/Icon'
@@ -28,10 +30,14 @@ import { WorkspaceActions } from '../../sidebar/WorkspaceActions'
 import { useDesktop } from '../../store'
 import type { Project } from '../../types'
 
-export function WorkspacePopover() {
+export function WorkspacePopover({ docked = false }: { docked?: boolean }) {
   const { state, dispatch } = useDesktop()
   useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
-  const open = getHolographicUi().activePopover === 'workspace'
+  const ui = getHolographicUi()
+  const isSidebar = ui.workspaceLayout === 'sidebar'
+  const open = docked
+    ? isSidebar && state.mode === 'standard'
+    : ui.activePopover === 'workspace' && !(isSidebar && state.mode === 'standard')
   const [pendingRemoteId, setPendingRemoteId] = useState<string | null>(null)
   const [remoteError, setRemoteError] = useState<string | null>(null)
   const pendingRemoteRef = useRef<string | null>(null)
@@ -137,6 +143,118 @@ export function WorkspacePopover() {
     })()
   }
 
+  const panel = (
+    <UiSlot id="sidebar">
+      <aside
+        className={`nav workspace-popover-nav${docked ? ' is-docked' : ''}`}
+        aria-label="工作区"
+      >
+        <div className="nav-head workspace-popover-head">
+          <UiSlot id="sidebar.mark">
+            <Mark />
+          </UiSlot>
+          <span className="workspace-popover-title">工作区</span>
+          <div className="workspace-popover-head-actions">
+            <Tip label={isSidebar ? '切回弹窗模式' : '固定为侧栏模式'}>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isSidebar}
+                aria-label="侧栏模式"
+                className={`workspace-mode-switch${isSidebar ? ' on' : ''}`}
+                onClick={() => toggleWorkspaceLayout()}
+              >
+                <span className="workspace-mode-switch-label">侧栏</span>
+                <span className="workspace-mode-switch-track" aria-hidden="true">
+                  <span className="workspace-mode-switch-thumb" />
+                </span>
+              </button>
+            </Tip>
+            <Tip label="全屏详情">
+              <button
+                type="button"
+                className="workspace-icon-btn"
+                aria-label="全屏详情"
+                onClick={() => openWorkshop('workspace')}
+              >
+                <span aria-hidden="true">⤢</span>
+              </button>
+            </Tip>
+            <Tip label={docked ? '收起侧栏' : '关闭 · Esc'}>
+              <button
+                type="button"
+                className="workspace-icon-btn"
+                aria-label={docked ? '收起侧栏' : '关闭工作区浮窗'}
+                onClick={() => {
+                  if (docked) setWorkspaceLayout('popover')
+                  closePopover()
+                }}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </Tip>
+          </div>
+        </div>
+
+        <div className="workspace-remote-pills" role="group" aria-label="远程节点">
+          {remoteProjects.map((project) => (
+            <button
+              key={project.id}
+              type="button"
+              className="workspace-remote-pill"
+              title={project.location}
+              disabled={pendingRemoteId !== null}
+              onClick={() => selectRemoteProject(project)}
+            >
+              <Icon name="globe" size={11} />
+              <span>{project.name}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="workspace-remote-pill add"
+            onClick={() => {
+              if (!docked) closePopover()
+              dispatch({ type: 'dialog', dialog: 'remote' })
+            }}
+          >
+            + 远程主机
+          </button>
+        </div>
+        {remoteError ? (
+          <div className="workspace-remote-error" role="alert">
+            <span>{remoteError}</span>
+            <button
+              type="button"
+              className="workspace-remote-error-dismiss"
+              aria-label="关闭错误提示"
+              onClick={() => setRemoteError(null)}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        <UiSlot id="sidebar.plugin-slot">
+          <PluginSlot />
+        </UiSlot>
+        <UiSlot id="sidebar.actions">
+          <WorkspaceActions />
+        </UiSlot>
+        <div className="workspace-popover-sessions">
+          <SessionList />
+        </div>
+        <UiSlot id="sidebar.mode-dock">
+          <ModeDock />
+        </UiSlot>
+      </aside>
+    </UiSlot>
+  )
+
+  if (docked) {
+    return <div className="workspace-sidebar-dock">{panel}</div>
+  }
+
   return (
     <div
       className="holo-popover-backdrop workspace-popover-backdrop"
@@ -146,90 +264,7 @@ export function WorkspacePopover() {
       }}
     >
       <div className="workspace-popover" role="dialog" aria-modal="false" aria-label="工作区与会话">
-        <UiSlot id="sidebar">
-          <aside className="nav workspace-popover-nav" aria-label="工作区">
-            <div className="nav-head workspace-popover-head">
-              <UiSlot id="sidebar.mark">
-                <Mark />
-              </UiSlot>
-              <span className="workspace-popover-title">工作区</span>
-              <div className="workspace-popover-head-actions">
-                <Tip label="全屏详情">
-                  <button
-                    type="button"
-                    className="workspace-icon-btn"
-                    aria-label="全屏详情"
-                    onClick={() => openWorkshop('workspace')}
-                  >
-                    <span aria-hidden="true">⤢</span>
-                  </button>
-                </Tip>
-                <Tip label="关闭 · Esc">
-                  <button
-                    type="button"
-                    className="workspace-icon-btn"
-                    aria-label="关闭工作区浮窗"
-                    onClick={() => closePopover()}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </Tip>
-              </div>
-            </div>
-
-            <div className="workspace-remote-pills" role="group" aria-label="远程节点">
-              {remoteProjects.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  className="workspace-remote-pill"
-                  title={project.location}
-                  disabled={pendingRemoteId !== null}
-                  onClick={() => selectRemoteProject(project)}
-                >
-                  <Icon name="globe" size={11} />
-                  <span>{project.name}</span>
-                </button>
-              ))}
-              <button
-                type="button"
-                className="workspace-remote-pill add"
-                onClick={() => {
-                  closePopover()
-                  dispatch({ type: 'dialog', dialog: 'remote' })
-                }}
-              >
-                + 远程主机
-              </button>
-            </div>
-            {remoteError ? (
-              <div className="workspace-remote-error" role="alert">
-                <span>{remoteError}</span>
-                <button
-                  type="button"
-                  className="workspace-remote-error-dismiss"
-                  aria-label="关闭错误提示"
-                  onClick={() => setRemoteError(null)}
-                >
-                  ×
-                </button>
-              </div>
-            ) : null}
-
-            <UiSlot id="sidebar.plugin-slot">
-              <PluginSlot />
-            </UiSlot>
-            <UiSlot id="sidebar.actions">
-              <WorkspaceActions />
-            </UiSlot>
-            <div className="workspace-popover-sessions">
-              <SessionList />
-            </div>
-            <UiSlot id="sidebar.mode-dock">
-              <ModeDock />
-            </UiSlot>
-          </aside>
-        </UiSlot>
+        {panel}
       </div>
     </div>
   )

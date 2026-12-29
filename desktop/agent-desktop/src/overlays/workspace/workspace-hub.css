@@ -58,7 +58,82 @@
 .workspace-popover-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+.workspace-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.workspace-mode-switch:hover {
+  color: var(--ink-strong);
+}
+
+.workspace-mode-switch.on {
+  color: var(--accent);
+}
+
+.workspace-mode-switch-label {
+  white-space: nowrap;
+}
+
+.workspace-mode-switch-track {
+  position: relative;
+  display: inline-block;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 92%, transparent);
+  transition: background-color 160ms ease;
+}
+
+.workspace-mode-switch.on .workspace-mode-switch-track {
+  background: var(--accent);
+}
+
+.workspace-mode-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.workspace-mode-switch.on .workspace-mode-switch-thumb {
+  transform: translateX(12px);
+}
+
+.workspace-sidebar-dock {
+  flex: none;
+  width: clamp(248px, 22vw, 310px);
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.workspace-popover-nav.is-docked {
+  height: 100%;
+  max-height: 100%;
 }
 
 .workspace-icon-btn {

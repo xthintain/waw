@@ -22,7 +22,12 @@ import { startAppearanceSync } from './settings/apply-appearance'
 import { TitleBar } from './shell/TitleBar'
 import { FocusSidebar } from './sidebar/FocusSidebar'
 import { PluginOverlays } from './sidebar/PluginSlot'
-import { openPopover } from './agent/holographic-ui-store'
+import {
+  getHolographicUi,
+  getHolographicUiVersion,
+  openPopover,
+  subscribeHolographicUi,
+} from './agent/holographic-ui-store'
 import { getTreeVersion, nodeTreeUi, subscribeTree } from './agent/tree-store'
 import { requestPaneTab, type PaneTab } from './agent/pane-tab-store'
 import { getPluginSurfaces } from './plugin/registry'
@@ -64,6 +69,9 @@ export function App() {
   const treeUi = nodeTreeUi()
   const treeProject = state.projects.find((project) => project.id === treeUi.projectId)
 
+  useSyncExternalStore(subscribeHolographicUi, getHolographicUiVersion, getHolographicUiVersion)
+  const workspaceDocked = getHolographicUi().workspaceLayout === 'sidebar'
+
   const body =
     state.mode === 'focus' ? (
       <div className="focus-body">
@@ -71,7 +79,8 @@ export function App() {
         <Stage />
       </div>
     ) : (
-      <div className="standard">
+      <div className={workspaceDocked ? 'standard has-workspace-sidebar' : 'standard'}>
+        {workspaceDocked ? <WorkspacePopover docked /> : null}
         <ChatPage />
       </div>
     )

@@ -41,6 +41,10 @@ html[data-tauri][data-maximized='true'] body::after {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.standard.has-workspace-sidebar {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
 /* 列分隔条：6px 命中区，静止时透明，悬停/拖动时露出 accent 细线。 */
 .column-resizer {
   position: relative;

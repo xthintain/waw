@@ -14,6 +14,28 @@ export type FullscreenWorkshop =
 
 export type CapabilitiesTab = 'plugins' | 'tools' | 'skills' | 'modules' | 'workflows' | 'discover'
 
+export type WorkspaceLayoutMode = 'popover' | 'sidebar'
+
+const WORKSPACE_LAYOUT_KEY = 'waw:desktop:workspace-layout'
+
+function readWorkspaceLayout(): WorkspaceLayoutMode {
+  try {
+    if (typeof localStorage === 'undefined') return 'popover'
+    return localStorage.getItem(WORKSPACE_LAYOUT_KEY) === 'sidebar' ? 'sidebar' : 'popover'
+  } catch {
+    return 'popover'
+  }
+}
+
+function writeWorkspaceLayout(mode: WorkspaceLayoutMode): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(WORKSPACE_LAYOUT_KEY, mode)
+  } catch {
+    /* ignore storage write failures */
+  }
+}
+
 export type HolographicUiState = {
   /** 全息舞台（mode === 'focus'）上定格快照 + 暗化蒙版 + 居中展开聊天页是否打开 */
   scrimOpen: boolean
@@ -28,6 +50,8 @@ export type HolographicUiState = {
   pluginSettingsId: string | null
   /** Focus HUD（保留 focus.* 插件槽位的折叠抽屉） */
   focusHudOpen: boolean
+  /** 工作区入口形态：浮动弹窗 或 常驻左侧栏 */
+  workspaceLayout: WorkspaceLayoutMode
 }
 
 const INITIAL_STATE: HolographicUiState = {
@@ -39,9 +63,10 @@ const INITIAL_STATE: HolographicUiState = {
   capabilitiesTab: 'plugins',
   pluginSettingsId: null,
   focusHudOpen: false,
+  workspaceLayout: 'popover',
 }
 
-let state: HolographicUiState = { ...INITIAL_STATE }
+let state: HolographicUiState = { ...INITIAL_STATE, workspaceLayout: readWorkspaceLayout() }
 let version = 0
 const listeners = new Set<() => void>()
 
@@ -141,6 +166,23 @@ export function toggleFocusHud(): void {
 
 export function setFocusHudOpen(open: boolean): void {
   emit({ focusHudOpen: open })
+}
+
+export function setWorkspaceLayout(mode: WorkspaceLayoutMode): void {
+  writeWorkspaceLayout(mode)
+  emit({
+    workspaceLayout: mode,
+    ...(mode === 'sidebar' && state.activePopover === 'workspace' ? { activePopover: null } : {}),
+  })
+}
+
+export function toggleWorkspaceLayout(): void {
+  const next: WorkspaceLayoutMode = state.workspaceLayout === 'sidebar' ? 'popover' : 'sidebar'
+  writeWorkspaceLayout(next)
+  emit({
+    workspaceLayout: next,
+    activePopover: next === 'popover' ? 'workspace' : null,
+  })
 }
 
 /**

@@ -40,6 +40,7 @@ describe('holographic-ui-store', () => {
       capabilitiesTab: 'plugins',
       pluginSettingsId: null,
       focusHudOpen: false,
+      workspaceLayout: 'popover',
     })
 
     // No-op writes keep snapshot identity and do not bump version.
