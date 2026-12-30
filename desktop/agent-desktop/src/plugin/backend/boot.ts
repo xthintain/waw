@@ -33,9 +33,11 @@ import {
   tuiPostPluginLog,
   type TuiPluginFileRow,
 } from '../../agent/tui-host-api'
+import { configureTuiHost } from '../../agent/tui-host-transport'
 import { logPlugin, setPluginLogReporter } from '../plugin-log-store'
 
 let control: PluginControl | null = null
+let controlLoadedEmpty = false
 let entries: PluginEntry[] = []
 let hostFiles: TuiPluginFileRow[] = []
 const listeners = new Set<() => void>()
@@ -68,11 +70,15 @@ export function setExtrasHost(host: ExtrasHost) {
  * `~/.waw/tui/plugins` then stay invisible until the next reload.
  */
 export async function bootPlugins(): Promise<PluginControl> {
-  if (control) return control
+  if (control && !controlLoadedEmpty) return control
   if (booting) return booting
   setPluginLogReporter((entry) => void tuiPostPluginLog(entry))
   booting = (async () => {
     const t0 = Date.now()
+    // Ensure Tauri IPC has populated `hostToken` and `base` before the very
+    // first `/plugin-files` request; otherwise WebKitGTK rejects the
+    // unauthenticated request with "Load failed" and bootPlugins caches EMPTY_SOURCE.
+    await configureTuiHost()
     const host = createPluginHost()
     const source = await resolvePluginSource()
     // The kernel owns whether a plugin is on. Feeding that list into the UI
@@ -133,6 +139,7 @@ export async function bootPlugins(): Promise<PluginControl> {
     })
     control = result.control
     hostFiles = await tuiFetchPluginFiles()
+    controlLoadedEmpty = source.list().length === 0 && hostFiles.length === 0
     refreshEntries()
     return control
   })()
@@ -221,6 +228,11 @@ export async function setPluginEnabled(
 /** Reload both halves when possible. */
 export async function reloadPlugin(name: string): Promise<{ ok: boolean; reason?: string }> {
   const hostResult = await tuiPluginControl(name, 'reload')
+  await configureTuiHost()
+  if (control && (controlLoadedEmpty || !control.list().some((row) => row.name === name))) {
+    control = null
+    controlLoadedEmpty = false
+  }
   const ui = await bootPlugins()
   const uiResult = await ui.reload(name)
   const ok = hostResult.ok || uiResult.ok
