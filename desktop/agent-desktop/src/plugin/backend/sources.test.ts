@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { createAuthenticatedModuleLoader, fetchHostModule, fetchHostPluginNames } from './sources'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createAuthenticatedModuleLoader,
+  fetchHostModule,
+  fetchHostPluginNames,
+  resolvePluginSource,
+} from './sources'
+import { getPluginLogs, resetPluginLogsForTest } from '../plugin-log-store'
 
 type Call = { url: string; init?: RequestInit }
 
@@ -16,6 +22,15 @@ function response(
 }
 
 describe('host plugin source authentication (SEC-031)', () => {
+  beforeEach(() => {
+    resetPluginLogsForTest()
+  })
+
+  afterEach(() => {
+    resetPluginLogsForTest()
+    vi.unstubAllGlobals()
+  })
+
   it('sends the host token and rejects unauthenticated plugin listings', async () => {
     const calls: Call[] = []
     const ok = await fetchHostPluginNames('http://127.0.0.1:5191', 'secret', async (url, init) => {
@@ -124,5 +139,106 @@ describe('host plugin source authentication (SEC-031)', () => {
       expect(call.url).not.toContain('token=')
     }
     expect([...blobs.values()]).toEqual(['text/javascript', 'text/javascript'])
+  })
+
+  it('records fetch/resolve/import logs without leaking the host token', async () => {
+    const ok = await fetchHostPluginNames('http://127.0.0.1:5191', 'secret', async () =>
+      response(
+        JSON.stringify({ contract: 'waw-plugin/1', files: [{ name: 'remote-agent.plugin.mjs' }] }),
+        {
+          contentType: 'application/json; charset=utf-8',
+          url: 'http://127.0.0.1:5191/plugin-files',
+        },
+      ),
+    )
+    expect(ok).toEqual(['remote-agent.plugin.mjs'])
+    const okLog = getPluginLogs().find((e) => e.stage === 'fetch' && e.level === 'info')
+    expect(okLog).toBeDefined()
+    expect(okLog?.detail).toContain('remote-agent.plugin.mjs')
+    expect(okLog?.detail).not.toContain('secret')
+    expect(okLog?.durationMs).toBeTypeOf('number')
+
+    resetPluginLogsForTest()
+
+    await fetchHostPluginNames('http://127.0.0.1:5191', 'secret', async () =>
+      response(JSON.stringify({ ok: false }), {
+        status: 403,
+        contentType: 'application/json',
+        url: 'http://127.0.0.1:5191/plugin-files',
+      }),
+    )
+    await fetchHostPluginNames('http://127.0.0.1:5191', 'secret', async () =>
+      response('not json', {
+        contentType: 'text/html',
+        url: 'http://127.0.0.1:5191/plugin-files',
+      }),
+    )
+    await fetchHostPluginNames('http://127.0.0.1:5191', 'secret', async () =>
+      response(JSON.stringify({ contract: 'waw-plugin/1', files: [{ name: 'x.plugin.mjs' }] }), {
+        contentType: 'application/json',
+        url: 'http://127.0.0.1:9999/plugin-files',
+      }),
+    )
+    await fetchHostPluginNames('http://127.0.0.1:5191', 'secret', async () =>
+      response(JSON.stringify({ contract: 'waw-plugin/99', files: [] }), {
+        contentType: 'application/json',
+        url: 'http://127.0.0.1:5191/plugin-files',
+      }),
+    )
+    const errorLogs = getPluginLogs().filter((e) => e.level === 'error')
+    expect(errorLogs.length).toBeGreaterThanOrEqual(4)
+    expect(errorLogs.some((e) => e.stage === 'resolve' && e.message.includes('协议'))).toBe(true)
+    for (const entry of getPluginLogs()) {
+      expect(entry.message).not.toContain('secret')
+      expect(entry.detail ?? '').not.toContain('secret')
+    }
+  })
+
+  it('records fetch, resolve, and import metrics for authenticated module loading', async () => {
+    const files: Record<string, string> = {
+      'demo.plugin.mjs':
+        "import { helper } from './helper.mjs'\nexport default function factory() { return helper }\n",
+      'helper.mjs': 'export const helper = 1\n',
+    }
+    let blobCount = 0
+    const loader = createAuthenticatedModuleLoader('http://127.0.0.1:5191', 'secret', {
+      stamp: 9,
+      fetchImpl: async (url) => {
+        const name = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '')
+        const text = files[name]
+        return response(text ?? 'missing', {
+          status: text ? 200 : 404,
+          contentType: 'text/javascript; charset=utf-8',
+          url,
+        })
+      },
+      createObjectURL: () => `blob:log-${++blobCount}`,
+      importModule: async () => ({ default: () => undefined }),
+    })
+
+    await loader('demo')
+    const logs = getPluginLogs()
+    const fetchLog = logs.find((e) => e.stage === 'fetch' && e.level === 'debug')
+    const resolveLog = logs.find((e) => e.stage === 'resolve' && e.level === 'debug')
+    const importLog = logs.find((e) => e.stage === 'import' && e.level === 'debug')
+    expect(fetchLog?.detail).toContain('"bytes":')
+    expect(fetchLog?.durationMs).toBeTypeOf('number')
+    expect(resolveLog?.detail).toContain('helper.mjs')
+    expect(importLog?.durationMs).toBeTypeOf('number')
+    for (const entry of logs) {
+      expect(entry.message).not.toContain('secret')
+      expect(entry.detail ?? '').not.toContain('secret')
+    }
+  })
+
+  it('warns at discover stage when resolvePluginSource falls back to EMPTY_SOURCE', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('host unreachable')
+    })
+    const source = await resolvePluginSource()
+    expect(source.list()).toEqual([])
+    const warnLog = getPluginLogs().find((e) => e.stage === 'discover' && e.level === 'warn')
+    expect(warnLog).toBeDefined()
+    expect(warnLog?.message).toContain('EMPTY_SOURCE')
   })
 })

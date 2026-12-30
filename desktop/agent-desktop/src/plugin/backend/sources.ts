@@ -1,8 +1,9 @@
 import type { PluginFactory, PluginSource } from './loader'
-import { PLUGIN_SUFFIX } from './loader'
+import { nameOf, PLUGIN_SUFFIX } from './loader'
 import { PLUGIN_API_CONTRACT } from './api'
 import { getTuiHostBase, getTuiHostToken } from '../../agent/tui-host-api'
 import { pushNotice } from '../../lib/app-notice'
+import { logPlugin } from '../plugin-log-store'
 
 /**
  * Plugin discovery for the desktop UI half.
@@ -90,15 +91,57 @@ export async function fetchHostPluginNames(
   token = getTuiHostToken(),
   fetchImpl: FetchLike = (url, init) => fetch(url, init),
 ): Promise<string[] | null> {
+  const t0 = Date.now()
+  const hasToken = Boolean(token)
   try {
     const res = await fetchImpl(`${base}/plugin-files`, authInit(token))
-    if (!res.ok) return null
+    const contentType = (res.headers.get('content-type') ?? '').trim()
+    if (!res.ok) {
+      logPlugin({
+        level: 'error',
+        stage: 'fetch',
+        message: `请求宿主插件列表失败 (HTTP ${res.status})`,
+        detail: JSON.stringify({ base, hasToken, status: res.status, contentType }),
+        durationMs: Date.now() - t0,
+      })
+      return null
+    }
     // A token-authenticated session must see a JSON answer from the managed
     // host itself; a redirect or a foreign content type is a refusal.
     if (token) {
-      const contentType = (res.headers.get('content-type') ?? '').trim()
-      if (!/^application\/json\b/i.test(contentType)) return null
-      if (res.url && !sameOrigin(res.url, base)) return null
+      if (!/^application\/json\b/i.test(contentType)) {
+        logPlugin({
+          level: 'error',
+          stage: 'fetch',
+          message: '请求宿主插件列表被拒绝 (non-json)',
+          detail: JSON.stringify({
+            base,
+            hasToken,
+            status: res.status,
+            contentType,
+            reason: 'non-json',
+          }),
+          durationMs: Date.now() - t0,
+        })
+        return null
+      }
+      if (res.url && !sameOrigin(res.url, base)) {
+        logPlugin({
+          level: 'error',
+          stage: 'fetch',
+          message: '请求宿主插件列表被拒绝 (foreign-origin)',
+          detail: JSON.stringify({
+            base,
+            hasToken,
+            status: res.status,
+            contentType,
+            resUrl: res.url,
+            reason: 'foreign-origin',
+          }),
+          durationMs: Date.now() - t0,
+        })
+        return null
+      }
     }
     const data = (await res.json()) as {
       files?: Array<{ name: string }>
@@ -112,10 +155,49 @@ export async function fetchHostPluginNames(
         'plugin-contract',
         `插件协议不一致：宿主 ${data.contract}，桌面 ${PLUGIN_API_CONTRACT}。已跳过宿主插件文件。`,
       )
+      logPlugin({
+        level: 'error',
+        stage: 'resolve',
+        message: '插件协议版本不匹配',
+        detail: JSON.stringify({
+          base,
+          hasToken,
+          hostContract: data.contract,
+          desktopContract: PLUGIN_API_CONTRACT,
+        }),
+        durationMs: Date.now() - t0,
+      })
       return null
     }
-    return (data.files ?? []).map((f) => f.name).sort()
-  } catch {
+    const files = (data.files ?? []).map((f) => f.name).sort()
+    logPlugin({
+      level: 'info',
+      stage: 'fetch',
+      message: `获取宿主插件列表成功 (${files.length} 个)`,
+      detail: JSON.stringify({
+        base,
+        hasToken,
+        status: res.status,
+        contentType,
+        contract: data.contract,
+        files,
+      }),
+      durationMs: Date.now() - t0,
+    })
+    return files
+  } catch (err) {
+    logPlugin({
+      level: 'error',
+      stage: 'fetch',
+      message: `请求宿主插件列表异常: ${err instanceof Error ? err.message : String(err)}`,
+      detail: JSON.stringify({
+        base,
+        hasToken,
+        error: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      }),
+      durationMs: Date.now() - t0,
+    })
     return null
   }
 }
@@ -128,27 +210,137 @@ export async function fetchHostModule(
   stamp: number,
   fetchImpl: FetchLike = (url, init) => fetch(url, init),
 ): Promise<string> {
-  const res = await fetchImpl(
-    `${base}/plugin-modules/${encodeURIComponent(file)}?t=${stamp}`,
-    authInit(token),
-  )
+  const plugin = nameOf(file)
+  const t0 = Date.now()
+  const hasToken = Boolean(token)
+  let res: Response
+  try {
+    res = await fetchImpl(
+      `${base}/plugin-modules/${encodeURIComponent(file)}?t=${stamp}`,
+      authInit(token),
+    )
+  } catch (err) {
+    logPlugin({
+      level: 'error',
+      stage: 'fetch',
+      plugin,
+      message: `拉取插件模块异常: ${file}`,
+      detail: JSON.stringify({
+        file,
+        base,
+        hasToken,
+        error: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      }),
+      durationMs: Date.now() - t0,
+    })
+    throw err
+  }
+  const contentType = (res.headers.get('content-type') ?? '').trim()
+  const originOk = res.url ? sameOrigin(res.url, base) : true
   if (!res.ok) {
+    logPlugin({
+      level: 'error',
+      stage: 'fetch',
+      plugin,
+      message: `拉取插件模块失败 (HTTP ${res.status}): ${file}`,
+      detail: JSON.stringify({
+        file,
+        hasToken,
+        status: res.status,
+        contentType,
+        sameOrigin: originOk,
+      }),
+      durationMs: Date.now() - t0,
+    })
     throw new Error(`plugin module "${file}" rejected by host (HTTP ${res.status})`)
   }
   if (token) {
     if (!isJavaScriptResponse(res)) {
+      logPlugin({
+        level: 'error',
+        stage: 'fetch',
+        plugin,
+        message: `拉取插件模块被拒绝 (non-js): ${file}`,
+        detail: JSON.stringify({
+          file,
+          hasToken,
+          status: res.status,
+          contentType,
+          sameOrigin: originOk,
+        }),
+        durationMs: Date.now() - t0,
+      })
       throw new Error(`plugin module "${file}" has unexpected content type`)
     }
-    if (res.url && !sameOrigin(res.url, base)) {
+    if (!originOk) {
+      logPlugin({
+        level: 'error',
+        stage: 'fetch',
+        plugin,
+        message: `拉取插件模块被拒绝 (foreign-origin): ${file}`,
+        detail: JSON.stringify({
+          file,
+          hasToken,
+          status: res.status,
+          contentType,
+          sameOrigin: originOk,
+        }),
+        durationMs: Date.now() - t0,
+      })
       throw new Error(`plugin module "${file}" came from a foreign origin`)
     }
   }
-  return res.text()
+  let text: string
+  try {
+    text = await res.text()
+  } catch (err) {
+    logPlugin({
+      level: 'error',
+      stage: 'fetch',
+      plugin,
+      message: `读取插件模块响应体失败: ${file}`,
+      detail: JSON.stringify({
+        file,
+        hasToken,
+        status: res.status,
+        contentType,
+        sameOrigin: originOk,
+        error: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      }),
+      durationMs: Date.now() - t0,
+    })
+    throw err
+  }
+  logPlugin({
+    level: 'debug',
+    stage: 'fetch',
+    plugin,
+    message: `拉取插件模块成功: ${file} (${text.length}B)`,
+    detail: JSON.stringify({
+      file,
+      hasToken,
+      status: res.status,
+      contentType,
+      sameOrigin: originOk,
+      bytes: text.length,
+    }),
+    durationMs: Date.now() - t0,
+  })
+  return text
 }
 
 function resolveRelativeModule(from: string, spec: string): string {
   const clean = spec.split(/[?#]/)[0] ?? ''
   if (!clean.startsWith('./')) {
+    logPlugin({
+      level: 'error',
+      stage: 'resolve',
+      plugin: nameOf(from),
+      message: `插件相对导入越界: ${spec}`,
+      detail: JSON.stringify({ from, spec, reason: 'outside-dir' }),
+    })
     throw new Error(`plugin module "${from}" imports outside its directory: ${spec}`)
   }
   const target = clean.slice(2)
@@ -159,8 +351,22 @@ function resolveRelativeModule(from: string, spec: string): string {
     target.includes('..') ||
     target.includes('\0')
   ) {
+    logPlugin({
+      level: 'error',
+      stage: 'resolve',
+      plugin: nameOf(from),
+      message: `插件相对导入非法: ${spec}`,
+      detail: JSON.stringify({ from, spec, target, reason: 'invalid-sibling' }),
+    })
     throw new Error(`plugin module "${from}" imports invalid sibling: ${spec}`)
   }
+  logPlugin({
+    level: 'debug',
+    stage: 'resolve',
+    plugin: nameOf(from),
+    message: `解析相对依赖: ${spec} -> ${target}`,
+    detail: JSON.stringify({ from, spec, target }),
+  })
   return target
 }
 
@@ -232,7 +438,44 @@ export function createAuthenticatedModuleLoader(
 
   return async (name) => {
     const entry = `${name}${PLUGIN_SUFFIX}`
-    return importModule(await blobUrlFor(entry))
+    const t0 = Date.now()
+    const url = await blobUrlFor(entry)
+    const blobMs = Date.now() - t0
+    const tImport = Date.now()
+    try {
+      const mod = await importModule(url)
+      const importMs = Date.now() - tImport
+      logPlugin({
+        level: 'debug',
+        stage: 'import',
+        plugin: name,
+        message: `Blob 模块导入成功: ${entry}`,
+        detail: JSON.stringify({
+          file: entry,
+          strategy: 'authenticated-blob',
+          blobMs,
+          importMs,
+        }),
+        durationMs: Date.now() - t0,
+      })
+      return mod
+    } catch (err) {
+      logPlugin({
+        level: 'error',
+        stage: 'import',
+        plugin: name,
+        message: `Blob 模块导入失败: ${entry}`,
+        detail: JSON.stringify({
+          file: entry,
+          strategy: 'authenticated-blob',
+          blobMs,
+          error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined,
+        }),
+        durationMs: Date.now() - tImport,
+      })
+      throw err
+    }
   }
 }
 
@@ -261,12 +504,29 @@ const EMPTY_SOURCE: PluginSource = {
  */
 export async function resolvePluginSource(): Promise<PluginSource> {
   const bundled = bundledSource()
-  const bundledSet = new Set(bundled.list())
+  const bundledList = bundled.list()
+  const bundledSet = new Set(bundledList)
   const base = getTuiHostBase()
   const token = getTuiHostToken()
+  const hasToken = Boolean(token)
   const hostNames = await fetchHostPluginNames(base, token)
 
-  if (!hostNames) return EMPTY_SOURCE
+  if (!hostNames) {
+    logPlugin({
+      level: 'warn',
+      stage: 'discover',
+      message: '宿主插件列表不可用，退回 EMPTY_SOURCE（所有 UI 插件将缺失）',
+      detail: JSON.stringify({ base, hasToken, bundled: bundledList }),
+    })
+    return EMPTY_SOURCE
+  }
+
+  logPlugin({
+    level: 'info',
+    stage: 'discover',
+    message: `解析插件源完成 (宿主 ${hostNames.length} 个，内置 ${bundledList.length} 个)`,
+    detail: JSON.stringify({ base, hasToken, hostNames, bundled: bundledList }),
+  })
 
   const authenticatedCache = new Map<string, Promise<{ default?: PluginFactory }>>()
 
@@ -275,11 +535,33 @@ export async function resolvePluginSource(): Promise<PluginSource> {
     async import(name, fresh) {
       // Bundled: Vite graph resolves `../components/...` and `@tauri-apps/*`.
       if (bundledSet.has(name)) {
+        logPlugin({
+          level: 'debug',
+          stage: 'resolve',
+          plugin: name,
+          message: `命中内置插件源: ${name}`,
+          detail: JSON.stringify({
+            strategy: 'bundled',
+            fresh,
+            path: `/src/plugins/${name}${PLUGIN_SUFFIX}`,
+          }),
+        })
         return bundled.import(name, fresh)
       }
       // Shell-managed host: token-authenticated fetch + validated Blob ESM.
       if (token) {
         const cached = !fresh ? authenticatedCache.get(name) : undefined
+        logPlugin({
+          level: 'debug',
+          stage: 'resolve',
+          plugin: name,
+          message: cached ? `命中鉴权 Blob 缓存: ${name}` : `使用鉴权 Blob 加载: ${name}`,
+          detail: JSON.stringify({
+            strategy: 'authenticated-blob',
+            fresh,
+            cached: Boolean(cached),
+          }),
+        })
         if (cached) return cached
         const loader = createAuthenticatedModuleLoader(base, token, {
           stamp: fresh ? Date.now() : hostModuleStamp,
@@ -300,7 +582,42 @@ export async function resolvePluginSource(): Promise<PluginSource> {
       const url =
         (path.startsWith('http') ? path : `${window.location.origin}${path}`) +
         `?t=${fresh ? Date.now() : hostModuleStamp}`
-      return (await import(/* @vite-ignore */ url)) as { default?: PluginFactory }
+      logPlugin({
+        level: 'debug',
+        stage: 'resolve',
+        plugin: name,
+        message: `使用 HTTP ESM 加载: ${name}`,
+        detail: JSON.stringify({ strategy: 'http-esm', fresh, url }),
+      })
+      const t0 = Date.now()
+      try {
+        const mod = (await import(/* @vite-ignore */ url)) as { default?: PluginFactory }
+        logPlugin({
+          level: 'debug',
+          stage: 'import',
+          plugin: name,
+          message: `HTTP ESM 导入成功: ${name}`,
+          detail: JSON.stringify({ strategy: 'http-esm', fresh, url }),
+          durationMs: Date.now() - t0,
+        })
+        return mod
+      } catch (err) {
+        logPlugin({
+          level: 'error',
+          stage: 'import',
+          plugin: name,
+          message: `HTTP ESM 导入失败: ${name}`,
+          detail: JSON.stringify({
+            strategy: 'http-esm',
+            fresh,
+            url,
+            error: err instanceof Error ? err.message : String(err),
+            stack: err instanceof Error ? err.stack : undefined,
+          }),
+          durationMs: Date.now() - t0,
+        })
+        throw err
+      }
     },
   }
 }

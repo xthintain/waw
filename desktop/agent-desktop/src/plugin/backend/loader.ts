@@ -16,6 +16,8 @@
  * default export is called once with the plugin API and may return a dispose
  * function.
  */
+import { logPlugin } from '../plugin-log-store'
+import { getPlugins } from '../registry'
 import { forgetSlashModule, noteSlashModule, registerSlashExport } from '../slash-scan'
 import { createPluginApi, type PluginApi, type PluginSettingsHandle } from './api'
 import type { PluginHost } from './host'
@@ -142,7 +144,15 @@ export interface LoadPluginsDeps {
 
 /** Load every plugin the source offers. Never throws for a plugin's sake. */
 export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsResult> {
-  const names = deps.source.list().filter((name) => !NOT_UI_PLUGINS.has(`${name}${PLUGIN_SUFFIX}`))
+  const rawNames = deps.source.list()
+  const filteredOut = rawNames.filter((name) => NOT_UI_PLUGINS.has(`${name}${PLUGIN_SUFFIX}`))
+  const names = rawNames.filter((name) => !NOT_UI_PLUGINS.has(`${name}${PLUGIN_SUFFIX}`))
+  logPlugin({
+    level: 'debug',
+    stage: 'discover',
+    message: `发现 ${rawNames.length} 个候选插件（可加载 UI 插件 ${names.length} 个）`,
+    detail: JSON.stringify({ rawNames, names, filteredOut }),
+  })
   const off = new Set(deps.disabled ?? [])
   const runtimes = new Map<string, Runtime>()
   const caps = {
@@ -164,7 +174,15 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       teardown: null,
       inflight: null,
     })
-    if (off.has(name)) continue
+    if (off.has(name)) {
+      logPlugin({
+        level: 'info',
+        stage: 'discover',
+        plugin: name,
+        message: '跳过已禁用插件',
+      })
+      continue
+    }
     await install(name, false)
   }
 
@@ -175,6 +193,8 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     // installs per plugin means disable/reload never race a half-finished one:
     // they wait for it, then tear down whatever it managed to mount.
     const run = (async () => {
+      const tStart = Date.now()
+      let failStage: 'import' | 'eval' | 'mount' = 'import'
       const extras = deps.extras?.(name) ?? {}
       const api = {
         ...createPluginApi({
@@ -185,14 +205,31 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
             // plugin to remember what it mounted.
             ...deps.host,
             mount: (req: Parameters<PluginHost['mount']>[0]) => {
+              const prevStage = failStage
+              failStage = 'mount'
               // A reopen is a mount of the same uiId: keep the teardown list a
               // set, or repeated opens grow it without bound.
               if (!rt.uiIds.includes(req.uiId)) rt.uiIds.push(req.uiId)
               deps.host.mount(req)
+              logPlugin({
+                level: 'debug',
+                stage: 'mount',
+                plugin: name,
+                message: `挂载 UI surface: ${req.uiId}`,
+                detail: JSON.stringify({ uiId: req.uiId, slot: req.slot, title: req.title }),
+              })
+              failStage = prevStage
             },
             unmount: (uiId: string) => {
               rt.uiIds = rt.uiIds.filter((id) => id !== uiId)
               deps.host.unmount(uiId)
+              logPlugin({
+                level: 'debug',
+                stage: 'mount',
+                plugin: name,
+                message: `卸载 UI surface: ${uiId}`,
+                detail: JSON.stringify({ uiId }),
+              })
             },
           },
           servers: deps.servers,
@@ -209,22 +246,65 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
         ...extras,
       } satisfies PluginApi & object
       try {
+        const tImport = Date.now()
         const mod = await deps.source.import(name, fresh)
+        logPlugin({
+          level: 'debug',
+          stage: 'import',
+          plugin: name,
+          message: `导入模块完成 (fresh=${fresh})`,
+          durationMs: Date.now() - tImport,
+        })
+        failStage = 'eval'
         if (typeof mod.default !== 'function')
           throw new Error('no default export — a plugin exports a function taking the plugin API')
+        const tEval = Date.now()
         const cleanup = await mod.default(api)
+        logPlugin({
+          level: 'debug',
+          stage: 'eval',
+          plugin: name,
+          message: '插件 factory 执行完成',
+          durationMs: Date.now() - tEval,
+        })
         noteSlashModule(name, mod.slash)
         rt.teardown = typeof cleanup === 'function' ? cleanup : null
         rt.state = 'loaded'
         delete rt.reason
-        if (mod.slash != null) registerSlashExport(name, mod.slash)
+        if (mod.slash != null) {
+          const rejected = registerSlashExport(name, mod.slash)
+          const acceptedCount = getPlugins().find((p) => p.id === name)?.slash?.length ?? 0
+          logPlugin({
+            level: rejected.length > 0 ? 'warn' : 'debug',
+            stage: 'eval',
+            plugin: name,
+            message: `slash 导出已处理：接受 ${acceptedCount} 个，拒绝 ${rejected.length} 个`,
+            ...(rejected.length > 0 ? { detail: JSON.stringify(rejected) } : {}),
+          })
+        }
+        logPlugin({
+          level: 'info',
+          stage: 'mount',
+          plugin: name,
+          message: 'UI 插件加载完成',
+          durationMs: Date.now() - tStart,
+        })
       } catch (err) {
         // A half-mounted plugin is worse than an unmounted one: it would leave a
         // pane claiming a slot with nothing behind it.
+        const errMsg = err instanceof Error ? err.message : String(err)
+        logPlugin({
+          level: 'error',
+          stage: failStage,
+          plugin: name,
+          message: errMsg,
+          detail: err instanceof Error ? err.stack : undefined,
+          durationMs: Date.now() - tStart,
+        })
         forgetSlashModule(name)
         dropSurfaces(name)
         rt.state = 'failed'
-        rt.reason = err instanceof Error ? err.message : String(err)
+        rt.reason = errMsg
       }
     })()
     rt.inflight = run
@@ -248,11 +328,19 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
   function dropSurfaces(name: string): void {
     const rt = runtimes.get(name)
     if (!rt) return
+    const unmountedCount = rt.uiIds.length
     if (rt.teardown) {
       try {
         rt.teardown()
-      } catch {
+      } catch (err) {
         /* a plugin's teardown failing must not stop the rest of the unload */
+        logPlugin({
+          level: 'warn',
+          stage: 'unload',
+          plugin: name,
+          message: `插件 teardown 抛出异常: ${err instanceof Error ? err.message : String(err)}`,
+          detail: err instanceof Error ? err.stack : undefined,
+        })
       }
       rt.teardown = null
     }
@@ -274,6 +362,12 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     deps.removeCss?.(name)
     deps.removeSettings?.(name)
     forgetSlashModule(name)
+    logPlugin({
+      level: 'debug',
+      stage: 'unload',
+      plugin: name,
+      message: `插件资源已回收（卸载 ${unmountedCount} 个 UI surface）`,
+    })
   }
 
   function entryOf(name: string): PluginEntry {
@@ -297,41 +391,103 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
 
     async enable(name) {
       const rt = runtimes.get(name)
-      if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
-      if (rt.state === 'loaded') return { ok: false, reason: `"${name}" is already loaded` }
+      if (!rt) {
+        const reason = `no plugin named "${name}"`
+        logPlugin({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `enable 被拒绝: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
+      if (rt.state === 'loaded') {
+        const reason = `"${name}" is already loaded`
+        logPlugin({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `enable 被拒绝: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       await settlePending(rt)
       rt.state = 'loaded'
       await install(name, true)
-      return rt.state === 'loaded'
-        ? { ok: true }
-        : { ok: false, reason: rt.reason ?? 'failed to load' }
+      if (rt.state === 'loaded') {
+        logPlugin({ level: 'info', stage: 'control', plugin: name, message: 'enable 完成' })
+        return { ok: true }
+      }
+      const reason = rt.reason ?? 'failed to load'
+      logPlugin({
+        level: 'error',
+        stage: 'control',
+        plugin: name,
+        message: `enable 失败: ${reason}`,
+      })
+      return { ok: false, reason }
     },
 
     async disable(name) {
       const rt = runtimes.get(name)
       const refusal = settle(name, 'disabled')
-      if (!refusal.ok) return refusal
+      if (!refusal.ok) {
+        logPlugin({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `disable 被拒绝: ${refusal.reason}`,
+        })
+        return refusal
+      }
       await settlePending(rt!)
       dropSurfaces(name)
       rt!.state = 'disabled'
+      logPlugin({ level: 'info', stage: 'control', plugin: name, message: 'disable 完成' })
       return { ok: true }
     },
 
     async reload(name) {
       const rt = runtimes.get(name)
-      if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
+      if (!rt) {
+        const reason = `no plugin named "${name}"`
+        logPlugin({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `reload 被拒绝: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       // Off is not a thing to reload: the file is not in force, so "re-read it"
       // has no meaning the user could act on. Saying which key does work is the
       // difference between a refusal and a dead key.
-      if (rt.state === 'disabled')
-        return { ok: false, reason: `"${name}" is off — enable loads it` }
+      if (rt.state === 'disabled') {
+        const reason = `"${name}" is off — enable loads it`
+        logPlugin({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `reload 被拒绝: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       await settlePending(rt)
       dropSurfaces(name)
       rt.state = 'loaded'
       await install(name, true)
-      return rt.state === 'loaded'
-        ? { ok: true }
-        : { ok: false, reason: rt.reason ?? 'failed to load' }
+      if (rt.state === 'loaded') {
+        logPlugin({ level: 'info', stage: 'control', plugin: name, message: 'reload 完成' })
+        return { ok: true }
+      }
+      const reason = rt.reason ?? 'failed to load'
+      logPlugin({
+        level: 'error',
+        stage: 'control',
+        plugin: name,
+        message: `reload 失败: ${reason}`,
+      })
+      return { ok: false, reason }
     },
 
     dispose() {

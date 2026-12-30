@@ -21,6 +21,12 @@ import { createHeadlessPluginHost } from '../plugin/host.js'
 import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
 import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
 import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
+import {
+  createPluginLogStore,
+  type PluginLogEntry,
+  type PluginLogFilter,
+  type PluginLogInput,
+} from '../plugin/plugin-log.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type {
   BdyNetdiskPort,
@@ -48,6 +54,9 @@ export type HostSession = {
     file: string,
   ): { ok: true; file: string; body: string; contentType: string } | { ok: false; reason: string }
   pluginFiles(): PluginEntry[]
+  pluginLogs(filter?: PluginLogFilter): PluginLogEntry[]
+  appendPluginLog(entry: PluginLogInput): PluginLogEntry
+  clearPluginLogs(): void
   setPluginEnabled(name: string, enabled: boolean): Promise<{ ok: boolean; reason?: string }>
   reloadPlugin(name: string): Promise<{ ok: boolean; reason?: string }>
   subscribe(cb: (e: AgentEvent) => void): () => void
@@ -107,6 +116,9 @@ export function createHostSession(
     ...(ports.hostRestart ? { hostRestart: ports.hostRestart } : {}),
     ...(ports.archivedSessions ? { archivedSessions: ports.archivedSessions } : {}),
   })
+  const pluginLog = createPluginLogStore({
+    filePath: join(cfg.configDir, 'logs', 'plugins.jsonl'),
+  })
   let pluginControl: PluginControl | null = null
   let pluginsDispose: (() => void) | null = null
 
@@ -124,12 +136,19 @@ export function createHostSession(
 
     // Checkout first, then the installed extras copy (see desktop-plugins.ts).
     const bundled = existingDesktopPluginDirs()
+    pluginLog.log({
+      level: 'info',
+      stage: 'discover',
+      message: `host plugin discovery starting (userDir=${dir}, bundled=${bundled.length})`,
+      detail: JSON.stringify({ dir, bundled }),
+    })
     const host = createHeadlessPluginHost()
     const res = await loadPlugins({
       dir,
       ...(bundled.length > 0 ? { extraDirs: bundled } : {}),
       host,
       disabled: cfg.plugins.disabledPlugins,
+      logger: pluginLog,
       servers: () => feed.pluginServers?.() ?? [],
       addServer: (draft) =>
         feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false, reason: 'no hub' }),
@@ -168,6 +187,17 @@ export function createHostSession(
         `[tui-host] dropped servers of uninstalled plugins: ${orphaned.join(', ')}\n`,
       )
     }
+    pluginLog.log({
+      level: res.failed.length > 0 ? 'warn' : 'info',
+      stage: 'discover',
+      message: `host plugin boot finished (loaded=${res.loaded.length}, disabled=${res.disabled.length}, failed=${res.failed.length})`,
+      detail: JSON.stringify({
+        loaded: res.loaded,
+        disabled: res.disabled,
+        failed: res.failed.map((f) => f.file),
+        orphaned: orphaned ?? [],
+      }),
+    })
     if (res.loaded.length > 0) {
       process.stderr.write(`[tui-host] plugins loaded: ${res.loaded.join(', ')}\n`)
     }
@@ -208,14 +238,46 @@ export function createHostSession(
     },
     plugins: () => pluginControl,
     pluginFiles: () => pluginControl?.list() ?? [],
+    pluginLogs: (filter) => pluginLog.query(filter),
+    appendPluginLog: (entry) => pluginLog.ingest(entry),
+    clearPluginLogs: () => pluginLog.clear(),
     pluginSource(name) {
       const row = pluginControl?.list().find((e) => e.name === name)
-      if (!row) return { ok: false, reason: `no plugin named "${name}"` }
+      if (!row) {
+        const reason = `no plugin named "${name}"`
+        pluginLog.log({
+          level: 'warn',
+          stage: 'resolve',
+          plugin: name,
+          message: `pluginSource miss: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
+      const filePath = pluginFilePath(row)
       try {
-        const source = readFileSync(pluginFilePath(row), 'utf8')
+        const source = readFileSync(filePath, 'utf8')
+        pluginLog.log({
+          level: 'info',
+          stage: 'resolve',
+          plugin: name,
+          message: `pluginSource hit for ${name} (${Buffer.byteLength(source, 'utf8')} bytes)`,
+          detail: JSON.stringify({
+            file: row.file,
+            dir: row.dir,
+            bytes: Buffer.byteLength(source, 'utf8'),
+          }),
+        })
         return { ok: true, name, source }
       } catch (err) {
-        return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+        const reason = err instanceof Error ? err.message : String(err)
+        pluginLog.log({
+          level: 'error',
+          stage: 'resolve',
+          plugin: name,
+          message: `pluginSource read failed for ${name}: ${reason}`,
+          detail: err instanceof Error && err.stack ? err.stack : reason,
+        })
+        return { ok: false, reason }
       }
     },
     pluginModule(file) {
@@ -227,9 +289,19 @@ export function createHostSession(
         file.includes('/') ||
         file.includes('\\')
       ) {
+        pluginLog.log({
+          level: 'warn',
+          stage: 'resolve',
+          message: `pluginModule rejected invalid path: ${file}`,
+        })
         return { ok: false, reason: 'invalid module path' }
       }
       if (!/\.(mjs|js|cjs|json)$/i.test(base)) {
+        pluginLog.log({
+          level: 'warn',
+          stage: 'resolve',
+          message: `pluginModule rejected disallowed extension: ${base}`,
+        })
         return { ok: false, reason: 'only .mjs/.js/.cjs/.json allowed' }
       }
       const dirs = [join(cfg.configDir, 'plugins'), ...existingDesktopPluginDirs()]
@@ -246,29 +318,89 @@ export function createHostSession(
           const contentType = base.endsWith('.json')
             ? 'application/json; charset=utf-8'
             : 'text/javascript; charset=utf-8'
+          const bytes = Buffer.byteLength(body, 'utf8')
+          pluginLog.log({
+            level: 'info',
+            stage: 'resolve',
+            message: `pluginModule hit: ${base} (${bytes} bytes)`,
+            detail: JSON.stringify({ file: base, dir, bytes, contentType }),
+          })
           return { ok: true, file: base, body, contentType }
         } catch (err) {
-          return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+          const reason = err instanceof Error ? err.message : String(err)
+          pluginLog.log({
+            level: 'error',
+            stage: 'resolve',
+            message: `pluginModule read failed for ${base}: ${reason}`,
+            detail: err instanceof Error && err.stack ? err.stack : reason,
+          })
+          return { ok: false, reason }
         }
       }
+      pluginLog.log({
+        level: 'warn',
+        stage: 'resolve',
+        message: `pluginModule miss (404): ${base}`,
+        detail: JSON.stringify({ file: base, searchedDirs: dirs }),
+      })
       return { ok: false, reason: `no plugin module named "${base}"` }
     },
     async setPluginEnabled(name, enabled) {
+      const op = enabled ? 'enable' : 'disable'
       await ready
       const control = pluginControl
-      if (!control) return { ok: false, reason: 'plugin loader not ready' }
+      if (!control) {
+        const reason = 'plugin loader not ready'
+        pluginLog.log({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `${op} failed for ${name}: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       const res = enabled ? await control.enable(name) : await control.disable(name)
       if (res.ok) {
         const saved = persistDisabled()
-        if (!saved.ok) return { ok: false, reason: saved.reason }
+        if (!saved.ok) {
+          pluginLog.log({
+            level: 'error',
+            stage: 'control',
+            plugin: name,
+            message: `persistDisabled failed after ${op} for ${name}: ${saved.reason}`,
+          })
+          return { ok: false, reason: saved.reason }
+        }
       }
+      pluginLog.log({
+        level: res.ok ? 'info' : 'warn',
+        stage: 'control',
+        plugin: name,
+        message: `${op} ${name} -> ${res.ok ? 'ok' : `failed (${res.reason ?? 'unknown'})`}`,
+      })
       return res
     },
     async reloadPlugin(name) {
       await ready
       const control = pluginControl
-      if (!control) return { ok: false, reason: 'plugin loader not ready' }
-      return control.reload(name)
+      if (!control) {
+        const reason = 'plugin loader not ready'
+        pluginLog.log({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `reload failed for ${name}: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
+      const res = await control.reload(name)
+      pluginLog.log({
+        level: res.ok ? 'info' : 'warn',
+        stage: 'control',
+        plugin: name,
+        message: `reload ${name} -> ${res.ok ? 'ok' : `failed (${res.reason ?? 'unknown'})`}`,
+      })
+      return res
     },
     subscribe(cb) {
       return feed.subscribe(cb)

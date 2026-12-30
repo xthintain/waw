@@ -1,6 +1,7 @@
 // TUI host API — modules, permissions, tools, guidance and plugin servers.
 import type { TuiModulesView, TuiServerRow, TuiToolEntry } from '../tui-types'
-import { getTuiHostBase, post } from '../tui-host-transport'
+import type { PluginLogEntry, PluginLogLevel, PluginLogSide } from '../../plugin/plugin-log-store'
+import { getTuiHostBase, hostAuthHeaders, post, timeoutSignal } from '../tui-host-transport'
 
 /** Resolved per call: the shell may move the port after the first probe. */
 const base = (): string => getTuiHostBase()
@@ -187,4 +188,85 @@ export async function tuiServerControl(
 ): Promise<{ ok: boolean; reason?: string }> {
   const r = await post<{ ok: boolean; reason?: string }>('/plugin-servers/control', { id, op })
   return { ok: r.ok, reason: r.reason ?? r.message }
+}
+
+export async function tuiFetchPluginLogs(filter?: {
+  side?: PluginLogSide
+  level?: PluginLogLevel
+  plugin?: string
+  limit?: number
+}): Promise<{ ok: boolean; logs: PluginLogEntry[]; reason?: string }> {
+  const params = new URLSearchParams()
+  if (filter?.side) params.set('side', filter.side)
+  if (filter?.level) params.set('level', filter.level)
+  if (filter?.plugin) params.set('plugin', filter.plugin)
+  if (typeof filter?.limit === 'number' && Number.isFinite(filter.limit) && filter.limit > 0) {
+    params.set('limit', String(Math.floor(filter.limit)))
+  }
+  const qs = params.toString()
+  const url = `${base()}/plugin-logs${qs ? `?${qs}` : ''}`
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: hostAuthHeaders(),
+      signal: timeoutSignal(5_000),
+    })
+    let data: { ok?: boolean; logs?: PluginLogEntry[]; reason?: string } | null = null
+    try {
+      data = (await res.json()) as { ok?: boolean; logs?: PluginLogEntry[]; reason?: string }
+    } catch {
+      data = null
+    }
+    if (!res.ok || data?.ok === false) {
+      return { ok: false, logs: [], reason: data?.reason ?? `HTTP ${res.status}` }
+    }
+    return { ok: true, logs: Array.isArray(data?.logs) ? data.logs : [] }
+  } catch (err) {
+    return {
+      ok: false,
+      logs: [],
+      reason: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+/**
+ * 将单条 UI 插件日志 fire-and-forget 上报给宿主。
+ *
+ * 严禁在此函数内调用 `logPlugin`，避免上报失败触发无限递归。
+ */
+export async function tuiPostPluginLog(entry: PluginLogEntry): Promise<boolean> {
+  try {
+    const res = await fetch(`${base()}/plugin-logs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...hostAuthHeaders() },
+      body: JSON.stringify(entry),
+      signal: timeoutSignal(3_000),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function tuiClearPluginLogs(): Promise<{ ok: boolean; reason?: string }> {
+  try {
+    const res = await fetch(`${base()}/plugin-logs`, {
+      method: 'DELETE',
+      headers: hostAuthHeaders(),
+      signal: timeoutSignal(5_000),
+    })
+    let data: { ok?: boolean; reason?: string } | null = null
+    try {
+      data = (await res.json()) as { ok?: boolean; reason?: string }
+    } catch {
+      data = null
+    }
+    if (!res.ok || data?.ok === false) {
+      return { ok: false, reason: data?.reason ?? `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  }
 }

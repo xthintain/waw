@@ -51,6 +51,7 @@ import type { ModuleHandle } from './module-handle.js'
 import { commandsFromSlashExport } from './slash-export.js'
 import { EMPTY_TOOL_HANDLE } from './tool-handle.js'
 import type { ToolHandle } from './tool-handle.js'
+import type { PluginLogInput, PluginLogger } from './plugin-log.js'
 
 /** What a plugin module may export as its default. */
 export type PluginFactory = (api: PluginApi) => void | (() => void) | Promise<void | (() => void)>
@@ -188,7 +189,11 @@ export interface LoadPluginsDeps {
    * the plugin's directory and its runtime, neither of which the host knows.
    */
   services?: (name: string) => Partial<PluginServices>
+  /** Optional structured logger for plugin lifecycle diagnostics. */
+  logger?: PluginLogger
 }
+
+type LoaderLogFn = (input: Omit<PluginLogInput, 'side'>) => void
 
 /**
  * Load every plugin file in `dir`. Never throws for a plugin's sake.
@@ -197,7 +202,22 @@ export interface LoadPluginsDeps {
  * plugin that logs or labels a surface can name itself without being told.
  */
 export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsResult> {
-  const located = listPluginFilesAcross([deps.dir, ...(deps.extraDirs ?? [])])
+  const emitLog: LoaderLogFn = (input) => {
+    if (!deps.logger) return
+    try {
+      deps.logger.log(input)
+    } catch {
+      /* logging must never affect plugin loading or control operations */
+    }
+  }
+  const scanDirs = [deps.dir, ...(deps.extraDirs ?? [])].filter(Boolean)
+  emitLog({
+    level: 'debug',
+    stage: 'discover',
+    message: `scanning ${scanDirs.length} plugin director${scanDirs.length === 1 ? 'y' : 'ies'}`,
+    detail: JSON.stringify({ dirs: scanDirs }),
+  })
+  const located = listPluginFilesAcross(scanDirs, emitLog)
   const off = new Set(deps.disabled ?? [])
   const runtimes = new Map<string, Runtime>()
   /**
@@ -217,6 +237,13 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
   }
 
   for (const { dir, file, name } of located) {
+    emitLog({
+      level: 'info',
+      stage: 'discover',
+      plugin: name,
+      message: `discovered plugin ${name} (${file})`,
+      detail: JSON.stringify({ name, file, dir }),
+    })
     runtimes.set(name, {
       dir,
       file,
@@ -229,7 +256,15 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       timerCancels: new Set(),
       sections: new Set(),
     })
-    if (off.has(name)) continue
+    if (off.has(name)) {
+      emitLog({
+        level: 'info',
+        stage: 'discover',
+        plugin: name,
+        message: `skipped disabled plugin ${name}`,
+      })
+      continue
+    }
     await install(name, false)
   }
 
@@ -285,19 +320,83 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       },
     })
     try {
-      const mod = await importPlugin(rt.dir, rt.file, fresh)
-      if (typeof mod.default !== 'function')
-        throw new Error('no default export — a plugin exports a function taking the plugin API')
-      const cleanup = await mod.default(api)
+      const importStart = Date.now()
+      let mod: { default?: PluginFactory; slash?: unknown }
+      try {
+        mod = await importPlugin(rt.dir, rt.file, fresh, name)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        emitLog({
+          level: 'error',
+          stage: 'import',
+          plugin: name,
+          message: `import failed for ${rt.file}: ${message}`,
+          detail: err instanceof Error && err.stack ? err.stack : message,
+          durationMs: Date.now() - importStart,
+        })
+        throw err
+      }
+      if (typeof mod.default !== 'function') {
+        const message = 'no default export — a plugin exports a function taking the plugin API'
+        emitLog({
+          level: 'error',
+          stage: 'eval',
+          plugin: name,
+          message: `eval failed for ${rt.file}: ${message}`,
+        })
+        throw new Error(message)
+      }
+      const evalStart = Date.now()
+      let cleanup: void | (() => void)
+      try {
+        cleanup = await mod.default(api)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        emitLog({
+          level: 'error',
+          stage: 'eval',
+          plugin: name,
+          message: `factory threw for ${rt.file}: ${message}`,
+          detail: err instanceof Error && err.stack ? err.stack : message,
+          durationMs: Date.now() - evalStart,
+        })
+        throw err
+      }
+      emitLog({
+        level: 'info',
+        stage: 'eval',
+        plugin: name,
+        message: `evaluated ${rt.file}`,
+        durationMs: Date.now() - evalStart,
+      })
       rt.teardown = typeof cleanup === 'function' ? cleanup : null
       rt.state = 'loaded'
       delete rt.reason
+      emitLog({
+        level: 'info',
+        stage: 'mount',
+        plugin: name,
+        message: `mounted ${name} (state=loaded, uiIds=${rt.uiIds.length}, sections=${rt.sections.size})`,
+        detail: JSON.stringify({
+          file: rt.file,
+          state: rt.state,
+          uiIds: rt.uiIds.length,
+          sections: rt.sections.size,
+        }),
+      })
     } catch (err) {
       // A half-mounted plugin is worse than an unmounted one: it would leave a
       // pane claiming a slot with nothing behind it.
       dropSurfaces(name)
       rt.state = 'failed'
       rt.reason = err instanceof Error ? err.message : String(err)
+      emitLog({
+        level: 'error',
+        stage: 'mount',
+        plugin: name,
+        message: `plugin ${name} failed: ${rt.reason}`,
+        detail: JSON.stringify({ file: rt.file, state: rt.state, reason: rt.reason }),
+      })
     }
   }
 
@@ -322,24 +421,46 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     dir: string,
     file: string,
     fresh: boolean,
+    plugin: string,
   ): Promise<{ default?: PluginFactory; slash?: unknown }> {
+    const start = Date.now()
     // @vite-ignore — a plugin is a runtime path, never a bundler input.
-    if (!fresh)
-      return (await import(/* @vite-ignore */ pathToFileURL(join(dir, file)).href)) as {
+    if (!fresh) {
+      const mod = (await import(/* @vite-ignore */ pathToFileURL(join(dir, file)).href)) as {
         default?: PluginFactory
         slash?: unknown
       }
+      emitLog({
+        level: 'info',
+        stage: 'import',
+        plugin,
+        message: `imported ${file} (fresh=false)`,
+        detail: JSON.stringify({ file, fresh: false }),
+        durationMs: Date.now() - start,
+      })
+      return mod
+    }
     // A package's entry lives in a subdirectory, and its helpers resolve
     // relative to THAT file, so the fresh copy goes beside the entry rather than
     // beside the plugins root.
     const src = join(dir, file)
-    const tmp = join(dirname(src), `${basename(file, '.mjs')}.plugin.reload-${++reloads}.mjs`)
+    const tmpBase = `${basename(file, '.mjs')}.plugin.reload-${++reloads}.mjs`
+    const tmp = join(dirname(src), tmpBase)
     copyFileSync(src, tmp)
     try {
-      return (await import(/* @vite-ignore */ pathToFileURL(tmp).href)) as {
+      const mod = (await import(/* @vite-ignore */ pathToFileURL(tmp).href)) as {
         default?: PluginFactory
         slash?: unknown
       }
+      emitLog({
+        level: 'info',
+        stage: 'import',
+        plugin,
+        message: `imported ${file} (fresh=true, tmp=${tmpBase})`,
+        detail: JSON.stringify({ file, fresh: true, tmp: tmpBase }),
+        durationMs: Date.now() - start,
+      })
+      return mod
     } finally {
       try {
         unlinkSync(tmp)
@@ -353,11 +474,20 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
   function dropSurfaces(name: string): void {
     const rt = runtimes.get(name)
     if (!rt) return
+    const uiCount = rt.uiIds.length
+    const sectionCount = rt.sections.size
     if (rt.teardown) {
       try {
         rt.teardown()
-      } catch {
-        /* a plugin's teardown failing must not stop the rest of the unload */
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        emitLog({
+          level: 'warn',
+          stage: 'unload',
+          plugin: name,
+          message: `teardown threw for ${name}: ${message}`,
+          detail: err instanceof Error && err.stack ? err.stack : message,
+        })
       }
       rt.teardown = null
     }
@@ -403,6 +533,13 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     // are doing there.
     deps.removeStages?.(name)
     deps.removeServers?.(name)
+    emitLog({
+      level: 'info',
+      stage: 'unload',
+      plugin: name,
+      message: `unloaded surfaces for ${name} (uiIds=${uiCount}, sections=${sectionCount})`,
+      detail: JSON.stringify({ uiIds: uiCount, sections: sectionCount }),
+    })
   }
 
   function entryOf(name: string): PluginEntry {
@@ -428,39 +565,117 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
 
     async enable(name) {
       const rt = runtimes.get(name)
-      if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
-      if (rt.state === 'loaded') return { ok: false, reason: `"${name}" is already loaded` }
+      if (!rt) {
+        const reason = `no plugin named "${name}"`
+        emitLog({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `enable refused: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
+      if (rt.state === 'loaded') {
+        const reason = `"${name}" is already loaded`
+        emitLog({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `enable refused: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       // The file is re-read, not rerun from a cached module: `enable` after an
       // edit is the same errand as `reload`, and two paths that both mean
       // "import this file" would drift.
       rt.state = 'loaded'
       await install(name, true)
-      return rt.state === 'loaded'
-        ? { ok: true }
-        : { ok: false, reason: rt.reason ?? 'failed to load' }
+      if (rt.state === 'loaded') {
+        emitLog({
+          level: 'info',
+          stage: 'control',
+          plugin: name,
+          message: `enable succeeded for ${name}`,
+        })
+        return { ok: true }
+      }
+      const reason = rt.reason ?? 'failed to load'
+      emitLog({
+        level: 'error',
+        stage: 'control',
+        plugin: name,
+        message: `enable failed for ${name}: ${reason}`,
+      })
+      return { ok: false, reason }
     },
 
     async disable(name) {
       const refusal = settle(name, 'disabled')
-      if (!refusal.ok) return refusal
+      if (!refusal.ok) {
+        emitLog({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `disable refused: ${refusal.reason}`,
+        })
+        return refusal
+      }
       dropSurfaces(name)
       runtimes.get(name)!.state = 'disabled'
+      emitLog({
+        level: 'info',
+        stage: 'control',
+        plugin: name,
+        message: `disable succeeded for ${name}`,
+      })
       return { ok: true }
     },
 
     async reload(name) {
       const rt = runtimes.get(name)
-      if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
+      if (!rt) {
+        const reason = `no plugin named "${name}"`
+        emitLog({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `reload refused: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       // Off is not a thing to reload: the file is not in force, so "re-read it"
       // has no meaning the user could act on. Saying which key does work is the
       // difference between a refusal and a dead key.
-      if (rt.state === 'disabled') return { ok: false, reason: `"${name}" is off — d loads it` }
+      if (rt.state === 'disabled') {
+        const reason = `"${name}" is off — d loads it`
+        emitLog({
+          level: 'warn',
+          stage: 'control',
+          plugin: name,
+          message: `reload refused: ${reason}`,
+        })
+        return { ok: false, reason }
+      }
       dropSurfaces(name)
       rt.state = 'loaded'
       await install(name, true)
-      return rt.state === 'loaded'
-        ? { ok: true }
-        : { ok: false, reason: rt.reason ?? 'failed to load' }
+      if (rt.state === 'loaded') {
+        emitLog({
+          level: 'info',
+          stage: 'control',
+          plugin: name,
+          message: `reload succeeded for ${name}`,
+        })
+        return { ok: true }
+      }
+      const reason = rt.reason ?? 'failed to load'
+      emitLog({
+        level: 'error',
+        stage: 'control',
+        plugin: name,
+        message: `reload failed for ${name}: ${reason}`,
+      })
+      return { ok: false, reason }
     },
 
     async scanSlash() {
@@ -471,7 +686,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
         if (rt.state !== 'loaded') continue
         checked += 1
         try {
-          const mod = await importPlugin(rt.dir, rt.file, true)
+          const mod = await importPlugin(rt.dir, rt.file, true, name)
           if (mod.slash == null) continue
           const parsed = commandsFromSlashExport(mod.slash)
           for (const item of parsed.rejected) rejected.push({ plugin: name, ...item })
@@ -483,13 +698,27 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
             commands.push({ plugin: name, name: command.name, description: command.description })
           }
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          emitLog({
+            level: 'warn',
+            stage: 'control',
+            plugin: name,
+            message: `scanSlash failed for ${name}: ${message}`,
+            detail: err instanceof Error && err.stack ? err.stack : message,
+          })
           rejected.push({
             plugin: name,
             name: '',
-            reason: err instanceof Error ? err.message : String(err),
+            reason: message,
           })
         }
       }
+      emitLog({
+        level: 'info',
+        stage: 'control',
+        message: `scanSlash checked=${checked} commands=${commands.length} rejected=${rejected.length}`,
+        detail: JSON.stringify({ checked, commands: commands.length, rejected: rejected.length }),
+      })
       return { ok: true, checked, commands, rejected }
     },
 
@@ -689,7 +918,10 @@ function timersFor(rt: Runtime): PluginTimers {
 const NOT_UI_PLUGINS = new Set(['core-manager.plugin.mjs'])
 
 /** Plugin files, in a stable order so a UI's slot does not depend on readdir. */
-function listPluginFiles(dir: string): Array<{ file: string; name: string }> {
+function listPluginFiles(
+  dir: string,
+  emitLog?: LoaderLogFn,
+): Array<{ file: string; name: string }> {
   let names: string[]
   try {
     names = readdirSync(dir).sort()
@@ -698,8 +930,18 @@ function listPluginFiles(dir: string): Array<{ file: string; name: string }> {
   }
   const out: Array<{ file: string; name: string }> = []
   for (const file of names) {
-    if (file.endsWith(PLUGIN_SUFFIX) && !NOT_UI_PLUGINS.has(file))
-      out.push({ file, name: nameOf(file) })
+    if (!file.endsWith(PLUGIN_SUFFIX)) continue
+    if (NOT_UI_PLUGINS.has(file)) {
+      emitLog?.({
+        level: 'debug',
+        stage: 'discover',
+        plugin: nameOf(file),
+        message: `ignored non-UI plugin ${file}`,
+        detail: JSON.stringify({ dir, file }),
+      })
+      continue
+    }
+    out.push({ file, name: nameOf(file) })
   }
   // Packages second, so a plain `<name>.plugin.mjs` wins a name clash with a
   // directory of the same name (a user dropping one file beside a package should
@@ -711,9 +953,18 @@ function listPluginFiles(dir: string): Array<{ file: string; name: string }> {
     } catch {
       continue
     }
-    const file = packageEntry(dir, folder)
+    const file = packageEntry(dir, folder, emitLog)
     if (!file) continue
-    if (out.some((p) => p.name === folder)) continue
+    if (out.some((p) => p.name === folder)) {
+      emitLog?.({
+        level: 'debug',
+        stage: 'discover',
+        plugin: folder,
+        message: `shadowed package ${folder} by single-file plugin`,
+        detail: JSON.stringify({ dir, file }),
+      })
+      continue
+    }
     out.push({ file, name: folder })
   }
   return out
@@ -732,20 +983,65 @@ const PLUGIN_MANIFEST = 'plugin.json'
  * entry, or one pointing at a missing file, is simply not a plugin — the folder is
  * then treated like any other non-plugin directory, with nothing printed at boot.
  */
-function packageEntry(dir: string, folder: string): string | null {
+function packageEntry(dir: string, folder: string, emitLog?: LoaderLogFn): string | null {
   const root = resolve(dir, folder)
+  const manifestPath = join(root, PLUGIN_MANIFEST)
+  if (!existsSync(manifestPath)) return null
   let entry: unknown
   try {
-    const raw: unknown = JSON.parse(readFileSync(join(root, PLUGIN_MANIFEST), 'utf8'))
-    if (!raw || typeof raw !== 'object') return null
+    const raw: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (!raw || typeof raw !== 'object') {
+      emitLog?.({
+        level: 'warn',
+        stage: 'discover',
+        plugin: folder,
+        message: `invalid plugin.json in ${folder}: expected object`,
+        detail: JSON.stringify({ dir, folder }),
+      })
+      return null
+    }
     entry = (raw as { entry?: unknown }).entry
-  } catch {
+  } catch (err) {
+    emitLog?.({
+      level: 'warn',
+      stage: 'discover',
+      plugin: folder,
+      message: `failed to parse plugin.json in ${folder}: ${err instanceof Error ? err.message : String(err)}`,
+      detail: JSON.stringify({ dir, folder }),
+    })
     return null
   }
-  if (typeof entry !== 'string' || entry.trim() === '') return null
+  if (typeof entry !== 'string' || entry.trim() === '') {
+    emitLog?.({
+      level: 'warn',
+      stage: 'discover',
+      plugin: folder,
+      message: `invalid plugin.json in ${folder}: missing entry`,
+      detail: JSON.stringify({ dir, folder }),
+    })
+    return null
+  }
   const target = resolve(root, entry)
-  if (target !== root && !target.startsWith(root + sep)) return null
-  if (!existsSync(target)) return null
+  if (target !== root && !target.startsWith(root + sep)) {
+    emitLog?.({
+      level: 'warn',
+      stage: 'discover',
+      plugin: folder,
+      message: `rejected plugin.json entry escaping package ${folder}: ${entry}`,
+      detail: JSON.stringify({ dir, folder, entry }),
+    })
+    return null
+  }
+  if (!existsSync(target)) {
+    emitLog?.({
+      level: 'warn',
+      stage: 'discover',
+      plugin: folder,
+      message: `plugin.json entry missing in ${folder}: ${entry}`,
+      detail: JSON.stringify({ dir, folder, entry }),
+    })
+    return null
+  }
   return join(folder, entry)
 }
 
@@ -755,14 +1051,25 @@ function packageEntry(dir: string, folder: string): string | null {
  */
 function listPluginFilesAcross(
   dirs: readonly string[],
+  emitLog?: LoaderLogFn,
 ): Array<{ dir: string; file: string; name: string }> {
-  const seen = new Set<string>()
+  const seen = new Map<string, string>()
   const out: Array<{ dir: string; file: string; name: string }> = []
   for (const dir of dirs) {
     if (!dir) continue
-    for (const { file, name } of listPluginFiles(dir)) {
-      if (seen.has(name)) continue
-      seen.add(name)
+    for (const { file, name } of listPluginFiles(dir, emitLog)) {
+      const winnerDir = seen.get(name)
+      if (winnerDir !== undefined) {
+        emitLog?.({
+          level: 'debug',
+          stage: 'discover',
+          plugin: name,
+          message: `shadowed plugin ${name} in ${dir} (kept ${winnerDir})`,
+          detail: JSON.stringify({ shadowedDir: dir, keptDir: winnerDir, file }),
+        })
+        continue
+      }
+      seen.set(name, dir)
       out.push({ dir, file, name })
     }
   }

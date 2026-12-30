@@ -19,6 +19,7 @@ import {
   PLUGIN_KIND_ORDER,
   type PluginKindFilter,
 } from '../../lib/plugin-catalog'
+import { PluginLogPanel } from './PluginLogPanel'
 import { SkillMarketPanel } from './SkillMarketPanel'
 
 const PAGE_SIZE = 12
@@ -236,6 +237,9 @@ export function PluginsPanel() {
           </button>
         </div>
       ) : null}
+
+      <h4 className="settings-subhead">诊断日志</h4>
+      <PluginLogPanel />
 
       <h4 className="settings-subhead">安装 skill</h4>
       <SkillMarketPanel onInstalled={() => void refresh()} />

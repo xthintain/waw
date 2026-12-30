@@ -20,6 +20,7 @@
  * `removeExtras`).
  */
 import { isBuiltinSlashName } from '../../slash/registry'
+import { logPlugin } from '../plugin-log-store'
 import { getPlugins, removePlugin, upsertPlugin } from '../registry'
 import type {
   BackgroundImage,
@@ -85,6 +86,16 @@ export function createDesktopExtras(pluginId: PluginId, host: ExtrasHost): Deskt
           images: [...current.filter((image) => !incoming.has(image.id)), ...images],
         }
         commit()
+        logPlugin({
+          level: 'info',
+          stage: 'extras',
+          plugin: pluginId,
+          message: `注册壁纸资源 (${images.length} 张)`,
+          detail: JSON.stringify({
+            ids: images.map((image) => image.id),
+            total: accumulated.backgrounds.images.length,
+          }),
+        })
       },
       remove(imageId) {
         const current = accumulated.backgrounds?.images ?? []
@@ -95,9 +106,19 @@ export function createDesktopExtras(pluginId: PluginId, host: ExtrasHost): Deskt
         commit()
         // A removed image must not stay on screen as a broken layer.
         const selected = host.getBackground()
-        if (selected && selected.pluginId === pluginId && selected.imageId === imageId) {
+        const cleared = Boolean(
+          selected && selected.pluginId === pluginId && selected.imageId === imageId,
+        )
+        if (cleared) {
           host.setBackground(null)
         }
+        logPlugin({
+          level: 'info',
+          stage: 'extras',
+          plugin: pluginId,
+          message: `移除壁纸资源: ${imageId}`,
+          detail: cleared ? '已清除当前选中壁纸' : '未影响当前选中壁纸',
+        })
       },
       current: () => host.getBackground(),
       set: (selection) => host.setBackground(selection),
@@ -105,30 +126,63 @@ export function createDesktopExtras(pluginId: PluginId, host: ExtrasHost): Deskt
     command(command) {
       accumulated.commands = [...(accumulated.commands ?? []), command]
       commit()
+      logPlugin({
+        level: 'debug',
+        stage: 'extras',
+        plugin: pluginId,
+        message: `注册命令: ${command.id}`,
+        detail: command.label,
+      })
     },
     slash(command) {
       const name = command.name.trim().toLowerCase()
       if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) {
-        // eslint-disable-next-line no-console -- plugin author needs the reason
-        console.error(`[plugin] slash 名称无效，未注册：${command.name}`)
+        logPlugin({
+          level: 'warn',
+          stage: 'extras',
+          plugin: pluginId,
+          message: `slash 名称无效，未注册：${command.name}`,
+        })
         return
       }
       if (isBuiltinSlashName(name)) {
-        // eslint-disable-next-line no-console -- plugin author needs the reason
-        console.error(`[plugin] /${name} 与内置斜杠冲突，未注册`)
+        logPlugin({
+          level: 'warn',
+          stage: 'extras',
+          plugin: pluginId,
+          message: `/${name} 与内置斜杠冲突，未注册`,
+        })
         return
       }
-      if ((accumulated.slash ?? []).some((item) => item.name === name)) return
+      if ((accumulated.slash ?? []).some((item) => item.name === name)) {
+        logPlugin({
+          level: 'debug',
+          stage: 'extras',
+          plugin: pluginId,
+          message: `/${name} 重复注册，已跳过`,
+        })
+        return
+      }
       const taken = getPlugins().some(
         (plugin) => plugin.id !== pluginId && plugin.slash?.some((item) => item.name === name),
       )
       if (taken) {
-        // eslint-disable-next-line no-console -- plugin author needs the reason
-        console.error(`[plugin] /${name} 已被其他插件注册，未注册`)
+        logPlugin({
+          level: 'warn',
+          stage: 'extras',
+          plugin: pluginId,
+          message: `/${name} 已被其他插件注册，未注册`,
+        })
         return
       }
       accumulated.slash = [...(accumulated.slash ?? []), { ...command, name }]
       commit()
+      logPlugin({
+        level: 'info',
+        stage: 'extras',
+        plugin: pluginId,
+        message: `注册斜杠命令 /${name}`,
+      })
     },
     settingsSection(section) {
       accumulated.settingsSections = [
@@ -136,6 +190,17 @@ export function createDesktopExtras(pluginId: PluginId, host: ExtrasHost): Deskt
         { ...section, pluginId },
       ]
       commit()
+      logPlugin({
+        level: 'debug',
+        stage: 'extras',
+        plugin: pluginId,
+        message: `注册设置分区: ${section.title}`,
+        detail: JSON.stringify({
+          fieldCount: section.fields.length,
+          fieldIds: section.fields.map((field) => field.id),
+          hasCustomRender: Boolean(section.render),
+        }),
+      })
     },
   }
 }

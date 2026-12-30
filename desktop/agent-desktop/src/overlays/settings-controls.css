@@ -942,3 +942,230 @@
 .plugin-row .settings-row-label {
   font-weight: 600;
 }
+
+/* 插件日志 */
+
+.chip.err {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface-muted));
+  color: var(--danger);
+}
+
+.plugin-log-panel {
+  margin: 4px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.plugin-log-panel .chip.warn {
+  background: color-mix(in srgb, var(--warn) 14%, var(--surface-muted));
+  color: var(--warn);
+}
+
+.plugin-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plugin-log-head:hover {
+  background: var(--hover);
+}
+
+.plugin-log-head-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-log-chevron {
+  width: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.plugin-log-head-hint {
+  flex: none;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.plugin-log-body {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.plugin-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plugin-log-seg {
+  margin: 0;
+}
+
+.plugin-log-search {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.plugin-log-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.plugin-log-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.plugin-log-error {
+  margin: 0;
+}
+
+.plugin-log-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  min-width: 0;
+}
+
+.plugin-log-empty {
+  margin: 0;
+  padding: 16px 12px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.plugin-log-row {
+  padding: 8px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  min-width: 0;
+}
+
+.plugin-log-row:last-child {
+  border-bottom: 0;
+}
+
+.plugin-log-row.level-error {
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+}
+
+.plugin-log-row.level-warn {
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
+}
+
+.plugin-log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.plugin-log-time {
+  font-family: var(--app-font-mono);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-log-side {
+  font-family: var(--app-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.plugin-log-stage {
+  font-family: var(--app-font-mono);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.plugin-log-name {
+  color: var(--accent);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.plugin-log-dur {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-log-detail-toggle {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.plugin-log-detail-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.plugin-log-msg {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.plugin-log-detail {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 180px;
+  overflow-x: auto;
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--app-font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

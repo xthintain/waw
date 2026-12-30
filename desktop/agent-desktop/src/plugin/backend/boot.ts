@@ -30,8 +30,10 @@ import {
   probeTuiHost,
   tuiFetchPluginFiles,
   tuiPluginControl,
+  tuiPostPluginLog,
   type TuiPluginFileRow,
 } from '../../agent/tui-host-api'
+import { logPlugin, setPluginLogReporter } from '../plugin-log-store'
 
 let control: PluginControl | null = null
 let entries: PluginEntry[] = []
@@ -68,7 +70,9 @@ export function setExtrasHost(host: ExtrasHost) {
 export async function bootPlugins(): Promise<PluginControl> {
   if (control) return control
   if (booting) return booting
+  setPluginLogReporter((entry) => void tuiPostPluginLog(entry))
   booting = (async () => {
+    const t0 = Date.now()
     const host = createPluginHost()
     const source = await resolvePluginSource()
     // The kernel owns whether a plugin is on. Feeding that list into the UI
@@ -78,6 +82,20 @@ export async function bootPlugins(): Promise<PluginControl> {
     const disabled = initialFiles
       .filter((file) => file.state === 'disabled')
       .map((file) => file.name)
+    logPlugin({
+      level: 'info',
+      stage: 'discover',
+      message: `桌面插件启动发现完成 (源 ${source.list().length} 个，宿主文件 ${initialFiles.length} 个，禁用 ${disabled.length} 个)`,
+      detail: JSON.stringify({
+        sourceList: source.list(),
+        initialFiles: initialFiles.map((file) => ({
+          name: file.name,
+          state: file.state,
+          reason: file.reason,
+        })),
+        disabled,
+      }),
+    })
     bindSlashSource(source, disabled)
     const result = await loadPlugins({
       source,
@@ -101,6 +119,17 @@ export async function bootPlugins(): Promise<PluginControl> {
       removeCss: (name) => removePluginCss(name),
       removeSettings: (name) => removePluginSettingsSubscriptions(name),
       capabilities: { tools: false, modules: false, servers: false, ui: true, extras: true },
+    })
+    logPlugin({
+      level: result.failed.length > 0 ? 'warn' : 'info',
+      stage: 'mount',
+      message: `桌面插件启动汇总: loaded=${result.loaded.length} disabled=${result.disabled.length} failed=${result.failed.length}`,
+      detail: JSON.stringify({
+        loaded: result.loaded,
+        disabled: result.disabled,
+        failed: result.failed,
+      }),
+      durationMs: Date.now() - t0,
     })
     control = result.control
     hostFiles = await tuiFetchPluginFiles()
@@ -144,11 +173,19 @@ export async function setPluginEnabled(
   name: string,
   enabled: boolean,
 ): Promise<{ ok: boolean; reason?: string }> {
+  const op = enabled ? 'enable' : 'disable'
   const reachable = isTuiHostConnected() || (await probeTuiHost())
-  const hostResult = reachable
-    ? await tuiPluginControl(name, enabled ? 'enable' : 'disable')
-    : { ok: true }
-  if (!hostResult.ok) return { ok: false, reason: hostResult.reason }
+  const hostResult = reachable ? await tuiPluginControl(name, op) : { ok: true }
+  if (!hostResult.ok) {
+    logPlugin({
+      level: 'warn',
+      stage: 'control',
+      plugin: name,
+      message: `宿主${enabled ? '启用' : '禁用'}插件失败`,
+      detail: JSON.stringify({ op, reachable, hostResult }),
+    })
+    return { ok: false, reason: hostResult.reason }
+  }
   const ui = await bootPlugins()
   const entry = ui.list().find((row) => row.name === name)
   const already = enabled ? entry?.state === 'loaded' : entry?.state === 'disabled'
@@ -156,9 +193,25 @@ export async function setPluginEnabled(
   if (!uiResult.ok) {
     // Put the kernel back the way it was, so the next host start does not
     // resurrect a plugin the user just switched off (or hide one they enabled).
+    logPlugin({
+      level: 'warn',
+      stage: 'control',
+      plugin: name,
+      message: reachable
+        ? `UI ${enabled ? '启用' : '禁用'}插件失败，正在回滚宿主状态`
+        : `UI ${enabled ? '启用' : '禁用'}插件失败`,
+      detail: JSON.stringify({ op, reachable, hostResult, uiResult, rolledBack: reachable }),
+    })
     if (reachable) await tuiPluginControl(name, enabled ? 'disable' : 'enable')
     return { ok: false, reason: uiResult.reason ?? 'failed to toggle plugin UI' }
   }
+  logPlugin({
+    level: 'info',
+    stage: 'control',
+    plugin: name,
+    message: `插件已${enabled ? '启用' : '禁用'}`,
+    detail: JSON.stringify({ op, reachable, already, hostResult, uiResult }),
+  })
   markSlashDisabled(name, !enabled)
   hostFiles = await tuiFetchPluginFiles()
   refreshEntries()
@@ -170,9 +223,17 @@ export async function reloadPlugin(name: string): Promise<{ ok: boolean; reason?
   const hostResult = await tuiPluginControl(name, 'reload')
   const ui = await bootPlugins()
   const uiResult = await ui.reload(name)
+  const ok = hostResult.ok || uiResult.ok
+  logPlugin({
+    level: ok ? (hostResult.ok && uiResult.ok ? 'info' : 'warn') : 'error',
+    stage: 'control',
+    plugin: name,
+    message: ok ? '重载插件完成' : '重载插件失败',
+    detail: JSON.stringify({ op: 'reload', hostResult, uiResult }),
+  })
   hostFiles = await tuiFetchPluginFiles()
   refreshEntries()
-  if (hostResult.ok || uiResult.ok) return { ok: true }
+  if (ok) return { ok: true }
   return { ok: false, reason: hostResult.reason ?? uiResult.reason }
 }
 
